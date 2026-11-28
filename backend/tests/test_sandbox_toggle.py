@@ -224,7 +224,9 @@ class TestImageOption:
         capsys.readouterr()
         assert toggle.toggle("enable", config, mode="container", image="cad") == 0
         assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]["image"] == CAD
-        assert "Apple Container" in capsys.readouterr().out
+        # Only a host-run Gateway uses Apple Container; `make up` and `make docker-start` build the tag on Docker.
+        warning = capsys.readouterr().out
+        assert "Apple Container" in warning and "make dev and make start" in warning and "make up and make docker-start" in warning
 
     @pytest.mark.parametrize(
         ("system", "cli", "expected"),

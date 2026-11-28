@@ -331,6 +331,24 @@ def test_a_lock_left_by_a_dead_build_is_taken_over(checkout, docker):
     assert "already running" not in result.stdout
     wait_for_build(checkout)
     assert len(docker.calls("build")) == 1
+    assert not (checkout / "logs" / ".sandbox-cad-build.lock.takeover").exists()
+
+
+def test_a_takeover_in_progress_is_left_to_its_launch(checkout, docker):
+    docker.image(STOCK, "sha256:stock")
+    lock = checkout / "logs" / ".sandbox-cad-build.lock"
+    lock.mkdir(parents=True)
+    finished = subprocess.Popen(["sleep", "0"])
+    finished.wait()
+    (lock / "pid").write_text(f"{finished.pid}\n", encoding="utf-8")
+    # Another launch saw the same dead lock and is replacing it right now.
+    (checkout / "logs" / ".sandbox-cad-build.lock.takeover").mkdir()
+
+    result = run(checkout, docker, "ensure")
+
+    assert result.returncode == 0, result.stderr
+    assert "already running" in result.stdout
+    assert not docker.calls("build") and lock.is_dir()
 
 
 def test_a_failed_build_never_fails_the_launch_and_retries_after_a_day(checkout, docker):
@@ -430,6 +448,68 @@ def test_apple_container_cannot_see_the_tag_so_nothing_is_built(checkout, tmp_pa
     assert result.returncode == 0
     assert "Apple Container" in result.stdout and "IMAGE=stock" in result.stdout
     assert docker.calls() == []
+
+
+def test_the_docker_launchers_build_the_tag_on_a_mac_with_apple_container_too(checkout, tmp_path):
+    """`make up` and `make docker-start` run the Gateway in a Linux container, whose provider uses Docker."""
+    docker = Docker(tmp_path, uname="Darwin", apple_container=True)
+    docker.image(STOCK, "sha256:stock")
+
+    result = run(checkout, docker, "ensure", "--docker")
+
+    assert result.returncode == 0, result.stderr
+    assert "Apple Container" not in result.stdout
+    assert docker.calls("tag") == [f"tag {STOCK} {CAD}"]
+    wait_for_build(checkout)
+    assert docker.read(CAD)["label"] == source_hash(checkout)
+
+
+# mkdir and rm that fail on the build lock the way an unwritable logs/ makes
+# them fail (root-owned after a `sudo make dev`), also for a test run as root.
+LOCKED_OUT = r"""#!/usr/bin/env bash
+for arg in "$@"; do
+    case "$arg" in
+        *.sandbox-cad-build.lock*) echo "$(basename "$0"): $arg: Permission denied" >&2; exit 1 ;;
+    esac
+done
+PATH="${PATH#*:}" exec "$(basename "$0")" "$@"
+"""
+
+
+@pytest.fixture
+def locked_out(docker):
+    for name in ("mkdir", "rm"):
+        path = docker.bin / name
+        path.write_text(LOCKED_OUT, encoding="utf-8")
+        path.chmod(0o755)
+    return docker
+
+
+@pytest.mark.parametrize("stale_lock", [False, True], ids=["no-lock", "a-dead-builds-lock"])
+def test_an_unwritable_logs_dir_is_never_taken_for_a_running_build(checkout, locked_out, stale_lock):
+    docker = locked_out
+    docker.image(STOCK, "sha256:stock")
+    lock = checkout / "logs" / ".sandbox-cad-build.lock"
+    (checkout / "logs").mkdir()
+    if stale_lock:
+        lock.mkdir()
+        finished = subprocess.Popen(["sleep", "0"])
+        finished.wait()
+        (lock / "pid").write_text(f"{finished.pid}\n", encoding="utf-8")
+
+    ensured = run(checkout, docker, "ensure")
+
+    assert ensured.returncode == 0, ensured.stderr
+    assert "already running" not in ensured.stdout
+    assert "cannot write" in ensured.stderr and "make sandbox-cad-image" in ensured.stderr
+    assert docker.calls("tag") == [f"tag {STOCK} {CAD}"] and not docker.calls("build")
+
+    # The command the message names builds, without the lock.
+    built = run(checkout, docker, "build")
+
+    assert built.returncode == 0, built.stdout + built.stderr
+    assert "already running" not in built.stderr and "without the build lock" in built.stderr
+    assert docker.read(CAD)["label"] == source_hash(checkout)
 
 
 # ── build ────────────────────────────────────────────────────────────────────
@@ -539,7 +619,8 @@ def test_docker_init_builds_the_cad_tag_instead_of_pulling_the_default(launcher_
     result = subprocess.run([BASH, str(launcher_checkout / "scripts" / "docker.sh"), "init"], env=_launcher_env(docker, tmp_path), capture_output=True, text=True, check=False)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert _cad_calls(tmp_path) == ([f"configured {launcher_checkout / 'config.yaml'}", "ensure"] if builds else [f"configured {launcher_checkout / 'config.yaml'}"])
+    # Docker runs the sandboxes of `make docker-start` even on a Mac with Apple Container.
+    assert _cad_calls(tmp_path) == ([f"configured {launcher_checkout / 'config.yaml'}", "ensure --docker"] if builds else [f"configured {launcher_checkout / 'config.yaml'}"])
     assert bool(docker.calls("pull")) is not builds
 
 
@@ -551,9 +632,13 @@ def test_docker_init_builds_the_cad_tag_instead_of_pulling_the_default(launcher_
     ],
 )
 def test_the_docker_launchers_ensure_after_the_config_upgrade_and_before_the_gateway(launcher, config, gateway_start):
-    """`git pull` and a relaunch is the update: migration 80 may have just selected the tag."""
+    """`git pull` and a relaunch is the update: migration 80 may have just selected the tag.
+
+    Their Gateway runs in a Linux container on the host's Docker daemon, so
+    `--docker` keeps the Apple Container skip of a host-run Gateway out.
+    """
     text = (REPO_ROOT / "scripts" / launcher).read_text(encoding="utf-8")
-    call = f'sandbox_cad_image.sh" ensure --config {config}'
+    call = f'sandbox_cad_image.sh" ensure --config {config} --docker'
     assert text.count(call) == 1, call
     at = text.index(call)
     upgrade_at = text.find("config-upgrade.sh")

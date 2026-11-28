@@ -24,8 +24,9 @@ Images for container mode: the CAD image (``--image cad``, the default where
 Docker runs the sandboxes), built locally FROM the stock pinned tag
 (docker/sandbox-cad) by scripts/sandbox_cad_image.sh on the next launch, or the
 stock tag itself (``--image stock``). The CAD image is a superset of the stock
-one. On macOS with Apple Container (the runtime the AIO provider prefers there)
-a local Docker tag is invisible, so the default is the stock tag. An image means
+one. On macOS with Apple Container (the runtime the AIO provider of a host-run
+Gateway, `make dev` or `make start`, prefers there) a local Docker tag is
+invisible, so the default is the stock tag. An image means
 nothing to external mode, whose container `make sandbox-up` starts, so
 ``--image`` is refused there. When the config is already in container mode,
 only the ``image:`` line changes, so ``devices:``, ``expose_ports:`` and the
@@ -71,11 +72,13 @@ NAMED_IMAGES = {"cad": CAD_SANDBOX_IMAGE, "stock": AIO_SANDBOX_IMAGE}
 
 
 def apple_container_runtime() -> bool:
-    """True on macOS with Apple Container's CLI, where the AIO provider runs sandboxes.
+    """True on macOS with Apple Container's CLI, where a host-run Gateway's AIO provider runs sandboxes.
 
     The provider's LocalContainerBackend prefers Apple Container on Darwin, and
     scripts/sandbox-preflight.sh, setup-sandbox.sh and sandbox_cad_image.sh test
     the same two facts. Apple Container cannot see a locally built Docker tag.
+    The Gateway of `make up` and `make docker-start` runs in a Linux container
+    and uses Docker even here.
     """
     return platform.system() == "Darwin" and shutil.which("container") is not None
 
@@ -313,8 +316,12 @@ def switch_image(config_path: Path, lines: list[str], start: int, end: int, imag
 def print_image_hint(image: str, *, containers_may_run: bool = True) -> None:
     """Say what the operator does next after the container image changed."""
     if image == CAD_SANDBOX_IMAGE and apple_container_runtime():
-        print(f"  ⚠ Apple Container runs the sandboxes here and cannot see the local Docker tag {CAD_SANDBOX_IMAGE};")
-        print("    go back with `make sandbox-enable MODE=container IMAGE=stock`.")
+        # Only a Gateway that runs on the host picks Apple Container; the one in
+        # `make up`'s or `make docker-start`'s Linux container uses Docker, and
+        # those launchers build the tag (sandbox_cad_image.sh ensure --docker).
+        print("  ⚠ Under make dev and make start, Apple Container runs the sandboxes here and cannot see the local")
+        print(f"    Docker tag {CAD_SANDBOX_IMAGE}; for those, go back with `make sandbox-enable MODE=container IMAGE=stock`.")
+        print("    Under make up and make docker-start the sandboxes run on Docker, which builds the tag itself.")
     elif image == CAD_SANDBOX_IMAGE:
         print(f"  {CAD_SANDBOX_IMAGE} builds itself: the next start (make dev, make up) builds it in the background")
         print("  and starts sandboxes from the stock image until it is done. `make sandbox-cad-image` builds it now.")

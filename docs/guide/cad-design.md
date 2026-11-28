@@ -48,13 +48,17 @@ A sandbox that was already running when a build finished keeps its old image
 until it idles out or the Gateway restarts, so start a new design, or restart,
 once the log says the build is done. An install that already ran container mode
 on the stock image (`ghcr.io/agent-infra/sandbox:1.11.0`) is moved to the CAD
-image by config migration 80 on its next start; it changes only that line of
-`config.yaml`, so your comments stay. A custom `image:` is never touched.
+image by config migration 80 on its next start. It changes only that line of
+`config.yaml` (and the `config_version` line), so your comments stay, unless
+the same upgrade also adds a field your file lacks or runs an older migration
+that rewrites the file; then the comments go and `config.yaml.bak` keeps the
+original. A custom `image:` is never touched.
 
 - **Opting out.** `make sandbox-enable MODE=container IMAGE=stock` keeps the
   stock image (and the Designs page without OpenSCAD). On macOS with Apple
   Container, which cannot see a locally built Docker image, container mode
-  always uses the stock image.
+  uses the stock image by default; `IMAGE=cad` works there only under
+  `make up` and `make docker-start`, whose sandboxes run on Docker.
 - **The cost is Docker and a large image.** The image is the pinned AIO sandbox
   (`ghcr.io/agent-infra/sandbox:1.11.0`, over 13 GB unpacked) plus OpenSCAD
   2021.01, PrusaSlicer 2.4, the DejaVu and Liberation fonts, and trimesh,

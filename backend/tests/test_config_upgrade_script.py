@@ -33,6 +33,13 @@ def _load_script():
 config_upgrade = _load_script()
 
 
+def _load_toggle():
+    spec = importlib.util.spec_from_file_location("sandbox_toggle_for_upgrade", REPO_ROOT / "scripts" / "sandbox_toggle.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _write_example(tmp_path: Path, version: int = 3) -> Path:
     example = tmp_path / "config.example.yaml"
     example.write_text(
@@ -660,11 +667,33 @@ class TestSandboxCadImageMigration:
         assert upgraded["sandbox"]["image"] == self.CAD
         assert upgraded["sandbox"]["bash_command_timeout"] == 1800
 
+    def test_a_section_the_toggle_wrote_on_the_real_example_keeps_every_comment(self, tmp_path):
+        """The installs this migration is for, as `make sandbox-enable MODE=container` left them at version 79.
+
+        The toggle writes no `allow_host_bash`, `prewarm` or output caps, keys of
+        the example's local-sandbox block. Were the upgrade to add them, it would
+        rewrite the whole file through `yaml.dump` and drop every comment.
+        """
+        real_example = REPO_ROOT / "config.example.yaml"
+        example_text = real_example.read_text(encoding="utf-8")
+        version = yaml.safe_load(example_text)["config_version"]
+        config = tmp_path / "config.yaml"
+        config.write_text(example_text.replace(f"config_version: {version}\n", "config_version: 79\n", 1), encoding="utf-8")
+        assert _load_toggle().toggle("enable", config, "container", "stock") == 0
+        before = config.read_text(encoding="utf-8").splitlines(keepends=True)
+
+        assert config_upgrade.upgrade(config, real_example, REPO_ROOT) == 0
+
+        after = config.read_text(encoding="utf-8").splitlines(keepends=True)
+        assert len(after) == len(before)
+        assert [(old, new) for old, new in zip(before, after, strict=True) if old != new] == [
+            ("config_version: 79\n", f"config_version: {version}\n"),
+            (f"  image: {self.STOCK}\n", f"  image: {self.CAD}\n"),
+        ]
+
     def test_the_constants_are_the_toggles(self, monkeypatch):
         """This script imports nothing else, so it carries copies; they must not drift."""
-        spec = importlib.util.spec_from_file_location("sandbox_toggle_for_upgrade", REPO_ROOT / "scripts" / "sandbox_toggle.py")
-        toggle = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(toggle)
+        toggle = _load_toggle()
         upgrade = _load_script()
         assert upgrade._STOCK_SANDBOX_IMAGE == toggle.AIO_SANDBOX_IMAGE
         assert upgrade._CAD_SANDBOX_IMAGE == toggle.CAD_SANDBOX_IMAGE
@@ -674,6 +703,48 @@ class TestSandboxCadImageMigration:
                 monkeypatch.setattr(module.platform, "system", lambda system=system: system)
                 monkeypatch.setattr(module.shutil, "which", lambda name, cli=cli: cli if name == "container" else None)
             assert upgrade.apple_container_runtime() is toggle.apple_container_runtime() is (system == "Darwin" and cli is not None)
+
+
+class TestSandboxSectionOfAnotherProvider:
+    """The example's live `sandbox:` block is the local provider's; its keys stay out of another provider's section.
+
+    Every key there has a SandboxConfig default, so leaving it out changes
+    nothing at run time. Merging it into the AIO block `make sandbox-enable`
+    writes would force the comment-dropping rewrite on every version bump, and
+    report the config as missing fields on every launch once it is current.
+    """
+
+    @pytest.mark.parametrize("mode", ["external", "container"])
+    def test_a_toggled_section_on_the_real_example_is_current_and_left_alone(self, tmp_path, capsys, mode):
+        real_example = REPO_ROOT / "config.example.yaml"
+        config = tmp_path / "config.yaml"
+        config.write_text(real_example.read_text(encoding="utf-8"), encoding="utf-8")
+        assert _load_toggle().toggle("enable", config, mode) == 0
+        (tmp_path / "config.yaml.bak").unlink()
+        original = config.read_text(encoding="utf-8")
+        capsys.readouterr()
+
+        assert config_upgrade.upgrade(config, real_example, REPO_ROOT) == 0
+
+        assert "already up to date" in capsys.readouterr().out
+        assert config.read_text(encoding="utf-8") == original
+        assert not (tmp_path / "config.yaml.bak").exists()
+
+    def test_a_local_section_still_gets_a_missing_key(self, tmp_path):
+        example = tmp_path / "config.example.yaml"
+        example.write_text("config_version: 4\nsandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n  allow_host_bash: false\n", encoding="utf-8")
+        config = tmp_path / "config.yaml"
+        config.write_text("config_version: 3\nsandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n", encoding="utf-8")
+
+        assert config_upgrade.upgrade(config, example, REPO_ROOT) == 0
+
+        assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"] == {"use": "deerflow.sandbox.local:LocalSandboxProvider", "allow_host_bash": False}
+
+    def test_a_config_without_a_sandbox_section_gets_the_whole_block(self):
+        example = {"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider", "allow_host_bash": False}, "models": []}
+
+        assert config_upgrade.example_to_merge({"models": []}, example) is example
+        assert config_upgrade.example_to_merge({"sandbox": {"use": "deerflow.community.aio_sandbox:AioSandboxProvider"}}, example) == {"models": []}
 
 
 def _write_example_with_tools(tmp_path: Path, version: int = 3) -> Path:

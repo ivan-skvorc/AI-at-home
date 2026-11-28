@@ -8,7 +8,7 @@
 #   bash scripts/sandbox_cad_image.sh source-hash
 #   bash scripts/sandbox_cad_image.sh build
 #   bash scripts/sandbox_cad_image.sh configured CONFIG
-#   bash scripts/sandbox_cad_image.sh ensure [--config CONFIG]
+#   bash scripts/sandbox_cad_image.sh ensure [--config CONFIG] [--docker]
 #
 # source-hash  Prints the sha256 of three lines:
 #                base <the pinned stock tag>
@@ -25,7 +25,11 @@
 # ensure       Run by every launch path before the Gateway starts (sandbox
 #              preflight, deploy.sh, docker.sh init and start, setup-sandbox).
 #              With --config it does nothing unless that config is
-#              `configured`. An image with the current label: nothing to do.
+#              `configured`. --docker says Docker runs the sandboxes whatever
+#              the host: deploy.sh and docker.sh pass it, because their Gateway
+#              runs in a Linux container on the host's Docker daemon, where the
+#              AIO provider never picks Apple Container.
+#              An image with the current label: nothing to do.
 #              Otherwise it never holds the launch for the CAD layer:
 #                - no image carries the tag: the stock image (pulled if missing)
 #                  is tagged as the CAD image, so sandboxes start at once,
@@ -48,8 +52,9 @@
 # Gateway restarts; `ensure` says how many still run an older image.
 #
 # Portable: bash 3, GNU or BSD userland. Apple Container (macOS with the
-# `container` CLI, the runtime the AIO provider prefers there) cannot see a
-# local Docker tag, so there `ensure` builds nothing and points to IMAGE=stock.
+# `container` CLI, the runtime a host-run Gateway's AIO provider prefers there)
+# cannot see a local Docker tag, so there `ensure` without --docker builds
+# nothing and points to IMAGE=stock.
 
 set -u
 
@@ -143,10 +148,8 @@ _lock_pid() {
     printf '%s\n' "$pid"
 }
 
-# Take the build lock: a directory, because mkdir is atomic everywhere.
-_take_lock() {
-    mkdir -p "$LOG_DIR" 2>/dev/null || return 2
-    mkdir "$LOCK_DIR" 2>/dev/null && return 0
+# True when the lock was left by a build that died (killed, a reboot).
+_lock_is_stale() {
     local pid
     pid="$(_lock_pid)"
     _lock_holder_alive "$pid" && return 1
@@ -154,9 +157,43 @@ _take_lock() {
     if [ -z "$pid" ] && [ -n "$(find "$LOCK_DIR" -maxdepth 0 -mmin -1 2>/dev/null)" ]; then
         return 1
     fi
-    # Left by a build that died (killed, a reboot).
-    rm -rf "$LOCK_DIR"
-    mkdir "$LOCK_DIR" 2>/dev/null
+    return 0
+}
+
+# Take the build lock: a directory, because mkdir is atomic everywhere.
+# 0: taken. 1: a live build holds it. 2: logs/ cannot hold a lock (it is not
+# writable, as after a `sudo make dev`, or a dead build's lock cannot be
+# removed), so nothing can be running there either.
+_take_lock() {
+    mkdir -p "$LOG_DIR" 2>/dev/null || return 2
+    mkdir "$LOCK_DIR" 2>/dev/null && return 0
+    # The mkdir failed for another reason than an existing lock.
+    [ -d "$LOCK_DIR" ] || return 2
+    _lock_is_stale || return 1
+    # Removing a dead build's lock and taking it are two steps, so a takeover
+    # holds a lock of its own and checks again under it: two launches that both
+    # saw the dead lock never both build, nor remove the lock the other just took.
+    local takeover="$LOCK_DIR.takeover" status=1
+    if ! mkdir "$takeover" 2>/dev/null; then
+        [ -d "$takeover" ] || return 2
+        # Left by a launch that died mid-takeover; the next launch takes over.
+        if [ -n "$(find "$takeover" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+            rm -rf "$takeover" 2>/dev/null
+        fi
+        return 1
+    fi
+    if [ ! -d "$LOCK_DIR" ] || _lock_is_stale; then
+        if ! rm -rf "$LOCK_DIR" 2>/dev/null; then
+            status=2
+        elif mkdir "$LOCK_DIR" 2>/dev/null; then
+            status=0
+        elif [ ! -d "$LOCK_DIR" ]; then
+            # logs/ stopped being writable. Otherwise a fresh launch took it: 1.
+            status=2
+        fi
+    fi
+    rm -rf "$takeover" 2>/dev/null
+    return "$status"
 }
 
 _release_lock() {
@@ -183,10 +220,10 @@ _build() {
         --build-arg "BASE_IMAGE=$BASE_IMAGE" \
         -t "$CAD_IMAGE" \
         "$CONTEXT_DIR"; then
-        rm -f "$FAILED_STAMP"
+        rm -f "$FAILED_STAMP" 2>/dev/null
         return 0
     fi
-    mkdir -p "$LOG_DIR" 2>/dev/null && printf '%s %s\n' "$hash" "$(date +%s)" > "$FAILED_STAMP"
+    { mkdir -p "$LOG_DIR" && printf '%s %s\n' "$hash" "$(date +%s)" > "$FAILED_STAMP"; } 2>/dev/null
     return 1
 }
 
@@ -205,6 +242,8 @@ cmd_build() {
     if [ "$rc" -eq 0 ]; then
         printf '%s\n' "$$" > "$LOCK_DIR/pid"
         trap '_release_lock' EXIT
+    else
+        echo "⚠ Cannot write $LOG_DIR, so this build runs without the build lock and records no failure." >&2
     fi
     echo "Building $CAD_IMAGE from $BASE_IMAGE (source $hash)..."
     _build "$hash"
@@ -291,16 +330,20 @@ _provide_fallback() {
 }
 
 cmd_ensure() {
-    local config="" current_id source state hash started meanwhile
+    local config="" docker_runs=0 current_id source state hash started meanwhile
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --config)
-                [ "$#" -ge 2 ] || { echo "usage: sandbox_cad_image.sh ensure [--config CONFIG]" >&2; return 2; }
+                [ "$#" -ge 2 ] || { echo "usage: sandbox_cad_image.sh ensure [--config CONFIG] [--docker]" >&2; return 2; }
                 config="$2"
                 shift 2
                 ;;
+            --docker)
+                docker_runs=1
+                shift
+                ;;
             *)
-                echo "usage: sandbox_cad_image.sh ensure [--config CONFIG]" >&2
+                echo "usage: sandbox_cad_image.sh ensure [--config CONFIG] [--docker]" >&2
                 return 2
                 ;;
         esac
@@ -308,7 +351,7 @@ cmd_ensure() {
     if [ -n "$config" ] && ! configured "$config"; then
         return 0
     fi
-    if _apple_container; then
+    if [ "$docker_runs" -eq 0 ] && _apple_container; then
         echo "CAD sandbox image: Apple Container runs the sandboxes here and cannot see the local Docker tag $CAD_IMAGE;"
         echo "  use the stock image instead: make sandbox-enable MODE=container IMAGE=stock"
         return 0
@@ -361,7 +404,7 @@ cmd_ensure() {
             echo "CAD sandbox image: a background build of $CAD_IMAGE is already running (log: $LOG_SHOWN); until it is done, $meanwhile."
             ;;
         unwritable:*)
-            echo "⚠ CAD sandbox image: cannot write $LOG_DIR, so no background build started; run make sandbox-cad-image. Meanwhile $meanwhile." >&2
+            echo "⚠ CAD sandbox image: cannot write $LOG_DIR (fix its owner or permissions), so no background build started; run make sandbox-cad-image. Meanwhile $meanwhile." >&2
             ;;
         started:stale)
             echo "CAD sandbox image: the image sources changed, so $CAD_IMAGE is rebuilding in the background (log: $LOG_SHOWN); until it is done, $meanwhile."
@@ -396,7 +439,7 @@ main() {
             cmd_background_build "${2:-}"
             ;;
         *)
-            echo "usage: sandbox_cad_image.sh {source-hash|build|configured CONFIG|ensure [--config CONFIG]}" >&2
+            echo "usage: sandbox_cad_image.sh {source-hash|build|configured CONFIG|ensure [--config CONFIG] [--docker]}" >&2
             return 2
             ;;
     esac

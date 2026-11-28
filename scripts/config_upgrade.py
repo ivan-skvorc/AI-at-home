@@ -487,6 +487,24 @@ def merge_missing(target: dict, source: dict, path: str = "") -> list[str]:
     return added
 
 
+def example_to_merge(user: dict, example: dict) -> dict:
+    """The example that ``merge_missing`` fills ``user`` from.
+
+    The example's live ``sandbox:`` block configures the local provider. A
+    config whose sandbox runs another provider, such as the AIO block that
+    ``make sandbox-enable`` and ``make config`` write, is not given that
+    block's keys. Each of them has a default in SandboxConfig, so the config
+    behaves the same without them. Adding them would make every version bump
+    rewrite the file through ``yaml.dump`` without its comments, and would name
+    them as missing on every launch of a config that is already current.
+    """
+    user_sandbox = user.get("sandbox")
+    example_sandbox = example.get("sandbox")
+    if isinstance(user_sandbox, dict) and isinstance(example_sandbox, dict) and user_sandbox.get("use") != example_sandbox.get("use"):
+        return {key: value for key, value in example.items() if key != "sandbox"}
+    return example
+
+
 def backfill_missing_default_tools(user: dict, example: dict) -> list[str]:
     """Append example ``tools:`` and ``tool_groups:`` entries missing from the user lists.
 
@@ -560,7 +578,7 @@ def upgrade(config_path: Path, example_path: Path, repo_root: Path) -> int:
         # section is a worse outcome than the missing section. So: name it, keep
         # the file byte-identical, and let the version bump stay the explicit gate.
         probe = copy.deepcopy(user)
-        pending = merge_missing(probe, example)
+        pending = merge_missing(probe, example_to_merge(probe, example))
         pending.extend(backfill_missing_default_tools(probe, example))
         if pending:
             print(f"! config.yaml is stamped current (version {user_version}) but is missing {len(pending)} field(s) the example ships:")
@@ -617,7 +635,7 @@ def upgrade(config_path: Path, example_path: Path, repo_root: Path) -> int:
             print(f"  ~ {m}")
         print()
 
-    added = merge_missing(user, example)
+    added = merge_missing(user, example_to_merge(user, example))
     added.extend(backfill_missing_default_tools(user, example))
     user["config_version"] = example_version
 

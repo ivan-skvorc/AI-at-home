@@ -463,7 +463,7 @@ First, the mechanical gates:
   surprise in CI.
 
 - [ ] `backend/uv.lock` reconciled: `cd backend && uv lock` (must include every fork extra — `camoufox`, `ollama`, `pymupdf` — alongside upstream's).
-- [ ] Config schema in step: if the merge (or your own change) touched `config.example.yaml`'s **shape**, `config_version` is bumped, **the chart's copy is bumped with it** (`deploy/helm/deer-flow/values.yaml` _and_ that chart's `README.md` — `scripts/check_config_version.sh` fails the `validate-chart` job otherwise, and it is easy to miss because nothing outside CI reads it), and `make config-upgrade` merges the new keys into an existing `config.yaml` without clobbering hand edits. An existing install never gets a new section otherwise — the same delivery trap the pricing blocks hit (see the cost-overview row below). Verify on a copy: `python3 scripts/config_upgrade.py <copy-of-an-older-config> config.example.yaml` must report the new field and leave the rest alone.
+- [ ] Config schema in step: if the merge (or your own change) touched `config.example.yaml`'s **shape**, `config_version` is bumped, **the chart's copy is bumped with it** (`deploy/helm/deer-flow/values.yaml` _and_ that chart's `README.md` — `scripts/check_config_version.sh` fails the `validate-chart` job otherwise, and it is easy to miss because nothing outside CI reads it), and `make config-upgrade` merges the new keys into an existing `config.yaml` without clobbering hand edits. A new key in the example's live `sandbox:` block (the local provider's) reaches only configs on that provider: `example_to_merge` keeps it out of an AIO or other section (§58), so give it a SandboxConfig default. An existing install never gets a new section otherwise — the same delivery trap the pricing blocks hit (see the cost-overview row below). Verify on a copy: `python3 scripts/config_upgrade.py <copy-of-an-older-config> config.example.yaml` must report the new field and leave the rest alone.
 - [ ] **Upstream added a config section — bump `config_version` yourself.** This is not a rare case, it is the _expected_ one on any sync that touches `config.example.yaml`, and it fails silently. Upstream's `config_version` sits **behind** the fork's (the fork bumps for its own sections, upstream never sees them), so upstream adding a top-level key does **not** move a version number the fork compares against. `config_upgrade.py` gates delivery on that version, so at equal versions an existing install keeps a config permanently missing the new upstream section. Observed live: the `bytedance/deer-flow@main` sync of 2026-08-12 added `mcp_tasks:` while leaving upstream's `config_version` at 33; the fork was at 36, so the upgrade was a no-op until the fork bumped to 37.
 
   It no longer fails _silently_: `config_upgrade.py` now compares the **shape** as well as the version, and a config that is stamped current but missing a shipped section is named on stdout with the fix. It still does not auto-deliver, and that is deliberate — the script runs on every launch path and the merge branch rewrites through `yaml.dump`, so auto-delivering would silently strip every comment from a user's config (see the limitation below). Warning loudly and leaving the file byte-identical is the trade; the version bump stays the explicit gate. Pinned by `backend/tests/test_config_upgrade_script.py::TestUpstreamSectionDelivery`. **A migration that only *moves* a key needs the structural write.** This fork extracted upstream's inline upgrade heredoc into `scripts/config_upgrade.py`, which supported text `replacements` only; porting upstream's v46 knowledge migration added `data_transform`, and its edits live in the parsed dict, which the raw-text branch (taken whenever the merge adds no keys) rewrites straight over. `structural_changes` is what forces the re-dump — without it a transform runs, reports its changes, and is discarded, so the operator sees "migrated" on stdout and an unchanged file. `TestKnowledgeProviderMigration` fails on exactly that. Detect it mechanically before trusting the gate above:
@@ -556,7 +556,7 @@ Then confirm each fork feature end-to-end:
 | **CAD model preview** (§56) | `cd examples/deerflow-extension-cad-preview && node --test` and `cd frontend && pnpm test:e2e cad-preview`. Silent when broken: `twenty file switches leave one live context…` (a leaked WebGL context blanks old previews only after about sixteen switches; §56 says why) and the bounding box against `report.json` (1000× off if the GLB is not read as metres). |
 | **CAD design page** (§58) | `cd examples/deerflow-extension-cad-design && node --test && ../../backend/.venv/bin/python -m pytest tests -q`, `cd backend && uv run pytest tests/test_bundled_cad_design_extension.py tests/test_cad_design_end_to_end.py tests/test_sandbox_cad_image.py -q`, `cd frontend && pnpm test composer-controls plugin-composer-controls model-selector-overflow && pnpm test:e2e cad-design`; tokens in the first critical check. Silent when broken: the brief lost in the host's isolation wrapper and the version folders unread through the host routes (`test_cad_design_end_to_end.py`), the image's `FROM` off the pin, snapshot drift. `cad_build` and the browser renderer were removed on purpose (§51): a sync that restores them re-adds a removed feature. |
 | **CAD image smoke** (§58) | `make sandbox-cad-image && bash docker/sandbox-cad/smoke.sh` (Docker; CI `sandbox-cad-image.yml`): the cadkit loop inside the image as uid 1000 (render through `export --zip`, `guide`, `study`, `testpiece`, `compare`), which no offline test runs. |
-| **CAD image sets itself up** (§58) | `cd backend && uv run pytest tests/test_sandbox_cad_image_script.py tests/test_sandbox_toggle.py tests/test_setup_wizard.py -q && uv run pytest tests/test_config_upgrade_script.py -q -k SandboxCadImageMigration`. Silent when broken: a launcher that stops calling `sandbox_cad_image.sh ensure` (a sync rewriting `serve.sh`, `sandbox-preflight.sh`, `deploy.sh`, `docker.sh` or `setup-sandbox.sh`) leaves a config on the local-only tag with no image after the next update, and every sandbox fails to start; an upstream move of the AIO pin moves the image's base, so the pin in `sandbox_toggle.py`, `config_upgrade.py`, `sandbox_cad_image.sh`, the Makefile and the Dockerfile moves together, and migration 80 matches only the old pin. |
+| **CAD image sets itself up** (§58) | `cd backend && uv run pytest tests/test_sandbox_cad_image_script.py tests/test_sandbox_toggle.py tests/test_setup_wizard.py -q && uv run pytest tests/test_config_upgrade_script.py -q -k SandboxCadImageMigration`. Silent when broken: a launcher that stops calling `sandbox_cad_image.sh ensure` (a sync rewriting `serve.sh`, `sandbox-preflight.sh`, `deploy.sh`, `docker.sh` or `setup-sandbox.sh`; the two Docker launchers pass `--docker`) leaves a config on the local-only tag with no image after the next update, and every sandbox fails to start; an upstream move of the AIO pin moves the image's base, so the pin in `sandbox_toggle.py`, `config_upgrade.py`, `sandbox_cad_image.sh`, the Makefile and the Dockerfile moves together, and migration 80 matches only the old pin. |
 
 **Integration points that tend to need a hand** (where upstream refactors collide with fork additions — check these first when tests fail): the AIO sandbox provider (upstream's cross-instance ownership store adds instance attributes that minimal test fixtures built via `__new__` must seed), the skills tool-policy path (upstream's dynamic `SkillToolPolicyMiddleware` vs. any fork static filtering — reconcile onto the middleware and drop dead build-time filters), `scripts/check.py`'s Docker diagnostics (any upstream test that mocks `run_command` with a strict dict must tolerate the extra `docker` calls), and the `task_tool.py` / `input-box.tsx` model-override plumbing.
 
@@ -6632,12 +6632,16 @@ code runs **never in the Gateway, and only in the per-thread container**.
     (the provider's own `LocalContainerBackend._detect_runtime` rule, which
     the preflight and `setup-sandbox.sh` also use) a locally built Docker tag
     is invisible, so the default stays the stock pin, migration 80 skips, and
-    `ensure` does nothing there.
+    `ensure` does nothing there, except with `--docker`: `deploy.sh` and
+    `docker.sh` pass it, because the Gateway of `make up` and
+    `make docker-start` runs in a Linux container whose provider always uses
+    Docker, so an explicit `IMAGE=cad` works under those two (the toggle's
+    warning says it applies to `make dev` and `make start`).
   - **One script owns the image**, `scripts/sandbox_cad_image.sh`:
     `source-hash` (the sha256 of `base <pin>`, `Dockerfile <sha256>` and
     `requirements.txt <sha256>`), `build` (foreground, `make sandbox-cad-image`,
     labelled `org.deerflow.sandbox-cad.source=<hash>`, so a manual build counts
-    as current), `configured CONFIG` and `ensure [--config CONFIG]`. Every
+    as current), `configured CONFIG` and `ensure [--config CONFIG] [--docker]`. Every
     launch path calls `ensure` before the Gateway starts when the configured
     image is the CAD tag: the preflight (`make dev`, `make start`),
     `deploy.sh` (`make up`, `make up-start`), `docker.sh init` and `start`
@@ -6649,7 +6653,9 @@ code runs **never in the Gateway, and only in the per-thread container**.
     update changed the Dockerfile, the requirements or the pin) stays in use
     while it rebuilds. The build runs detached in its own process group
     (`nohup`, `set -m`), logs to `logs/sandbox-cad-build.log`, holds the lock
-    `logs/.sandbox-cad-build.lock` (a dead holder's lock is taken over), and
+    `logs/.sandbox-cad-build.lock` (a dead holder's lock is taken over; a
+    `logs/` that cannot hold a lock, root-owned after a `sudo make dev`, is
+    reported as such and `make sandbox-cad-image` then builds without it), and
     moves the tag only when it succeeds; a failed attempt writes
     `logs/.sandbox-cad-build.failed` and the same sources are retried
     automatically once per 24 hours (`make sandbox-cad-image` retries now).
@@ -6695,8 +6701,16 @@ code runs **never in the Gateway, and only in the per-thread container**.
   `ghcr.io/agent-infra/sandbox:1.11.0`, that one line's value becomes
   `deerflow-sandbox-cad:local` (quotes and an inline comment kept). It is a
   `text_transform`, a new migration kind in `scripts/config_upgrade.py`: a
-  callable on the raw text, decided from the parsed config, so the file's
-  comments survive unless another pending migration rewrites it structurally.
+  callable on the raw text, decided from the parsed config. A config at version
+  79 with every field the example ships keeps its comments: only the image and
+  `config_version` lines change. An upgrade that also adds a field or runs a
+  structural migration (migration 79, for an older install) rewrites the file
+  without comments as before, with `config.yaml.bak`. For that to hold for the
+  section `make sandbox-enable` writes, `example_to_merge` keeps the keys of the
+  example's live local-sandbox block (`allow_host_bash`, `prewarm`, the output
+  caps; all defaulted) out of another provider's sandbox section; before, they
+  forced that rewrite on every bump and a "missing 6 field(s)" notice on every
+  launch of a current config.
   A custom image, external or provisioner mode, the local sandbox and an Apple
   Container host are left alone; a local-sandbox install is not moved to
   container mode, a security and Docker decision the Designs page leaves to the
@@ -6859,8 +6873,10 @@ may run on the stock stand-in (no OpenSCAD) and keeps that container until it
 idles out or the Gateway restarts; the automatic build was exercised against a
 stub `docker` and once against a real daemon with a trivial Dockerfile, not
 through a full CAD build started by `make dev` on the owner's host. Docker
-Desktop on macOS with the `container` CLI installed also gets the stock image,
-even under `make up`, where the Gateway's own Linux container would use Docker.
+Desktop on macOS with the `container` CLI installed also gets the stock image
+by default, even under `make up`, where the Gateway's own Linux container would
+use Docker; there `IMAGE=cad` has to be asked for, and then works under `make up`
+and `make docker-start` only.
 The replaced image of a rebuild stays behind as a dangling image until
 `docker image prune`. Version thumbnails are not drawn. A dropped run
 stream is not resumed; the page polls the run's status and lists the versions
@@ -6908,8 +6924,10 @@ uses; the Ultracode brief arrives); `test_context_fit_critical.py`;
 `test_extension_policy.py` (`sandbox_container` by provider mode);
 `test_extension_agent_runs.py`; `test_config_upgrade_script.py -k RetiredCadPluginRemoval`
 (migration 79) and `-k SandboxCadImageMigration` (migration 80: the exact pin
-in container mode only, comments kept, Apple Container skipped, an install many
-versions behind); `test_sandbox_toggle.py` (the CAD default, `--image stock`
+in container mode only, comments kept, also for a section the toggle wrote on
+the real example, Apple Container skipped, an install many versions behind) and
+`-k SandboxSectionOfAnotherProvider` (`example_to_merge`);
+`test_sandbox_toggle.py` (the CAD default, `--image stock`
 and `cad`, the Apple Container rule); `test_setup_wizard.py` (the wizard's
 image); `test_sandbox_cad_image.py` (the pin in the toggle, the Makefile and
 the script, the tools and modules cadkit needs, exact
@@ -6918,9 +6936,10 @@ requirements, the held base packages, the workflow's paths, the labelled
 stub `docker`: the source hash, a current image left alone, the stock stand-in
 and one background build, the lock and a dead holder's lock, the 24-hour retry,
 a stale image kept while it rebuilds, the launch never failed by the CAD layer,
-`--config` scoping, Apple Container; the preflight, `setup-sandbox.sh` and
+an unwritable `logs/` never taken for a running build, `--config` scoping,
+Apple Container and `--docker`; the preflight, `setup-sandbox.sh` and
 `docker.sh init` calling it only for the CAD tag, and `deploy.sh` and
-`docker.sh start` after the config upgrade); the frontend
+`docker.sh start` with `--docker` after the config upgrade); the frontend
 `services.test.ts` (`joinRunStream`, `threadFiles` paths and bounded reads),
 `surfaces.dom.test.ts`, `plugin-page.dom.test.tsx` and
 `thread-search-query.test.ts`; `tests/skills/test_cadkit.py` and

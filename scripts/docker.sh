@@ -287,9 +287,11 @@ init() {
     local sandbox_mode
     sandbox_mode="$(detect_sandbox_mode)"
 
-    # The CAD image is built on this host, never pulled (FORK.md §58).
+    # The CAD image is built on this host, never pulled (FORK.md §58). The
+    # Gateway of `make docker-start` runs in a Linux container, so its sandboxes
+    # run on Docker even on a Mac with Apple Container (--docker).
     if bash "$SCRIPT_DIR/sandbox_cad_image.sh" configured "$PROJECT_ROOT/config.yaml"; then
-        if ! bash "$SCRIPT_DIR/sandbox_cad_image.sh" ensure; then
+        if ! bash "$SCRIPT_DIR/sandbox_cad_image.sh" ensure --docker; then
             echo -e "${YELLOW}⚠ No image carries the CAD sandbox tag yet; sandboxes cannot start until one does (make sandbox-cad-image).${NC}"
         fi
         echo ""
@@ -457,7 +459,7 @@ start() {
     # config on the local-only CAD tag needs it there before the Gateway
     # starts. A no-op for any other config; never stops the start.
     if [ "$sandbox_mode" = "aio" ]; then
-        if ! bash "$SCRIPT_DIR/sandbox_cad_image.sh" ensure --config "$PROJECT_ROOT/config.yaml"; then
+        if ! bash "$SCRIPT_DIR/sandbox_cad_image.sh" ensure --config "$PROJECT_ROOT/config.yaml" --docker; then
             echo -e "${YELLOW}⚠ No image carries the CAD sandbox tag yet; sandboxes cannot start until one does (make sandbox-cad-image).${NC}"
         fi
     fi

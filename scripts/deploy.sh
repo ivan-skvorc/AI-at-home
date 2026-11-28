@@ -561,9 +561,11 @@ fi
 # The host daemon creates the per-thread containers, so when config.yaml selects
 # the local-only CAD tag it must exist there before the Gateway starts. ensure
 # does nothing for any other config, tags the stock image as the CAD image until
-# a background build finishes, and never stops the deploy.
+# a background build finishes, and never stops the deploy. --docker: the Gateway
+# runs in a Linux container here, so its provider uses Docker even on a Mac with
+# Apple Container installed.
 if [ "$sandbox_mode" = "aio" ]; then
-    if ! bash "$REPO_ROOT/scripts/sandbox_cad_image.sh" ensure --config "$DEER_FLOW_CONFIG_PATH"; then
+    if ! bash "$REPO_ROOT/scripts/sandbox_cad_image.sh" ensure --config "$DEER_FLOW_CONFIG_PATH" --docker; then
         echo -e "${YELLOW}⚠ No image carries the CAD sandbox tag yet, so sandboxes cannot start until one does (make sandbox-cad-image).${NC}"
     fi
 fi

@@ -1415,7 +1415,8 @@ the image builds in the background (`logs/sandbox-cad-build.log`); until it is
 done, new sandboxes run on the stock image (or the previous CAD image) and the
 assistant reports that OpenSCAD is missing. An existing container-mode install
 on the stock pin is moved to the CAD image by config migration 80, which
-changes only that line of `config.yaml`. `make sandbox-cad-image` builds it in
+changes only that line of `config.yaml` and keeps its comments when nothing
+else in the upgrade rewrites the file. `make sandbox-cad-image` builds it in
 the foreground; `make sandbox-enable MODE=container IMAGE=stock` opts out. On
 macOS with Apple Container, which cannot see a local Docker image, container
 mode keeps the stock image. Until container mode is on, the page shows the
