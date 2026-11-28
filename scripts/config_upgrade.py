@@ -28,6 +28,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -40,6 +41,9 @@ import yaml
 # Each migration targets a specific version upgrade.
 # 'replacements': list of (old_string, new_string) applied to the raw YAML text.
 #   This handles value changes that a dict merge cannot catch.
+# 'text_transform': callable(raw_text) -> (raw_text, changes), applied after the
+#   replacements. For a value change scoped to one line that a plain replacement
+#   cannot find safely; like 'replacements', it keeps the user's comments.
 # 'data_transform': callable applied to the parsed config after text migrations.
 #   For moves a text replacement cannot express (a key changing owner).
 
@@ -224,6 +228,81 @@ def remove_retired_cad_plugin(user: dict) -> list[str]:
     return changes
 
 
+# Per-thread container mode defaults to the CAD image (FORK.md §58), a superset
+# of the stock pinned image that every launch builds locally
+# (scripts/sandbox_cad_image.sh). Migration 80 moves an existing install's exact
+# stock pin over. The values equal scripts/sandbox_toggle.py's
+# AIO_SANDBOX_IMAGE, CAD_SANDBOX_IMAGE and apple_container_runtime(), copied so
+# that this script, which every launch runs, imports nothing else
+# (test_config_upgrade_script.py keeps them equal).
+_AIO_PROVIDER = "deerflow.community.aio_sandbox:AioSandboxProvider"
+_STOCK_SANDBOX_IMAGE = "ghcr.io/agent-infra/sandbox:1.11.0"
+_CAD_SANDBOX_IMAGE = "deerflow-sandbox-cad:local"
+_SANDBOX_KEY = re.compile(r"^sandbox:[ \t]*(#.*)?$")
+_STOCK_IMAGE_LINE = re.compile(r"^(?P<indent>[ \t]+)image:[ \t]*(?P<quote>[\"']?)" + re.escape(_STOCK_SANDBOX_IMAGE) + r"(?P=quote)(?P<rest>[ \t]*(#.*)?)$")
+
+
+def apple_container_runtime() -> bool:
+    """macOS with Apple Container's CLI: the AIO provider runs sandboxes there, and
+    a locally built Docker tag is invisible to it."""
+    return platform.system() == "Darwin" and shutil.which("container") is not None
+
+
+def _sandbox_image_line(lines: list[str]) -> int | None:
+    """Index of the top-level sandbox section's own ``image:`` line, or None."""
+    start = next((i for i, line in enumerate(lines) if _SANDBOX_KEY.match(line.rstrip("\r\n"))), None)
+    if start is None:
+        return None
+    child_indent = None
+    found = None
+    for i in range(start + 1, len(lines)):
+        body = lines[i].rstrip("\r\n")
+        stripped = body.lstrip(" \t")
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(body) - len(stripped)
+        if indent == 0:
+            break
+        if child_indent is None:
+            child_indent = indent
+        if indent == child_indent and stripped.startswith("image:"):
+            if found is not None:
+                return None
+            found = i
+    return found
+
+
+def switch_stock_sandbox_image_to_cad(raw_text: str) -> tuple[str, list[str]]:
+    """Point per-thread container mode at the CAD image when it pins the exact stock tag.
+
+    Only the AIO provider in local container mode (no ``base_url``, no
+    ``provisioner_url``) whose own ``image:`` is the stock pin changes, and only
+    that line's value, so comments and layout survive. A custom image, external
+    or provisioner mode, the local sandbox, and a host where Apple Container runs
+    the sandboxes are left alone.
+    """
+    if apple_container_runtime():
+        return raw_text, []
+    try:
+        data = yaml.safe_load(raw_text)
+    except yaml.YAMLError:
+        return raw_text, []
+    sandbox = data.get("sandbox") if isinstance(data, dict) else None
+    if not isinstance(sandbox, dict) or sandbox.get("use") != _AIO_PROVIDER or sandbox.get("base_url") or sandbox.get("provisioner_url") or sandbox.get("image") != _STOCK_SANDBOX_IMAGE:
+        return raw_text, []
+    lines = raw_text.splitlines(keepends=True)
+    index = _sandbox_image_line(lines)
+    if index is None:
+        return raw_text, []
+    body = lines[index].rstrip("\r\n")
+    match = _STOCK_IMAGE_LINE.match(body)
+    if match is None:
+        return raw_text, []
+    quote = match.group("quote")
+    lines[index] = f"{match.group('indent')}image: {quote}{_CAD_SANDBOX_IMAGE}{quote}{match.group('rest')}" + lines[index][len(body) :]
+    return "".join(lines), [f"sandbox.image: {_STOCK_SANDBOX_IMAGE} -> {_CAD_SANDBOX_IMAGE} (it builds itself on the next launch)"]
+
+
 MIGRATIONS = {
     1: {
         "description": "Rename src.* module paths to deerflow.*",
@@ -294,6 +373,13 @@ MIGRATIONS = {
         # drops the design page's unused `max_source_bytes`.
         "description": "Remove the retired CAD module record and the CAD design page's unused max_source_bytes",
         "data_transform": remove_retired_cad_plugin,
+    },
+    80: {
+        # Per-thread container mode now defaults to the CAD image, which every
+        # launch builds and keeps current (FORK.md §58). Only the image line
+        # changes, so the user's comments survive.
+        "description": "Move per-thread container mode from the stock sandbox image to the CAD image",
+        "text_transform": switch_stock_sandbox_image_to_cad,
     },
     # Future migrations go here:
     # 60: {
@@ -500,6 +586,10 @@ def upgrade(config_path: Path, example_path: Path, repo_root: Path) -> int:
             if old in raw_text:
                 raw_text = raw_text.replace(old, new)
                 migrated.append(f"{old} -> {new}")
+        text_transform = migration.get("text_transform")
+        if text_transform:
+            raw_text, changes = text_transform(raw_text)
+            migrated.extend(changes)
 
     # Re-parse after text migrations. The ollama-sync block is parsed out of
     # the data the merge sees and carried through the re-dump as text instead;

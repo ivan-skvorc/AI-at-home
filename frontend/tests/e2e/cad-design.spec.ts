@@ -73,7 +73,9 @@ test("a prompt streams the run and the preview shows the new version's bodies, v
   await expect(
     page.getByRole("link", { name: "Designs", exact: true }),
   ).toHaveAttribute("href", pageURL);
-  await expect(page.getByText("make sandbox-cad-image")).toHaveCount(0);
+  await expect(
+    page.getByText("make sandbox-enable MODE=container"),
+  ).toHaveCount(0);
 
   await page.getByRole("button", { name: "New design" }).click();
   await expect(
@@ -380,11 +382,13 @@ test("without the CAD container the list and the design show the setup commands"
     page.getByText("The Designs page needs the CAD container."),
   ).toBeVisible();
   await expect(
-    page.getByText("make sandbox-enable MODE=container IMAGE=cad"),
+    page.getByText("make sandbox-enable MODE=container", { exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: /Waiting/ }).click();
   await expect(
     page.getByText("The Designs page needs the CAD container."),
   ).toBeVisible();
-  await expect(page.getByText("then restart the Gateway.")).toBeVisible();
+  await expect(
+    page.getByText("then restart the Gateway. The CAD image builds itself"),
+  ).toBeVisible();
 });

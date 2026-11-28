@@ -539,6 +539,143 @@ class TestWorkflowLimitRaise:
             assert shipped[key] == ceiling
 
 
+class TestSandboxCadImageMigration:
+    """Migration 80: per-thread container mode moves from the stock pin to the CAD image.
+
+    The CAD image is a superset of the stock one that every launch builds
+    (scripts/sandbox_cad_image.sh, FORK.md §58). Only the exact stock pin of the
+    AIO provider in local container mode moves, by a change to that one line,
+    so the file's comments survive; nothing else is the migration's business.
+    """
+
+    CAD = "deerflow-sandbox-cad:local"
+    STOCK = "ghcr.io/agent-infra/sandbox:1.11.0"
+    CONTAINER = textwrap.dedent(
+        """\
+        config_version: 79
+        # my settings
+        models: []
+        new_section:
+          enabled: true
+        sandbox:
+          use: deerflow.community.aio_sandbox:AioSandboxProvider
+          # Pinned image (matches docker/docker-compose.sandbox.yml).
+          image: ghcr.io/agent-infra/sandbox:1.11.0  # keep
+          network_proxy:
+            image: ghcr.io/agent-infra/sandbox:1.11.0
+          idle_timeout: 3600
+          environment:
+            GITHUB_TOKEN: $GITHUB_TOKEN
+        tools: []
+        """
+    )
+
+    @pytest.fixture(autouse=True)
+    def docker_runs_the_sandboxes(self, monkeypatch):
+        monkeypatch.setattr(config_upgrade, "apple_container_runtime", lambda: False)
+
+    def _upgrade(self, tmp_path: Path, text: str) -> str:
+        example = _write_example(tmp_path, version=80)
+        config = tmp_path / "config.yaml"
+        config.write_text(text, encoding="utf-8")
+        assert config_upgrade.upgrade(config, example, REPO_ROOT) == 0
+        return config.read_text(encoding="utf-8")
+
+    def test_the_stock_pin_in_container_mode_moves_and_only_that_line_changes(self, tmp_path, capsys):
+        upgraded = self._upgrade(tmp_path, self.CONTAINER)
+
+        expected = self.CONTAINER.replace("config_version: 79", "config_version: 80").replace(f"  image: {self.STOCK}  # keep", f"  image: {self.CAD}  # keep")
+        assert upgraded == expected
+        assert f"sandbox.image: {self.STOCK} -> {self.CAD}" in capsys.readouterr().out
+        assert (tmp_path / "config.yaml.bak").read_text(encoding="utf-8") == self.CONTAINER
+
+    @pytest.mark.parametrize("quote", ['"', "'"])
+    def test_a_quoted_pin_keeps_its_quotes_also_in_a_crlf_file(self, tmp_path, quote):
+        original = self.CONTAINER.replace(f"image: {self.STOCK}  # keep", f"image: {quote}{self.STOCK}{quote}").replace("\n", "\r\n")
+        example = _write_example(tmp_path, version=80)
+        config = tmp_path / "config.yaml"
+        config.write_bytes(original.encode("utf-8"))
+
+        assert config_upgrade.upgrade(config, example, REPO_ROOT) == 0
+
+        # The upgrader reads with universal newlines, as it always has.
+        upgraded = config.read_bytes().decode("utf-8")
+        assert f"  image: {quote}{self.CAD}{quote}\n" in upgraded
+        assert yaml.safe_load(upgraded)["sandbox"]["image"] == self.CAD
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("  image: ghcr.io/agent-infra/sandbox:1.11.0  # keep", "  image: my.registry/sandbox:1.11.0-qemu"),
+            ("  idle_timeout: 3600", "  idle_timeout: 3600\n  base_url: http://localhost:8091"),
+            ("  idle_timeout: 3600", "  idle_timeout: 3600\n  provisioner_url: http://provisioner:8002"),
+            ("  use: deerflow.community.aio_sandbox:AioSandboxProvider", "  use: deerflow.sandbox.local:LocalSandboxProvider"),
+            ("  image: ghcr.io/agent-infra/sandbox:1.11.0  # keep", "  image: ghcr.io/agent-infra/sandbox:1.10.0"),
+        ],
+        ids=["custom-image", "external", "provisioner", "local", "another-stock-tag"],
+    )
+    def test_anything_but_the_exact_pin_in_container_mode_is_left_alone(self, tmp_path, old, new):
+        original = self.CONTAINER.replace(old, new)
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert upgraded == original.replace("config_version: 79", "config_version: 80")
+
+    def test_under_apple_container_the_stock_pin_stays(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(config_upgrade, "apple_container_runtime", lambda: True)
+
+        upgraded = self._upgrade(tmp_path, self.CONTAINER)
+
+        assert upgraded == self.CONTAINER.replace("config_version: 79", "config_version: 80")
+
+    def test_a_layout_it_cannot_scope_is_left_alone(self, tmp_path):
+        flow = "config_version: 79\nmodels: []\nnew_section:\n  enabled: true\nsandbox: {use: deerflow.community.aio_sandbox:AioSandboxProvider, image: ghcr.io/agent-infra/sandbox:1.11.0}\n"
+
+        assert self._upgrade(tmp_path, flow) == flow.replace("config_version: 79", "config_version: 80")
+
+    def test_it_runs_once(self, tmp_path):
+        """An operator who goes back to the stock pin after the upgrade keeps it."""
+        original = self.CONTAINER.replace("config_version: 79", "config_version: 80")
+        assert self._upgrade(tmp_path, original) == original
+
+    def test_an_install_many_versions_behind_ends_on_the_cad_image(self, tmp_path):
+        """Against the real example: the structural rewrite keeps the text migration's change."""
+        old = textwrap.dedent(
+            """\
+            config_version: 60
+            models: []
+            sandbox:
+              use: deerflow.community.aio_sandbox:AioSandboxProvider
+              image: ghcr.io/agent-infra/sandbox:1.11.0
+              bash_command_timeout: 1800
+            """
+        )
+        config = tmp_path / "config.yaml"
+        config.write_text(old, encoding="utf-8")
+
+        assert config_upgrade.upgrade(config, REPO_ROOT / "config.example.yaml", REPO_ROOT) == 0
+
+        upgraded = yaml.safe_load(config.read_text(encoding="utf-8"))
+        assert upgraded["config_version"] == yaml.safe_load((REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8"))["config_version"] >= 80
+        assert upgraded["sandbox"]["image"] == self.CAD
+        assert upgraded["sandbox"]["bash_command_timeout"] == 1800
+
+    def test_the_constants_are_the_toggles(self, monkeypatch):
+        """This script imports nothing else, so it carries copies; they must not drift."""
+        spec = importlib.util.spec_from_file_location("sandbox_toggle_for_upgrade", REPO_ROOT / "scripts" / "sandbox_toggle.py")
+        toggle = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(toggle)
+        upgrade = _load_script()
+        assert upgrade._STOCK_SANDBOX_IMAGE == toggle.AIO_SANDBOX_IMAGE
+        assert upgrade._CAD_SANDBOX_IMAGE == toggle.CAD_SANDBOX_IMAGE
+        assert upgrade._AIO_PROVIDER == toggle.AIO_PROVIDER
+        for system, cli in (("Darwin", "/usr/local/bin/container"), ("Darwin", None), ("Linux", "/usr/bin/container")):
+            for module in (upgrade, toggle):
+                monkeypatch.setattr(module.platform, "system", lambda system=system: system)
+                monkeypatch.setattr(module.shutil, "which", lambda name, cli=cli: cli if name == "container" else None)
+            assert upgrade.apple_container_runtime() is toggle.apple_container_runtime() is (system == "Darwin" and cli is not None)
+
+
 def _write_example_with_tools(tmp_path: Path, version: int = 3) -> Path:
     example = tmp_path / "config.example.yaml"
     example.write_text(

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pre-pull sandbox container image for DeerFlow
+# Pre-pull sandbox container image for DeerFlow. The CAD image, which is built
+# locally rather than pulled, goes to scripts/sandbox_cad_image.sh ensure.
 
 set -uo pipefail
 
@@ -30,6 +31,18 @@ else
 fi
 
 echo ""
+
+# The CAD image is built on this host, never pulled (FORK.md §58): hand it to
+# the script that builds it and keeps it current.
+case "$IMAGE" in
+    \"*\" | \'*\') IMAGE="${IMAGE#?}"; IMAGE="${IMAGE%?}" ;;
+esac
+if [ "$IMAGE" = "deerflow-sandbox-cad:local" ]; then
+    echo "The CAD sandbox image is built locally, not pulled."
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    bash "$SCRIPT_DIR/sandbox_cad_image.sh" ensure
+    exit $?
+fi
 
 APPLE_PULL_SUCCEEDED=0
 if command -v container >/dev/null 2>&1 && [ "$(uname)" = "Darwin" ]; then

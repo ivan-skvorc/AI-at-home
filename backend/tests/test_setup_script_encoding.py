@@ -19,8 +19,9 @@ ENCODINGS = ["ascii", "cp1252", "cp936", "utf-8"]
 def setup_checkout(tmp_path: Path) -> Path:
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    # Fork: doctor.py imports the exposure check (FORK.md §12) at module load.
-    for name in ("doctor.py", "setup_wizard.py", "exposure.py"):
+    # Fork: doctor.py imports the exposure check (FORK.md §12) at module load, and
+    # the wizard's writer takes the container image from sandbox_toggle.py (§58).
+    for name in ("doctor.py", "setup_wizard.py", "exposure.py", "sandbox_toggle.py"):
         shutil.copyfile(REPO_ROOT / "scripts" / name, scripts / name)
     shutil.copytree(REPO_ROOT / "scripts" / "wizard", scripts / "wizard")
     (tmp_path / ".env.example").write_text("# test environment\n", encoding="utf-8")

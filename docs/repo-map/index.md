@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-11-28, level 1, "CAD in the container: OpenSCAD, cadkit checks and the CAD sandbox image; cad_build removed"
+Synced by change cycle: 2026-11-28, level 1, "The CAD image builds itself on install and update"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -768,6 +768,7 @@ flowchart LR
 | `scripts/sandbox-*.sh` | Sandbox and file tools |
 | `scripts/sandbox-mode.sh` | Sandbox and file tools, Run the stack |
 | `scripts/sandbox_toggle.py` | Sandbox and file tools, CAD design page |
+| `scripts/sandbox_cad_image.sh` | CAD design page, Sandbox and file tools |
 | `scripts/setup-sandbox.sh` | Sandbox and file tools |
 | `scripts/setup_wizard.py` | Install and configure |
 | `scripts/wizard/**` | Install and configure |

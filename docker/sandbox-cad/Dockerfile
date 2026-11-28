@@ -1,7 +1,8 @@
 # The CAD sandbox image: the pinned AIO sandbox plus OpenSCAD, a slicer, fonts
 # and the Python mesh and CAD libraries that the cad-modeling skill's cadkit.py
-# drives (FORK.md §58). Build it with `make sandbox-cad-image` and select it
-# with `make sandbox-enable MODE=container IMAGE=cad`.
+# drives (FORK.md §58). Per-thread container mode uses it by default, and every
+# launch builds it with scripts/sandbox_cad_image.sh when this file,
+# requirements.txt or the base pin changes (`make sandbox-cad-image` builds now).
 #
 # BASE_IMAGE must stay the tag scripts/sandbox_toggle.py pins (AIO_SANDBOX_IMAGE);
 # backend/tests/test_sandbox_cad_image.py fails when the two drift.

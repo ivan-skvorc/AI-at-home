@@ -28,7 +28,7 @@
 > - 📒 **Shared folders remember which chats wrote to them** — a folder a conversation creates or edits inside a writable custom `sandbox.mounts` directory is recorded, with an edit log, and listed under **Shared folders** in that chat's **Files** tab. Such folders outlive the chat, so when you delete the last conversation that used one, DeerFlow **offers** to delete it: never on its own, with nothing pre-ticked, and only for a folder a conversation was seen creating. Needs the default SQL database and a writable mount; nothing else to switch on.
 > - 🧩 **Extensions whose tools produce files** — an installed extension's tool can write a file into the conversation that called it, and the file opens in the artifact panel and the Files view like one from a built-in tool. It works on the default sandbox with no shell, because the Gateway does the writing. **The tool only names a file:** it cannot choose a conversation or a folder, and an existing file is never replaced. Nothing to switch on; `plugin_outputs` in `config.yaml` caps a file at 8 MiB and one tool call at 32 MiB.
 > - 🧊 **CAD models you can turn in the file preview** — a `.glb` or `.stl` file, the bodies of a CAD design among them, opens in the artifact panel, the reader and the Files view as a model you can rotate, zoom and view from the top, the front or an angle, with its size in millimetres, on a phone too. **It never moves on its own** and draws only when you touch it, and each file is checked against fixed caps in a background worker before anything is drawn, so a file that is too large or malformed falls back to a download. The original always downloads unchanged. Bundled and on; nothing to configure, and `make extension-disable NAME=cad-preview` turns it off.
-> - 🏗️ **A design page for CAD parts** — **Designs** in the sidebar opens a page with the conversation on the left and the design's versions on the right. The prompt row has the chat's own model picker, mode and reasoning effort. The assistant writes the part as parametric multi-body OpenSCAD and runs the whole loop itself: it renders every body, **checks the bodies for clashes and gaps in every pose and through every swing**, looks at cross-sections and a shaded render, checks the print (overhangs, bridges, thin walls, a slicer run without supports) and works out the loads by hand, then fixes what failed and renders again. Each render is a version you can open: the bodies in 3D with one colour each, the view images, the check results, the code and the files. On delivery it writes a print and assembly guide (PDF) and a zip of the files with a manifest, after reading every STEP, 3MF and STL back against the body it came from; it can also try several values of one dimension side by side, cut one joint out as a short test print, and prove a body rebuilt in CadQuery as an editable STEP against the original. **The model's code runs only in the design's own sandbox container, never in the Gateway**, so the page needs Docker and the CAD image: `make sandbox-cad-image` (a local build on the pinned AIO sandbox, which is over 13 GB) and `make sandbox-enable MODE=container IMAGE=cad`; until then it shows those commands. Every figure is a check on the model, not on a print. Ordinary chats pay nothing for it. Bundled and on; `make extension-disable NAME=cad-design` turns it off.
+> - 🏗️ **A design page for CAD parts** — **Designs** in the sidebar opens a page with the conversation on the left and the design's versions on the right. The prompt row has the chat's own model picker, mode and reasoning effort. The assistant writes the part as parametric multi-body OpenSCAD and runs the whole loop itself: it renders every body, **checks the bodies for clashes and gaps in every pose and through every swing**, looks at cross-sections and a shaded render, checks the print (overhangs, bridges, thin walls, a slicer run without supports) and works out the loads by hand, then fixes what failed and renders again. Each render is a version you can open: the bodies in 3D with one colour each, the view images, the check results, the code and the files. On delivery it writes a print and assembly guide (PDF) and a zip of the files with a manifest, after reading every STEP, 3MF and STL back against the body it came from; it can also try several values of one dimension side by side, cut one joint out as a short test print, and prove a body rebuilt in CadQuery as an editable STEP against the original. **The model's code runs only in the design's own sandbox container, never in the Gateway**, so the page needs Docker and per-thread container mode (`make sandbox-enable MODE=container`, which `make config` and `make setup` offer); **the CAD image it runs on sets itself up**: every start builds it in the background when it is missing or an update changed it (a local build on the pinned AIO sandbox, which is over 13 GB), and an existing container-mode install is moved to it on update. Until container mode is on, the page shows that command. Every figure is a check on the model, not on a print. Ordinary chats pay nothing for it. Bundled and on; `make extension-disable NAME=cad-design` turns it off.
 > - 🕯️ **Gaslight mode** — edit **either half of a turn**. Edit your own message and it replays from there; edit the assistant's answer and your text simply *becomes* what it said. Both versions are kept behind a `‹ 2/2 ›` switcher, and one conversation stays **one** sidebar entry however many times you edit it.
 > - 🌐 **An internet switch on the composer** — a globe takes *this* conversation offline: search, fetching, browser control, MCP and external agents are left out of the run, and subagents inherit it. Per chat, not a global setting.
 > - 📄 **PDF / Office uploads that just work** — `pymupdf4llm` is bundled, so PDF / DOCX / PPTX / XLSX uploads are reliably readable by the agent (`uploads.auto_convert_documents: true`).
@@ -326,7 +326,7 @@ Camoufox reuses a single headless browser across requests, renders JS-heavy page
 To have the agent take a GitHub link, clone it, install its requirements, and run or debug the program away from your host, use the containerized sandbox in **per-thread container mode** (the agent gets its own Docker container per conversation, with `/mnt/user-data` host-backed so files and outputs surface normally). The agent installs a project's dependencies inside the workspace (a venv, `node_modules`, cargo). It does **not** have admin rights by default: the hardened container blocks `sudo`, so `apt-get` works only when the image's shell runs as root, and a system package the project needs otherwise belongs in a custom `sandbox.image`. Earlier versions of this page promised root and `apt`; that was wrong for the pinned image.
 
 ```fish
-make sandbox-enable MODE=container   # writes an AioSandboxProvider block (no base_url)
+make sandbox-enable MODE=container   # writes an AioSandboxProvider block (no base_url) on the CAD image
 ```
 
 Then restart the app. For a private repo, set `GITHUB_TOKEN` in `.env` (scoped to the repos you want) and DeerFlow configures git inside the container so plain `git clone https://github.com/owner/repo.git` works without the token ever appearing in URLs or logs. Useful `config.yaml → sandbox` knobs for this workflow:
@@ -336,7 +336,7 @@ Then restart the app. For a private repo, set `GITHUB_TOKEN` in `.env` (scoped t
 - `extra_capabilities: [SYS_PTRACE]` — allow `gdb`/`strace` to attach for native debugging.
 - `idle_timeout` — keep a warmed-up debug environment alive longer between the agent's turns. `make config`, `make sandbox-enable MODE=container` and `make setup` all write `idle_timeout: 3600` and `bash_command_timeout: 1800`.
 - `devices: [/dev/kvm]` — forward the host's KVM device so a virtual machine inside the sandbox is hardware-accelerated. Off by default; `/dev/kvm` is the only value accepted, anything else fails config validation, and the container is never run `--privileged`. Read the next paragraphs before setting it.
-- `image` — a custom sandbox image, built `FROM` the pinned tag, for system packages the agent cannot install at run time (QEMU, for one). Switching to container mode from another mode, `make sandbox-enable MODE=container` writes a fresh sandbox section, so set `devices:` and a custom `image:` again afterwards; when the section is already in container mode it changes only the `image:` line (back to the stock tag, or to the CAD image with `IMAGE=cad`), so `devices:` and your other keys stay and only a custom `image:` has to be set again. The one image this repository ships is the CAD image for the [CAD design page](#cad-design-page): `make sandbox-cad-image` builds it, and `make sandbox-enable MODE=container IMAGE=cad` selects it.
+- `image` — a custom sandbox image, built `FROM` the pinned tag, for system packages the agent cannot install at run time (QEMU, for one). Switching to container mode from another mode, `make sandbox-enable MODE=container` writes a fresh sandbox section, so set `devices:` and a custom `image:` again afterwards; when the section is already in container mode it changes only the `image:` line (to the default, or to the stock tag with `IMAGE=stock`), so `devices:` and your other keys stay and only a custom `image:` has to be set again. The default is the one image this repository ships, the CAD image for the [CAD design page](#cad-design-page): the pinned tag plus the CAD tools, which every start builds and keeps current in the background (macOS with Apple Container keeps the stock tag).
 
 The bundled **`repo-runner` skill** walks the agent through the whole loop (clone → detect toolchain → install in an isolated venv → run/debug → report the exact commands). Invoke it with `/repo-runner <github-url and what to do>`. It checks `id -u` first and carries on as an unprivileged user, skipping `apt-get` and `sudo`; it stops only when the sandbox has host bash disabled.
 
@@ -1398,17 +1398,29 @@ forever** also deletes their conversation and every version. The design
 instructions reach design runs only, so ordinary chats and subagents pay no
 tokens for them.
 
-It needs Docker, the per-thread container sandbox and the CAD image, a local
-build on the pinned AIO sandbox image (over 13 GB) with OpenSCAD, PrusaSlicer,
-CadQuery and the mesh libraries added:
+It needs Docker and the per-thread container sandbox, which `make config` and
+`make setup` offer when Docker is installed:
 
 ```bash
-make sandbox-cad-image                        # builds deerflow-sandbox-cad:local
-make sandbox-enable MODE=container IMAGE=cad  # selects it in config.yaml
+make sandbox-enable MODE=container   # per-thread containers, on the CAD image
 ```
 
-Then restart the Gateway. Until then the page shows those commands, and a design
-run without a shell tells you the same and stops. The page itself is bundled and
+Then restart (`make dev`, `make start`, `make up` or `make docker-start`).
+**The CAD image sets itself up.** Container mode runs on
+`deerflow-sandbox-cad:local`, a local build on the pinned AIO sandbox image
+(over 13 GB) with OpenSCAD, PrusaSlicer, CadQuery and the mesh libraries
+added. Each start checks it: when it is missing, or an update changed its
+Dockerfile, its requirements or the pinned base, the start goes on at once and
+the image builds in the background (`logs/sandbox-cad-build.log`); until it is
+done, new sandboxes run on the stock image (or the previous CAD image) and the
+assistant reports that OpenSCAD is missing. An existing container-mode install
+on the stock pin is moved to the CAD image by config migration 80, which
+changes only that line of `config.yaml`. `make sandbox-cad-image` builds it in
+the foreground; `make sandbox-enable MODE=container IMAGE=stock` opts out. On
+macOS with Apple Container, which cannot see a local Docker image, container
+mode keeps the stock image. Until container mode is on, the page shows the
+command above, and a design run without a container tells you the same and
+stops. The page itself is bundled and
 on by default, with this record in `config.yaml`; an existing install got it
 from config migration 78, and migration 79 drops its old `max_source_bytes` key:
 

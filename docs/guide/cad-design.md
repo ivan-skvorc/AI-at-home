@@ -15,35 +15,61 @@ design, one conversation, one folder of versions.
 
 ## Before you start: the CAD container
 
-**The page needs the per-thread container sandbox running the CAD image.** The
-model's OpenSCAD and Python run only inside that container, never in the
+**The page needs the per-thread container sandbox, which runs the CAD image.**
+The model's OpenSCAD and Python run only inside that container, never in the
 Gateway, so on the default sandbox (no shell for the agent) the page cannot
-work. Set it up once, on the host whose Docker daemon runs the sandbox:
+work. `make config` and `make setup` offer container mode when Docker is
+installed; to turn it on later:
 
 ```bash
-make sandbox-cad-image                        # builds deerflow-sandbox-cad:local
-make sandbox-enable MODE=container IMAGE=cad  # points config.yaml's sandbox at it
+make sandbox-enable MODE=container   # per-thread containers, on the CAD image
 ```
 
-Then restart the Gateway. If sandbox containers from before are still running,
-remove them first (`make stop` does), because a restarted Gateway reuses a
-running container whatever its image.
+Then restart (`make dev`, `make start`, `make up` or `make docker-start`).
 
+**The CAD image sets itself up.** Container mode runs on
+`deerflow-sandbox-cad:local`, built on this host and never pulled. Every start
+checks it before the Gateway starts:
+
+- **Current:** nothing happens.
+- **Missing** (a fresh install): the stock sandbox image is pulled if needed and
+  tagged as the CAD image, so the start goes on at once, and the CAD image
+  builds in the background. The build log is `logs/sandbox-cad-build.log`.
+  Until it is done, new sandboxes run on the stock image, which has no
+  OpenSCAD: the assistant says so and stops instead of designing.
+- **Out of date** (an update changed `docker/sandbox-cad/Dockerfile`, its
+  `requirements.txt` or the pinned base): the previous CAD image stays in use
+  while the new one builds in the background.
+- **A failed build** never stops a start. The same sources are retried
+  automatically once a day; `make sandbox-cad-image` builds the image now, in
+  the foreground, and that build counts as current too.
+
+A sandbox that was already running when a build finished keeps its old image
+until it idles out or the Gateway restarts, so start a new design, or restart,
+once the log says the build is done. An install that already ran container mode
+on the stock image (`ghcr.io/agent-infra/sandbox:1.11.0`) is moved to the CAD
+image by config migration 80 on its next start; it changes only that line of
+`config.yaml`, so your comments stay. A custom `image:` is never touched.
+
+- **Opting out.** `make sandbox-enable MODE=container IMAGE=stock` keeps the
+  stock image (and the Designs page without OpenSCAD). On macOS with Apple
+  Container, which cannot see a locally built Docker image, container mode
+  always uses the stock image.
 - **The cost is Docker and a large image.** The image is the pinned AIO sandbox
   (`ghcr.io/agent-infra/sandbox:1.11.0`, over 13 GB unpacked) plus OpenSCAD
   2021.01, PrusaSlicer 2.4, the DejaVu and Liberation fonts, and trimesh,
-  manifold3d, shapely, rtree and CadQuery 2.7.0 in the image's own Python.
-  Nothing publishes the tag: build it locally, and again when the pinned base
-  tag moves. The image details are in
+  manifold3d, shapely, rtree and CadQuery 2.7.0 in the image's own Python. A
+  rebuild leaves the replaced image behind; `docker image prune` removes it.
+  The image details are in
   [the CAD image](../../backend/docs/CONFIGURATION.md#the-shipped-example-the-cad-image).
 - **Each design's conversation gets its own container**, with the usual
   container-mode limits: 2 GiB of memory by default, an idle timeout, and the
   shell's own network. A STEP export of a large body can need more memory; set
   `DEER_FLOW_SANDBOX_MEMORY=4g` in the Gateway's environment.
-- **Without it, the page says so.** When this DeerFlow does not run sandbox
-  containers, the page shows a banner with the commands above. A design run that
-  has no shell is told to give you the same commands and stop, so it never
-  pretends to have rendered anything.
+- **Without container mode, the page says so.** When this DeerFlow does not run
+  sandbox containers, the page shows a banner with the command above. A design
+  run that has no shell is told to give you the same command and stop, so it
+  never pretends to have rendered anything.
 
 ## Using it
 

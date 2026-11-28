@@ -125,7 +125,9 @@ def test_without_the_cad_container_the_skill_says_how_to_get_one_and_stops():
     skill = _read(SKILL / "SKILL.md")
     section = re.search(r"^## Prerequisites\n(.*?)^## ", skill, flags=re.MULTILINE | re.DOTALL).group(1)
     assert "openscad --version" in section and "cadkit.py --help" in section
-    assert "`make sandbox-cad-image`" in section and "`make sandbox-enable MODE=container IMAGE=cad`" in section
+    # Container mode alone: the CAD image builds itself on the next start (FORK.md §58).
+    assert "`make sandbox-enable MODE=container`" in section and "builds itself" in section
+    assert "sandbox-cad-image" not in section and "IMAGE=" not in section
     assert ", and stop." in section
     # Host bash runs the model's code on the Gateway's machine; the skill may only rule it out, in the same clause.
     flat = " ".join(section.split())
@@ -134,7 +136,7 @@ def test_without_the_cad_container_the_skill_says_how_to_get_one_and_stops():
         assert "never" in clause.lower(), clause
     assert all("allow_host_bash" not in _read(SKILL / page) for page in PAGES)
     makefile = _read(REPO_ROOT / "Makefile")
-    assert re.search(r"^sandbox-cad-image:", makefile, flags=re.MULTILINE) and re.search(r"^sandbox-enable:", makefile, flags=re.MULTILINE)
+    assert re.search(r"^sandbox-enable:", makefile, flags=re.MULTILINE)
 
 
 # ---------------------------------------------------------------- the skill and cadkit

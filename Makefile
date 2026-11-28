@@ -51,9 +51,9 @@ help:
 	@echo "  make extension-disable NAME=...  - Disable an extension without uninstalling it"
 	@echo "  make extension-remove NAME=...   - Uninstall a managed extension"
 	@echo "  make setup-sandbox   - Pre-pull sandbox container image (recommended)"
-	@echo "  make sandbox-enable  - Switch config.yaml to the containerized AIO sandbox (MODE=container [IMAGE=cad])"
+	@echo "  make sandbox-enable  - Switch config.yaml to the containerized AIO sandbox (MODE=container [IMAGE=stock])"
 	@echo "  make sandbox-disable - Switch config.yaml back to the local sandbox"
-	@echo "  make sandbox-cad-image - Build the CAD sandbox image (OpenSCAD, slicer, CadQuery) for IMAGE=cad"
+	@echo "  make sandbox-cad-image - Build the CAD sandbox image now (launches build it in the background)"
 	@echo "  make sandbox-up      - Start the standalone AIO sandbox container (localhost:8091)"
 	@echo "  make sandbox-down    - Stop and remove the AIO sandbox container"
 	@echo "  make sandbox-logs    - Follow the AIO sandbox container logs"
@@ -206,9 +206,11 @@ setup-sandbox:
 # MODE=container: per-thread containers with host-backed /mnt/user-data mounts —
 # the mode to use for clone-and-debug workflows (`make sandbox-enable MODE=container`).
 # Runs without uv on a Docker-only host (scripts/backend-python.sh).
-# IMAGE=cad (container mode only) selects the CAD image that sandbox-cad-image
-# builds; without IMAGE, container mode sets the stock pinned image. IMAGE is read
-# from the command line only, so an IMAGE exported by a CI job or shell is ignored.
+# Container mode writes the CAD image (FORK.md §58), which every launch builds
+# and keeps current (scripts/sandbox_cad_image.sh); on macOS with Apple Container
+# it writes the stock pinned image. IMAGE=stock or IMAGE=cad (container mode only)
+# picks one. IMAGE is read from the command line only, so an IMAGE exported by a
+# CI job or shell is ignored.
 SANDBOX_MODE ?= $(or $(MODE),external)
 SANDBOX_IMAGE_FLAG = $(if $(filter command line,$(origin IMAGE)),--image $(IMAGE),)
 sandbox-enable:
@@ -219,12 +221,15 @@ sandbox-disable:
 
 # The CAD sandbox image (docker/sandbox-cad): the pinned AIO image plus OpenSCAD,
 # PrusaSlicer and the Python mesh and CAD libraries the cad-modeling skill runs.
-# It is built here and never pulled, so build it before IMAGE=cad takes effect.
-# Both tags must match scripts/sandbox_toggle.py (test_sandbox_cad_image.py).
+# It is built on this host and never pulled. Every launch path builds it in the
+# background when it is missing or its sources changed; this target builds it
+# now, in the foreground, with the same source label, so it counts as current.
+# Both tags must match scripts/sandbox_toggle.py and scripts/sandbox_cad_image.sh
+# (test_sandbox_cad_image.py); the image workflow reads SANDBOX_AIO_IMAGE.
 SANDBOX_AIO_IMAGE = ghcr.io/agent-infra/sandbox:1.11.0
 SANDBOX_CAD_IMAGE = deerflow-sandbox-cad:local
 sandbox-cad-image:
-	docker build -t $(SANDBOX_CAD_IMAGE) --build-arg BASE_IMAGE=$(SANDBOX_AIO_IMAGE) docker/sandbox-cad
+	@$(RUN_SHELL_SCRIPT) ./scripts/sandbox_cad_image.sh build
 
 # Standalone AIO sandbox container (docker/docker-compose.sandbox.yml).
 # `make dev` auto-starts it when config selects base_url and it is unreachable;

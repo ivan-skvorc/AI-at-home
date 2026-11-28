@@ -4,8 +4,9 @@ name: Sandbox CAD Image
 # command an operator runs, `make sandbox-cad-image`, and runs the cad-modeling
 # skill's cadkit.py through its whole loop inside it (docker/sandbox-cad/smoke.sh):
 # render, check, views, print --slice, export --step --3mf. Nothing is published;
-# operators build the image locally. It runs when the image, the skill whose
-# script the image must carry, or the toggle that selects the image changes.
+# operators' launches build the image locally (scripts/sandbox_cad_image.sh). It
+# runs when the image, the skill whose script the image must carry, the toggle
+# that selects the image, or the script that builds it changes.
 # backend/tests/test_sandbox_cad_image.py pins these paths and the two steps.
 
 on:
@@ -16,6 +17,7 @@ on:
       - 'docker/sandbox-cad/**'
       - 'skills/public/cad-modeling/**'
       - 'scripts/sandbox_toggle.py'
+      - 'scripts/sandbox_cad_image.sh'
       - '.github/workflows/sandbox-cad-image.yml'
   push:
     branches: [main]
@@ -23,6 +25,7 @@ on:
       - 'docker/sandbox-cad/**'
       - 'skills/public/cad-modeling/**'
       - 'scripts/sandbox_toggle.py'
+      - 'scripts/sandbox_cad_image.sh'
       - '.github/workflows/sandbox-cad-image.yml'
 
 concurrency:

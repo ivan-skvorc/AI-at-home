@@ -113,5 +113,7 @@ Rationale and pinning tests are in FORK.md; the full notes are in
 - **The dev Gateway runs as the invoking user.** Never add a compose `user:` or
   a default for `DEER_FLOW_UID`/`DEER_FLOW_GID` (FORK.md, _Dev stack file
   ownership_).
+- **Only `sandbox_cad_image.sh` builds or tags the CAD image** (FORK.md §58);
+  launchers call its `ensure`, which never fails a launch for the CAD layer.
 - **The ComfyUI scripts carry silent contracts.** Read [COMFYUI.md](COMFYUI.md)
   before you edit `detect_comfyui.py`, `comfyui.sh` or `comfyui_models.py`.

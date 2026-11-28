@@ -36,9 +36,10 @@ openscad --version && python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py 
 ```
 
 If there is no `bash` tool, or either command fails, this server has no CAD
-container. Say that CAD needs the container sandbox with the CAD image
-(`make sandbox-cad-image`, then `make sandbox-enable MODE=container IMAGE=cad`
-and a Gateway restart; see the CAD design guide), and stop. Never describe a
+container. Say that CAD needs per-thread container mode
+(`make sandbox-enable MODE=container` and a Gateway restart; the CAD image
+builds itself on that start and, until it is done, this container has no
+OpenSCAD; see the CAD design guide), and stop. Never describe a
 part as rendered or checked without the tool's output, never invent a
 measurement, and never ask the user to enable host bash.
 

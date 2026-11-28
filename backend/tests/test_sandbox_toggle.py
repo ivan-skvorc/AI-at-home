@@ -2,8 +2,9 @@
 
 Rewrites ONLY the top-level sandbox: section, preserving the rest of the file
 and the environment: block, idempotent, backing up first, and hard-aborting on
-duplicate sandbox: keys. In container mode, IMAGE=cad (and its absence) changes
-only the image: line of a section that is already in container mode.
+duplicate sandbox: keys. Container mode writes the CAD image by default (the
+stock tag under Apple Container); IMAGE=stock and IMAGE=cad pick one, and on a
+section already in container mode only the image: line changes.
 """
 
 from __future__ import annotations
@@ -26,6 +27,16 @@ def _load_script():
 
 
 toggle = _load_script()
+
+CAD = "deerflow-sandbox-cad:local"
+STOCK = "ghcr.io/agent-infra/sandbox:1.11.0"
+
+
+@pytest.fixture(autouse=True)
+def docker_runs_the_sandboxes(monkeypatch):
+    """Every case runs as on Linux; the Apple Container ones say so."""
+    monkeypatch.setattr(toggle, "apple_container_runtime", lambda: False)
+
 
 LOCAL_CONFIG = """\
 config_version: 3
@@ -106,8 +117,9 @@ class TestEnableContainerMode:
         # Container mode is per-thread; must NOT pin an external base_url.
         assert "base_url" not in text
         # Container mode spawns its own container, so a working image must be
-        # pinned instead of the provider's broken :latest DEFAULT_IMAGE fallback.
-        assert "image: ghcr.io/agent-infra/sandbox:1.11.0" in text
+        # pinned instead of the provider's broken :latest DEFAULT_IMAGE fallback:
+        # the CAD image, which every launch builds FROM the stock pin.
+        assert f"image: {CAD}" in text
         assert "bash_command_timeout: 1800" in text
         assert "request_timeout: 1800.0" in text
         assert "GITHUB_TOKEN: $GITHUB_TOKEN" in text
@@ -181,18 +193,50 @@ tools: []
 
 
 class TestImageOption:
-    """`make sandbox-enable MODE=container IMAGE=cad` and the way back."""
+    """`make sandbox-enable MODE=container [IMAGE=stock|cad]` and the way back."""
 
-    def test_enable_container_with_cad_image_writes_the_cad_tag(self, tmp_path, capsys):
+    @pytest.mark.parametrize("image", [None, "cad"], ids=["default", "cad"])
+    def test_enable_container_writes_the_cad_tag(self, tmp_path, capsys, image):
         config = _write(tmp_path, LOCAL_CONFIG)
-        rc = toggle.toggle("enable", config, mode="container", image="cad")
+        rc = toggle.toggle("enable", config, mode="container", image=image)
         assert rc == 0
         block = yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]
-        assert block["image"] == "deerflow-sandbox-cad:local"
+        assert block["image"] == CAD
         assert block["use"] == "deerflow.community.aio_sandbox:AioSandboxProvider"
         assert "base_url" not in block
-        # The tag is local only, so the operator is told to build it.
-        assert "make sandbox-cad-image" in capsys.readouterr().out
+        # The tag is local only; the next launch builds it, and the target builds it now.
+        out = capsys.readouterr().out
+        assert "builds itself" in out and "make sandbox-cad-image" in out
+
+    def test_image_stock_writes_the_stock_pin(self, tmp_path, capsys):
+        config = _write(tmp_path, LOCAL_CONFIG)
+        assert toggle.toggle("enable", config, mode="container", image="stock") == 0
+        assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]["image"] == STOCK
+        assert "builds itself" not in capsys.readouterr().out
+
+    def test_under_apple_container_the_default_is_the_stock_pin(self, tmp_path, monkeypatch, capsys):
+        """Apple Container cannot see a local Docker tag (FORK.md §58)."""
+        monkeypatch.setattr(toggle, "apple_container_runtime", lambda: True)
+        config = _write(tmp_path, LOCAL_CONFIG)
+        assert toggle.toggle("enable", config, mode="container") == 0
+        assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]["image"] == STOCK
+        # Asking for the CAD tag there anyway is allowed, with a warning.
+        capsys.readouterr()
+        assert toggle.toggle("enable", config, mode="container", image="cad") == 0
+        assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]["image"] == CAD
+        assert "Apple Container" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        ("system", "cli", "expected"),
+        [("Darwin", "/usr/local/bin/container", True), ("Darwin", None, False), ("Linux", "/usr/bin/container", False)],
+        ids=["macos-with-container", "macos-docker-only", "linux"],
+    )
+    def test_apple_container_detection_is_the_providers_rule(self, monkeypatch, system, cli, expected):
+        module = _load_script()
+        monkeypatch.setattr(module.platform, "system", lambda: system)
+        monkeypatch.setattr(module.shutil, "which", lambda name: cli if name == "container" else None)
+        assert module.apple_container_runtime() is expected
+        assert module.default_container_image() == (STOCK if expected else CAD)
 
     def test_already_container_switches_only_the_image_line(self, tmp_path):
         config = _write(tmp_path, CONTAINER_CONFIG_WITH_OPERATOR_KEYS)
@@ -205,11 +249,11 @@ class TestImageOption:
         assert changed == [("  image: ghcr.io/agent-infra/sandbox:1.11.0", "  image: deerflow-sandbox-cad:local")]
         assert (tmp_path / "config.yaml.bak").read_text(encoding="utf-8") == CONTAINER_CONFIG_WITH_OPERATOR_KEYS
 
-    def test_container_mode_without_image_goes_back_to_the_stock_tag(self, tmp_path):
+    def test_container_mode_without_image_goes_to_the_default_and_stock_goes_back(self, tmp_path):
         config = _write(tmp_path, CONTAINER_CONFIG_WITH_OPERATOR_KEYS)
-        toggle.toggle("enable", config, mode="container", image="cad")
-        rc = toggle.toggle("enable", config, mode="container")
-        assert rc == 0
+        assert toggle.toggle("enable", config, mode="container") == 0
+        assert config.read_text(encoding="utf-8") == CONTAINER_CONFIG_WITH_OPERATOR_KEYS.replace(f"  image: {STOCK}", f"  image: {CAD}")
+        assert toggle.toggle("enable", config, mode="container", image="stock") == 0
         assert config.read_text(encoding="utf-8") == CONTAINER_CONFIG_WITH_OPERATOR_KEYS
 
     def test_cad_image_already_set_is_a_no_op(self, tmp_path, capsys):

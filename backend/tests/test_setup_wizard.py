@@ -499,7 +499,8 @@ class TestBuildMinimalConfig:
         tool_names = [t["name"] for t in data.get("tools", [])]
         assert "bash" not in tool_names
 
-    def test_can_enable_container_sandbox_and_bash(self):
+    def test_can_enable_container_sandbox_and_bash(self, monkeypatch):
+        monkeypatch.setattr(sandbox_toggle, "apple_container_runtime", lambda: False)
         content = build_minimal_config(
             provider_use="langchain_openai:ChatOpenAI",
             model_name="gpt-4o",
@@ -523,13 +524,29 @@ class TestBuildMinimalConfig:
         assert data["sandbox"]["bash_command_timeout"] == toggle_block["bash_command_timeout"] == 1800
         assert data["sandbox"]["idle_timeout"] == toggle_block["idle_timeout"] == 3600
         # A working image is pinned so the container sandbox bash works out of the
-        # box rather than falling back to the provider's broken :latest default.
-        assert data["sandbox"]["image"] == "ghcr.io/agent-infra/sandbox:1.11.0"
+        # box rather than falling back to the provider's broken :latest default:
+        # the CAD image `make sandbox-enable MODE=container` writes, which every
+        # launch builds FROM the stock pin (FORK.md §58).
+        assert data["sandbox"]["image"] == "deerflow-sandbox-cad:local" == sandbox_toggle.CAD_SANDBOX_IMAGE
         # The container only sees what sandbox.environment forwards: without
         # this, a token in .env never reached git and private clones failed.
         assert data["sandbox"]["environment"] == {"GITHUB_TOKEN": "$GITHUB_TOKEN"}
         tool_names = [t["name"] for t in data.get("tools", [])]
         assert "bash" in tool_names
+
+    def test_container_sandbox_under_apple_container_pins_the_stock_image(self, monkeypatch):
+        # Apple Container cannot see a locally built Docker tag.
+        monkeypatch.setattr(sandbox_toggle, "apple_container_runtime", lambda: True)
+        content = build_minimal_config(
+            provider_use="langchain_openai:ChatOpenAI",
+            model_name="gpt-4o",
+            display_name="OpenAI",
+            api_key_field="api_key",
+            env_var="OPENAI_API_KEY",
+            sandbox_use="deerflow.community.aio_sandbox:AioSandboxProvider",
+            include_bash_tool=True,
+        )
+        assert yaml.safe_load(content)["sandbox"]["image"] == "ghcr.io/agent-infra/sandbox:1.11.0" == sandbox_toggle.AIO_SANDBOX_IMAGE
 
     def test_can_disable_write_tools(self):
         content = build_minimal_config(

@@ -480,8 +480,10 @@ bash "$REPO_ROOT/scripts/config-upgrade.sh"
 # ── Containerized (AIO) sandbox preflight ────────────────────────────────────
 # When config.yaml selects the AIO sandbox provider, verify Docker (or Apple
 # Container) is usable and the sandbox image is present — pulling it on first
-# run — so the first conversation doesn't fail on a cold environment. Prints
-# actionable errors (including the LocalSandboxProvider fallback) on failure.
+# run — so the first conversation doesn't fail on a cold environment. The CAD
+# image is never pulled: scripts/sandbox_cad_image.sh keeps it current, building
+# in the background. Prints actionable errors (including the
+# LocalSandboxProvider fallback) on failure.
 
 _resolved_config="config.yaml"
 [ -f "backend/config.yaml" ] && _resolved_config="backend/config.yaml"

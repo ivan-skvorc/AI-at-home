@@ -557,6 +557,17 @@ if [ "$sandbox_mode" = "aio" ]; then
     COMPOSE_CMD+=(-f "$DOCKER_DIR/docker-compose.dood.yaml")
 fi
 
+# ── CAD sandbox image (fork, FORK.md §58) ────────────────────────────────────
+# The host daemon creates the per-thread containers, so when config.yaml selects
+# the local-only CAD tag it must exist there before the Gateway starts. ensure
+# does nothing for any other config, tags the stock image as the CAD image until
+# a background build finishes, and never stops the deploy.
+if [ "$sandbox_mode" = "aio" ]; then
+    if ! bash "$REPO_ROOT/scripts/sandbox_cad_image.sh" ensure --config "$DEER_FLOW_CONFIG_PATH"; then
+        echo -e "${YELLOW}⚠ No image carries the CAD sandbox tag yet, so sandboxes cannot start until one does (make sandbox-cad-image).${NC}"
+    fi
+fi
+
 # ── Tailnet reachability (fork) ──────────────────────────────────────────────
 # Publish nginx on this host's Tailscale CGNAT address IN ADDITION to whatever
 # BIND_HOST already publishes, and merge the tailnet origins into every

@@ -556,6 +556,7 @@ Then confirm each fork feature end-to-end:
 | **CAD model preview** (§56) | `cd examples/deerflow-extension-cad-preview && node --test` and `cd frontend && pnpm test:e2e cad-preview`. Silent when broken: `twenty file switches leave one live context…` (a leaked WebGL context blanks old previews only after about sixteen switches; §56 says why) and the bounding box against `report.json` (1000× off if the GLB is not read as metres). |
 | **CAD design page** (§58) | `cd examples/deerflow-extension-cad-design && node --test && ../../backend/.venv/bin/python -m pytest tests -q`, `cd backend && uv run pytest tests/test_bundled_cad_design_extension.py tests/test_cad_design_end_to_end.py tests/test_sandbox_cad_image.py -q`, `cd frontend && pnpm test composer-controls plugin-composer-controls model-selector-overflow && pnpm test:e2e cad-design`; tokens in the first critical check. Silent when broken: the brief lost in the host's isolation wrapper and the version folders unread through the host routes (`test_cad_design_end_to_end.py`), the image's `FROM` off the pin, snapshot drift. `cad_build` and the browser renderer were removed on purpose (§51): a sync that restores them re-adds a removed feature. |
 | **CAD image smoke** (§58) | `make sandbox-cad-image && bash docker/sandbox-cad/smoke.sh` (Docker; CI `sandbox-cad-image.yml`): the cadkit loop inside the image as uid 1000 (render through `export --zip`, `guide`, `study`, `testpiece`, `compare`), which no offline test runs. |
+| **CAD image sets itself up** (§58) | `cd backend && uv run pytest tests/test_sandbox_cad_image_script.py tests/test_sandbox_toggle.py tests/test_setup_wizard.py -q && uv run pytest tests/test_config_upgrade_script.py -q -k SandboxCadImageMigration`. Silent when broken: a launcher that stops calling `sandbox_cad_image.sh ensure` (a sync rewriting `serve.sh`, `sandbox-preflight.sh`, `deploy.sh`, `docker.sh` or `setup-sandbox.sh`) leaves a config on the local-only tag with no image after the next update, and every sandbox fails to start; an upstream move of the AIO pin moves the image's base, so the pin in `sandbox_toggle.py`, `config_upgrade.py`, `sandbox_cad_image.sh`, the Makefile and the Dockerfile moves together, and migration 80 matches only the old pin. |
 
 **Integration points that tend to need a hand** (where upstream refactors collide with fork additions — check these first when tests fail): the AIO sandbox provider (upstream's cross-instance ownership store adds instance attributes that minimal test fixtures built via `__new__` must seed), the skills tool-policy path (upstream's dynamic `SkillToolPolicyMiddleware` vs. any fork static filtering — reconcile onto the middleware and drop dead build-time filters), `scripts/check.py`'s Docker diagnostics (any upstream test that mocks `run_command` with a strict dict must tolerate the extra `docker` calls), and the `task_tool.py` / `input-box.tsx` model-override plumbing.
 
@@ -6611,15 +6612,61 @@ code runs **never in the Gateway, and only in the per-thread container**.
   `fonts-liberation2`, and pip `trimesh`, `manifold3d`, `shapely`, `rtree` and
   `cadquery==2.7.0` with `cadquery-ocp==7.8.1.1.post1` into the image's own
   `python3`, every package the image already ships held at its version by a
-  constraints file. `make sandbox-cad-image` builds the local tag
-  `deerflow-sandbox-cad:local`; `make sandbox-enable MODE=container IMAGE=cad`
-  (`scripts/sandbox_toggle.py --image cad`, container mode only) writes it as
-  `image:`. `docker/sandbox-cad/smoke.sh` runs the whole cadkit loop in the image
+  constraints file. Its local tag is `deerflow-sandbox-cad:local`.
+  `docker/sandbox-cad/smoke.sh` runs the whole cadkit loop in the image
   as uid 1000 without capabilities, under the default memory cap and with no
   network; `.github/workflows/sandbox-cad-image.yml` builds the image and runs
-  the smoke when `docker/sandbox-cad/**`, `skills/public/cad-modeling/**` or the
-  toggle change. The operator's half is in `backend/docs/CONFIGURATION.md`
-  (*The shipped example: the CAD image*).
+  the smoke when `docker/sandbox-cad/**`, `skills/public/cad-modeling/**`, the
+  toggle or `scripts/sandbox_cad_image.sh` change. The operator's half is in
+  `backend/docs/CONFIGURATION.md` (*The shipped example: the CAD image*).
+- **The CAD image sets itself up (2026-11-28).** The owner asked that it run
+  automatically after an update or a fresh install, without
+  `make sandbox-cad-image` and `IMAGE=cad` by hand:
+  - **It is per-thread container mode's default image** wherever Docker runs
+    the sandboxes: `scripts/sandbox_toggle.py enable --mode container` (so
+    `make config`'s offer and `make sandbox-enable MODE=container`) and the
+    setup wizard (`scripts/wizard/writer.py`) write it; `IMAGE=stock` writes
+    the stock pin, `IMAGE=cad` stays accepted. It is a superset of the stock
+    image, so nothing that ran there stops working.
+  - **Apple Container is the exception.** On macOS with the `container` CLI
+    (the provider's own `LocalContainerBackend._detect_runtime` rule, which
+    the preflight and `setup-sandbox.sh` also use) a locally built Docker tag
+    is invisible, so the default stays the stock pin, migration 80 skips, and
+    `ensure` does nothing there.
+  - **One script owns the image**, `scripts/sandbox_cad_image.sh`:
+    `source-hash` (the sha256 of `base <pin>`, `Dockerfile <sha256>` and
+    `requirements.txt <sha256>`), `build` (foreground, `make sandbox-cad-image`,
+    labelled `org.deerflow.sandbox-cad.source=<hash>`, so a manual build counts
+    as current), `configured CONFIG` and `ensure [--config CONFIG]`. Every
+    launch path calls `ensure` before the Gateway starts when the configured
+    image is the CAD tag: the preflight (`make dev`, `make start`),
+    `deploy.sh` (`make up`, `make up-start`), `docker.sh init` and `start`
+    (`make docker-init`, `make docker-start`) and `setup-sandbox.sh`
+    (`make setup-sandbox`). A current label: nothing. No image under the tag:
+    the stock image (pulled if missing) is tagged as the CAD image, so
+    sandboxes start at once without the CAD tools (cadkit's prerequisite
+    check tells the model), and a background build starts. A stale image (an
+    update changed the Dockerfile, the requirements or the pin) stays in use
+    while it rebuilds. The build runs detached in its own process group
+    (`nohup`, `set -m`), logs to `logs/sandbox-cad-build.log`, holds the lock
+    `logs/.sandbox-cad-build.lock` (a dead holder's lock is taken over), and
+    moves the tag only when it succeeds; a failed attempt writes
+    `logs/.sandbox-cad-build.failed` and the same sources are retried
+    automatically once per 24 hours (`make sandbox-cad-image` retries now).
+    `git pull` and a relaunch is the whole update.
+  - **Running sandboxes are never removed.** Where the Gateway is known to be
+    down the launchers already removed them (`serve.sh`'s stop,
+    `make docker-stop`), a clean Gateway shutdown destroys its own, and
+    anywhere else a live Gateway may be using them; the provider re-adopts a
+    labelled container whatever its image. `ensure` counts the ones on an
+    older image and says they keep it until they idle out or the Gateway
+    restarts.
+  - **The launch never fails for the CAD layer.** `ensure` exits 1 only when
+    no image carries the tag and none could be provided (no Docker, an
+    unreachable daemon, a failed pull of the stock image): the preflight then
+    fails the way a failed stock pull already did, and the Docker launchers
+    warn and go on.
+  - **Opt out** with `make sandbox-enable MODE=container IMAGE=stock`.
 - **The skill.** `skills/public/cad-modeling` (`SKILL.md`, `references/openscad.md`,
   `checks.md`, `fdm.md`, `strength.md`) and `scripts/cadkit.py` (`render`,
   `check`, `views`, `print`, `export [--step] [--3mf] [--zip]`, `guide`, `study`,
@@ -6640,9 +6687,20 @@ code runs **never in the Gateway, and only in the per-thread container**.
   container-mode chat; the page only fixes the paths.
 - **Config migration 79** removes the retired `cad` record (matched by module or
   package, not by name) and the unused `max_source_bytes` from the `cad-design`
-  record; `config_version` is 79 in the example and both chart copies. Like every
-  structural migration it rewrites `config.yaml` without its comments and keeps
-  `config.yaml.bak`. Migration 73 no longer delivers `cad`.
+  record. Like every structural migration it rewrites `config.yaml` without its
+  comments and keeps `config.yaml.bak`. Migration 73 no longer delivers `cad`.
+- **Config migration 80** moves an existing install to the CAD image: when the
+  sandbox section uses the AIO provider in local container mode (no
+  `base_url`, no `provisioner_url`) and its own `image:` is exactly
+  `ghcr.io/agent-infra/sandbox:1.11.0`, that one line's value becomes
+  `deerflow-sandbox-cad:local` (quotes and an inline comment kept). It is a
+  `text_transform`, a new migration kind in `scripts/config_upgrade.py`: a
+  callable on the raw text, decided from the parsed config, so the file's
+  comments survive unless another pending migration rewrites it structurally.
+  A custom image, external or provisioner mode, the local sandbox and an Apple
+  Container host are left alone; a local-sandbox install is not moved to
+  container mode, a security and Docker decision the Designs page leaves to the
+  user. `config_version` is 80 in the example and both chart copies.
 
 The package README holds the user's half, `docs/guide/cad-design.md` the guide,
 and the package `AGENTS.md` the agent's half.
@@ -6795,9 +6853,16 @@ CGAL-slow on curved booleans. The STEP is faceted: written from the mesh, each
 triangle a face, and refused above 60,000 triangles per body. The container's
 2 GiB default memory can be short for a big STEP export
 (`DEER_FLOW_SANDBOX_MEMORY=4g`). `text()` has only the DejaVu and Liberation
-fonts. The setup wizard (`scripts/wizard/writer.py`) still writes the stock
-image, so an operator who picks container mode there selects the CAD image
-afterwards with `IMAGE=cad`. Version thumbnails are not drawn. A dropped run
+fonts. The first launch after an install or an update that changes the image
+sources starts the build in the background, so the first design conversation
+may run on the stock stand-in (no OpenSCAD) and keeps that container until it
+idles out or the Gateway restarts; the automatic build was exercised against a
+stub `docker` and once against a real daemon with a trivial Dockerfile, not
+through a full CAD build started by `make dev` on the owner's host. Docker
+Desktop on macOS with the `container` CLI installed also gets the stock image,
+even under `make up`, where the Gateway's own Linux container would use Docker.
+The replaced image of a rebuild stays behind as a dangling image until
+`docker image prune`. Version thumbnails are not drawn. A dropped run
 stream is not resumed; the page polls the run's status and lists the versions
 when it ends. The page on a real phone with a GPU browser is still the owner's
 acceptance check.
@@ -6842,9 +6907,20 @@ uses; the Ultracode brief arrives); `test_context_fit_critical.py`;
 `test_extension_isolation.py` and `test_extension_injection.py`;
 `test_extension_policy.py` (`sandbox_container` by provider mode);
 `test_extension_agent_runs.py`; `test_config_upgrade_script.py -k RetiredCadPluginRemoval`
-(migration 79); `test_sandbox_toggle.py` (`--image cad`);
-`test_sandbox_cad_image.py` (the pin, the tools and modules cadkit needs, exact
-requirements, the held base packages, the workflow's paths); the frontend
+(migration 79) and `-k SandboxCadImageMigration` (migration 80: the exact pin
+in container mode only, comments kept, Apple Container skipped, an install many
+versions behind); `test_sandbox_toggle.py` (the CAD default, `--image stock`
+and `cad`, the Apple Container rule); `test_setup_wizard.py` (the wizard's
+image); `test_sandbox_cad_image.py` (the pin in the toggle, the Makefile and
+the script, the tools and modules cadkit needs, exact
+requirements, the held base packages, the workflow's paths, the labelled
+`make sandbox-cad-image`); `test_sandbox_cad_image_script.py` (the script on a
+stub `docker`: the source hash, a current image left alone, the stock stand-in
+and one background build, the lock and a dead holder's lock, the 24-hour retry,
+a stale image kept while it rebuilds, the launch never failed by the CAD layer,
+`--config` scoping, Apple Container; the preflight, `setup-sandbox.sh` and
+`docker.sh init` calling it only for the CAD tag, and `deploy.sh` and
+`docker.sh start` after the config upgrade); the frontend
 `services.test.ts` (`joinRunStream`, `threadFiles` paths and bounded reads),
 `surfaces.dom.test.ts`, `plugin-page.dom.test.tsx` and
 `thread-search-query.test.ts`; `tests/skills/test_cadkit.py` and

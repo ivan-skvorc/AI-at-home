@@ -253,10 +253,14 @@ def build_minimal_config(
     else:
         sandbox_config.pop("allow_host_bash", None)
         # The wizard writes AIO in per-thread container mode (no base_url), which
-        # spawns its own container — pin a working image (matching
-        # docker/docker-compose.sandbox.yml) so the sandbox bash works out of the
-        # box instead of the provider's broken :latest DEFAULT_IMAGE fallback.
-        sandbox_config["image"] = "ghcr.io/agent-infra/sandbox:1.11.0"
+        # spawns its own container — pin a working image so the sandbox bash works
+        # out of the box instead of the provider's broken :latest DEFAULT_IMAGE
+        # fallback. The image is the one `make sandbox-enable MODE=container`
+        # writes: the CAD image, which every launch builds (FORK.md §58), or the
+        # stock pinned tag under Apple Container.
+        import sandbox_toggle  # scripts/ is on sys.path (setup_wizard.py)
+
+        sandbox_config["image"] = sandbox_toggle.default_container_image()
         # Same debug-session budgets `make config` and `make sandbox-enable
         # MODE=container` write (scripts/sandbox_toggle.py): the example's
         # active block carries the host-local 600 s command deadline and no

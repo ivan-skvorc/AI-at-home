@@ -10,7 +10,8 @@
 #   local        — nothing to check, exit 0
 #   provisioner  — pods are managed externally, exit 0 with a note
 #   aio          — require a working container runtime and ensure the sandbox
-#                  image is present (pulling it on first run). Exits non-zero
+#                  image is present (pulling it on first run; the CAD image is
+#                  handed to scripts/sandbox_cad_image.sh ensure). Exits non-zero
 #                  with actionable guidance — including how to fall back to
 #                  LocalSandboxProvider — when the environment cannot run it.
 #
@@ -22,6 +23,9 @@
 # The file is source-guarded so tests can source the functions directly.
 
 DEFAULT_SANDBOX_IMAGE="enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest"
+# Built locally by scripts/sandbox_cad_image.sh, never pulled (FORK.md §58).
+CAD_SANDBOX_IMAGE="deerflow-sandbox-cad:local"
+SANDBOX_PREFLIGHT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Print local / aio / provisioner for the given config file.
 detect_sandbox_mode_from_config() {
@@ -184,14 +188,25 @@ sandbox_image_from_config() {
     local image=""
 
     if [ -f "$config_file" ]; then
+        # The section's own image: only, at the indent of its first key, never
+        # a nested mapping's (network_proxy: image: ...).
         image=$(awk '
-            /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; next }
+            /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; child=0; next }
             in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
-            in_sandbox && /^[[:space:]]*image:[[:space:]]*/ {
-                line=$0; sub(/^[[:space:]]*image:[[:space:]]*/, "", line);
-                sub(/[[:space:]]*#.*$/, "", line); print line; exit
+            in_sandbox && /^[[:space:]]*(#|$)/ { next }
+            in_sandbox {
+                indent = match($0, /[^[:space:]]/) - 1
+                if (!child) child = indent
+                if (indent == child && $0 ~ /^[[:space:]]*image:/) {
+                    line=$0; sub(/^[[:space:]]*image:[[:space:]]*/, "", line);
+                    sub(/[[:space:]]*#.*$/, "", line); print line; exit
+                }
             }
         ' "$config_file")
+        # A quoted scalar names the same image.
+        case "$image" in
+            \"*\" | \'*\') image="${image#?}"; image="${image%?}" ;;
+        esac
     fi
 
     if [ -n "$image" ]; then
@@ -260,13 +275,18 @@ aio_sandbox_preflight() {
     fi
 
     image="$(sandbox_image_from_config "$config_file")"
-    if docker image inspect "$image" >/dev/null 2>&1; then
+    if [ "$image" = "$CAD_SANDBOX_IMAGE" ]; then
+        # A local-only tag that builds itself: scripts/sandbox_cad_image.sh keeps
+        # it current, in the background, and never holds the launch for the CAD
+        # layer. It fails only when no image at all carries the tag (the stock
+        # image could not be pulled), the case a failed pull fails below too.
+        if ! bash "$SANDBOX_PREFLIGHT_DIR/sandbox_cad_image.sh" ensure; then
+            echo "✗ Sandbox: no image carries '$image' yet (see above)." >&2
+            _aio_fallback_hint
+            return 1
+        fi
+    elif docker image inspect "$image" >/dev/null 2>&1; then
         echo "✓ Sandbox image present: $image"
-    elif [ "$image" = "deerflow-sandbox-cad:local" ]; then
-        # A local-only tag: there is nothing to pull, and a pull error would blame the network.
-        echo "✗ Sandbox: the CAD image '$image' is built locally and is not present." >&2
-        echo "  Build it with: make sandbox-cad-image (or go back to the stock image: make sandbox-enable MODE=container)" >&2
-        return 1
     else
         echo "Sandbox image not found locally — pulling $image"
         echo "  (first run only; this image is large and can take several minutes)"

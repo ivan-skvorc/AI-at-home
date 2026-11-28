@@ -9,7 +9,7 @@ The existing ``environment:`` block is preserved across both directions.
 Usage:
     python3 scripts/sandbox_toggle.py enable                    # → AIO external mode (localhost:8091)
     python3 scripts/sandbox_toggle.py enable --mode container   # → AIO local container mode (per-thread containers)
-    python3 scripts/sandbox_toggle.py enable --mode container --image cad  # → the same, on the CAD image
+    python3 scripts/sandbox_toggle.py enable --mode container --image stock  # → the same, on the stock image
     python3 scripts/sandbox_toggle.py disable                   # → LocalSandboxProvider default
 
 Modes for ``enable``:
@@ -20,13 +20,17 @@ Modes for ``enable``:
   thread's user-data directories, so /mnt/user-data is host-backed — uploads,
   outputs, and present_files all work. Best mode for clone-and-debug workflows.
 
-Images for container mode: the stock pinned tag, or ``--image cad`` for the CAD
-image that ``make sandbox-cad-image`` builds from it (docker/sandbox-cad). An
-image means nothing to external mode, whose container `make sandbox-up` starts,
-so ``--image`` is refused there. When the config is already in container mode,
+Images for container mode: the CAD image (``--image cad``, the default where
+Docker runs the sandboxes), built locally FROM the stock pinned tag
+(docker/sandbox-cad) by scripts/sandbox_cad_image.sh on the next launch, or the
+stock tag itself (``--image stock``). The CAD image is a superset of the stock
+one. On macOS with Apple Container (the runtime the AIO provider prefers there)
+a local Docker tag is invisible, so the default is the stock tag. An image means
+nothing to external mode, whose container `make sandbox-up` starts, so
+``--image`` is refused there. When the config is already in container mode,
 only the ``image:`` line changes, so ``devices:``, ``expose_ports:`` and the
 other keys an operator set survive the switch; without ``--image`` that line
-goes back to the stock tag.
+goes back to the default.
 
 Guarantees:
 - config.yaml is backed up to config.yaml.bak before any write.
@@ -40,6 +44,7 @@ Guarantees:
 from __future__ import annotations
 
 import importlib.util
+import platform
 import re
 import shutil
 import sys
@@ -58,10 +63,27 @@ LOCAL_PROVIDER = "deerflow.sandbox.local:LocalSandboxProvider"
 AIO_SANDBOX_IMAGE = "ghcr.io/agent-infra/sandbox:1.11.0"
 
 # Images ``--image`` can name. The CAD image is built locally FROM the tag above
-# (docker/sandbox-cad, `make sandbox-cad-image`); there is no registry to pull
-# it from, so the Gateway's first container fails until it is built.
+# (docker/sandbox-cad); there is no registry to pull it from. Every launch path
+# runs scripts/sandbox_cad_image.sh ensure, which tags the stock image as the CAD
+# image until the real one is built in the background (FORK.md §58).
 CAD_SANDBOX_IMAGE = "deerflow-sandbox-cad:local"
-NAMED_IMAGES = {"cad": CAD_SANDBOX_IMAGE}
+NAMED_IMAGES = {"cad": CAD_SANDBOX_IMAGE, "stock": AIO_SANDBOX_IMAGE}
+
+
+def apple_container_runtime() -> bool:
+    """True on macOS with Apple Container's CLI, where the AIO provider runs sandboxes.
+
+    The provider's LocalContainerBackend prefers Apple Container on Darwin, and
+    scripts/sandbox-preflight.sh, setup-sandbox.sh and sandbox_cad_image.sh test
+    the same two facts. Apple Container cannot see a locally built Docker tag.
+    """
+    return platform.system() == "Darwin" and shutil.which("container") is not None
+
+
+def default_container_image() -> str:
+    """The image container mode writes when none is named: CAD, except under Apple Container."""
+    return AIO_SANDBOX_IMAGE if apple_container_runtime() else CAD_SANDBOX_IMAGE
+
 
 DEFAULT_ENVIRONMENT = ["  environment:", "    GITHUB_TOKEN: $GITHUB_TOKEN"]
 
@@ -185,7 +207,7 @@ def build_enabled_section(environment: list[str] | None) -> list[str]:
     return lines
 
 
-def build_enabled_container_section(environment: list[str] | None, image: str = AIO_SANDBOX_IMAGE) -> list[str]:
+def build_enabled_container_section(environment: list[str] | None, image: str = CAD_SANDBOX_IMAGE) -> list[str]:
     """Build the AIO local-container-mode sandbox section (per-thread containers)."""
     lines = [
         "sandbox:",
@@ -194,8 +216,9 @@ def build_enabled_container_section(environment: list[str] | None, image: str = 
         "  # and mounts that thread's user-data directories, so /mnt/user-data is",
         "  # host-backed (uploads, outputs, and present_files all work). Requires a",
         "  # local Docker daemon; no `make sandbox-up` needed.",
-        "  # Pinned image (matches docker/docker-compose.sandbox.yml), or the CAD image",
-        f"  # ({CAD_SANDBOX_IMAGE}) that `make sandbox-cad-image` builds FROM it. Do NOT",
+        f"  # The CAD image ({CAD_SANDBOX_IMAGE}) is built on this host FROM the pinned",
+        f"  # {AIO_SANDBOX_IMAGE} (docker/docker-compose.sandbox.yml) and adds the CAD",
+        "  # tools; every launch keeps it current. IMAGE=stock pins the stock tag. Do NOT",
         "  # drop to :latest — that mirror tag lacks the /v1/bash/* routes the agent needs.",
         f"  image: {image}",
         "  # Wall-clock deadline for one bash command in the sandbox; raise it for",
@@ -289,8 +312,12 @@ def switch_image(config_path: Path, lines: list[str], start: int, end: int, imag
 
 def print_image_hint(image: str, *, containers_may_run: bool = True) -> None:
     """Say what the operator does next after the container image changed."""
-    if image == CAD_SANDBOX_IMAGE:
-        print(f"  {CAD_SANDBOX_IMAGE} is built locally, never pulled: run `make sandbox-cad-image` first.")
+    if image == CAD_SANDBOX_IMAGE and apple_container_runtime():
+        print(f"  ⚠ Apple Container runs the sandboxes here and cannot see the local Docker tag {CAD_SANDBOX_IMAGE};")
+        print("    go back with `make sandbox-enable MODE=container IMAGE=stock`.")
+    elif image == CAD_SANDBOX_IMAGE:
+        print(f"  {CAD_SANDBOX_IMAGE} builds itself: the next start (make dev, make up) builds it in the background")
+        print("  and starts sandboxes from the stock image until it is done. `make sandbox-cad-image` builds it now.")
     if not containers_may_run:
         return
     # A restarted Gateway adopts a labelled sandbox container whatever its image
@@ -315,7 +342,7 @@ def toggle(action: str, config_path: Path, mode: str = "external", image: str | 
         print("✗ --image applies only to `enable --mode container`: external mode connects to the one")
         print("  container `make sandbox-up` starts, which never uses the configured image.")
         return 2
-    target_image = NAMED_IMAGES[image] if image is not None else AIO_SANDBOX_IMAGE
+    target_image = NAMED_IMAGES[image] if image is not None else default_container_image()
     safe_load_guarded, duplicate_key_error = _load_yaml_guard()
     raw = config_path.read_text(encoding="utf-8")
     try:
