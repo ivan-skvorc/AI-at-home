@@ -1751,6 +1751,14 @@ export interface Translations {
       withUnread: (label: string) => string;
       /** A nested row's label. */
       label: (title: string, parentTitle: string) => string;
+      /** Move to folder hint on a row that follows its conversation's folder. */
+      followsFolder: string;
+      /** Move to project hint on a row that follows its conversation's project. */
+      followsProject: string;
+      /** A move to the root list left these rows in their conversation's folder. */
+      keptInFolder: (count: number) => string;
+      /** What to do instead, under `keptInFolder`. */
+      keptInFolderHint: string;
     };
     loadMoreToSearch: string;
     loadingMore: string;

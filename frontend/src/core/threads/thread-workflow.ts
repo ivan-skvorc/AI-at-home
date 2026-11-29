@@ -23,6 +23,7 @@
 import type { LocalSettings } from "@/core/settings/local";
 
 import { holdsWorkflowSelection } from "./deviation-monitor";
+import { DEERFLOW_ORIGIN_KEY } from "./origin";
 
 /** Thread-metadata key holding the conversation's own workflow selection. */
 export const THREAD_WORKFLOW_METADATA_KEY = "deerflow_workflow";
@@ -147,6 +148,64 @@ export function latestRunModelName(
   return null;
 }
 
+/** A run as the runs list returns it, for the fields the seed reads. */
+type RunForSeed = { model_name?: unknown; metadata?: unknown };
+
+/** Whether an extension started the run: its server-owned origin says so. */
+function startedByExtension(run: RunForSeed): boolean {
+  const metadata = run.metadata;
+  if (typeof metadata !== "object" || metadata === null) {
+    return false;
+  }
+  const origin: unknown = Reflect.get(metadata, DEERFLOW_ORIGIN_KEY);
+  return (
+    typeof origin === "object" &&
+    origin !== null &&
+    Reflect.get(origin, "kind") === "extension"
+  );
+}
+
+/**
+ * What `seedThreadWorkflow` reads from an opening conversation's runs.
+ *
+ * A thread an extension created takes the model of the newest run the
+ * extension started, and that model beats the record. Once the user has run
+ * the thread from the composer since, it is a conversation like any other:
+ * its record (what the composer wrote) wins, and a model the user picked for
+ * one turn never becomes its selection. `failed` is a runs read that failed,
+ * which reads as "no run model" so the seed does not wait forever.
+ */
+export function runModelSeed({
+  runs,
+  failed,
+  extensionThread,
+}: {
+  runs: readonly RunForSeed[] | undefined;
+  failed: boolean;
+  extensionThread: boolean;
+}): { runModelName: string | null | undefined; preferRunModel: boolean } {
+  if (failed) {
+    return { runModelName: null, preferRunModel: extensionThread };
+  }
+  if (!extensionThread || runs === undefined) {
+    return {
+      runModelName: latestRunModelName(runs),
+      preferRunModel: extensionThread,
+    };
+  }
+  for (const run of runs) {
+    if (!startedByExtension(run)) {
+      // The user ran it from the composer after the extension's last run.
+      return { runModelName: latestRunModelName(runs), preferRunModel: false };
+    }
+    const modelName = latestRunModelName([run]);
+    if (modelName) {
+      return { runModelName: modelName, preferRunModel: true };
+    }
+  }
+  return { runModelName: null, preferRunModel: true };
+}
+
 /**
  * What an opening conversation adopts, from its own record and its newest
  * run's model. `undefined` means "wait": what it needs has not loaded yet.
@@ -154,11 +213,12 @@ export function latestRunModelName(
  * - An ordinary chat keeps its record: a model picked for one turn would make
  *   "the last run" misreport the conversation's selection. Without a record it
  *   adopts the model its last run used, which beats the browser's default.
- * - A thread an extension created (`preferRunModel`) was never shown in a
- *   composer, so its run is the only witness of its model, and a record on it
- *   may be a default an older build wrote there. The run's model wins over the
- *   record; with neither, it waits, so the browser's default is never recorded
- *   as what the child ran on.
+ * - A thread an extension created and the user has not run since
+ *   (`preferRunModel`, see `runModelSeed`) was never shown in a composer, so
+ *   its run is the only witness of its model, and a record on it may be a
+ *   default an older build wrote there. The run's model wins over the record;
+ *   with neither, it waits, so the browser's default is never recorded as
+ *   what the child ran on.
  */
 export function seedThreadWorkflow({
   recorded,

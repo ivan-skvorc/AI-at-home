@@ -25,6 +25,8 @@ function childThread(metadata: Record<string, unknown> = {}): MockThread {
     title: "Workflow 1234abcd / review",
     metadata: { deerflow_origin: EXTENSION_ORIGIN, ...metadata },
     run_model_name: "recorded-model",
+    // The extension started its run, as `AgentRuns` stamps it.
+    run_origin: EXTENSION_ORIGIN,
   };
 }
 
@@ -120,6 +122,32 @@ test("the run's model replaces a default an older build recorded on the child", 
   expect(new Set(patches.map((patch) => patch.model_name))).toEqual(
     new Set(["recorded-model"]),
   );
+});
+
+test("after the user runs the child with a one-turn model, its record wins", async ({
+  page,
+}) => {
+  // The user picked Recorded Model here, then sent one turn on First Model
+  // ("this turn only"): the newest run is the user's, on the one-turn model.
+  mockLangGraphAPI(page, {
+    threads: [
+      {
+        ...childThread({ deerflow_workflow: { model_name: "recorded-model" } }),
+        run_model_name: "first-model",
+        run_origin: undefined,
+      },
+    ],
+  });
+  await serveModels(page);
+  const patches = await collectWorkflowPatches(page);
+
+  await page.goto(`/workspace/chats/${CHILD_ID}`);
+
+  await expect(
+    page.getByRole("button", { name: /Recorded Model/ }),
+  ).toBeVisible({ timeout: 15_000 });
+  await page.waitForTimeout(500);
+  expect(patches.map((patch) => patch.model_name)).not.toContain("first-model");
 });
 
 test("a custom agent's child thread shows the model its run used", async ({

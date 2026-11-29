@@ -27,6 +27,7 @@ import type { LoadedContribution } from "@/core/extensions/registry";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { THREAD_CONTEXT_KEY_PREFIX } from "@/core/settings/local";
+import { threadTokenUsageQueryKey } from "@/core/threads/token-usage";
 
 /**
  * `SurfaceContext.composerControls` with real React, the real settings store
@@ -126,12 +127,13 @@ function install(
   return handles;
 }
 
-function renderPage() {
+function renderPage(
   // A plugin page also offers the chat header's usage indicator (threadUsage),
   // which reads its thread's usage through react-query.
-  const client = new QueryClient({
+  client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
-  });
+  }),
+) {
   return render(
     <QueryClientProvider client={client}>
       <I18nContext.Provider
@@ -341,5 +343,34 @@ describe("composer controls on a plugin page", () => {
     expect(
       mounts[1]!.slot.querySelectorAll('[data-slot="composer-controls-host"]'),
     ).toHaveLength(1);
+  });
+});
+
+describe("the chat header's usage indicator on a plugin page", () => {
+  test("PluginSurfaces hands the page threadUsage, and it renders the indicator", async () => {
+    install("usage");
+    // Usage already read, so the indicator renders without a Gateway.
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    client.setQueryData(threadTokenUsageQueryKey("t1"), null);
+    renderPage(client);
+    await waitFor(() => expect(mounts).toHaveLength(1));
+    const usage = mounts[0]!.context.threadUsage;
+    // Optional in the contract, so a page only hides its slot without it:
+    // nothing else fails when the host stops passing it.
+    expect(usage).toBeDefined();
+    const element = document.createElement("div");
+    mounts[0]!.slot.append(element);
+    act(() => {
+      usage!.mount(element, { threadId: "t1" });
+    });
+    await waitFor(() =>
+      expect(
+        element
+          .querySelector('[data-slot="composer-controls-host"]')
+          ?.shadowRoot?.querySelector('[data-slot="plugin-thread-usage"]'),
+      ).toBeTruthy(),
+    );
   });
 });

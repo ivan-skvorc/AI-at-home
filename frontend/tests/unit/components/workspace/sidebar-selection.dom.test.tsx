@@ -80,6 +80,7 @@ import { AuthProvider } from "@/core/auth/AuthProvider";
 import type { User } from "@/core/auth/types";
 import { I18nProvider } from "@/core/i18n/context";
 import { CHAT_FOLDERS_EXPANDED_STORAGE_KEY } from "@/core/threads/chat-folders";
+import { CHAT_DND_THREAD_MIME } from "@/core/threads/dnd";
 import {
   INFINITE_THREADS_QUERY_KEY_PREFIX,
   type InfiniteThreadsData,
@@ -647,6 +648,68 @@ describe("sidebar multi-select over sub-conversations", () => {
     step("s2", "Launch step two"),
     thread("r2", "Root two"),
   ];
+
+  // The conversation is filed in Work; its steps have no folder of their own.
+  const FILED = [
+    thread("r1", "Root one"),
+    thread("p1", "Plan the launch", WORK),
+    step("s1", "Launch step one"),
+    thread("w1", "Work one", WORK),
+  ];
+  const KEPT_IN_FOLDER = [
+    "The sub-conversation stays in its conversation's folder",
+    {
+      description:
+        "File it in another folder, or move the conversation itself.",
+    },
+  ];
+
+  test("a step dropped on the root list stays in its conversation's folder, and says so", async () => {
+    window.localStorage.setItem(
+      EXPANDED_PARENTS_STORAGE_KEY,
+      JSON.stringify(["p1"]),
+    );
+    renderSidebar({ threads: FILED });
+    await screen.findByTestId("thread-children-toggle");
+    const inFolder = () =>
+      screen.getByTestId("chat-folder-children").contains(rowLink("s1"));
+    expect(inFolder()).toBe(true);
+
+    const root = screen.getByTestId("chat-root-list");
+    const dataTransfer = {
+      types: [CHAT_DND_THREAD_MIME],
+      getData: (type: string) => (type === CHAT_DND_THREAD_MIME ? "s1" : ""),
+      dropEffect: "move",
+    };
+    fireEvent.dragOver(root, { dataTransfer });
+    fireEvent.drop(root, { dataTransfer });
+    await act(async () => undefined);
+
+    // Nothing to clear: it has no folder of its own, so it would only follow
+    // its conversation back into Work.
+    expect(patchBodies()).toEqual([]);
+    expect(mocks.toast.info).toHaveBeenCalledWith(...KEPT_IN_FOLDER);
+    expect(inFolder()).toBe(true);
+  });
+
+  test("Move to the root list moves the filed chats and reports the steps that stay", async () => {
+    window.localStorage.setItem(
+      EXPANDED_PARENTS_STORAGE_KEY,
+      JSON.stringify(["p1"]),
+    );
+    renderSidebar({ threads: FILED });
+    await startSelecting();
+    fireEvent.click(checkbox("Launch step one"));
+    fireEvent.click(checkbox("Work one"));
+    openMenu(screen.getByTestId("chat-selection-move"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "No folder" }));
+
+    await waitFor(() => expect(patchBodies()).toHaveLength(1));
+    expect(patchBodies()).toEqual([
+      ["w1", { metadata: { deerflow_folder: null } }],
+    ]);
+    expect(mocks.toast.info).toHaveBeenCalledWith(...KEPT_IN_FOLDER);
+  });
 
   test("a range runs through an open group's rows and skips a closed group's", async () => {
     window.localStorage.setItem(

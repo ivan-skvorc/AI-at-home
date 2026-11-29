@@ -3,6 +3,7 @@
 import {
   useQueries,
   useQueryClient,
+  type Query,
   type QueryObserverResult,
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
@@ -32,10 +33,28 @@ import { expandParents } from "./use-expanded-parents";
  */
 export const MAX_LOOKED_UP_PARENTS = 20;
 
-// A parent's placement changes reach this cache through the thread mutations
-// (they patch every `["thread", "metadata", id]` entry), so a long stale time
-// costs nothing and keeps a busy sidebar from re-reading parents.
+// This tab's own placement changes reach this cache through the thread
+// mutations (they patch every `["thread", "metadata", id]` entry), so a long
+// stale time keeps a busy sidebar from re-reading parents. Changes made in
+// another tab or on another device do not: a copy older than the thread list
+// is read again (`staleTimeOfLookup`), because the list may have dropped that
+// parent for being deleted or archived there.
 const PARENT_LOOKUP_STALE_TIME_MS = 10 * 60 * 1000;
+
+/**
+ * How long a looked-up parent's cached copy is trusted. A copy older than the
+ * loaded list is stale at once: the chat page caches a conversation under the
+ * same key, and when a later list refetch no longer holds that conversation,
+ * the copy would put a deleted or archived parent back into the sidebar. Only
+ * a newly looked-up (or remounted) entry is read again; one already watched
+ * keeps its copy until the long stale time runs out.
+ */
+function staleTimeOfLookup(
+  lookupUpdatedAt: number,
+  listUpdatedAt: number,
+): number {
+  return lookupUpdatedAt < listUpdatedAt ? 0 : PARENT_LOOKUP_STALE_TIME_MS;
+}
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
@@ -107,14 +126,19 @@ export type SidebarThreadList = Pick<
  *   the parents that nest it.
  * - **reveals the open conversation**: the groups that hold it are opened, and
  *   stay open, as a file explorer reveals the open file. The user can close
- *   them again.
+ *   them again; opening another conversation in a closed group reopens it.
  */
 export function useSidebarThreadList(
   activeThreadId?: string | null,
 ): SidebarThreadList {
   const staticDemo = isStaticWebsiteOnly();
-  const { data, fetchNextPage, hasNextPage, isFetchingNextPage } =
-    useInfiniteThreads({ archived: staticDemo ? undefined : false });
+  const {
+    data,
+    dataUpdatedAt: listUpdatedAt,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteThreads({ archived: staticDemo ? undefined : false });
   const model = useMemo(
     () => buildThreadListModel(data?.pages ?? []),
     [data?.pages],
@@ -154,7 +178,8 @@ export function useSidebarThreadList(
       queryKey: threadMetadataQueryKey(threadId),
       queryFn: () => fetchParentThread(threadId),
       enabled: !staticDemo,
-      staleTime: PARENT_LOOKUP_STALE_TIME_MS,
+      staleTime: (query: Query<AgentThread | null>) =>
+        staleTimeOfLookup(query.state.dataUpdatedAt, listUpdatedAt),
       retry: false,
       refetchOnWindowFocus: false,
     })),
@@ -271,11 +296,16 @@ export function useSidebarThreadList(
         : "",
     [activeThreadId, nesting],
   );
+  // Runs again for every conversation opened, not only for a new chain of
+  // parents: two steps of one conversation share the chain, so a group the
+  // user closed while on the first would otherwise hide the second. A rebuilt
+  // nesting with the same chain and the same open thread leaves the user's
+  // collapse alone.
   useEffect(() => {
     if (revealKey) {
       expandParents(revealKey.split("\n"));
     }
-  }, [revealKey]);
+  }, [activeThreadId, revealKey]);
 
   return {
     data,

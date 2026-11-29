@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 
 import {
   DesignBackend,
@@ -279,6 +279,41 @@ test("a card looks for its render only when it scrolls near view", async ({
   await card(page, "Part 40").scrollIntoViewIfNeeded();
   await expect(thumbnail(page, "Part 40")).toHaveAttribute("src", render(1));
   expect(lookups()).toBeGreaterThan(seen);
+});
+
+test("a slow answer to an earlier list request never draws over a newer one", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  await backend.seed("Live part");
+  const trashed = await backend.seed("Trashed part");
+  trashed.deleted_at = new Date().toISOString();
+  // Hold the first list_designs (the live list) until the trash has answered.
+  let release: () => void = () => undefined;
+  let first: Request | null = null;
+  await page.route(
+    "**/api/plugins/cad-design/actions/list_designs",
+    async (route) => {
+      if (!first) {
+        first = route.request();
+        await new Promise<void>((resolve) => (release = resolve));
+      }
+      await route.fallback();
+    },
+  );
+  await page.goto(pageURL);
+  await expect.poll(() => first !== null).toBe(true);
+
+  await page.getByRole("button", { name: "Trash" }).click();
+  await expect(card(page, "Trashed part")).toBeVisible();
+  const lateAnswer = page.waitForResponse(
+    (response) => response.request() === first,
+  );
+  release();
+  await lateAnswer;
+  await page.waitForTimeout(500);
+  await expect(card(page, "Live part")).toHaveCount(0);
+  await expect(card(page, "Trashed part")).toBeVisible();
 });
 
 test("the composer's model picker, mode and effort choose the run, and the prompt carries the chat's run context", async ({

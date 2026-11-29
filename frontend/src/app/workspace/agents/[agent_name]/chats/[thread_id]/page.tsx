@@ -94,8 +94,8 @@ import {
 import { threadOriginOf } from "@/core/threads/origin";
 import { modeUsesSubagents } from "@/core/threads/run-context";
 import {
-  latestRunModelName,
   localSelectionWins,
+  runModelSeed,
   type ThreadWorkflow,
 } from "@/core/threads/thread-workflow";
 import {
@@ -182,12 +182,13 @@ export default function AgentChatPage() {
     isNewThread,
     isMock,
     metadata: threadMetadata.data?.metadata,
-    runModelName: threadRuns.isError
-      ? null
-      : latestRunModelName(threadRuns.data),
-    preferRunModel: threadMetadata.data
-      ? threadOriginOf(threadMetadata.data)?.kind === "extension"
-      : false,
+    ...runModelSeed({
+      runs: threadRuns.data,
+      failed: threadRuns.isError,
+      extensionThread: threadMetadata.data
+        ? threadOriginOf(threadMetadata.data)?.kind === "extension"
+        : false,
+    }),
     context: settings.context,
     applyWorkflow: useCallback(
       (workflow: ThreadWorkflow, recorded: ThreadWorkflow | null) => {

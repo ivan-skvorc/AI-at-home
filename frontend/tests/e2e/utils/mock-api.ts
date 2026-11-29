@@ -77,6 +77,8 @@ export type MockThread = {
   unread?: boolean;
   /** `model_name` of the thread's mocked run (the model it ran on); default null. */
   run_model_name?: string;
+  /** `metadata.deerflow_origin` of the thread's mocked run; default none (the user started it). */
+  run_origin?: Record<string, unknown>;
 };
 
 export type MockProject = {
@@ -2390,7 +2392,9 @@ export function mockLangGraphAPI(
                   thread_id: matchingThread.thread_id,
                   assistant_id: "lead_agent",
                   status: "success",
-                  metadata: {},
+                  metadata: matchingThread.run_origin
+                    ? { deerflow_origin: matchingThread.run_origin }
+                    : {},
                   kwargs: {},
                   created_at: "2025-01-01T00:00:00Z",
                   updated_at:

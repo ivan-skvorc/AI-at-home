@@ -25,7 +25,8 @@ import {
  *   that chat had been talking to. A thread with no record adopts the model its
  *   newest run used, and for a thread an extension created that run's model
  *   wins over the record (`seedThreadWorkflow`), because nothing a composer
- *   chose was ever recorded there.
+ *   chose was ever recorded there, until the user runs it from the composer
+ *   (`runModelSeed`).
  * - **Record.** When the selection changes, write it back to the thread. The
  *   PATCH is the narrow workflow shape the Gateway exempts from bumping
  *   `updated_at`, so changing a model never reshuffles the recency-ordered
@@ -50,11 +51,14 @@ export function useThreadWorkflowMemory({
   /** The open thread's metadata, once it has loaded. */
   metadata: Record<string, unknown> | null | undefined;
   /**
-   * The newest run's model (`latestRunModelName`): `undefined` while the runs
-   * load, `null` when none reports one or the read failed.
+   * The newest run's model (`runModelSeed`): `undefined` while the runs load,
+   * `null` when none reports one or the read failed.
    */
   runModelName: string | null | undefined;
-  /** The run's model wins over the record: a thread an extension created. */
+  /**
+   * The run's model wins over the record: a thread an extension created, and
+   * its newest run is one the extension started (`runModelSeed`).
+   */
   preferRunModel: boolean;
   context: LocalSettings["context"];
   /**

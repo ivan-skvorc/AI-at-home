@@ -92,8 +92,8 @@ import { useMaybeLiveChatSlots } from "@/core/threads/live-chat-slots-context";
 import { threadOriginOf } from "@/core/threads/origin";
 import { modeUsesSubagents } from "@/core/threads/run-context";
 import {
-  latestRunModelName,
   localSelectionWins,
+  runModelSeed,
   type ThreadWorkflow,
 } from "@/core/threads/thread-workflow";
 import {
@@ -255,16 +255,17 @@ function ChatInstanceContent({
     isNewThread,
     isMock,
     metadata: threadMetadata.data?.metadata,
-    // A failed read is "no run model", or seeding would wait forever: the
-    // query does not retry.
-    runModelName: threadRuns.isError
-      ? null
-      : latestRunModelName(threadRuns.data),
     // A child thread an extension started was never shown in a composer: the
-    // model its run used is the only witness of what it ran on.
-    preferRunModel: threadMetadata.data
-      ? threadOriginOf(threadMetadata.data)?.kind === "extension"
-      : false,
+    // model its run used is the only witness of what it ran on, until the
+    // user runs it from the composer. A failed read is "no run model", or
+    // seeding would wait forever: the query does not retry.
+    ...runModelSeed({
+      runs: threadRuns.data,
+      failed: threadRuns.isError,
+      extensionThread: threadMetadata.data
+        ? threadOriginOf(threadMetadata.data)?.kind === "extension"
+        : false,
+    }),
     context: settings.context,
     applyWorkflow: useCallback(
       (workflow: ThreadWorkflow, recorded: ThreadWorkflow | null) => {

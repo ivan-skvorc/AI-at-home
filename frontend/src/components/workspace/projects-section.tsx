@@ -131,6 +131,9 @@ function ProjectThreadGroup({
                 branchEntry={row?.branchEntry}
                 nestDepth={row?.nestDepth}
                 extensionParent={row?.extensionParent}
+                inheritedProjectId={
+                  nesting.parentOf.has(thread.thread_id) ? project.id : null
+                }
                 subConversations={
                   row?.children
                     ? {

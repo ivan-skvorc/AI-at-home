@@ -21,6 +21,7 @@ import {
   latestRunModelName,
   localSelectionWins,
   readThreadWorkflow,
+  runModelSeed,
   seedThreadWorkflow,
   workflowChanged,
   workflowOfContext,
@@ -175,6 +176,67 @@ describe("latestRunModelName", () => {
       ]),
     ).toBe("older-model");
     expect(latestRunModelName([{ model_name: null }])).toBeNull();
+  });
+});
+
+describe("runModelSeed", () => {
+  const BY_EXTENSION = {
+    deerflow_origin: { kind: "extension", namespace: "community.workflows" },
+  };
+  const seed = (
+    runs: { model_name?: unknown; metadata?: unknown }[] | undefined,
+    extensionThread = true,
+  ) => runModelSeed({ runs, failed: false, extensionThread });
+
+  test("an ordinary chat reads its newest run and never prefers it", () => {
+    expect(seed([{ model_name: "run-model" }], false)).toEqual({
+      runModelName: "run-model",
+      preferRunModel: false,
+    });
+    expect(seed(undefined, false)).toEqual({
+      runModelName: undefined,
+      preferRunModel: false,
+    });
+  });
+
+  test("an extension's thread prefers the model of the run the extension started", () => {
+    expect(seed(undefined)).toEqual({
+      runModelName: undefined,
+      preferRunModel: true,
+    });
+    expect(
+      seed([
+        { model_name: null, metadata: BY_EXTENSION },
+        { model_name: "step-model", metadata: BY_EXTENSION },
+      ]),
+    ).toEqual({ runModelName: "step-model", preferRunModel: true });
+    expect(seed([])).toEqual({ runModelName: null, preferRunModel: true });
+  });
+
+  test("once the user runs an extension's thread, its record wins again", () => {
+    // A one-turn model choice: the user's run is newest and ran another model.
+    expect(
+      seed([
+        { model_name: "one-turn-model", metadata: {} },
+        { model_name: "step-model", metadata: BY_EXTENSION },
+      ]),
+    ).toEqual({ runModelName: "one-turn-model", preferRunModel: false });
+    // The extension ran it again after the user: its run wins again.
+    expect(
+      seed([
+        { model_name: "step-model", metadata: BY_EXTENSION },
+        { model_name: "one-turn-model" },
+      ]),
+    ).toEqual({ runModelName: "step-model", preferRunModel: true });
+  });
+
+  test("a failed read is no run model, so the seed does not wait forever", () => {
+    expect(
+      runModelSeed({ runs: undefined, failed: true, extensionThread: true }),
+    ).toEqual({ runModelName: null, preferRunModel: true });
+    expect(
+      runModelSeed({ runs: undefined, failed: true, extensionThread: false }),
+    ).toEqual({ runModelName: null, preferRunModel: false });
   });
 });
 

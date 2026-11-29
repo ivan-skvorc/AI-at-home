@@ -212,6 +212,7 @@ export function ThreadSidebarItem({
   nestDepth = 0,
   extensionParent,
   subConversations,
+  inheritedProjectId = null,
 }: {
   thread: AgentThread;
   isActive: boolean;
@@ -225,6 +226,11 @@ export function ThreadSidebarItem({
   extensionParent?: AgentThread | undefined;
   /** Set on a conversation that lists sub-conversations under it. */
   subConversations?: ThreadSubConversations | undefined;
+  /**
+   * The project a sub-conversation renders in because its conversation is
+   * there (FORK.md §59); `null` for a row that places itself.
+   */
+  inheritedProjectId?: string | null | undefined;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -629,6 +635,7 @@ export function ThreadSidebarItem({
             </DropdownMenuItem>
             <MoveToProjectMenu
               thread={thread}
+              inheritedProjectId={inheritedProjectId}
               onNewProject={() => setNewProjectDialogOpen(true)}
               onMoveProject={handleMoveProject}
             />
@@ -963,7 +970,19 @@ export function RecentChatList() {
   const handleMoveToFolder = useCallback(
     (threadId: string, folderId: string | null) => {
       const current = threadsById.get(threadId);
-      if (current && folderIdOfThread(current) === folderId) {
+      // Where the row renders, not its own key: a sub-conversation shown in
+      // its conversation's folder is already there.
+      if (current && effectiveFolderIdOf(current, nesting) === folderId) {
+        return;
+      }
+      if (folderId === null && nesting.parentOf.has(threadId)) {
+        // With no folder of its own a sub-conversation follows its
+        // conversation, so the root list cannot hold it while the
+        // conversation is filed. Say so rather than accept a drop that
+        // changes nothing.
+        toast.info(t.chats.subConversations.keptInFolder(1), {
+          description: t.chats.subConversations.keptInFolderHint,
+        });
         return;
       }
       if (folderId) {
@@ -984,7 +1003,14 @@ export function RecentChatList() {
         },
       );
     },
-    [expandFolder, moveThreadToFolder, t.chats.folders.moveFailed, threadsById],
+    [
+      expandFolder,
+      moveThreadToFolder,
+      nesting,
+      t.chats.folders.moveFailed,
+      t.chats.subConversations,
+      threadsById,
+    ],
   );
 
   const { mutateAsync: moveThreadsToFolder, isPending: isMovingThreads } =
@@ -1000,12 +1026,31 @@ export function RecentChatList() {
   const handleMoveSelection = useCallback(
     async (threadIds: readonly string[], folder: ChatFolder | null) => {
       const folderId = folder?.id ?? null;
+      // Sub-conversations that follow a filed conversation cannot go to the
+      // root list (see `handleMoveToFolder`); they are reported, not skipped
+      // without a word.
+      let keptInFolder = 0;
       const toMove = threadIds.filter((threadId) => {
         const current = threadsById.get(threadId);
-        return !current || folderIdOfThread(current) !== folderId;
+        if (!current) {
+          return true;
+        }
+        if (effectiveFolderIdOf(current, nesting) === folderId) {
+          return false;
+        }
+        if (folderId === null && nesting.parentOf.has(threadId)) {
+          keptInFolder += 1;
+          return false;
+        }
+        return true;
       });
       if (folderId) {
         expandFolder(folderId);
+      }
+      if (keptInFolder > 0) {
+        toast.info(t.chats.subConversations.keptInFolder(keptInFolder), {
+          description: t.chats.subConversations.keptInFolderHint,
+        });
       }
       if (toMove.length === 0) {
         selectionApi?.store.remove(threadIds);
@@ -1143,6 +1188,11 @@ export function RecentChatList() {
   const renderThreadRow = useCallback(
     (thread: AgentThread, rowList: SidebarRowList) => {
       const row = rowList.rowsById.get(thread.thread_id);
+      // A sub-conversation that follows its conversation renders in the
+      // conversation's folder and project, so the menus check those.
+      const effectiveFolder = effectiveFolderIdOf(thread, nesting);
+      const follows = nesting.parentOf.has(thread.thread_id);
+      const followsFolder = follows && effectiveFolder !== null;
       return (
         <ThreadSidebarItem
           key={thread.thread_id}
@@ -1160,6 +1210,9 @@ export function RecentChatList() {
               : undefined
           }
           recentThreadId={recentThreadId}
+          inheritedProjectId={
+            follows ? effectiveProjectIdOf(thread, nesting) : null
+          }
           folderMenu={
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
@@ -1173,7 +1226,7 @@ export function RecentChatList() {
                 {flatFolderNodes.map(({ folder }) => (
                   <DropdownMenuItem
                     key={folder.id}
-                    disabled={folder.id === folderIdOfThread(thread)}
+                    disabled={folder.id === effectiveFolder}
                     onSelect={() =>
                       handleMoveToFolder(thread.thread_id, folder.id)
                     }
@@ -1190,11 +1243,23 @@ export function RecentChatList() {
                 ))}
                 {flatFolderNodes.length > 0 && <DropdownMenuSeparator />}
                 <DropdownMenuItem
-                  disabled={folderIdOfThread(thread) === null}
+                  disabled={effectiveFolder === null || followsFolder}
                   onSelect={() => handleMoveToFolder(thread.thread_id, null)}
                 >
                   <span>{t.chats.folders.none}</span>
                 </DropdownMenuItem>
+                {followsFolder && (
+                  // Why None is greyed on a row shown inside a folder: it has
+                  // no folder of its own to clear.
+                  <DropdownMenuItem
+                    data-testid="thread-follows-folder-hint"
+                    disabled
+                  >
+                    <span className="text-xs">
+                      {t.chats.subConversations.followsFolder}
+                    </span>
+                  </DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   onSelect={() => {
@@ -1220,6 +1285,7 @@ export function RecentChatList() {
       flatFolderNodes,
       folderDepths,
       handleMoveToFolder,
+      nesting,
       pathname,
       recentThreadId,
       t,

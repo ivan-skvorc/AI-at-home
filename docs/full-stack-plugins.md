@@ -343,10 +343,14 @@ starts collapsed. The link (`deerflow_parent_thread_id`, `parent_thread_key` in
 `contracts/thread_origin_contract.json`) is set by the host after an owner check
 and cannot be written by a client, and only a thread an extension created (origin
 kind `extension`) nests. A sub-conversation follows its parent's pin, folder and project
-until the user places it elsewhere. When the parent is deleted or archived it
+until the user pins it, files it in another folder or moves it to another project.
+Without a folder or project of its own it always follows, so the user cannot move it
+to the root list or out of the parent's project on its own. When the parent is deleted or archived it
 moves to the top level; when the parent is unlisted, as a design thread is, it is
 hidden from the lists with it. A sub-conversation also shows the model its run
-used, read from the run's `model_name`, because it records no selection of its own.
+used, read from the `model_name` of the newest run the extension started, because it
+records no selection of its own; once the user runs it from the composer, its own
+recorded selection wins, as in any conversation.
 
 Conversation actions receive a conversation context and host services. The
 `latestVisibleAnswer` and `conversationText` services reuse the existing export

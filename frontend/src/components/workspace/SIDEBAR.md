@@ -149,7 +149,11 @@ broken:
   the parent's effective pin, folder and project; a placement of its own that
   differs keeps it top-level there. Each conversation still appears exactly
   once, and the inheritance is computed, never written, so no metadata key
-  joins the placement-only PATCH exemption.
+  joins the placement-only PATCH exemption. Having no folder or project of its
+  own is how a child follows, so it cannot reach the root list or "no project"
+  by itself: the menus and moves read the effective placement, grey those
+  targets with a hint, and report a drop on the root list instead of
+  accepting one that writes nothing.
 - **Children are rows of the one list.** `flattenSidebarRows` returns the
   visible rows only, flattened into the same `VirtualThreadList`. A nested
   virtualizer would break the scroll margin below and the selection order

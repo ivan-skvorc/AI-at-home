@@ -107,6 +107,23 @@ def test_run_reads_return_the_effective_model(endpoint):
         assert rows[1]["model_name"] is None
 
 
+def test_run_reads_return_the_origin_of_a_run_an_extension_started():
+    """The composer of a thread an extension created shows the model of the
+    newest run the extension started, and tells those runs from the user's by
+    the server-owned origin the run record carries."""
+    origin = {"kind": "extension", "namespace": "community.workflows"}
+    started = _record("extension-run", "2026-01-02T00:00:00+00:00")
+    started.metadata = {"deerflow_origin": origin}
+    users = _record("user-run", "2026-01-01T00:00:00+00:00")
+    app, _ = _make_app([started, users])
+
+    with TestClient(app) as http:
+        rows = http.get("/api/threads/thread-1/runs").json()
+
+    assert rows[0]["metadata"]["deerflow_origin"] == origin
+    assert "deerflow_origin" not in rows[1]["metadata"]
+
+
 def test_list_runs_ignores_langgraph_sdk_limit_query():
     """SDK always sends limit=10; honoring it would shrink the existing array."""
     records = [_record(f"r{i}", f"2026-01-{i:02d}T00:00:00+00:00") for i in range(1, 4)]

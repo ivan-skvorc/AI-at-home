@@ -12,7 +12,7 @@
  */
 import { beforeEach, describe, expect, rs, test } from "@rstest/core";
 import { act, render } from "@testing-library/react";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 const patches = rs.hoisted(() => ({
   calls: [] as Array<{ threadId: string; metadata: Record<string, unknown> }>,
@@ -34,8 +34,13 @@ rs.mock("@/core/threads/api", () => ({
 
 const { useThreadWorkflowMemory } =
   await import("@/components/workspace/chats/use-thread-workflow-memory");
-const { THREAD_WORKFLOW_METADATA_KEY } =
-  await import("@/core/threads/thread-workflow");
+const {
+  THREAD_WORKFLOW_METADATA_KEY,
+  localSelectionWins: localWins,
+  runModelSeed,
+} = await import("@/core/threads/thread-workflow");
+const { useThreadSettings } = await import("@/core/settings");
+const { getThreadContextOverride } = await import("@/core/settings/local");
 
 type Context = Record<string, unknown>;
 
@@ -476,5 +481,112 @@ describe("a new chat becoming real", () => {
     });
 
     expect(patches.calls).toEqual([]);
+  });
+});
+
+describe("an extension's thread the user has run from the composer", () => {
+  const BY_EXTENSION = {
+    deerflow_origin: { kind: "extension", namespace: "community.workflows" },
+  };
+  let shown: string | undefined;
+
+  /**
+   * Wired as the chat routes are: the real per-thread settings store, the
+   * real `localSelectionWins` and `runModelSeed` over the runs list.
+   */
+  function Chat({
+    threadId,
+    runs,
+  }: {
+    threadId: string;
+    runs: { model_name: string; metadata: Record<string, unknown> }[];
+  }) {
+    const [settings, setSettings] = useThreadSettings(threadId);
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
+    shown = settings.context.model_name;
+    useThreadWorkflowMemory({
+      threadId,
+      isNewThread: false,
+      isMock: false,
+      metadata: {
+        ...BY_EXTENSION,
+        [THREAD_WORKFLOW_METADATA_KEY]: {
+          model_name: "conversation-model",
+          mode: "pro",
+        },
+      },
+      ...runModelSeed({ runs, failed: false, extensionThread: true }),
+      context: settings.context,
+      applyWorkflow: useCallback(
+        (workflow, recorded) => {
+          if (
+            localWins(getThreadContextOverride(threadId), workflow, recorded)
+          ) {
+            return false;
+          }
+          setSettings("context", {
+            ...settingsRef.current.context,
+            ...workflow,
+          } as typeof settingsRef.current.context);
+          return true;
+        },
+        [setSettings, threadId],
+      ),
+    });
+    return null;
+  }
+
+  test("a one-turn model on its newest run never becomes its selection", async () => {
+    // The user picked conversation-model in the child (the composer wrote the
+    // override and the record), then sent one turn on one-turn-model.
+    window.localStorage.setItem(
+      "deerflow.thread-context.child-one-turn",
+      JSON.stringify({ model_name: "conversation-model", mode: "pro" }),
+    );
+    await act(async () => {
+      render(
+        <Chat
+          threadId="child-one-turn"
+          runs={[
+            { model_name: "one-turn-model", metadata: {} },
+            { model_name: "step-model", metadata: BY_EXTENSION },
+          ]}
+        />,
+      );
+    });
+
+    expect(shown).toBe("conversation-model");
+    expect(patches.calls).toEqual([]);
+  });
+
+  test("a run the extension started after the user's still shows its model", async () => {
+    window.localStorage.setItem(
+      "deerflow.thread-context.child-rerun",
+      JSON.stringify({ model_name: "conversation-model", mode: "pro" }),
+    );
+    await act(async () => {
+      render(
+        <Chat
+          threadId="child-rerun"
+          runs={[
+            { model_name: "step-model", metadata: BY_EXTENSION },
+            { model_name: "conversation-model", metadata: {} },
+          ]}
+        />,
+      );
+    });
+
+    expect(shown).toBe("step-model");
+    expect(
+      patches.calls.map(
+        (call) =>
+          (
+            call.metadata[THREAD_WORKFLOW_METADATA_KEY] as {
+              model_name: string;
+            }
+          ).model_name,
+      ),
+    ).toEqual(["step-model"]);
   });
 });

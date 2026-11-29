@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   mockLangGraphAPI,
   THREAD_FOLDER_METADATA_KEY,
+  THREAD_PROJECT_METADATA_KEY,
   type MockThread,
 } from "./utils/mock-api";
 
@@ -270,5 +271,69 @@ test.describe("Sidebar sub-conversations", () => {
     );
     await expect(inside.locator(`a[href="${path(REVIEW)}"]`)).toBeVisible();
     expect(await rootListHrefs(page)).toEqual([path(OTHER)]);
+  });
+
+  test("a step that follows its conversation's folder and project says so in its menus", async ({
+    page,
+  }) => {
+    const folderId = "folder-work";
+    const projectId = "project-launch";
+    mockLangGraphAPI(page, {
+      threads: [
+        ...THREADS.filter((thread) => thread.thread_id !== PARENT),
+        {
+          ...PARENT_THREAD,
+          metadata: {
+            [THREAD_FOLDER_METADATA_KEY]: folderId,
+            [THREAD_PROJECT_METADATA_KEY]: projectId,
+          },
+        },
+      ],
+      chatFolders: [{ id: folderId, name: "Work" }],
+      projects: [{ id: projectId, name: "Launch" }],
+    });
+    await page.goto("/workspace/chats/new");
+    const folder = page.getByTestId("chat-folder-row").filter({
+      hasText: "Work",
+    });
+    await expect(folder).toBeVisible({ timeout: 15_000 });
+    await folder.getByRole("button").first().click();
+    const inside = page.locator(
+      `[data-testid='chat-folder-children'][data-folder-id='${folderId}']`,
+    );
+    await inside.getByTestId("thread-children-toggle").click();
+    const plan = inside.locator(`a[href="${path(PLAN)}"]`);
+    await plan.hover();
+    await plan
+      .locator("xpath=..")
+      .getByRole("button", { name: "More" })
+      .click();
+
+    // It has no folder of its own to clear, and the root list cannot hold it
+    // while its conversation is filed: greyed, with the reason beside it.
+    await page.getByRole("menuitem", { name: "Move to folder" }).hover();
+    await expect(
+      page.getByRole("menuitem", { name: "No folder" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await expect(
+      page.getByRole("menuitem", { name: "Work", exact: true }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByTestId("thread-follows-folder-hint")).toHaveText(
+      "Stays in its conversation's folder",
+    );
+
+    // The project it renders in is the checked one, with nothing to remove.
+    await page.getByRole("menuitem", { name: "Move to project" }).hover();
+    await expect(
+      page
+        .getByRole("menuitem", { name: "Launch" })
+        .locator("svg.lucide-check"),
+    ).toHaveCount(1);
+    await expect(
+      page.getByRole("menuitem", { name: "Remove from project" }),
+    ).toHaveCount(0);
+    await expect(page.getByTestId("thread-follows-project-hint")).toHaveText(
+      "Stays in its conversation's project",
+    );
   });
 });
