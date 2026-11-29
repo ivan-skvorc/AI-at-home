@@ -287,6 +287,18 @@ init() {
     local sandbox_mode
     sandbox_mode="$(detect_sandbox_mode)"
 
+    # The CAD image is built on this host, never pulled (FORK.md §58). The
+    # Gateway of `make docker-start` runs in a Linux container, so its sandboxes
+    # run on Docker even on a Mac with Apple Container (--docker).
+    if bash "$SCRIPT_DIR/sandbox_cad_image.sh" configured "$PROJECT_ROOT/config.yaml"; then
+        if ! bash "$SCRIPT_DIR/sandbox_cad_image.sh" ensure --docker; then
+            echo -e "${YELLOW}⚠ No image carries the CAD sandbox tag yet; sandboxes cannot start until one does (make sandbox-cad-image).${NC}"
+        fi
+        echo ""
+        echo -e "${YELLOW}Next step: make docker-start${NC}"
+        return 0
+    fi
+
     # Skip image pull for local sandbox mode (no container image needed)
     if [ "$sandbox_mode" = "local" ]; then
         echo -e "${GREEN}Detected local sandbox mode — no Docker image required.${NC}"
@@ -440,6 +452,16 @@ start() {
     # workflows) before the containers mount config.yaml. Best-effort.
     if ! bash "$SCRIPT_DIR/config-upgrade.sh" "$PROJECT_ROOT"; then
         echo -e "${YELLOW}⚠ config.yaml was not upgraded; run 'make config-upgrade' (needs PyYAML or 'make install').${NC}"
+    fi
+
+    # ── CAD sandbox image (FORK.md §58) ──────────────────────────────────
+    # As in deploy.sh: the host daemon creates the per-thread containers, so a
+    # config on the local-only CAD tag needs it there before the Gateway
+    # starts. A no-op for any other config; never stops the start.
+    if [ "$sandbox_mode" = "aio" ]; then
+        if ! bash "$SCRIPT_DIR/sandbox_cad_image.sh" ensure --config "$PROJECT_ROOT/config.yaml" --docker; then
+            echo -e "${YELLOW}⚠ No image carries the CAD sandbox tag yet; sandboxes cannot start until one does (make sandbox-cad-image).${NC}"
+        fi
     fi
 
     # ── Ollama auto-populate ─────────────────────────────────────────────

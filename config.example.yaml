@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 79
+config_version: 80
 
 # Optional operator-owned literal prompt extensions (see CONFIGURATION.md):
 # lead_prompt_overlay:
@@ -3570,21 +3570,26 @@ sandbox:
 #   # the /v1/bash/* routes required-secrets skills need (see #3921/#3922), so
 #   # pin an explicit version instead — recommended: ghcr.io/agent-infra/sandbox:1.11.0
 #   # (multi-arch, works on x86_64 and arm64; the same image docker-compose.sandbox.yml
-#   # and `make sandbox-enable MODE=container` pin). Custom images should extend the
+#   # pins). Custom images should extend the
 #   # default image or implement the same AIO sandbox HTTP API used by agent-sandbox.
 #   # See backend/docs/CONFIGURATION.md.
 #   # Running a virtual machine in the sandbox needs an image that ALREADY
 #   # contains QEMU: the hardened container blocks sudo (`no-new-privileges`),
 #   # so system packages cannot be installed at run time. Build your own image
 #   # FROM the pinned tag, name it here, and rebuild it when the pin moves.
-#   # Switching to container mode rewrites this section; when it is already in
-#   # container mode, `make sandbox-enable MODE=container` changes only `image:`
-#   # (back to the stock tag, or the CAD image with IMAGE=cad), so set a custom
-#   # image again afterwards.
-#   # The CAD design page and the cad-modeling skill use the CAD image, built by
-#   # `make sandbox-cad-image` and selected by
-#   # `make sandbox-enable MODE=container IMAGE=cad` (FORK.md §58).
-#   # image: ghcr.io/agent-infra/sandbox:1.11.0
+#   # `make sandbox-enable MODE=container` (and `make config`, `make setup`)
+#   # writes the CAD image deerflow-sandbox-cad:local: the pinned tag above plus
+#   # OpenSCAD, a slicer and CadQuery, which the CAD design page and the
+#   # cad-modeling skill need (FORK.md §58). It is built on this host, never
+#   # pulled: every launch (make dev, make start, make up, make docker-start)
+#   # builds it in the background when it is missing or its sources changed,
+#   # logging to logs/sandbox-cad-build.log, and sandboxes start from the stock
+#   # image until it is done. IMAGE=stock writes the stock tag instead, and
+#   # macOS with Apple Container gets the stock tag (a local Docker tag is
+#   # invisible to it). Switching to container mode rewrites this section; when
+#   # it is already in container mode, `make sandbox-enable MODE=container`
+#   # changes only `image:`, so set a custom image again afterwards.
+#   # image: deerflow-sandbox-cad:local
 #
 #   # Optional: Base port for sandbox containers (default: 8080)
 #   # port: 8080
@@ -5695,9 +5700,9 @@ plugins:
   # the cad-modeling skill, renders and checks it in the conversation's sandbox
   # container, and the page shows each render as a version: its bodies in 3D,
   # view images, checks and files. Model-written code runs only in that
-  # per-thread container, never in the Gateway, so the page needs the CAD image:
-  # `make sandbox-cad-image`, then `make sandbox-enable MODE=container IMAGE=cad`,
-  # then restart the Gateway. Without it the page shows those commands. Its
+  # per-thread container, never in the Gateway, so the page needs per-thread
+  # container mode (`make sandbox-enable MODE=container`, then restart), whose
+  # CAD image builds itself. Without it the page shows that command. Its
   # source is examples/deerflow-extension-cad-design, installed from the snapshot
   # in backend/extensions/sources. Turn it off with
   # `make extension-disable NAME=cad-design`, which keeps this record.

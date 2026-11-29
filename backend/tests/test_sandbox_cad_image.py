@@ -1,8 +1,10 @@
 """Offline checks of the CAD sandbox image (docker/sandbox-cad, FORK.md §58).
 
-The image is built locally (`make sandbox-cad-image`) and selected with
-`make sandbox-enable MODE=container IMAGE=cad`; nothing here builds it. The
-sandbox-cad-image workflow builds it and runs docker/sandbox-cad/smoke.sh. These
+The image is built locally, by every launch in the background or by
+`make sandbox-cad-image` (scripts/sandbox_cad_image.sh), and container mode
+selects it by default; nothing here builds it (test_sandbox_cad_image_script.py
+runs the script against a stub docker). The sandbox-cad-image workflow builds it
+and runs docker/sandbox-cad/smoke.sh. These
 tests catch, without Docker, the drifts that only show once a conversation's
 container starts: a base tag that no longer matches the pinned AIO image, a
 layer that breaks the image's root entrypoint, and a tool or module that
@@ -106,6 +108,12 @@ def _cadkit_imports() -> set[str]:
     return {name for name in names if name not in sys.stdlib_module_names and name != "__future__"}
 
 
+def _script_variable(name: str) -> str:
+    match = re.search(rf'^{name}="([^"]+)"$', (REPO_ROOT / "scripts" / "sandbox_cad_image.sh").read_text(encoding="utf-8"), re.MULTILINE)
+    assert match, f"sandbox_cad_image.sh defines no {name}"
+    return match.group(1)
+
+
 def _makefile_variable(name: str) -> str:
     match = re.search(rf"^{name}\s*=\s*(\S+)\s*$", (REPO_ROOT / "Makefile").read_text(encoding="utf-8"), re.MULTILINE)
     assert match, f"Makefile defines no {name}"
@@ -118,9 +126,12 @@ def test_the_base_image_is_the_tag_the_toggle_pins():
     args = [rest for keyword, rest in instructions if keyword == "ARG" and rest.startswith("BASE_IMAGE=")]
     assert args == [f"BASE_IMAGE={toggle.AIO_SANDBOX_IMAGE}"]
     assert [rest for keyword, rest in instructions if keyword == "FROM"] == ["${BASE_IMAGE}"]
-    # `make sandbox-cad-image` passes the same tag, and builds the tag IMAGE=cad selects.
-    assert _makefile_variable("SANDBOX_AIO_IMAGE") == toggle.AIO_SANDBOX_IMAGE
-    assert _makefile_variable("SANDBOX_CAD_IMAGE") == toggle.CAD_SANDBOX_IMAGE == toggle.NAMED_IMAGES["cad"]
+    # The script every launch and `make sandbox-cad-image` run builds FROM the same
+    # tag, and builds the tag container mode selects; the workflow reads the Makefile's.
+    assert _script_variable("BASE_IMAGE") == _makefile_variable("SANDBOX_AIO_IMAGE") == toggle.AIO_SANDBOX_IMAGE == toggle.NAMED_IMAGES["stock"]
+    assert _script_variable("CAD_IMAGE") == _makefile_variable("SANDBOX_CAD_IMAGE") == toggle.CAD_SANDBOX_IMAGE == toggle.NAMED_IMAGES["cad"]
+    # The preflight hands exactly that tag to the script.
+    assert f'CAD_SANDBOX_IMAGE="{toggle.CAD_SANDBOX_IMAGE}"' in (REPO_ROOT / "scripts" / "sandbox-preflight.sh").read_text(encoding="utf-8")
     assert f'image="${{1:-{toggle.CAD_SANDBOX_IMAGE}}}"' in (IMAGE_DIR / "smoke.sh").read_text(encoding="utf-8")
 
 
@@ -193,9 +204,18 @@ def test_the_workflow_runs_on_changes_to_the_image_and_the_skill():
     workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     for event in ("pull_request", "push"):
         paths = workflow["on"][event]["paths"]
-        for path in ("docker/sandbox-cad/**", "skills/public/cad-modeling/**", "scripts/sandbox_toggle.py", ".github/workflows/sandbox-cad-image.yml"):
+        for path in ("docker/sandbox-cad/**", "skills/public/cad-modeling/**", "scripts/sandbox_toggle.py", "scripts/sandbox_cad_image.sh", ".github/workflows/sandbox-cad-image.yml"):
             assert path in paths, f"{event} does not run on {path}"
     assert workflow["permissions"] == {"contents": "read"}
     steps = [step.get("run", "") for job in workflow["jobs"].values() for step in job["steps"]]
     assert any("make sandbox-cad-image" in run for run in steps)
     assert any("docker/sandbox-cad/smoke.sh" in run for run in steps)
+
+
+def test_make_sandbox_cad_image_is_the_scripts_labelled_build():
+    """A manual build carries the source label, so the next launch counts it as current."""
+    recipe = re.search(r"^sandbox-cad-image:\n((?:\t.*\n)+)", (REPO_ROOT / "Makefile").read_text(encoding="utf-8"), re.MULTILINE)
+    assert recipe, "the Makefile has no sandbox-cad-image target"
+    assert recipe.group(1).strip() == "@$(RUN_SHELL_SCRIPT) ./scripts/sandbox_cad_image.sh build"
+    script = (REPO_ROOT / "scripts" / "sandbox_cad_image.sh").read_text(encoding="utf-8")
+    assert '--label "$SOURCE_LABEL=$hash"' in script and 'SOURCE_LABEL="org.deerflow.sandbox-cad.source"' in script

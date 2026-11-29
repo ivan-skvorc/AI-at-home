@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+import pytest
 import sandbox_toggle
 import yaml
 from wizard import ui as wizard_ui
@@ -499,7 +500,8 @@ class TestBuildMinimalConfig:
         tool_names = [t["name"] for t in data.get("tools", [])]
         assert "bash" not in tool_names
 
-    def test_can_enable_container_sandbox_and_bash(self):
+    def test_can_enable_container_sandbox_and_bash(self, monkeypatch):
+        monkeypatch.setattr(sandbox_toggle.platform, "system", lambda: "Linux")
         content = build_minimal_config(
             provider_use="langchain_openai:ChatOpenAI",
             model_name="gpt-4o",
@@ -523,13 +525,46 @@ class TestBuildMinimalConfig:
         assert data["sandbox"]["bash_command_timeout"] == toggle_block["bash_command_timeout"] == 1800
         assert data["sandbox"]["idle_timeout"] == toggle_block["idle_timeout"] == 3600
         # A working image is pinned so the container sandbox bash works out of the
-        # box rather than falling back to the provider's broken :latest default.
-        assert data["sandbox"]["image"] == "ghcr.io/agent-infra/sandbox:1.11.0"
+        # box rather than falling back to the provider's broken :latest default:
+        # the CAD image `make sandbox-enable MODE=container` writes, which every
+        # launch builds FROM the stock pin (FORK.md §58).
+        assert data["sandbox"]["image"] == "deerflow-sandbox-cad:local" == sandbox_toggle.CAD_SANDBOX_IMAGE
         # The container only sees what sandbox.environment forwards: without
         # this, a token in .env never reached git and private clones failed.
         assert data["sandbox"]["environment"] == {"GITHUB_TOKEN": "$GITHUB_TOKEN"}
         tool_names = [t["name"] for t in data.get("tools", [])]
         assert "bash" in tool_names
+
+    @pytest.mark.parametrize(
+        ("network", "image"),
+        [
+            (None, sandbox_toggle.AIO_SANDBOX_IMAGE),
+            ({"mode": "open"}, sandbox_toggle.AIO_SANDBOX_IMAGE),
+            ({"mode": "allowlist", "allow_domains": ["pypi.org"]}, sandbox_toggle.CAD_SANDBOX_IMAGE),
+            ({"mode": "isolated"}, sandbox_toggle.CAD_SANDBOX_IMAGE),
+        ],
+        ids=["no-network", "open", "allowlist", "isolated"],
+    )
+    def test_container_sandbox_on_a_mac_with_apple_container_follows_the_network_mode(self, monkeypatch, network, image):
+        # Apple Container cannot see a locally built Docker tag, but the provider
+        # runs only open-network sandboxes on it; a restricted mode needs Docker,
+        # which can. The mode is the one of the section written, which keeps
+        # the base config's network: mapping.
+        monkeypatch.setattr(sandbox_toggle.platform, "system", lambda: "Darwin")
+        monkeypatch.setattr(sandbox_toggle.shutil, "which", lambda name: "/usr/local/bin/container" if name == "container" else None)
+        content = build_minimal_config(
+            provider_use="langchain_openai:ChatOpenAI",
+            model_name="gpt-4o",
+            display_name="OpenAI",
+            api_key_field="api_key",
+            env_var="OPENAI_API_KEY",
+            sandbox_use="deerflow.community.aio_sandbox:AioSandboxProvider",
+            include_bash_tool=True,
+            base_config={"sandbox": {"network": network}} if network is not None else None,
+        )
+        sandbox = yaml.safe_load(content)["sandbox"]
+        assert sandbox["image"] == image
+        assert sandbox.get("network") == network
 
     def test_can_disable_write_tools(self):
         content = build_minimal_config(

@@ -24,7 +24,7 @@ End each turn with what changed, which checks pass and what is left."""
 #: CAD code anywhere else.
 NO_CONTAINER = (
     "This server runs no per-thread CAD container for this conversation, and the Designs page needs one, so run no CAD code. "
-    "Tell the user to set it up: `make sandbox-cad-image`, then `make sandbox-enable MODE=container IMAGE=cad`, then restart the Gateway. Then stop."
+    "Tell the user to turn on per-thread container mode: `make sandbox-enable MODE=container`, then restart the Gateway; the CAD image builds itself. Then stop."
 )
 
 #: Appended to the user's message when the page shows an older version than the newest.

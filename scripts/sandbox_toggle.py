@@ -9,7 +9,7 @@ The existing ``environment:`` block is preserved across both directions.
 Usage:
     python3 scripts/sandbox_toggle.py enable                    # → AIO external mode (localhost:8091)
     python3 scripts/sandbox_toggle.py enable --mode container   # → AIO local container mode (per-thread containers)
-    python3 scripts/sandbox_toggle.py enable --mode container --image cad  # → the same, on the CAD image
+    python3 scripts/sandbox_toggle.py enable --mode container --image stock  # → the same, on the stock image
     python3 scripts/sandbox_toggle.py disable                   # → LocalSandboxProvider default
 
 Modes for ``enable``:
@@ -20,15 +20,25 @@ Modes for ``enable``:
   thread's user-data directories, so /mnt/user-data is host-backed — uploads,
   outputs, and present_files all work. Best mode for clone-and-debug workflows.
 
-Images for container mode: the stock pinned tag, or ``--image cad`` for the CAD
-image that ``make sandbox-cad-image`` builds from it (docker/sandbox-cad). An
-image means nothing to external mode, whose container `make sandbox-up` starts,
-so ``--image`` is refused there. When the config is already in container mode,
+Images for container mode: the CAD image (``--image cad``, the default where
+Docker runs the sandboxes), built locally FROM the stock pinned tag
+(docker/sandbox-cad) by scripts/sandbox_cad_image.sh on the next launch, or the
+stock tag itself (``--image stock``). The CAD image is a superset of the stock
+one. On macOS with Apple Container (the runtime the AIO provider of a host-run
+Gateway, `make dev` or `make start`, prefers there while ``sandbox.network.mode``
+is open) a local Docker tag is invisible, so the default is the stock tag. An
+image means nothing to external mode, whose container `make sandbox-up` starts, so
+``--image`` is refused there. When the config is already in container mode,
 only the ``image:`` line changes, so ``devices:``, ``expose_ports:`` and the
 other keys an operator set survive the switch; without ``--image`` that line
-goes back to the stock tag.
+goes back to the default.
 
 Guarantees:
+- Edits the config.yaml the Gateway loads, the one config-upgrade.sh upgrades:
+  DEER_FLOW_CONFIG_PATH, then ${DEER_FLOW_PROJECT_ROOT:-checkout}/config.yaml,
+  then backend/config.yaml, then the checkout's, relative paths from backend/.
+  A missing DEER_FLOW_CONFIG_PATH file or an invalid DEER_FLOW_PROJECT_ROOT
+  aborts (exit 1) instead of editing a fallback file.
 - config.yaml is backed up to config.yaml.bak before any write.
 - Idempotent: enabling the mode and image already set / disabling when
   already-local prints a notice and does not rewrite (no new backup).
@@ -40,6 +50,8 @@ Guarantees:
 from __future__ import annotations
 
 import importlib.util
+import os
+import platform
 import re
 import shutil
 import sys
@@ -58,10 +70,41 @@ LOCAL_PROVIDER = "deerflow.sandbox.local:LocalSandboxProvider"
 AIO_SANDBOX_IMAGE = "ghcr.io/agent-infra/sandbox:1.11.0"
 
 # Images ``--image`` can name. The CAD image is built locally FROM the tag above
-# (docker/sandbox-cad, `make sandbox-cad-image`); there is no registry to pull
-# it from, so the Gateway's first container fails until it is built.
+# (docker/sandbox-cad); there is no registry to pull it from. Every launch path
+# runs scripts/sandbox_cad_image.sh ensure, which tags the stock image as the CAD
+# image until the real one is built in the background (FORK.md §58).
 CAD_SANDBOX_IMAGE = "deerflow-sandbox-cad:local"
-NAMED_IMAGES = {"cad": CAD_SANDBOX_IMAGE}
+NAMED_IMAGES = {"cad": CAD_SANDBOX_IMAGE, "stock": AIO_SANDBOX_IMAGE}
+
+
+def sandbox_network_mode(sandbox: object) -> str:
+    """The ``network.mode`` of a parsed ``sandbox:`` section, as the AIO provider reads it.
+
+    SandboxNetworkConfig defaults the mode to open, so a section without a
+    ``network:`` mapping, or a mapping without a ``mode:``, is open.
+    """
+    network = sandbox.get("network") if isinstance(sandbox, dict) else None
+    mode = network.get("mode") if isinstance(network, dict) else None
+    return "open" if mode is None else str(mode)
+
+
+def apple_container_runtime(network_mode: str) -> bool:
+    """True where a host-run Gateway's AIO provider runs the sandboxes on Apple Container.
+
+    LocalContainerBackend._detect_runtime picks Apple Container only on Darwin,
+    with its CLI present, and with ``sandbox.network.mode`` open: the restricted
+    modes (allowlist, isolated) need Docker's networks, so they run on Docker
+    even where the CLI exists. Apple Container cannot see a locally built Docker
+    tag. The Gateway of `make up` and `make docker-start` runs in a Linux
+    container and uses Docker even here.
+    """
+    return network_mode == "open" and platform.system() == "Darwin" and shutil.which("container") is not None
+
+
+def default_container_image(network_mode: str) -> str:
+    """The image container mode writes when none is named: CAD, except under Apple Container."""
+    return AIO_SANDBOX_IMAGE if apple_container_runtime(network_mode) else CAD_SANDBOX_IMAGE
+
 
 DEFAULT_ENVIRONMENT = ["  environment:", "    GITHUB_TOKEN: $GITHUB_TOKEN"]
 
@@ -82,17 +125,40 @@ def _load_yaml_guard():
         return module.safe_load_guarded, module.DuplicateKeyError
 
 
-def resolve_config_path() -> Path | None:
-    """Resolve config.yaml: $DEER_FLOW_CONFIG_PATH > backend/ > repo root."""
-    import os
+def _load_config_upgrade():
+    """Load scripts/config_upgrade.py by path: this script runs without scripts/ on sys.path."""
+    spec = importlib.util.spec_from_file_location("_deerflow_config_upgrade", Path(__file__).resolve().parent / "config_upgrade.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    env_path = os.environ.get("DEER_FLOW_CONFIG_PATH")
-    if env_path and Path(env_path).is_file():
-        return Path(env_path)
-    for candidate in (REPO_ROOT / "backend" / "config.yaml", REPO_ROOT / "config.yaml"):
-        if candidate.is_file():
-            return candidate
-    return None
+
+def resolve_config_path() -> Path | None:
+    """Return the config.yaml the Gateway loads, or None when none exists yet.
+
+    The lookup is config_upgrade.resolve_config_path, which asks the harness
+    resolver where it is importable and applies the same order by hand where it
+    is not (a Docker-only host's python3). With both <checkout>/config.yaml and
+    backend/config.yaml present the Gateway reads the checkout copy, so editing
+    the backend copy would change a file nothing loads.
+
+    Relative DEER_FLOW_CONFIG_PATH and DEER_FLOW_PROJECT_ROOT values resolve
+    from backend/, where the Gateway runs (serve.sh's resolve_gateway_config
+    anchors them there too). Only the uv branch of backend-python.sh starts
+    in backend/; its host-python branch and configure.py start in the
+    checkout, so the lookup runs from backend/ whatever the working directory.
+
+    Raises ValueError when DEER_FLOW_CONFIG_PATH names a missing file,
+    DEER_FLOW_PROJECT_ROOT is invalid or DEER_FLOW_ENV_FILE is unreadable: the
+    Gateway would not start, so no fallback file may be edited in its place.
+    """
+    config_upgrade = _load_config_upgrade()
+    previous = os.getcwd()
+    os.chdir(REPO_ROOT / "backend")
+    try:
+        return config_upgrade.resolve_config_path(REPO_ROOT)
+    finally:
+        os.chdir(previous)
 
 
 def find_section_bounds(lines: list[str], key: str) -> tuple[int, int] | None:
@@ -185,7 +251,7 @@ def build_enabled_section(environment: list[str] | None) -> list[str]:
     return lines
 
 
-def build_enabled_container_section(environment: list[str] | None, image: str = AIO_SANDBOX_IMAGE) -> list[str]:
+def build_enabled_container_section(environment: list[str] | None, image: str = CAD_SANDBOX_IMAGE) -> list[str]:
     """Build the AIO local-container-mode sandbox section (per-thread containers)."""
     lines = [
         "sandbox:",
@@ -194,8 +260,9 @@ def build_enabled_container_section(environment: list[str] | None, image: str = 
         "  # and mounts that thread's user-data directories, so /mnt/user-data is",
         "  # host-backed (uploads, outputs, and present_files all work). Requires a",
         "  # local Docker daemon; no `make sandbox-up` needed.",
-        "  # Pinned image (matches docker/docker-compose.sandbox.yml), or the CAD image",
-        f"  # ({CAD_SANDBOX_IMAGE}) that `make sandbox-cad-image` builds FROM it. Do NOT",
+        f"  # The CAD image ({CAD_SANDBOX_IMAGE}) is built on this host FROM the pinned",
+        f"  # {AIO_SANDBOX_IMAGE} (docker/docker-compose.sandbox.yml) and adds the CAD",
+        "  # tools; every launch keeps it current. IMAGE=stock pins the stock tag. Do NOT",
         "  # drop to :latest — that mirror tag lacks the /v1/bash/* routes the agent needs.",
         f"  image: {image}",
         "  # Wall-clock deadline for one bash command in the sandbox; raise it for",
@@ -265,8 +332,11 @@ def find_image_line(section_lines: list[str]) -> tuple[int | None, str | None, i
     return None, None, indent
 
 
-def switch_image(config_path: Path, lines: list[str], start: int, end: int, image: str) -> int:
-    """Point an AIO container-mode section at ``image`` by changing one line."""
+def switch_image(config_path: Path, lines: list[str], start: int, end: int, image: str, network_mode: str) -> int:
+    """Point an AIO container-mode section at ``image`` by changing one line.
+
+    ``network_mode`` is the section's own, which this change keeps.
+    """
     section_lines = lines[start + 1 : end]
     index, current, indent = find_image_line(section_lines)
     if current == image:
@@ -283,14 +353,26 @@ def switch_image(config_path: Path, lines: list[str], start: int, end: int, imag
     print(f"Switching the AIO container-mode image: {current or '(none)'} -> {image}")
     write_section(config_path, [lines[start], *section_lines], start, end, lines)
     print("OK sandbox image updated; the rest of the sandbox section is unchanged.")
-    print_image_hint(image)
+    print_image_hint(image, network_mode)
     return 0
 
 
-def print_image_hint(image: str, *, containers_may_run: bool = True) -> None:
-    """Say what the operator does next after the container image changed."""
-    if image == CAD_SANDBOX_IMAGE:
-        print(f"  {CAD_SANDBOX_IMAGE} is built locally, never pulled: run `make sandbox-cad-image` first.")
+def print_image_hint(image: str, network_mode: str, *, containers_may_run: bool = True) -> None:
+    """Say what the operator does next after the container image changed.
+
+    ``network_mode`` is that of the section just written, which decides whether
+    Apple Container or Docker runs its sandboxes.
+    """
+    if image == CAD_SANDBOX_IMAGE and apple_container_runtime(network_mode):
+        # Only a Gateway that runs on the host picks Apple Container; the one in
+        # `make up`'s or `make docker-start`'s Linux container uses Docker, and
+        # those launchers build the tag (sandbox_cad_image.sh ensure --docker).
+        print("  ⚠ Under make dev and make start, Apple Container runs the sandboxes here and cannot see the local")
+        print(f"    Docker tag {CAD_SANDBOX_IMAGE}; for those, go back with `make sandbox-enable MODE=container IMAGE=stock`.")
+        print("    Under make up and make docker-start the sandboxes run on Docker, which builds the tag itself.")
+    elif image == CAD_SANDBOX_IMAGE:
+        print(f"  {CAD_SANDBOX_IMAGE} builds itself: the next start (make dev, make up) builds it in the background")
+        print("  and starts sandboxes from the stock image until it is done. `make sandbox-cad-image` builds it now.")
     if not containers_may_run:
         return
     # A restarted Gateway adopts a labelled sandbox container whatever its image
@@ -315,11 +397,10 @@ def toggle(action: str, config_path: Path, mode: str = "external", image: str | 
         print("✗ --image applies only to `enable --mode container`: external mode connects to the one")
         print("  container `make sandbox-up` starts, which never uses the configured image.")
         return 2
-    target_image = NAMED_IMAGES[image] if image is not None else AIO_SANDBOX_IMAGE
     safe_load_guarded, duplicate_key_error = _load_yaml_guard()
     raw = config_path.read_text(encoding="utf-8")
     try:
-        safe_load_guarded(raw, source=str(config_path))
+        parsed = safe_load_guarded(raw, source=str(config_path))
     except duplicate_key_error as exc:
         print(f"✗ {exc}")
         print("  Remove one of the duplicate sections from config.yaml, then retry.")
@@ -343,11 +424,18 @@ def toggle(action: str, config_path: Path, mode: str = "external", image: str | 
             return 0
         if current_aio_mode(section_lines) == mode:
             if mode == "container":
-                return switch_image(config_path, lines, start, end, target_image)
+                # Only the image line changes, so the section keeps its own
+                # network: mapping, and with it the runtime that will run it.
+                network_mode = sandbox_network_mode(parsed.get("sandbox") if isinstance(parsed, dict) else None)
+                target_image = NAMED_IMAGES[image] if image is not None else default_container_image(network_mode)
+                return switch_image(config_path, lines, start, end, target_image, network_mode)
             print(f"OK sandbox is already set to AIO {mode} mode — no change.")
             return 0
 
     if action == "enable" and mode == "container":
+        # The section is written anew and carries no network: mapping, so its
+        # mode is open whatever the replaced section said.
+        target_image = NAMED_IMAGES[image] if image is not None else default_container_image("open")
         new_section = build_enabled_container_section(environment, target_image)
         print("Enabling AIO sandbox in local container mode (one container per thread).")
         print("  Requires a running Docker daemon; containers start on first use.")
@@ -363,7 +451,7 @@ def toggle(action: str, config_path: Path, mode: str = "external", image: str | 
     print("OK sandbox section updated.")
     if action == "enable" and mode == "container":
         # Coming from the local or the external sandbox, no per-thread container runs yet.
-        print_image_hint(target_image, containers_may_run=False)
+        print_image_hint(target_image, "open", containers_may_run=False)
     return 0
 
 
@@ -392,7 +480,12 @@ def main(argv: list[str]) -> int:
         print(f"✗ --image {image} needs --mode container (make sandbox-enable MODE=container IMAGE={image}):", file=sys.stderr)
         print("  external mode connects to the one container `make sandbox-up` starts, which never uses the configured image.", file=sys.stderr)
         return 2
-    config_path = resolve_config_path()
+    try:
+        config_path = resolve_config_path()
+    except ValueError as exc:
+        print(f"✗ {exc}")
+        print("  The Gateway would not start with this setting either; fix it, then retry.")
+        return 1
     if config_path is None:
         print("✗ No config.yaml found.")
         print("  Run `make config` (or `make setup`) to create it first.")

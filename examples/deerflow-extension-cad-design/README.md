@@ -8,10 +8,12 @@ poses and sweeps, sections and a shaded render, print and strength checks,
 STEP and 3MF export), and the page shows each version's bodies in 3D, its view
 images, its checks and its files.
 
-- **It needs the container sandbox with the CAD image.** Run
-  `make sandbox-cad-image`, then `make sandbox-enable MODE=container IMAGE=cad`,
-  and restart the Gateway. Until then the page shows those commands, and a
-  design run is told to give the user the same commands and stop. That holds
+- **It needs the per-thread container sandbox.** Run
+  `make sandbox-enable MODE=container` and restart the Gateway: container mode
+  uses the CAD image, which every start builds and keeps current in the
+  background (sandboxes start from the stock image until it is done). Until
+  then the page shows that command, and a design run is told to give the user
+  the same command and stop. That holds
   whenever the host runs no per-thread containers, even with a `bash` tool:
   host bash would run the CAD code beside the Gateway, and the AIO provider's
   external mode shares one container, and so one design folder, between every

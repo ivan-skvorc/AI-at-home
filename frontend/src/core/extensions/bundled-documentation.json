@@ -109,7 +109,7 @@
           }
         ],
         "requirements": [
-          "需要按对话分配的容器沙箱和 CAD 镜像：先运行 make sandbox-cad-image，再运行 make sandbox-enable MODE=container IMAGE=cad，然后重启 Gateway。未启用时页面会显示这些设置命令。",
+          "需要按对话分配的容器沙箱：运行 make sandbox-enable MODE=container，然后重启 Gateway；CAD 镜像会在启动时自动构建。未启用时页面会显示这条设置命令。",
           "模型编写的代码只在该对话的容器中运行，Gateway 从不执行它；导出较大的 STEP 文件时，可以在 Gateway 的环境中设置 DEER_FLOW_SANDBOX_MEMORY=4g，提高容器默认 2 GiB 的内存上限。",
           "通过登录后的浏览器会话使用；三维预览需要支持 WebGL 的浏览器；设计对话不会出现在聊天列表中。"
         ]
@@ -136,7 +136,7 @@
           }
         ],
         "requirements": [
-          "It needs the per-thread container sandbox with the CAD image: run make sandbox-cad-image, then make sandbox-enable MODE=container IMAGE=cad, then restart the Gateway. Until then the page shows those commands.",
+          "It needs the per-thread container sandbox: run make sandbox-enable MODE=container, then restart the Gateway; the CAD image builds itself on that start. Until then the page shows that command.",
           "Model-written code runs only in the conversation's container, never in the Gateway. For large STEP exports, DEER_FLOW_SANDBOX_MEMORY=4g in the Gateway's environment raises the container's 2 GiB memory cap.",
           "It works from a signed-in browser session; the 3D preview needs a browser with WebGL, and design conversations stay out of the chat list."
         ]

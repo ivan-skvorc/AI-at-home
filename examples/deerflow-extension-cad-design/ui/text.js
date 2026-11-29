@@ -1,7 +1,4 @@
-const SETUP = [
-  "make sandbox-cad-image",
-  "make sandbox-enable MODE=container IMAGE=cad",
-];
+const SETUP = ["make sandbox-enable MODE=container"];
 
 const EN = {
   designs: "Designs",
@@ -103,7 +100,8 @@ const EN = {
     title: "The Designs page needs the CAD container.",
     body: "Each design runs OpenSCAD, the checks and the slicer in its own sandbox container, and this DeerFlow does not run sandbox containers. On the host, run:",
     commands: SETUP,
-    after: "then restart the Gateway.",
+    after:
+      "then restart the Gateway. The CAD image builds itself on that start, in the background.",
   },
   errors: {
     busy: "A run is active on this design. Wait for it or stop it.",
@@ -207,7 +205,7 @@ const ZH = {
     title: "设计页面需要 CAD 容器。",
     body: "每个设计在自己的沙箱容器中运行 OpenSCAD、检查和切片，而此 DeerFlow 没有运行沙箱容器。请在主机上运行：",
     commands: SETUP,
-    after: "然后重启 Gateway。",
+    after: "然后重启 Gateway。CAD 镜像会在启动时于后台自动构建。",
   },
   errors: {
     busy: "此设计有正在进行的运行。请等待或停止它。",

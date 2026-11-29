@@ -77,7 +77,7 @@ Entry points: make dev, make start, make up, make docker-start, http://localhost
 Files: scripts/serve.sh, scripts/docker.sh, scripts/deploy.sh, scripts/nginx.sh, scripts/backend-python.sh, docker/docker-compose.yaml, docker/docker-compose-dev.yaml, docker/dev-entrypoint.sh, docker/nginx/**, backend/Dockerfile, frontend/Dockerfile, frontend/scripts/dev.mjs, backend/app/gateway/health.py, scripts/docker_launch_lib.sh
 Data: .deer-flow runtime home, logs/
 External: Docker
-Tests: backend/tests/test_serve_gateway_startup_timeout.py, backend/tests/test_compose_default_bind_host.py, backend/tests/test_nginx_browser_websocket.py, backend/tests/test_nginx_local_temp_paths.py, backend/tests/test_dev_stack_host_user.py, frontend/tests/unit/scripts/dev.test.ts, backend/tests/test_nginx_route_parity.py
+Tests: backend/tests/test_serve_gateway_startup_timeout.py, backend/tests/test_compose_default_bind_host.py, backend/tests/test_nginx_browser_websocket.py, backend/tests/test_nginx_local_temp_paths.py, backend/tests/test_dev_stack_host_user.py, frontend/tests/unit/scripts/dev.test.ts, backend/tests/test_nginx_route_parity.py, backend/tests/test_serve_preflight_config.py
 
 ### Deploy with Helm
 What: deploy the Gateway, frontend, nginx, provisioner, Postgres and Redis to Kubernetes from the bundled chart.

@@ -28,6 +28,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -40,6 +41,9 @@ import yaml
 # Each migration targets a specific version upgrade.
 # 'replacements': list of (old_string, new_string) applied to the raw YAML text.
 #   This handles value changes that a dict merge cannot catch.
+# 'text_transform': callable(raw_text) -> (raw_text, changes), applied after the
+#   replacements. For a value change scoped to one line that a plain replacement
+#   cannot find safely; like 'replacements', it keeps the user's comments.
 # 'data_transform': callable applied to the parsed config after text migrations.
 #   For moves a text replacement cannot express (a key changing owner).
 
@@ -224,6 +228,92 @@ def remove_retired_cad_plugin(user: dict) -> list[str]:
     return changes
 
 
+# Per-thread container mode defaults to the CAD image (FORK.md §58), a superset
+# of the stock pinned image that every launch builds locally
+# (scripts/sandbox_cad_image.sh). Migration 80 moves an existing install's exact
+# stock pin over. The values equal scripts/sandbox_toggle.py's
+# AIO_SANDBOX_IMAGE, CAD_SANDBOX_IMAGE, sandbox_network_mode() and
+# apple_container_runtime(), copied so that this script, which every launch
+# runs, imports nothing else (test_config_upgrade_script.py keeps them equal).
+_AIO_PROVIDER = "deerflow.community.aio_sandbox:AioSandboxProvider"
+_STOCK_SANDBOX_IMAGE = "ghcr.io/agent-infra/sandbox:1.11.0"
+_CAD_SANDBOX_IMAGE = "deerflow-sandbox-cad:local"
+_SANDBOX_KEY = re.compile(r"^sandbox:[ \t]*(#.*)?$")
+_STOCK_IMAGE_LINE = re.compile(r"^(?P<indent>[ \t]+)image:[ \t]*(?P<quote>[\"']?)" + re.escape(_STOCK_SANDBOX_IMAGE) + r"(?P=quote)(?P<rest>[ \t]*(#.*)?)$")
+
+
+def sandbox_network_mode(sandbox: object) -> str:
+    """The ``network.mode`` of a parsed ``sandbox:`` section; absent means open, as in SandboxNetworkConfig."""
+    network = sandbox.get("network") if isinstance(sandbox, dict) else None
+    mode = network.get("mode") if isinstance(network, dict) else None
+    return "open" if mode is None else str(mode)
+
+
+def apple_container_runtime(network_mode: str) -> bool:
+    """macOS with Apple Container's CLI and an open network mode: the AIO provider
+    runs sandboxes there, and a locally built Docker tag is invisible to it. The
+    restricted modes (allowlist, isolated) need Docker's networks, so the
+    provider uses Docker for them even where the CLI exists."""
+    return network_mode == "open" and platform.system() == "Darwin" and shutil.which("container") is not None
+
+
+def _sandbox_image_line(lines: list[str]) -> int | None:
+    """Index of the top-level sandbox section's own ``image:`` line, or None."""
+    start = next((i for i, line in enumerate(lines) if _SANDBOX_KEY.match(line.rstrip("\r\n"))), None)
+    if start is None:
+        return None
+    child_indent = None
+    found = None
+    for i in range(start + 1, len(lines)):
+        body = lines[i].rstrip("\r\n")
+        stripped = body.lstrip(" \t")
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(body) - len(stripped)
+        if indent == 0:
+            break
+        if child_indent is None:
+            child_indent = indent
+        if indent == child_indent and stripped.startswith("image:"):
+            if found is not None:
+                return None
+            found = i
+    return found
+
+
+def switch_stock_sandbox_image_to_cad(raw_text: str) -> tuple[str, list[str]]:
+    """Point per-thread container mode at the CAD image when it pins the exact stock tag.
+
+    Only the AIO provider in local container mode (no ``base_url``, no
+    ``provisioner_url``) whose own ``image:`` is the stock pin changes, and only
+    that line's value, so comments and layout survive. A custom image, external
+    or provisioner mode, the local sandbox, and a host where Apple Container runs
+    this config's sandboxes are left alone. That last test reads the network
+    mode of the config being upgraded, because a restricted mode runs on Docker
+    even where Apple Container is installed.
+    """
+    try:
+        data = yaml.safe_load(raw_text)
+    except yaml.YAMLError:
+        return raw_text, []
+    sandbox = data.get("sandbox") if isinstance(data, dict) else None
+    if not isinstance(sandbox, dict) or sandbox.get("use") != _AIO_PROVIDER or sandbox.get("base_url") or sandbox.get("provisioner_url") or sandbox.get("image") != _STOCK_SANDBOX_IMAGE:
+        return raw_text, []
+    if apple_container_runtime(sandbox_network_mode(sandbox)):
+        return raw_text, []
+    lines = raw_text.splitlines(keepends=True)
+    index = _sandbox_image_line(lines)
+    if index is None:
+        return raw_text, []
+    body = lines[index].rstrip("\r\n")
+    match = _STOCK_IMAGE_LINE.match(body)
+    if match is None:
+        return raw_text, []
+    quote = match.group("quote")
+    lines[index] = f"{match.group('indent')}image: {quote}{_CAD_SANDBOX_IMAGE}{quote}{match.group('rest')}" + lines[index][len(body) :]
+    return "".join(lines), [f"sandbox.image: {_STOCK_SANDBOX_IMAGE} -> {_CAD_SANDBOX_IMAGE} (it builds itself on the next launch)"]
+
+
 MIGRATIONS = {
     1: {
         "description": "Rename src.* module paths to deerflow.*",
@@ -294,6 +384,13 @@ MIGRATIONS = {
         # drops the design page's unused `max_source_bytes`.
         "description": "Remove the retired CAD module record and the CAD design page's unused max_source_bytes",
         "data_transform": remove_retired_cad_plugin,
+    },
+    80: {
+        # Per-thread container mode now defaults to the CAD image, which every
+        # launch builds and keeps current (FORK.md §58). Only the image line
+        # changes, so the user's comments survive.
+        "description": "Move per-thread container mode from the stock sandbox image to the CAD image",
+        "text_transform": switch_stock_sandbox_image_to_cad,
     },
     # Future migrations go here:
     # 60: {
@@ -401,6 +498,28 @@ def merge_missing(target: dict, source: dict, path: str = "") -> list[str]:
     return added
 
 
+def example_to_merge(user: dict, example: dict) -> dict:
+    """The example that ``merge_missing`` fills ``user`` from.
+
+    The example's live ``sandbox:`` block reaches only a config that has no
+    ``sandbox:`` section at all. A section that exists was written whole: by
+    ``make sandbox-enable`` (the AIO blocks), by ``make sandbox-disable`` (the
+    local provider with ``use`` and ``allow_host_bash`` only), by ``make setup``
+    or by hand. It is not given the example block's keys, whichever provider it
+    names, because each of them has a default in SandboxConfig, so the config
+    behaves the same without them. Adding them would make every version bump
+    rewrite the file through ``yaml.dump`` without its comments, and would name
+    them as missing on every launch of a config that is already current. A new
+    sandbox key whose example value differs from its schema default therefore
+    needs a migration to reach existing installs, as a changed value always
+    did. The "stamped current" check in ``upgrade`` uses this same example, so
+    it reports only what the upgrade would add.
+    """
+    if "sandbox" in user:
+        return {key: value for key, value in example.items() if key != "sandbox"}
+    return example
+
+
 def backfill_missing_default_tools(user: dict, example: dict) -> list[str]:
     """Append example ``tools:`` and ``tool_groups:`` entries missing from the user lists.
 
@@ -474,7 +593,7 @@ def upgrade(config_path: Path, example_path: Path, repo_root: Path) -> int:
         # section is a worse outcome than the missing section. So: name it, keep
         # the file byte-identical, and let the version bump stay the explicit gate.
         probe = copy.deepcopy(user)
-        pending = merge_missing(probe, example)
+        pending = merge_missing(probe, example_to_merge(probe, example))
         pending.extend(backfill_missing_default_tools(probe, example))
         if pending:
             print(f"! config.yaml is stamped current (version {user_version}) but is missing {len(pending)} field(s) the example ships:")
@@ -500,6 +619,10 @@ def upgrade(config_path: Path, example_path: Path, repo_root: Path) -> int:
             if old in raw_text:
                 raw_text = raw_text.replace(old, new)
                 migrated.append(f"{old} -> {new}")
+        text_transform = migration.get("text_transform")
+        if text_transform:
+            raw_text, changes = text_transform(raw_text)
+            migrated.extend(changes)
 
     # Re-parse after text migrations. The ollama-sync block is parsed out of
     # the data the merge sees and carried through the re-dump as text instead;
@@ -527,7 +650,7 @@ def upgrade(config_path: Path, example_path: Path, repo_root: Path) -> int:
             print(f"  ~ {m}")
         print()
 
-    added = merge_missing(user, example)
+    added = merge_missing(user, example_to_merge(user, example))
     added.extend(backfill_missing_default_tools(user, example))
     user["config_version"] = example_version
 

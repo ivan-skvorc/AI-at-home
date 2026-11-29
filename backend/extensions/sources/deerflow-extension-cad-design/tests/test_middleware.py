@@ -132,8 +132,10 @@ async def test_without_bash_the_model_is_told_to_send_the_user_to_the_setup(stor
     sent = await arun(DesignMode(store, container=True), request(flagged(), tools=(OTHER_TOOL,)))
     assert sent.tools == [OTHER_TOOL]
     assert sent.system_message.content.endswith(NO_CONTAINER)
-    for command in ("make sandbox-cad-image", "make sandbox-enable MODE=container IMAGE=cad", "restart the Gateway"):
+    for command in ("make sandbox-enable MODE=container", "restart the Gateway", "the CAD image builds itself"):
         assert command in NO_CONTAINER
+    # The image needs no command of its own: every start builds it.
+    assert "sandbox-cad-image" not in NO_CONTAINER and "IMAGE=" not in NO_CONTAINER
     # A tool object (not a schema dict) named bash counts too.
     sent = await arun(DesignMode(store, container=True), request(flagged(), tools=(SimpleNamespace(name="bash"),)))
     assert NO_CONTAINER not in sent.system_message.content

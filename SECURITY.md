@@ -45,7 +45,8 @@ boundary is where it runs:
 
 - **Only in the per-thread sandbox container.** The skill's `cadkit.py`, OpenSCAD,
   the slicer and CadQuery run inside the conversation's own AIO container
-  (`make sandbox-enable MODE=container IMAGE=cad`), under the container's usual
+  (`make sandbox-enable MODE=container`, on the CAD image each launch builds
+  locally from the pinned base and exact-pinned packages), under the container's usual
   hardening: all capabilities dropped but the image's startup set,
   `no-new-privileges`, memory and process limits, and the sandbox API published
   on loopback for a local run. Seccomp is unconfined by default because the

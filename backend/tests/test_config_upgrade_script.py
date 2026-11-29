@@ -33,6 +33,13 @@ def _load_script():
 config_upgrade = _load_script()
 
 
+def _load_toggle():
+    spec = importlib.util.spec_from_file_location("sandbox_toggle_for_upgrade", REPO_ROOT / "scripts" / "sandbox_toggle.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _write_example(tmp_path: Path, version: int = 3) -> Path:
     example = tmp_path / "config.example.yaml"
     example.write_text(
@@ -537,6 +544,272 @@ class TestWorkflowLimitRaise:
         shipped = next(record for record in example["plugins"] if record["name"] == "workflows")["config"]
         for key, (_, ceiling) in config_upgrade._WORKFLOW_LIMITS_V66_TO_V67.items():
             assert shipped[key] == ceiling
+
+
+class TestSandboxCadImageMigration:
+    """Migration 80: per-thread container mode moves from the stock pin to the CAD image.
+
+    The CAD image is a superset of the stock one that every launch builds
+    (scripts/sandbox_cad_image.sh, FORK.md §58). Only the exact stock pin of the
+    AIO provider in local container mode moves, by a change to that one line,
+    so the file's comments survive; nothing else is the migration's business.
+    """
+
+    CAD = "deerflow-sandbox-cad:local"
+    STOCK = "ghcr.io/agent-infra/sandbox:1.11.0"
+    CONTAINER = textwrap.dedent(
+        """\
+        config_version: 79
+        # my settings
+        models: []
+        new_section:
+          enabled: true
+        sandbox:
+          use: deerflow.community.aio_sandbox:AioSandboxProvider
+          # Pinned image (matches docker/docker-compose.sandbox.yml).
+          image: ghcr.io/agent-infra/sandbox:1.11.0  # keep
+          network_proxy:
+            image: ghcr.io/agent-infra/sandbox:1.11.0
+          idle_timeout: 3600
+          environment:
+            GITHUB_TOKEN: $GITHUB_TOKEN
+        tools: []
+        """
+    )
+
+    @pytest.fixture(autouse=True)
+    def docker_runs_the_sandboxes(self, monkeypatch):
+        monkeypatch.setattr(config_upgrade.platform, "system", lambda: "Linux")
+
+    @pytest.fixture
+    def apple_container(self, monkeypatch):
+        """A Mac with Apple Container's CLI, where the provider runs open-network sandboxes on it."""
+        monkeypatch.setattr(config_upgrade.platform, "system", lambda: "Darwin")
+        monkeypatch.setattr(config_upgrade.shutil, "which", lambda name: "/usr/local/bin/container" if name == "container" else None)
+
+    def _upgrade(self, tmp_path: Path, text: str) -> str:
+        example = _write_example(tmp_path, version=80)
+        config = tmp_path / "config.yaml"
+        config.write_text(text, encoding="utf-8")
+        assert config_upgrade.upgrade(config, example, REPO_ROOT) == 0
+        return config.read_text(encoding="utf-8")
+
+    def test_the_stock_pin_in_container_mode_moves_and_only_that_line_changes(self, tmp_path, capsys):
+        upgraded = self._upgrade(tmp_path, self.CONTAINER)
+
+        expected = self.CONTAINER.replace("config_version: 79", "config_version: 80").replace(f"  image: {self.STOCK}  # keep", f"  image: {self.CAD}  # keep")
+        assert upgraded == expected
+        assert f"sandbox.image: {self.STOCK} -> {self.CAD}" in capsys.readouterr().out
+        assert (tmp_path / "config.yaml.bak").read_text(encoding="utf-8") == self.CONTAINER
+
+    @pytest.mark.parametrize("quote", ['"', "'"])
+    def test_a_quoted_pin_keeps_its_quotes_also_in_a_crlf_file(self, tmp_path, quote):
+        original = self.CONTAINER.replace(f"image: {self.STOCK}  # keep", f"image: {quote}{self.STOCK}{quote}").replace("\n", "\r\n")
+        example = _write_example(tmp_path, version=80)
+        config = tmp_path / "config.yaml"
+        config.write_bytes(original.encode("utf-8"))
+
+        assert config_upgrade.upgrade(config, example, REPO_ROOT) == 0
+
+        # The upgrader reads with universal newlines, as it always has.
+        upgraded = config.read_bytes().decode("utf-8")
+        assert f"  image: {quote}{self.CAD}{quote}\n" in upgraded
+        assert yaml.safe_load(upgraded)["sandbox"]["image"] == self.CAD
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("  image: ghcr.io/agent-infra/sandbox:1.11.0  # keep", "  image: my.registry/sandbox:1.11.0-qemu"),
+            ("  idle_timeout: 3600", "  idle_timeout: 3600\n  base_url: http://localhost:8091"),
+            ("  idle_timeout: 3600", "  idle_timeout: 3600\n  provisioner_url: http://provisioner:8002"),
+            ("  use: deerflow.community.aio_sandbox:AioSandboxProvider", "  use: deerflow.sandbox.local:LocalSandboxProvider"),
+            ("  image: ghcr.io/agent-infra/sandbox:1.11.0  # keep", "  image: ghcr.io/agent-infra/sandbox:1.10.0"),
+        ],
+        ids=["custom-image", "external", "provisioner", "local", "another-stock-tag"],
+    )
+    def test_anything_but_the_exact_pin_in_container_mode_is_left_alone(self, tmp_path, old, new):
+        original = self.CONTAINER.replace(old, new)
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert upgraded == original.replace("config_version: 79", "config_version: 80")
+
+    @pytest.mark.parametrize("network", ["", "  network:\n    mode: open\n"], ids=["no-network", "open"])
+    def test_under_apple_container_the_stock_pin_stays(self, tmp_path, apple_container, network):
+        original = self.CONTAINER.replace("  idle_timeout: 3600\n", f"  idle_timeout: 3600\n{network}")
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert upgraded == original.replace("config_version: 79", "config_version: 80")
+
+    @pytest.mark.parametrize("mode", ["allowlist", "isolated"])
+    def test_a_restricted_network_mode_moves_even_where_apple_container_is_installed(self, tmp_path, apple_container, capsys, mode):
+        """The provider runs a restricted mode on Docker, which sees the local tag (LocalContainerBackend._detect_runtime)."""
+        original = self.CONTAINER.replace("  idle_timeout: 3600\n", f"  idle_timeout: 3600\n  network:\n    mode: {mode}\n")
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert upgraded == original.replace("config_version: 79", "config_version: 80").replace(f"  image: {self.STOCK}  # keep", f"  image: {self.CAD}  # keep")
+        assert f"sandbox.image: {self.STOCK} -> {self.CAD}" in capsys.readouterr().out
+
+    def test_a_layout_it_cannot_scope_is_left_alone(self, tmp_path):
+        flow = "config_version: 79\nmodels: []\nnew_section:\n  enabled: true\nsandbox: {use: deerflow.community.aio_sandbox:AioSandboxProvider, image: ghcr.io/agent-infra/sandbox:1.11.0}\n"
+
+        assert self._upgrade(tmp_path, flow) == flow.replace("config_version: 79", "config_version: 80")
+
+    def test_it_runs_once(self, tmp_path):
+        """An operator who goes back to the stock pin after the upgrade keeps it."""
+        original = self.CONTAINER.replace("config_version: 79", "config_version: 80")
+        assert self._upgrade(tmp_path, original) == original
+
+    def test_an_install_many_versions_behind_ends_on_the_cad_image(self, tmp_path):
+        """Against the real example: the structural rewrite keeps the text migration's change."""
+        old = textwrap.dedent(
+            """\
+            config_version: 60
+            models: []
+            sandbox:
+              use: deerflow.community.aio_sandbox:AioSandboxProvider
+              image: ghcr.io/agent-infra/sandbox:1.11.0
+              bash_command_timeout: 1800
+            """
+        )
+        config = tmp_path / "config.yaml"
+        config.write_text(old, encoding="utf-8")
+
+        assert config_upgrade.upgrade(config, REPO_ROOT / "config.example.yaml", REPO_ROOT) == 0
+
+        upgraded = yaml.safe_load(config.read_text(encoding="utf-8"))
+        assert upgraded["config_version"] == yaml.safe_load((REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8"))["config_version"] >= 80
+        assert upgraded["sandbox"]["image"] == self.CAD
+        assert upgraded["sandbox"]["bash_command_timeout"] == 1800
+
+    def test_a_section_the_toggle_wrote_on_the_real_example_keeps_every_comment(self, tmp_path):
+        """The installs this migration is for, as `make sandbox-enable MODE=container` left them at version 79.
+
+        The toggle writes no `allow_host_bash`, `prewarm` or output caps, keys of
+        the example's local-sandbox block. Were the upgrade to add them, it would
+        rewrite the whole file through `yaml.dump` and drop every comment.
+        """
+        real_example = REPO_ROOT / "config.example.yaml"
+        example_text = real_example.read_text(encoding="utf-8")
+        version = yaml.safe_load(example_text)["config_version"]
+        config = tmp_path / "config.yaml"
+        config.write_text(example_text.replace(f"config_version: {version}\n", "config_version: 79\n", 1), encoding="utf-8")
+        assert _load_toggle().toggle("enable", config, "container", "stock") == 0
+        before = config.read_text(encoding="utf-8").splitlines(keepends=True)
+
+        assert config_upgrade.upgrade(config, real_example, REPO_ROOT) == 0
+
+        after = config.read_text(encoding="utf-8").splitlines(keepends=True)
+        assert len(after) == len(before)
+        assert [(old, new) for old, new in zip(before, after, strict=True) if old != new] == [
+            ("config_version: 79\n", f"config_version: {version}\n"),
+            (f"  image: {self.STOCK}\n", f"  image: {self.CAD}\n"),
+        ]
+
+    def test_the_constants_are_the_toggles(self, monkeypatch):
+        """This script imports nothing else, so it carries copies; they must not drift."""
+        toggle = _load_toggle()
+        upgrade = _load_script()
+        assert upgrade._STOCK_SANDBOX_IMAGE == toggle.AIO_SANDBOX_IMAGE
+        assert upgrade._CAD_SANDBOX_IMAGE == toggle.CAD_SANDBOX_IMAGE
+        assert upgrade._AIO_PROVIDER == toggle.AIO_PROVIDER
+        for section in (None, {}, {"network": None}, {"network": {}}, {"network": {"mode": "open"}}, {"network": {"mode": "allowlist"}}, {"network": {"mode": "isolated"}}):
+            assert upgrade.sandbox_network_mode(section) == toggle.sandbox_network_mode(section)
+        for system, cli in (("Darwin", "/usr/local/bin/container"), ("Darwin", None), ("Linux", "/usr/bin/container")):
+            for module in (upgrade, toggle):
+                monkeypatch.setattr(module.platform, "system", lambda system=system: system)
+                monkeypatch.setattr(module.shutil, "which", lambda name, cli=cli: cli if name == "container" else None)
+            for network_mode in ("open", "allowlist", "isolated"):
+                expected = system == "Darwin" and cli is not None and network_mode == "open"
+                assert upgrade.apple_container_runtime(network_mode) is toggle.apple_container_runtime(network_mode) is expected
+
+
+class TestAnExistingSandboxSection:
+    """The example's live `sandbox:` block reaches only a config without a `sandbox:` section.
+
+    A section that exists was written whole, by `make sandbox-enable`, `make
+    sandbox-disable`, `make setup` or by hand, and every key of the example
+    block has a SandboxConfig default, so leaving it out changes nothing at run
+    time. Merging it into such a section, also into the local one
+    `make sandbox-disable` writes, would force the comment-dropping rewrite on
+    every version bump, and report the config as missing fields on every launch
+    once it is current.
+    """
+
+    @pytest.mark.parametrize("mode", ["external", "container"])
+    def test_a_toggled_section_on_the_real_example_is_current_and_left_alone(self, tmp_path, capsys, mode):
+        real_example = REPO_ROOT / "config.example.yaml"
+        config = tmp_path / "config.yaml"
+        config.write_text(real_example.read_text(encoding="utf-8"), encoding="utf-8")
+        assert _load_toggle().toggle("enable", config, mode) == 0
+        (tmp_path / "config.yaml.bak").unlink()
+        original = config.read_text(encoding="utf-8")
+        capsys.readouterr()
+
+        assert config_upgrade.upgrade(config, real_example, REPO_ROOT) == 0
+
+        assert "already up to date" in capsys.readouterr().out
+        assert config.read_text(encoding="utf-8") == original
+        assert not (tmp_path / "config.yaml.bak").exists()
+
+    def test_a_disabled_section_on_the_real_example_keeps_every_comment(self, tmp_path, capsys):
+        """`make sandbox-enable MODE=container`, then `make sandbox-disable`, at version 79, then the upgrade.
+
+        The disabled section names the example's own provider but carries only
+        `use`, `allow_host_bash` and the kept `environment:`. Were the upgrade to
+        add the example block's six other keys, it would rewrite the file
+        through `yaml.dump` and drop every comment, and once stamped current it
+        would be named as missing them on every launch.
+        """
+        real_example = REPO_ROOT / "config.example.yaml"
+        example_text = real_example.read_text(encoding="utf-8")
+        version = yaml.safe_load(example_text)["config_version"]
+        config = tmp_path / "config.yaml"
+        config.write_text(example_text.replace(f"config_version: {version}\n", "config_version: 79\n", 1), encoding="utf-8")
+        toggle = _load_toggle()
+        assert toggle.toggle("enable", config, "container") == 0
+        assert toggle.toggle("disable", config) == 0
+        before = config.read_text(encoding="utf-8")
+        assert set(yaml.safe_load(before)["sandbox"]) == {"use", "allow_host_bash", "environment"}
+        capsys.readouterr()
+
+        assert config_upgrade.upgrade(config, real_example, REPO_ROOT) == 0
+
+        after = config.read_text(encoding="utf-8")
+        before_lines, after_lines = before.splitlines(keepends=True), after.splitlines(keepends=True)
+        assert len(after_lines) == len(before_lines)
+        assert [(old, new) for old, new in zip(before_lines, after_lines, strict=True) if old != new] == [("config_version: 79\n", f"config_version: {version}\n")]
+        assert "version bumped only" in capsys.readouterr().out
+        assert (tmp_path / "config.yaml.bak").read_text(encoding="utf-8") == before
+
+        # Stamped current now: the next launch neither warns nor writes.
+        (tmp_path / "config.yaml.bak").unlink()
+        assert config_upgrade.upgrade(config, real_example, REPO_ROOT) == 0
+
+        out = capsys.readouterr().out
+        assert "missing" not in out and "already up to date" in out
+        assert config.read_text(encoding="utf-8") == after
+        assert not (tmp_path / "config.yaml.bak").exists()
+
+    def test_a_local_section_gets_no_key_of_the_example_block(self, tmp_path):
+        example = tmp_path / "config.example.yaml"
+        example.write_text("config_version: 4\nsandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n  allow_host_bash: false\n", encoding="utf-8")
+        config = tmp_path / "config.yaml"
+        original = "config_version: 3\n# mine\nsandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n"
+        config.write_text(original, encoding="utf-8")
+
+        assert config_upgrade.upgrade(config, example, REPO_ROOT) == 0
+
+        assert config.read_text(encoding="utf-8") == original.replace("config_version: 3", "config_version: 4")
+
+    def test_a_config_without_a_sandbox_section_gets_the_whole_block(self):
+        example = {"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider", "allow_host_bash": False}, "models": []}
+
+        assert config_upgrade.example_to_merge({"models": []}, example) is example
+        for sandbox in ({"use": "deerflow.community.aio_sandbox:AioSandboxProvider"}, {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, None):
+            assert config_upgrade.example_to_merge({"sandbox": sandbox}, example) == {"models": []}
 
 
 def _write_example_with_tools(tmp_path: Path, version: int = 3) -> Path:

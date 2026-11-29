@@ -480,12 +480,17 @@ bash "$REPO_ROOT/scripts/config-upgrade.sh"
 # ── Containerized (AIO) sandbox preflight ────────────────────────────────────
 # When config.yaml selects the AIO sandbox provider, verify Docker (or Apple
 # Container) is usable and the sandbox image is present — pulling it on first
-# run — so the first conversation doesn't fail on a cold environment. Prints
-# actionable errors (including the LocalSandboxProvider fallback) on failure.
+# run — so the first conversation doesn't fail on a cold environment. The CAD
+# image is never pulled: scripts/sandbox_cad_image.sh keeps it current, building
+# in the background. Prints actionable errors (including the
+# LocalSandboxProvider fallback) on failure.
 
-_resolved_config="config.yaml"
-[ -f "backend/config.yaml" ] && _resolved_config="backend/config.yaml"
-[ -n "$DEER_FLOW_CONFIG_PATH" ] && [ -f "$DEER_FLOW_CONFIG_PATH" ] && _resolved_config="$DEER_FLOW_CONFIG_PATH"
+# The config file the Gateway loads, in the order of its resolver: with both
+# checkout copies present, the root one, which config-upgrade.sh just migrated.
+# Every check below and the model syncs read this file, never another copy.
+# The preflight holds the one shell copy of that order (resolve_gateway_config,
+# which setup-sandbox.sh sources too); it prints nothing when no config exists.
+_resolved_config="$(bash "$REPO_ROOT/scripts/sandbox-preflight.sh" --print-gateway-config)"
 
 if ! bash "$REPO_ROOT/scripts/sandbox-preflight.sh" "$_resolved_config"; then
     exit 1
@@ -522,9 +527,8 @@ fi
 # unreachable daemon is a no-op, and a duplicate-key abort is swallowed here
 # because the gateway re-checks and fails loudly on startup anyway.
 if [ -n "$DETECT_PYTHON" ]; then
-    _ollama_config="config.yaml"
-    [ -f "backend/config.yaml" ] && _ollama_config="backend/config.yaml"
-    [ -n "$DEER_FLOW_CONFIG_PATH" ] && [ -f "$DEER_FLOW_CONFIG_PATH" ] && _ollama_config="$DEER_FLOW_CONFIG_PATH"
+    # The same file the preflight checked: the one the Gateway reads its models from.
+    _ollama_config="$_resolved_config"
     "$DETECT_PYTHON" "$REPO_ROOT/scripts/sync-ollama-models.py" --config "$_ollama_config" --verbose || true
 
     # ── Fork: preload the default local model ────────────────────────────────
@@ -569,13 +573,11 @@ fi
 # Reuse an existing SearXNG instance on this machine when one is running;
 # otherwise start the bundled container (scripts/detect_searxng.py decides).
 
-_searxng_config="$REPO_ROOT/config.yaml"
-[ -f "$REPO_ROOT/backend/config.yaml" ] && _searxng_config="$REPO_ROOT/backend/config.yaml"
-[ -n "$DEER_FLOW_CONFIG_PATH" ] && [ -f "$DEER_FLOW_CONFIG_PATH" ] && _searxng_config="$DEER_FLOW_CONFIG_PATH"
-
+# The file the Gateway loads, as for the preflight above: it is where the
+# Gateway reads its web_search and ComfyUI settings from.
 _searxng_resolution="skip"
 if [ -n "$DETECT_PYTHON" ]; then
-    _searxng_resolution="$("$DETECT_PYTHON" "$REPO_ROOT/scripts/detect_searxng.py" --context host --config "$_searxng_config" || echo bundled)"
+    _searxng_resolution="$("$DETECT_PYTHON" "$REPO_ROOT/scripts/detect_searxng.py" --context host --config "$_resolved_config" || echo bundled)"
 fi
 
 case "$_searxng_resolution" in
@@ -607,7 +609,7 @@ esac
 # `bundled hold` on a Docker-less or GPU-less host and says why instead of
 # failing at `compose up`. DEER_FLOW_COMFYUI_AUTOSTART=0 opts out entirely.
 if [ -n "$DETECT_PYTHON" ]; then
-    _comfyui_resolution="$("$DETECT_PYTHON" "$REPO_ROOT/scripts/detect_comfyui.py" --context host --config "$_searxng_config" || echo "bundled hold")"
+    _comfyui_resolution="$("$DETECT_PYTHON" "$REPO_ROOT/scripts/detect_comfyui.py" --context host --config "$_resolved_config" || echo "bundled hold")"
     case "$_comfyui_resolution" in
         external\ *)
             export DEER_FLOW_COMFYUI_BASE_URL="${_comfyui_resolution#external }"
