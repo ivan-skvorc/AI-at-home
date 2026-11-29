@@ -485,9 +485,39 @@ bash "$REPO_ROOT/scripts/config-upgrade.sh"
 # in the background. Prints actionable errors (including the
 # LocalSandboxProvider fallback) on failure.
 
-_resolved_config="config.yaml"
-[ -f "backend/config.yaml" ] && _resolved_config="backend/config.yaml"
-[ -n "$DEER_FLOW_CONFIG_PATH" ] && [ -f "$DEER_FLOW_CONFIG_PATH" ] && _resolved_config="$DEER_FLOW_CONFIG_PATH"
+# Print the config file the Gateway loads, in the order of its resolver
+# (AppConfig.resolve_config_path): DEER_FLOW_CONFIG_PATH, then
+# $DEER_FLOW_PROJECT_ROOT/config.yaml, then the legacy backend/config.yaml and
+# <checkout>/config.yaml. The checks must read the file the Gateway reads: with
+# both checkout copies present, the root one is the one loaded, and the one
+# config-upgrade.sh just migrated. Relative paths resolve from backend/, where
+# the Gateway runs. A DEER_FLOW_CONFIG_PATH is printed even when it is missing,
+# because the Gateway falls back to no other file (config-upgrade.sh has already
+# stopped the launch then). Prints nothing when no config exists. The order is
+# copied rather than asked of config_upgrade.py --print-config-path, which costs
+# a Python start; test_serve_preflight_config.py holds the copy to the resolver.
+resolve_gateway_config() {
+    local explicit="$DEER_FLOW_CONFIG_PATH" root="${DEER_FLOW_PROJECT_ROOT:-$REPO_ROOT}"
+    case "$explicit" in
+        "" | /* | [A-Za-z]:*) ;;
+        *) explicit="$REPO_ROOT/backend/$explicit" ;;
+    esac
+    case "$root" in
+        /* | [A-Za-z]:*) ;;
+        *) root="$REPO_ROOT/backend/$root" ;;
+    esac
+    if [ -n "$explicit" ]; then
+        printf '%s\n' "$explicit"
+    elif [ -f "$root/config.yaml" ]; then
+        printf '%s\n' "$root/config.yaml"
+    elif [ -e "$REPO_ROOT/backend/config.yaml" ]; then
+        printf '%s\n' "$REPO_ROOT/backend/config.yaml"
+    elif [ -e "$REPO_ROOT/config.yaml" ]; then
+        printf '%s\n' "$REPO_ROOT/config.yaml"
+    fi
+}
+
+_resolved_config="$(resolve_gateway_config)"
 
 if ! bash "$REPO_ROOT/scripts/sandbox-preflight.sh" "$_resolved_config"; then
     exit 1
@@ -524,9 +554,8 @@ fi
 # unreachable daemon is a no-op, and a duplicate-key abort is swallowed here
 # because the gateway re-checks and fails loudly on startup anyway.
 if [ -n "$DETECT_PYTHON" ]; then
-    _ollama_config="config.yaml"
-    [ -f "backend/config.yaml" ] && _ollama_config="backend/config.yaml"
-    [ -n "$DEER_FLOW_CONFIG_PATH" ] && [ -f "$DEER_FLOW_CONFIG_PATH" ] && _ollama_config="$DEER_FLOW_CONFIG_PATH"
+    # The same file the preflight checked: the one the Gateway reads its models from.
+    _ollama_config="$_resolved_config"
     "$DETECT_PYTHON" "$REPO_ROOT/scripts/sync-ollama-models.py" --config "$_ollama_config" --verbose || true
 
     # ── Fork: preload the default local model ────────────────────────────────

@@ -25,9 +25,9 @@ Docker runs the sandboxes), built locally FROM the stock pinned tag
 (docker/sandbox-cad) by scripts/sandbox_cad_image.sh on the next launch, or the
 stock tag itself (``--image stock``). The CAD image is a superset of the stock
 one. On macOS with Apple Container (the runtime the AIO provider of a host-run
-Gateway, `make dev` or `make start`, prefers there) a local Docker tag is
-invisible, so the default is the stock tag. An image means
-nothing to external mode, whose container `make sandbox-up` starts, so
+Gateway, `make dev` or `make start`, prefers there while ``sandbox.network.mode``
+is open) a local Docker tag is invisible, so the default is the stock tag. An
+image means nothing to external mode, whose container `make sandbox-up` starts, so
 ``--image`` is refused there. When the config is already in container mode,
 only the ``image:`` line changes, so ``devices:``, ``expose_ports:`` and the
 other keys an operator set survive the switch; without ``--image`` that line
@@ -71,21 +71,33 @@ CAD_SANDBOX_IMAGE = "deerflow-sandbox-cad:local"
 NAMED_IMAGES = {"cad": CAD_SANDBOX_IMAGE, "stock": AIO_SANDBOX_IMAGE}
 
 
-def apple_container_runtime() -> bool:
-    """True on macOS with Apple Container's CLI, where a host-run Gateway's AIO provider runs sandboxes.
+def sandbox_network_mode(sandbox: object) -> str:
+    """The ``network.mode`` of a parsed ``sandbox:`` section, as the AIO provider reads it.
 
-    The provider's LocalContainerBackend prefers Apple Container on Darwin, and
-    scripts/sandbox-preflight.sh, setup-sandbox.sh and sandbox_cad_image.sh test
-    the same two facts. Apple Container cannot see a locally built Docker tag.
-    The Gateway of `make up` and `make docker-start` runs in a Linux container
-    and uses Docker even here.
+    SandboxNetworkConfig defaults the mode to open, so a section without a
+    ``network:`` mapping, or a mapping without a ``mode:``, is open.
     """
-    return platform.system() == "Darwin" and shutil.which("container") is not None
+    network = sandbox.get("network") if isinstance(sandbox, dict) else None
+    mode = network.get("mode") if isinstance(network, dict) else None
+    return "open" if mode is None else str(mode)
 
 
-def default_container_image() -> str:
+def apple_container_runtime(network_mode: str) -> bool:
+    """True where a host-run Gateway's AIO provider runs the sandboxes on Apple Container.
+
+    LocalContainerBackend._detect_runtime picks Apple Container only on Darwin,
+    with its CLI present, and with ``sandbox.network.mode`` open: the restricted
+    modes (allowlist, isolated) need Docker's networks, so they run on Docker
+    even where the CLI exists. Apple Container cannot see a locally built Docker
+    tag. The Gateway of `make up` and `make docker-start` runs in a Linux
+    container and uses Docker even here.
+    """
+    return network_mode == "open" and platform.system() == "Darwin" and shutil.which("container") is not None
+
+
+def default_container_image(network_mode: str) -> str:
     """The image container mode writes when none is named: CAD, except under Apple Container."""
-    return AIO_SANDBOX_IMAGE if apple_container_runtime() else CAD_SANDBOX_IMAGE
+    return AIO_SANDBOX_IMAGE if apple_container_runtime(network_mode) else CAD_SANDBOX_IMAGE
 
 
 DEFAULT_ENVIRONMENT = ["  environment:", "    GITHUB_TOKEN: $GITHUB_TOKEN"]
@@ -291,8 +303,11 @@ def find_image_line(section_lines: list[str]) -> tuple[int | None, str | None, i
     return None, None, indent
 
 
-def switch_image(config_path: Path, lines: list[str], start: int, end: int, image: str) -> int:
-    """Point an AIO container-mode section at ``image`` by changing one line."""
+def switch_image(config_path: Path, lines: list[str], start: int, end: int, image: str, network_mode: str) -> int:
+    """Point an AIO container-mode section at ``image`` by changing one line.
+
+    ``network_mode`` is the section's own, which this change keeps.
+    """
     section_lines = lines[start + 1 : end]
     index, current, indent = find_image_line(section_lines)
     if current == image:
@@ -309,13 +324,17 @@ def switch_image(config_path: Path, lines: list[str], start: int, end: int, imag
     print(f"Switching the AIO container-mode image: {current or '(none)'} -> {image}")
     write_section(config_path, [lines[start], *section_lines], start, end, lines)
     print("OK sandbox image updated; the rest of the sandbox section is unchanged.")
-    print_image_hint(image)
+    print_image_hint(image, network_mode)
     return 0
 
 
-def print_image_hint(image: str, *, containers_may_run: bool = True) -> None:
-    """Say what the operator does next after the container image changed."""
-    if image == CAD_SANDBOX_IMAGE and apple_container_runtime():
+def print_image_hint(image: str, network_mode: str, *, containers_may_run: bool = True) -> None:
+    """Say what the operator does next after the container image changed.
+
+    ``network_mode`` is that of the section just written, which decides whether
+    Apple Container or Docker runs its sandboxes.
+    """
+    if image == CAD_SANDBOX_IMAGE and apple_container_runtime(network_mode):
         # Only a Gateway that runs on the host picks Apple Container; the one in
         # `make up`'s or `make docker-start`'s Linux container uses Docker, and
         # those launchers build the tag (sandbox_cad_image.sh ensure --docker).
@@ -349,11 +368,10 @@ def toggle(action: str, config_path: Path, mode: str = "external", image: str | 
         print("✗ --image applies only to `enable --mode container`: external mode connects to the one")
         print("  container `make sandbox-up` starts, which never uses the configured image.")
         return 2
-    target_image = NAMED_IMAGES[image] if image is not None else default_container_image()
     safe_load_guarded, duplicate_key_error = _load_yaml_guard()
     raw = config_path.read_text(encoding="utf-8")
     try:
-        safe_load_guarded(raw, source=str(config_path))
+        parsed = safe_load_guarded(raw, source=str(config_path))
     except duplicate_key_error as exc:
         print(f"✗ {exc}")
         print("  Remove one of the duplicate sections from config.yaml, then retry.")
@@ -377,11 +395,18 @@ def toggle(action: str, config_path: Path, mode: str = "external", image: str | 
             return 0
         if current_aio_mode(section_lines) == mode:
             if mode == "container":
-                return switch_image(config_path, lines, start, end, target_image)
+                # Only the image line changes, so the section keeps its own
+                # network: mapping, and with it the runtime that will run it.
+                network_mode = sandbox_network_mode(parsed.get("sandbox") if isinstance(parsed, dict) else None)
+                target_image = NAMED_IMAGES[image] if image is not None else default_container_image(network_mode)
+                return switch_image(config_path, lines, start, end, target_image, network_mode)
             print(f"OK sandbox is already set to AIO {mode} mode — no change.")
             return 0
 
     if action == "enable" and mode == "container":
+        # The section is written anew and carries no network: mapping, so its
+        # mode is open whatever the replaced section said.
+        target_image = NAMED_IMAGES[image] if image is not None else default_container_image("open")
         new_section = build_enabled_container_section(environment, target_image)
         print("Enabling AIO sandbox in local container mode (one container per thread).")
         print("  Requires a running Docker daemon; containers start on first use.")
@@ -397,7 +422,7 @@ def toggle(action: str, config_path: Path, mode: str = "external", image: str | 
     print("OK sandbox section updated.")
     if action == "enable" and mode == "container":
         # Coming from the local or the external sandbox, no per-thread container runs yet.
-        print_image_hint(target_image, containers_may_run=False)
+        print_image_hint(target_image, "open", containers_may_run=False)
     return 0
 
 

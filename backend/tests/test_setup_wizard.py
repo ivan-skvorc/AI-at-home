@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+import pytest
 import sandbox_toggle
 import yaml
 from wizard import ui as wizard_ui
@@ -500,7 +501,7 @@ class TestBuildMinimalConfig:
         assert "bash" not in tool_names
 
     def test_can_enable_container_sandbox_and_bash(self, monkeypatch):
-        monkeypatch.setattr(sandbox_toggle, "apple_container_runtime", lambda: False)
+        monkeypatch.setattr(sandbox_toggle.platform, "system", lambda: "Linux")
         content = build_minimal_config(
             provider_use="langchain_openai:ChatOpenAI",
             model_name="gpt-4o",
@@ -534,9 +535,23 @@ class TestBuildMinimalConfig:
         tool_names = [t["name"] for t in data.get("tools", [])]
         assert "bash" in tool_names
 
-    def test_container_sandbox_under_apple_container_pins_the_stock_image(self, monkeypatch):
-        # Apple Container cannot see a locally built Docker tag.
-        monkeypatch.setattr(sandbox_toggle, "apple_container_runtime", lambda: True)
+    @pytest.mark.parametrize(
+        ("network", "image"),
+        [
+            (None, sandbox_toggle.AIO_SANDBOX_IMAGE),
+            ({"mode": "open"}, sandbox_toggle.AIO_SANDBOX_IMAGE),
+            ({"mode": "allowlist", "allow_domains": ["pypi.org"]}, sandbox_toggle.CAD_SANDBOX_IMAGE),
+            ({"mode": "isolated"}, sandbox_toggle.CAD_SANDBOX_IMAGE),
+        ],
+        ids=["no-network", "open", "allowlist", "isolated"],
+    )
+    def test_container_sandbox_on_a_mac_with_apple_container_follows_the_network_mode(self, monkeypatch, network, image):
+        # Apple Container cannot see a locally built Docker tag, but the provider
+        # runs only open-network sandboxes on it; a restricted mode needs Docker,
+        # which can. The mode is the one of the section written, which keeps
+        # the base config's network: mapping.
+        monkeypatch.setattr(sandbox_toggle.platform, "system", lambda: "Darwin")
+        monkeypatch.setattr(sandbox_toggle.shutil, "which", lambda name: "/usr/local/bin/container" if name == "container" else None)
         content = build_minimal_config(
             provider_use="langchain_openai:ChatOpenAI",
             model_name="gpt-4o",
@@ -545,8 +560,11 @@ class TestBuildMinimalConfig:
             env_var="OPENAI_API_KEY",
             sandbox_use="deerflow.community.aio_sandbox:AioSandboxProvider",
             include_bash_tool=True,
+            base_config={"sandbox": {"network": network}} if network is not None else None,
         )
-        assert yaml.safe_load(content)["sandbox"]["image"] == "ghcr.io/agent-infra/sandbox:1.11.0" == sandbox_toggle.AIO_SANDBOX_IMAGE
+        sandbox = yaml.safe_load(content)["sandbox"]
+        assert sandbox["image"] == image
+        assert sandbox.get("network") == network
 
     def test_can_disable_write_tools(self):
         content = build_minimal_config(

@@ -27,6 +27,68 @@ DEFAULT_SANDBOX_IMAGE="enterprise-public-cn-beijing.cr.volces.com/vefaas-public/
 CAD_SANDBOX_IMAGE="deerflow-sandbox-cad:local"
 SANDBOX_PREFLIGHT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# ── Reading the sandbox: section ────────────────────────────────────────────
+# The block-mapping walk of scripts/sandbox-mode.sh, so every launcher reads a
+# config the way the Gateway's YAML loader does: CRLF line endings (Python's
+# write_text writes them on Windows), a comment on the `sandbox:` heading, an
+# indented document, and quoted, commented or null scalars. Only the section's
+# own keys count, never a nested mapping's (network_proxy: image: ...), and the
+# first one wins. It is not a YAML parser: flow mappings, aliases and multiline
+# scalars stay outside it, as they do in sandbox-mode.sh.
+
+# Print the scalar sandbox.KEY, or sandbox.PARENT.KEY, from a config file; print
+# nothing when it is absent, empty or null. A quoted value loses its quotes and
+# keeps its text, so a quoted "null" stays the string null.
+_sandbox_config_value() {
+    local config_file="$1" key="$2" parent="${3:-}"
+    [ -f "$config_file" ] || return 0
+    awk -v key="$key" -v parent="$parent" '
+        function heading(line, name) {
+            return line ~ ("^[[:space:]]*" name ":([[:blank:]]+#.*)?[[:space:]]*$")
+        }
+        function scalar(value,   quote, rest, end) {
+            sub("^[[:space:]]*" key ":[[:space:]]*", "", value)
+            quote = substr(value, 1, 1)
+            if (quote == "\"" || quote == "\047") {
+                rest = substr(value, 2)
+                end = index(rest, quote)
+                if (end) return substr(rest, 1, end - 1)
+            }
+            if (value ~ /^#/) return ""
+            sub(/[[:blank:]]+#.*$/, "", value)
+            sub(/[[:space:]]+$/, "", value)
+            if (value ~ /^(null|Null|NULL|~)$/) return ""
+            return value
+        }
+        { sub(/\r$/, "") }
+        /^[[:space:]]*(#|$)/ || /^(---|\.\.\.)([[:space:]]|$)/ || /^%/ { next }
+        {
+            indent = match($0, /[^[:space:]]/)
+            if (!root_indent) root_indent = indent
+        }
+        indent == root_indent {
+            in_sandbox = heading($0, "sandbox")
+            child_indent = 0
+            in_parent = 0
+            next
+        }
+        !in_sandbox { next }
+        !child_indent { child_indent = indent }
+        indent == child_indent {
+            if (parent == "") {
+                if ($0 ~ ("^[[:space:]]*" key ":")) { print scalar($0); exit }
+            } else {
+                in_parent = heading($0, parent)
+                grandchild_indent = 0
+            }
+            next
+        }
+        !in_parent || indent < child_indent { next }
+        !grandchild_indent { grandchild_indent = indent }
+        indent == grandchild_indent && $0 ~ ("^[[:space:]]*" key ":") { print scalar($0); exit }
+    ' "$config_file"
+}
+
 # Print local / aio / provisioner for the given config file.
 detect_sandbox_mode_from_config() {
     local config_file="$1"
@@ -35,23 +97,12 @@ detect_sandbox_mode_from_config() {
 
     [ -f "$config_file" ] || { echo "local"; return; }
 
-    sandbox_use=$(awk '
-        /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; next }
-        in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
-        in_sandbox && /^[[:space:]]*use:[[:space:]]*/ {
-            line=$0; sub(/^[[:space:]]*use:[[:space:]]*/, "", line); print line; exit
-        }
-    ' "$config_file")
+    sandbox_use="$(_sandbox_config_value "$config_file" use)"
+    provisioner_url="$(_sandbox_config_value "$config_file" provisioner_url)"
 
-    provisioner_url=$(awk '
-        /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; next }
-        in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
-        in_sandbox && /^[[:space:]]*provisioner_url:[[:space:]]*/ {
-            line=$0; sub(/^[[:space:]]*provisioner_url:[[:space:]]*/, "", line); print line; exit
-        }
-    ' "$config_file")
-
-    if [[ "$sandbox_use" == *"deerflow.community.aio_sandbox:AioSandboxProvider"* ]]; then
+    # The exact provider, as in sandbox-mode.sh: a provider name inside a
+    # comment or inside other quoted text does not select the AIO sandbox.
+    if [ "$sandbox_use" = "deerflow.community.aio_sandbox:AioSandboxProvider" ]; then
         if [ -n "$provisioner_url" ]; then
             echo "provisioner"
         else
@@ -64,16 +115,26 @@ detect_sandbox_mode_from_config() {
 
 # Print the sandbox.base_url from config.yaml (empty if unset/commented).
 sandbox_base_url_from_config() {
-    local config_file="$1"
-    [ -f "$config_file" ] || return 0
-    awk '
-        /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; next }
-        in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
-        in_sandbox && /^[[:space:]]*base_url:[[:space:]]*/ {
-            line=$0; sub(/^[[:space:]]*base_url:[[:space:]]*/, "", line);
-            sub(/[[:space:]]*#.*$/, "", line); print line; exit
-        }
-    ' "$config_file"
+    _sandbox_config_value "$1" base_url
+}
+
+# Print sandbox.network.mode from config.yaml: open when it is not set, the
+# default of the Gateway's SandboxNetworkConfig.
+sandbox_network_mode_from_config() {
+    local mode
+    mode="$(_sandbox_config_value "${1:-}" mode network)"
+    printf '%s\n' "${mode:-open}"
+}
+
+# True (0) when Apple Container, not Docker, runs this host's per-thread
+# sandboxes. The AIO provider picks it on macOS with the `container` CLI only in
+# the open network mode, and keeps Docker for allowlist and isolated
+# (LocalContainerBackend._detect_runtime). Without a config to read, the host
+# alone decides.
+apple_container_runs_sandboxes() {
+    [ "$(uname)" = "Darwin" ] || return 1
+    command -v container >/dev/null 2>&1 || return 1
+    [ "$(sandbox_network_mode_from_config "${1:-}")" = "open" ]
 }
 
 # True (0) when the external sandbox answers its readiness endpoint.
@@ -184,30 +245,8 @@ warn_if_host_ollama_unreachable_from_containers() {
 
 # Print the sandbox image from config.yaml, or the provider default.
 sandbox_image_from_config() {
-    local config_file="$1"
-    local image=""
-
-    if [ -f "$config_file" ]; then
-        # The section's own image: only, at the indent of its first key, never
-        # a nested mapping's (network_proxy: image: ...).
-        image=$(awk '
-            /^[[:space:]]*sandbox:[[:space:]]*$/ { in_sandbox=1; child=0; next }
-            in_sandbox && /^[^[:space:]#]/ { in_sandbox=0 }
-            in_sandbox && /^[[:space:]]*(#|$)/ { next }
-            in_sandbox {
-                indent = match($0, /[^[:space:]]/) - 1
-                if (!child) child = indent
-                if (indent == child && $0 ~ /^[[:space:]]*image:/) {
-                    line=$0; sub(/^[[:space:]]*image:[[:space:]]*/, "", line);
-                    sub(/[[:space:]]*#.*$/, "", line); print line; exit
-                }
-            }
-        ' "$config_file")
-        # A quoted scalar names the same image.
-        case "$image" in
-            \"*\" | \'*\') image="${image#?}"; image="${image%?}" ;;
-        esac
-    fi
+    local image
+    image="$(_sandbox_config_value "$1" image)"
 
     if [ -n "$image" ]; then
         echo "$image"
@@ -254,8 +293,10 @@ aio_sandbox_preflight() {
 
     echo "Sandbox: containerized AIO mode detected in config.yaml — checking Docker..."
 
-    # Apple Container is a first-class runtime for this provider on macOS.
-    if [ "$(uname)" = "Darwin" ] && command -v container >/dev/null 2>&1; then
+    # Apple Container is a first-class runtime for this provider on macOS, in
+    # the open network mode only: a restricted mode runs on Docker, so it goes
+    # on to the Docker checks and the image below.
+    if apple_container_runs_sandboxes "$config_file"; then
         echo "✓ Apple Container detected — sandbox containers will use it (created per conversation on first use)"
         return 0
     fi
@@ -280,7 +321,9 @@ aio_sandbox_preflight() {
         # it current, in the background, and never holds the launch for the CAD
         # layer. It fails only when no image at all carries the tag (the stock
         # image could not be pulled), the case a failed pull fails below too.
-        if ! bash "$SANDBOX_PREFLIGHT_DIR/sandbox_cad_image.sh" ensure; then
+        # The config goes along, so ensure reads the same network mode and
+        # image as this check did.
+        if ! bash "$SANDBOX_PREFLIGHT_DIR/sandbox_cad_image.sh" ensure --config "$config_file"; then
             echo "✗ Sandbox: no image carries '$image' yet (see above)." >&2
             _aio_fallback_hint
             return 1

@@ -39,7 +39,11 @@
 #                  tag when it succeeds. A stale CAD image stays in use until
 #                  then. A lock keeps two launches from building at once, and
 #                  a failed attempt at the same sources is retried
-#                  automatically at most once per 24 hours.
+#                  automatically at most once per 24 hours. A logs/ or a log
+#                  this user cannot write starts no build; the message names
+#                  the file and `make sandbox-cad-image`.
+#              Killing the pid a build reports (its log line, or the refusal of
+#              a second `build`) stops its docker build before the lock goes.
 #              Exit 0 when the tag names an image sandboxes can start from (or
 #              nothing was needed), 1 only when no image carries the tag and
 #              none could be provided (no Docker, an unreachable daemon, or a
@@ -52,9 +56,11 @@
 # Gateway restarts; `ensure` says how many still run an older image.
 #
 # Portable: bash 3, GNU or BSD userland. Apple Container (macOS with the
-# `container` CLI, the runtime a host-run Gateway's AIO provider prefers there)
-# cannot see a local Docker tag, so there `ensure` without --docker builds
-# nothing and points to IMAGE=stock.
+# `container` CLI, the runtime a host-run Gateway's AIO provider picks there in
+# the open network mode) cannot see a local Docker tag, so there `ensure`
+# without --docker builds nothing and points to IMAGE=stock. A restricted
+# network mode (read from --config) runs the sandboxes on Docker, so the tag
+# is provided as on any other host.
 
 set -u
 
@@ -110,18 +116,28 @@ _image_source() {
     printf '%s\n' "$value"
 }
 
-_apple_container() {
-    [ "$(uname)" = "Darwin" ] && command -v container >/dev/null 2>&1
+# ── Config ──────────────────────────────────────────────────────────────────
+
+# The sandbox preflight's lookups, so both read the config the same way.
+_load_preflight_lookups() {
+    # shellcheck source=scripts/sandbox-preflight.sh
+    . "$SCRIPT_DIR/sandbox-preflight.sh"
 }
 
-# ── Config ──────────────────────────────────────────────────────────────────
+# True when Apple Container, not Docker, runs this host's sandboxes. The
+# preflight's own test, so the two agree: on a Mac with the `container` CLI the
+# AIO provider picks Apple Container in the open network mode only, and Docker
+# for allowlist and isolated, where the CAD tag works. Without a config the host
+# alone decides.
+_apple_container() {
+    _load_preflight_lookups
+    apple_container_runs_sandboxes "${1:-}"
+}
 
 configured() {
     local config="$1" image
     [ -f "$config" ] || return 1
-    # The sandbox preflight's lookups, so both read the config the same way.
-    # shellcheck source=scripts/sandbox-preflight.sh
-    . "$SCRIPT_DIR/sandbox-preflight.sh"
+    _load_preflight_lookups
     [ "$(detect_sandbox_mode_from_config "$config")" = "aio" ] || return 1
     [ -z "$(sandbox_base_url_from_config "$config")" ] || return 1
     image="$(sandbox_image_from_config "$config")"
@@ -213,13 +229,52 @@ _failed_recently() {
 
 # ── Build ───────────────────────────────────────────────────────────────────
 
+# The pid of the running docker build client, empty when none runs.
+BUILD_PID=""
+# 1 in the background build, which leads a process group of its own.
+BUILD_GROUP=0
+
+# A TERM, INT or HUP to the pid this script reports (the background build
+# ignores HUP, as nohup intends) stops the docker build client first, because
+# ending the client cancels a BuildKit build, and waits for it; only then does
+# the exit (and the EXIT trap) release the lock. A lock released while the
+# build still ran would let the next launch start a second build beside it. A
+# stopped build records no failure: nothing failed, so the next launch builds
+# again.
+_stop_build() {
+    # A second signal while the client stops must not release the lock early.
+    trap '' HUP INT TERM
+    if [ -n "$BUILD_PID" ]; then
+        # The background build's group holds only this build, so all of it
+        # goes, the buildx plugin the client runs included; this shell ignores
+        # its own copy. A foreground build shares the terminal's group, so
+        # there only the client is signalled.
+        [ "$BUILD_GROUP" -eq 1 ] && kill -TERM -- "-$$" 2>/dev/null
+        kill -TERM "$BUILD_PID" 2>/dev/null
+        wait "$BUILD_PID" 2>/dev/null
+        echo "✗ $(date '+%Y-%m-%d %H:%M:%S') The CAD image build was stopped; it records no failure, so the next launch builds again." >&2
+    fi
+    exit "$1"
+}
+
 _build() {
-    local hash="$1"
-    if docker build \
+    local hash="$1" status
+    trap '_stop_build 129' HUP
+    trap '_stop_build 130' INT
+    trap '_stop_build 143' TERM
+    # In the background and waited for, because bash runs a trap only after a
+    # foreground command ends, and the client must stop before the lock goes.
+    # Its output still goes where this script's goes (the terminal or the log).
+    docker build \
         --label "$SOURCE_LABEL=$hash" \
         --build-arg "BASE_IMAGE=$BASE_IMAGE" \
         -t "$CAD_IMAGE" \
-        "$CONTEXT_DIR"; then
+        "$CONTEXT_DIR" &
+    BUILD_PID=$!
+    wait "$BUILD_PID"
+    status=$?
+    BUILD_PID=""
+    if [ "$status" -eq 0 ]; then
         rm -f "$FAILED_STAMP" 2>/dev/null
         return 0
     fi
@@ -253,8 +308,13 @@ cmd_build() {
 # the launcher in the terminal does not reach it.
 cmd_background_build() {
     local hash="$1"
+    # The launch has already written this pid as $! (the job and nohup exec in
+    # place); writing it again keeps the lock naming this process even under a
+    # nohup that forks.
     { printf '%s\n' "$$" > "$LOCK_DIR/pid"; } 2>/dev/null || true
     trap '_release_lock' EXIT
+    # The launch's `set -m` made this process its group's leader.
+    BUILD_GROUP=1
     echo "pid $$: building $CAD_IMAGE from $BASE_IMAGE (source $hash)"
     if _build "$hash"; then
         echo "✓ $(date '+%Y-%m-%d %H:%M:%S') Built $CAD_IMAGE; new sandboxes start from it."
@@ -275,16 +335,27 @@ _start_background_build() {
         return 0
     fi
     if [ "$rc" -ne 0 ]; then
-        echo "unwritable"
+        echo "unwritable $LOG_DIR"
+        return 0
+    fi
+    # A log logs/ can hold but this user cannot append to (root's, after a
+    # `sudo make up`) would fail the build's own redirect, so the build would
+    # never run while the lock it was given waited for it.
+    if ! { : >> "$LOG_FILE"; } 2>/dev/null; then
+        _release_lock
+        echo "unwritable $LOG_FILE"
         return 0
     fi
     printf '\n=== %s: CAD image build, source %s ===\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$hash" >> "$LOG_FILE"
     # Job control gives the build its own process group; nohup keeps it past a
     # closed terminal. Its output goes to the log, never to the launcher.
     set -m
-    # The build writes its own pid into the lock (a lock without one is young
-    # for a minute, then stale).
     nohup bash "$SCRIPT_PATH" _background-build "$hash" < /dev/null >> "$LOG_FILE" 2>&1 &
+    # The job and nohup exec in place, so $! is the build's own pid, the one it
+    # writes itself and reports in the log. Writing it here too means a build
+    # that dies before its first line leaves a dead holder, which the next
+    # launch takes over, not a lock without a pid, which counts as starting up.
+    { printf '%s\n' "$!" > "$LOCK_DIR/pid"; } 2>/dev/null || true
     set +m
     echo "started"
 }
@@ -351,7 +422,7 @@ cmd_ensure() {
     if [ -n "$config" ] && ! configured "$config"; then
         return 0
     fi
-    if [ "$docker_runs" -eq 0 ] && _apple_container; then
+    if [ "$docker_runs" -eq 0 ] && _apple_container "$config"; then
         echo "CAD sandbox image: Apple Container runs the sandboxes here and cannot see the local Docker tag $CAD_IMAGE;"
         echo "  use the stock image instead: make sandbox-enable MODE=container IMAGE=stock"
         return 0
@@ -403,8 +474,8 @@ cmd_ensure() {
         running:*)
             echo "CAD sandbox image: a background build of $CAD_IMAGE is already running (log: $LOG_SHOWN); until it is done, $meanwhile."
             ;;
-        unwritable:*)
-            echo "⚠ CAD sandbox image: cannot write $LOG_DIR (fix its owner or permissions), so no background build started; run make sandbox-cad-image. Meanwhile $meanwhile." >&2
+        unwritable\ *)
+            echo "⚠ CAD sandbox image: cannot write ${started#unwritable } (fix its owner or permissions), so no background build started; run make sandbox-cad-image. Meanwhile $meanwhile." >&2
             ;;
         started:stale)
             echo "CAD sandbox image: the image sources changed, so $CAD_IMAGE is rebuilding in the background (log: $LOG_SHOWN); until it is done, $meanwhile."

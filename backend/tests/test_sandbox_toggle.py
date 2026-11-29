@@ -3,7 +3,8 @@
 Rewrites ONLY the top-level sandbox: section, preserving the rest of the file
 and the environment: block, idempotent, backing up first, and hard-aborting on
 duplicate sandbox: keys. Container mode writes the CAD image by default (the
-stock tag under Apple Container); IMAGE=stock and IMAGE=cad pick one, and on a
+stock tag where Apple Container runs the sandboxes: macOS with its CLI and an
+open sandbox.network.mode); IMAGE=stock and IMAGE=cad pick one, and on a
 section already in container mode only the image: line changes.
 """
 
@@ -32,10 +33,22 @@ CAD = "deerflow-sandbox-cad:local"
 STOCK = "ghcr.io/agent-infra/sandbox:1.11.0"
 
 
+def _host(monkeypatch, system: str, cli: str | None) -> None:
+    """Answer platform.system and shutil.which as ``system`` does, with Apple Container's CLI at ``cli``."""
+    monkeypatch.setattr(toggle.platform, "system", lambda: system)
+    monkeypatch.setattr(toggle.shutil, "which", lambda name: cli if name == "container" else None)
+
+
 @pytest.fixture(autouse=True)
 def docker_runs_the_sandboxes(monkeypatch):
     """Every case runs as on Linux; the Apple Container ones say so."""
-    monkeypatch.setattr(toggle, "apple_container_runtime", lambda: False)
+    _host(monkeypatch, "Linux", None)
+
+
+@pytest.fixture
+def apple_container(monkeypatch):
+    """A Mac with Apple Container's CLI, where the provider runs open-network sandboxes on it."""
+    _host(monkeypatch, "Darwin", "/usr/local/bin/container")
 
 
 LOCAL_CONFIG = """\
@@ -214,9 +227,8 @@ class TestImageOption:
         assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]["image"] == STOCK
         assert "builds itself" not in capsys.readouterr().out
 
-    def test_under_apple_container_the_default_is_the_stock_pin(self, tmp_path, monkeypatch, capsys):
+    def test_under_apple_container_the_default_is_the_stock_pin(self, tmp_path, apple_container, capsys):
         """Apple Container cannot see a local Docker tag (FORK.md §58)."""
-        monkeypatch.setattr(toggle, "apple_container_runtime", lambda: True)
         config = _write(tmp_path, LOCAL_CONFIG)
         assert toggle.toggle("enable", config, mode="container") == 0
         assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]["image"] == STOCK
@@ -229,16 +241,37 @@ class TestImageOption:
         assert "Apple Container" in warning and "make dev and make start" in warning and "make up and make docker-start" in warning
 
     @pytest.mark.parametrize(
-        ("system", "cli", "expected"),
-        [("Darwin", "/usr/local/bin/container", True), ("Darwin", None, False), ("Linux", "/usr/bin/container", False)],
-        ids=["macos-with-container", "macos-docker-only", "linux"],
+        ("system", "cli", "network_mode", "expected"),
+        [
+            ("Darwin", "/usr/local/bin/container", "open", True),
+            ("Darwin", "/usr/local/bin/container", "allowlist", False),
+            ("Darwin", "/usr/local/bin/container", "isolated", False),
+            ("Darwin", None, "open", False),
+            ("Linux", "/usr/bin/container", "open", False),
+        ],
+        ids=["macos-with-container", "macos-allowlist", "macos-isolated", "macos-docker-only", "linux"],
     )
-    def test_apple_container_detection_is_the_providers_rule(self, monkeypatch, system, cli, expected):
-        module = _load_script()
-        monkeypatch.setattr(module.platform, "system", lambda: system)
-        monkeypatch.setattr(module.shutil, "which", lambda name: cli if name == "container" else None)
-        assert module.apple_container_runtime() is expected
-        assert module.default_container_image() == (STOCK if expected else CAD)
+    def test_apple_container_detection_is_the_providers_rule(self, monkeypatch, system, cli, network_mode, expected):
+        """LocalContainerBackend._detect_runtime: Darwin, the CLI, and an open network; restricted modes need Docker."""
+        _host(monkeypatch, system, cli)
+        assert toggle.apple_container_runtime(network_mode) is expected
+        assert toggle.default_container_image(network_mode) == (STOCK if expected else CAD)
+
+    @pytest.mark.parametrize(
+        ("section", "expected"),
+        [
+            (None, "open"),
+            ({"use": "x"}, "open"),
+            ({"network": None}, "open"),
+            ({"network": {"allow_domains": ["pypi.org"]}}, "open"),
+            ({"network": {"mode": "open"}}, "open"),
+            ({"network": {"mode": "allowlist"}}, "allowlist"),
+            ({"network": {"mode": "isolated"}}, "isolated"),
+        ],
+        ids=["no-section", "no-network", "null-network", "no-mode", "open", "allowlist", "isolated"],
+    )
+    def test_the_network_mode_is_open_unless_the_section_says_otherwise(self, section, expected):
+        assert toggle.sandbox_network_mode(section) == expected
 
     def test_already_container_switches_only_the_image_line(self, tmp_path):
         config = _write(tmp_path, CONTAINER_CONFIG_WITH_OPERATOR_KEYS)
@@ -309,6 +342,69 @@ class TestImageOption:
         assert toggle.main(["sandbox_toggle.py", *argv]) == 2
         assert "usage:" in capsys.readouterr().err
         assert config.read_text(encoding="utf-8") == LOCAL_CONFIG
+
+
+CONTAINER_CONFIG_WITH_NETWORK = """\
+config_version: 3
+sandbox:
+  use: deerflow.community.aio_sandbox:AioSandboxProvider
+  image: ghcr.io/agent-infra/sandbox:1.11.0
+  network:
+    mode: {mode}
+  environment:
+    GITHUB_TOKEN: $GITHUB_TOKEN
+tools: []
+"""
+
+
+class TestNetworkModeOnAMacWithAppleContainer:
+    """A restricted ``sandbox.network.mode`` runs on Docker even where Apple Container is installed.
+
+    LocalContainerBackend._detect_runtime picks Apple Container only for the
+    open mode, so the toggle reads the mode of the section it writes: a section
+    it only re-points keeps its own ``network:``, and one it writes anew has none.
+    """
+
+    @pytest.mark.parametrize("mode", ["allowlist", "isolated"])
+    def test_a_restricted_section_defaults_to_the_cad_image(self, tmp_path, apple_container, capsys, mode):
+        original = CONTAINER_CONFIG_WITH_NETWORK.format(mode=mode)
+        config = _write(tmp_path, original)
+
+        assert toggle.toggle("enable", config, mode="container") == 0
+
+        assert config.read_text(encoding="utf-8") == original.replace(f"  image: {STOCK}", f"  image: {CAD}")
+        out = capsys.readouterr().out
+        assert "builds itself" in out and "Apple Container" not in out
+
+    @pytest.mark.parametrize("mode", ["allowlist", "isolated"])
+    def test_image_cad_on_a_restricted_section_is_accepted_without_the_apple_warning(self, tmp_path, apple_container, capsys, mode):
+        config = _write(tmp_path, CONTAINER_CONFIG_WITH_NETWORK.format(mode=mode))
+
+        assert toggle.toggle("enable", config, mode="container", image="cad") == 0
+
+        assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]["image"] == CAD
+        out = capsys.readouterr().out
+        assert "Apple Container" not in out and "builds itself" in out
+
+    def test_an_open_section_keeps_the_stock_default_and_warns_about_the_cad_image(self, tmp_path, apple_container, capsys):
+        original = CONTAINER_CONFIG_WITH_NETWORK.format(mode="open")
+        config = _write(tmp_path, original)
+
+        assert toggle.toggle("enable", config, mode="container") == 0
+        assert config.read_text(encoding="utf-8") == original
+        assert "already set to AIO container mode" in capsys.readouterr().out
+
+        assert toggle.toggle("enable", config, mode="container", image="cad") == 0
+        assert "Apple Container" in capsys.readouterr().out
+
+    def test_a_section_written_anew_is_open_whatever_the_replaced_one_said(self, tmp_path, apple_container):
+        config = _write(tmp_path, "sandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n  network:\n    mode: isolated\ntools: []\n")
+
+        assert toggle.toggle("enable", config, mode="container") == 0
+
+        block = yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]
+        assert "network" not in block
+        assert block["image"] == STOCK
 
 
 class TestDisable:
