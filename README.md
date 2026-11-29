@@ -336,7 +336,7 @@ Then restart the app. For a private repo, set `GITHUB_TOKEN` in `.env` (scoped t
 - `extra_capabilities: [SYS_PTRACE]` — allow `gdb`/`strace` to attach for native debugging.
 - `idle_timeout` — keep a warmed-up debug environment alive longer between the agent's turns. `make config`, `make sandbox-enable MODE=container` and `make setup` all write `idle_timeout: 3600` and `bash_command_timeout: 1800`.
 - `devices: [/dev/kvm]` — forward the host's KVM device so a virtual machine inside the sandbox is hardware-accelerated. Off by default; `/dev/kvm` is the only value accepted, anything else fails config validation, and the container is never run `--privileged`. Read the next paragraphs before setting it.
-- `image` — a custom sandbox image, built `FROM` the pinned tag, for system packages the agent cannot install at run time (QEMU, for one). Switching to container mode from another mode, `make sandbox-enable MODE=container` writes a fresh sandbox section, so set `devices:` and a custom `image:` again afterwards; when the section is already in container mode it changes only the `image:` line (to the default, or to the stock tag with `IMAGE=stock`), so `devices:` and your other keys stay and only a custom `image:` has to be set again. The default is the one image this repository ships, the CAD image for the [CAD design page](#cad-design-page): the pinned tag plus the CAD tools, which every start builds and keeps current in the background (macOS with Apple Container keeps the stock tag).
+- `image` — a custom sandbox image, built `FROM` the pinned tag, for system packages the agent cannot install at run time (QEMU, for one). Switching to container mode from another mode, `make sandbox-enable MODE=container` writes a fresh sandbox section, so set `devices:` and a custom `image:` again afterwards; when the section is already in container mode it changes only the `image:` line (to the default, or to the stock tag with `IMAGE=stock`), so `devices:` and your other keys stay and only a custom `image:` has to be set again. The default is the one image this repository ships, the CAD image for the [CAD design page](#cad-design-page): the pinned tag plus the CAD tools, which every start builds and keeps current in the background (where Apple Container runs the sandboxes, on a Mac in the open network mode, the default is the stock tag).
 
 The bundled **`repo-runner` skill** walks the agent through the whole loop (clone → detect toolchain → install in an isolated venv → run/debug → report the exact commands). Invoke it with `/repo-runner <github-url and what to do>`. It checks `id -u` first and carries on as an unprivileged user, skipping `apt-get` and `sudo`; it stops only when the sandbox has host bash disabled.
 
@@ -1406,6 +1406,7 @@ make sandbox-enable MODE=container   # per-thread containers, on the CAD image
 ```
 
 Then restart (`make dev`, `make start`, `make up` or `make docker-start`).
+
 **The CAD image sets itself up.** Container mode runs on
 `deerflow-sandbox-cad:local`, a local build on the pinned AIO sandbox image
 (over 13 GB) with OpenSCAD, PrusaSlicer, CadQuery and the mesh libraries
@@ -1417,11 +1418,13 @@ assistant reports that OpenSCAD is missing. An existing container-mode install
 on the stock pin is moved to the CAD image by config migration 80, which
 changes only that line of `config.yaml` and keeps its comments when nothing
 else in the upgrade rewrites the file. `make sandbox-cad-image` builds it in
-the foreground; `make sandbox-enable MODE=container IMAGE=stock` opts out. On
-macOS with Apple Container, which cannot see a local Docker image, container
-mode keeps the stock image. Until container mode is on, the page shows the
-command above, and a design run without a container tells you the same and
-stops. The page itself is bundled and
+the foreground; `make sandbox-enable MODE=container IMAGE=stock` opts out.
+Where Apple Container runs the sandboxes (a Mac with its `container` CLI, in
+the open network mode; the restricted modes run on Docker), container mode
+keeps the stock image, because Apple Container cannot see a local Docker
+image, and a start warns when the CAD image is configured there. Until
+container mode is on, the page shows the command above, and a design run
+without a container tells you the same and stops. The page itself is bundled and
 on by default, with this record in `config.yaml`; an existing install got it
 from config migration 78, and migration 79 drops its old `max_source_bytes` key:
 

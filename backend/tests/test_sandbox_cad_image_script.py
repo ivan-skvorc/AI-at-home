@@ -42,11 +42,21 @@ LABEL = "org.deerflow.sandbox-cad.source"
 # build fail, or hold a build until the test lets it finish. Each build appends
 # its pid to build.pids, so a test can tell whether a build client still runs;
 # with build-plugin it also starts a child of its own, as the docker CLI runs
-# the buildx plugin, and appends that pid to plugin.pids.
+# the buildx plugin, and appends that pid to plugin.pids. With buildx the
+# build itself runs in that child, which the client waits for as the docker CLI
+# does: with its stdout on a terminal the CLI forwards no signal to the plugin,
+# because the terminal signals the whole process group.
 STUB_DOCKER = r"""#!/usr/bin/env bash
 state="$DOCKER_STUB_STATE"
 printf '%s\n' "$*" >> "$state/calls.log"
 key() { printf '%s' "$1" | tr '/:' '__'; }
+# The build, held by build-wait for 30 s at most, so a failing test leaves no build behind.
+build_image() {
+    waited=0
+    while [ -f "$state/build-wait" ] && [ "$waited" -lt 600 ]; do sleep 0.05; waited=$((waited + 1)); done
+    [ -f "$state/build-fails" ] && { echo "stub build failed"; exit 1; }
+    printf 'id=sha256:built-%s\nlabel=%s\n' "$label" "$label" > "$state/images/$(key "$tag")"
+}
 find_image() {
     local f="$state/images/$(key "$1")"
     if [ ! -f "$f" ]; then
@@ -96,11 +106,23 @@ case "$1" in
                 *) shift ;;
             esac
         done
-        # Held by the test, never for more than 30 s, so a failing test leaves no build behind.
-        waited=0
-        while [ -f "$state/build-wait" ] && [ "$waited" -lt 600 ]; do sleep 0.05; waited=$((waited + 1)); done
-        [ -f "$state/build-fails" ] && { echo "stub build failed"; exit 1; }
-        printf 'id=sha256:built-%s\nlabel=%s\n' "$label" "$label" > "$state/images/$(key "$tag")"
+        if [ -f "$state/buildx" ]; then
+            build_image &
+            plugin=$!
+            printf '%s\n' "$plugin" >> "$state/plugin.pids"
+            if [ -t 1 ]; then
+                trap : HUP INT TERM
+            else
+                trap 'kill -TERM "$plugin" 2>/dev/null' HUP INT TERM
+            fi
+            # A trapped signal ends the wait early; the client waits until the plugin is gone.
+            while :; do
+                wait "$plugin"
+                status=$?
+                kill -0 "$plugin" 2>/dev/null || exit "$status"
+            done
+        fi
+        build_image
         ;;
     ps)
         [ -f "$state/ps" ] && cat "$state/ps"
@@ -168,9 +190,9 @@ class Docker:
         (self.state / "ps").write_text("".join(f"{cid} {name}\n" for cid, name, _ in rows), encoding="utf-8")
         (self.state / "containers").write_text("".join(f"{cid} {image}\n" for cid, _, image in rows), encoding="utf-8")
 
-    def build_pids(self, count: int, timeout: float = 15.0) -> list[int]:
-        """The pids of the first ``count`` build clients, once that many have started."""
-        path = self.state / "build.pids"
+    def pids(self, process: str, count: int, timeout: float = 15.0) -> list[int]:
+        """The pids of the first ``count`` build clients or plugins (``process``), once that many have started."""
+        path = self.state / f"{process}.pids"
         deadline = time.monotonic() + timeout
         while True:
             pids = [int(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
@@ -184,8 +206,13 @@ class Docker:
 def docker(tmp_path: Path):
     stub = Docker(tmp_path)
     yield stub
-    # Let a build a failed assertion left waiting finish.
+    # Let a build a failed assertion left waiting finish, and end the plugins it left.
     (stub.state / "build-wait").unlink(missing_ok=True)
+    for pid in stub.pids("plugin", 0):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
 
 
 def run(checkout: Path, docker: Docker, *args: str) -> subprocess.CompletedProcess:
@@ -652,6 +679,30 @@ def test_a_manual_build_waits_its_turn_behind_a_running_one(checkout, docker):
     assert len(docker.calls("build")) == 1
 
 
+def test_a_foreground_build_is_named_as_one_and_not_sent_to_the_log(checkout, docker):
+    """`make sandbox-cad-image` writes to its own terminal, so the log holds none of its output."""
+    docker.image(STOCK, "sha256:stock")
+    docker.mark("build-wait")
+    manual = subprocess.Popen([BASH, str(checkout / "scripts" / "sandbox_cad_image.sh"), "build"], cwd=checkout, env=docker.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        docker.pids("build", 1)
+        holder = lock_pid(checkout)
+        expected = f"already running (by make sandbox-cad-image in another terminal, pid {holder})"
+
+        refused = run(checkout, docker, "build")
+        launched = run(checkout, docker, "ensure")
+
+        assert refused.returncode == 1 and expected in refused.stderr and "log:" not in refused.stderr
+        assert launched.returncode == 0 and expected in launched.stdout
+        assert "sandbox-cad-build.log" not in launched.stdout and "in the background" not in launched.stdout
+    finally:
+        docker.unmark("build-wait")
+        manual.wait(timeout=30)
+    assert manual.returncode == 0
+    assert len(docker.calls("build")) == 1
+    assert not (checkout / "logs" / ".sandbox-cad-build.lock").exists()
+
+
 # ── Stopping a build ─────────────────────────────────────────────────────────
 
 
@@ -660,40 +711,32 @@ def test_killing_the_pid_a_background_build_reports_stops_its_docker_build_first
     docker.image(STOCK, "sha256:stock")
     docker.mark("build-wait")
     docker.mark("build-plugin")
-    plugins = docker.state / "plugin.pids"
-    try:
-        assert run(checkout, docker, "ensure").returncode == 0
-        [client] = docker.build_pids(1)
-        holder = lock_pid(checkout)
-        log = checkout / "logs" / "sandbox-cad-build.log"
-        # The pid the log and a refused `build` name is the one to kill.
-        assert f"pid {holder}: building" in log.read_text(encoding="utf-8")
-        assert f"already running (pid {holder})" in run(checkout, docker, "build").stderr
+    assert run(checkout, docker, "ensure").returncode == 0
+    [client] = docker.pids("build", 1)
+    holder = lock_pid(checkout)
+    log = checkout / "logs" / "sandbox-cad-build.log"
+    # The pid the log and a refused `build` name is the one to kill.
+    assert f"pid {holder}: building" in log.read_text(encoding="utf-8")
+    assert f"already running (in the background, pid {holder}, log: logs/sandbox-cad-build.log)" in run(checkout, docker, "build").stderr
 
-        os.kill(holder, signal.SIGTERM)
-        wait_for_build(checkout)
+    os.kill(holder, signal.SIGTERM)
+    wait_for_build(checkout)
 
-        # The client and its plugin went before the lock did.
-        [plugin] = [int(line) for line in plugins.read_text(encoding="utf-8").splitlines()]
-        assert not running(client) and not running(plugin)
-        assert "build was stopped" in log.read_text(encoding="utf-8")
-        # Stopped, not failed: the next launch builds again at once, and only once.
-        assert not (checkout / "logs" / ".sandbox-cad-build.failed").exists()
-        docker.unmark("build-plugin")
-        again = run(checkout, docker, "ensure")
-        assert "in the background" in again.stdout and "already running" not in again.stdout
-        first, second = docker.build_pids(2)
-        assert first == client and running(second)
-        docker.unmark("build-wait")
-        wait_for_build(checkout)
-        assert len(docker.calls("build")) == 2
-        assert docker.read(CAD)["label"] == source_hash(checkout)
-    finally:
-        for line in plugins.read_text(encoding="utf-8").splitlines() if plugins.exists() else []:
-            try:
-                os.kill(int(line), signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+    # The client and its plugin went before the lock did.
+    [plugin] = docker.pids("plugin", 1)
+    assert not running(client) and not running(plugin)
+    assert "build was stopped" in log.read_text(encoding="utf-8")
+    # Stopped, not failed: the next launch builds again at once, and only once.
+    assert not (checkout / "logs" / ".sandbox-cad-build.failed").exists()
+    docker.unmark("build-plugin")
+    again = run(checkout, docker, "ensure")
+    assert "in the background" in again.stdout and "already running" not in again.stdout
+    first, second = docker.pids("build", 2)
+    assert first == client and running(second)
+    docker.unmark("build-wait")
+    wait_for_build(checkout)
+    assert len(docker.calls("build")) == 2
+    assert docker.read(CAD)["label"] == source_hash(checkout)
 
 
 @pytest.mark.parametrize(("signum", "status"), [(signal.SIGTERM, 143), (signal.SIGINT, 130), (signal.SIGHUP, 129)], ids=["TERM", "INT", "HUP"])
@@ -703,7 +746,7 @@ def test_stopping_a_manual_build_stops_its_docker_build_before_the_lock_goes(che
     with (tmp_path / "build.out").open("w", encoding="utf-8") as out:
         build = subprocess.Popen([BASH, str(checkout / "scripts" / "sandbox_cad_image.sh"), "build"], env=docker.env, stdout=out, stderr=subprocess.STDOUT)
     try:
-        [client] = docker.build_pids(1)
+        [client] = docker.pids("build", 1)
         assert lock_pid(checkout) == build.pid
 
         build.send_signal(signum)
@@ -716,6 +759,46 @@ def test_stopping_a_manual_build_stops_its_docker_build_before_the_lock_goes(che
         if build.poll() is None:
             build.kill()
             build.wait()
+
+
+@pytest.mark.parametrize("lookup", ["pkill", "ps"])
+def test_killing_a_manual_build_on_a_terminal_stops_its_buildx_plugin_too(checkout, docker, tmp_path, lookup):
+    """On a terminal the docker CLI forwards no signal to the buildx plugin: the terminal signals the whole process group.
+
+    A kill of the script's pid alone reaches neither, so the script signals the client's children itself.
+    """
+    docker.mark("build-wait")
+    docker.mark("buildx")
+    if lookup == "ps":
+        # A pkill that cannot match by parent (its usage error) leaves the lookup to ps.
+        pkill = docker.bin / "pkill"
+        pkill.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$DOCKER_STUB_STATE/pkill.calls"\nexit 2\n', encoding="utf-8")
+        pkill.chmod(0o755)
+    master, terminal = os.openpty()
+    try:
+        with (tmp_path / "build.err").open("w", encoding="utf-8") as err:
+            build = subprocess.Popen([BASH, str(checkout / "scripts" / "sandbox_cad_image.sh"), "build"], env=docker.env, stdin=subprocess.DEVNULL, stdout=terminal, stderr=err)
+        try:
+            [client] = docker.pids("build", 1)
+            [plugin] = docker.pids("plugin", 1)
+
+            build.send_signal(signal.SIGTERM)
+
+            assert build.wait(timeout=15) == 143
+            assert not running(plugin) and not running(client)
+            assert docker.read(CAD) is None
+            assert "build was stopped" in (tmp_path / "build.err").read_text(encoding="utf-8")
+            assert not (checkout / "logs" / ".sandbox-cad-build.lock").exists()
+            assert not (checkout / "logs" / ".sandbox-cad-build.failed").exists()
+            if lookup == "ps":
+                assert (docker.state / "pkill.calls").read_text(encoding="utf-8") == f"-TERM -P {client}\n"
+        finally:
+            if build.poll() is None:
+                build.kill()
+                build.wait()
+    finally:
+        os.close(master)
+        os.close(terminal)
 
 
 # ── The launch paths ─────────────────────────────────────────────────────────
@@ -783,12 +866,15 @@ def test_the_preflight_pulls_any_other_image_without_ensure(launcher_checkout, d
 
 @pytest.mark.parametrize(("image", "builds"), [(CAD, True), (f"'{CAD}'", True), (STOCK, False)])
 def test_setup_sandbox_builds_the_cad_tag_instead_of_pulling_it(launcher_checkout, docker, tmp_path, image, builds):
-    (tmp_path / "config.yaml").write_text(AIO.format(image=image), encoding="utf-8")
+    # setup-sandbox reads the config the Gateway loads: its own checkout's.
+    config = launcher_checkout / "config.yaml"
+    config.write_text(AIO.format(image=image), encoding="utf-8")
+    env = {key: value for key, value in _launcher_env(docker, tmp_path).items() if key not in {"DEER_FLOW_CONFIG_PATH", "DEER_FLOW_PROJECT_ROOT"}}
 
-    result = subprocess.run([BASH, str(launcher_checkout / "scripts" / "setup-sandbox.sh")], cwd=tmp_path, env=_launcher_env(docker, tmp_path), capture_output=True, text=True, check=False)
+    result = subprocess.run([BASH, str(launcher_checkout / "scripts" / "setup-sandbox.sh")], cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert _cad_calls(tmp_path) == (["ensure"] if builds else [])
+    assert _cad_calls(tmp_path) == ([f"ensure --config {config}"] if builds else [])
     assert docker.calls("pull") == ([] if builds else [f"pull {STOCK}"])
 
 

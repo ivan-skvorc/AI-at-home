@@ -485,39 +485,12 @@ bash "$REPO_ROOT/scripts/config-upgrade.sh"
 # in the background. Prints actionable errors (including the
 # LocalSandboxProvider fallback) on failure.
 
-# Print the config file the Gateway loads, in the order of its resolver
-# (AppConfig.resolve_config_path): DEER_FLOW_CONFIG_PATH, then
-# $DEER_FLOW_PROJECT_ROOT/config.yaml, then the legacy backend/config.yaml and
-# <checkout>/config.yaml. The checks must read the file the Gateway reads: with
-# both checkout copies present, the root one is the one loaded, and the one
-# config-upgrade.sh just migrated. Relative paths resolve from backend/, where
-# the Gateway runs. A DEER_FLOW_CONFIG_PATH is printed even when it is missing,
-# because the Gateway falls back to no other file (config-upgrade.sh has already
-# stopped the launch then). Prints nothing when no config exists. The order is
-# copied rather than asked of config_upgrade.py --print-config-path, which costs
-# a Python start; test_serve_preflight_config.py holds the copy to the resolver.
-resolve_gateway_config() {
-    local explicit="$DEER_FLOW_CONFIG_PATH" root="${DEER_FLOW_PROJECT_ROOT:-$REPO_ROOT}"
-    case "$explicit" in
-        "" | /* | [A-Za-z]:*) ;;
-        *) explicit="$REPO_ROOT/backend/$explicit" ;;
-    esac
-    case "$root" in
-        /* | [A-Za-z]:*) ;;
-        *) root="$REPO_ROOT/backend/$root" ;;
-    esac
-    if [ -n "$explicit" ]; then
-        printf '%s\n' "$explicit"
-    elif [ -f "$root/config.yaml" ]; then
-        printf '%s\n' "$root/config.yaml"
-    elif [ -e "$REPO_ROOT/backend/config.yaml" ]; then
-        printf '%s\n' "$REPO_ROOT/backend/config.yaml"
-    elif [ -e "$REPO_ROOT/config.yaml" ]; then
-        printf '%s\n' "$REPO_ROOT/config.yaml"
-    fi
-}
-
-_resolved_config="$(resolve_gateway_config)"
+# The config file the Gateway loads, in the order of its resolver: with both
+# checkout copies present, the root one, which config-upgrade.sh just migrated.
+# Every check below and the model syncs read this file, never another copy.
+# The preflight holds the one shell copy of that order (resolve_gateway_config,
+# which setup-sandbox.sh sources too); it prints nothing when no config exists.
+_resolved_config="$(bash "$REPO_ROOT/scripts/sandbox-preflight.sh" --print-gateway-config)"
 
 if ! bash "$REPO_ROOT/scripts/sandbox-preflight.sh" "$_resolved_config"; then
     exit 1
@@ -600,13 +573,11 @@ fi
 # Reuse an existing SearXNG instance on this machine when one is running;
 # otherwise start the bundled container (scripts/detect_searxng.py decides).
 
-_searxng_config="$REPO_ROOT/config.yaml"
-[ -f "$REPO_ROOT/backend/config.yaml" ] && _searxng_config="$REPO_ROOT/backend/config.yaml"
-[ -n "$DEER_FLOW_CONFIG_PATH" ] && [ -f "$DEER_FLOW_CONFIG_PATH" ] && _searxng_config="$DEER_FLOW_CONFIG_PATH"
-
+# The file the Gateway loads, as for the preflight above: it is where the
+# Gateway reads its web_search and ComfyUI settings from.
 _searxng_resolution="skip"
 if [ -n "$DETECT_PYTHON" ]; then
-    _searxng_resolution="$("$DETECT_PYTHON" "$REPO_ROOT/scripts/detect_searxng.py" --context host --config "$_searxng_config" || echo bundled)"
+    _searxng_resolution="$("$DETECT_PYTHON" "$REPO_ROOT/scripts/detect_searxng.py" --context host --config "$_resolved_config" || echo bundled)"
 fi
 
 case "$_searxng_resolution" in
@@ -638,7 +609,7 @@ esac
 # `bundled hold` on a Docker-less or GPU-less host and says why instead of
 # failing at `compose up`. DEER_FLOW_COMFYUI_AUTOSTART=0 opts out entirely.
 if [ -n "$DETECT_PYTHON" ]; then
-    _comfyui_resolution="$("$DETECT_PYTHON" "$REPO_ROOT/scripts/detect_comfyui.py" --context host --config "$_searxng_config" || echo "bundled hold")"
+    _comfyui_resolution="$("$DETECT_PYTHON" "$REPO_ROOT/scripts/detect_comfyui.py" --context host --config "$_resolved_config" || echo "bundled hold")"
     case "$_comfyui_resolution" in
         external\ *)
             export DEER_FLOW_COMFYUI_BASE_URL="${_comfyui_resolution#external }"

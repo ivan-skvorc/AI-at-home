@@ -38,9 +38,11 @@ Cases marked for real Compose run only when a `docker` CLI is installed.
 
 ## Config and dotenv
 
-- **Act on the file the Gateway would load.** `doctor.py` and `config-upgrade.sh`
-  ask the harness for the resolved config path. A fixed `config.yaml` path
-  diagnoses or upgrades the wrong file when an override is set.
+- **Act on the file the Gateway would load.** `doctor.py`, `config-upgrade.sh`
+  and `sandbox_toggle.py` ask the harness for the path; shell launchers use
+  `resolve_gateway_config` in `sandbox-preflight.sh`. A fixed path acts on the
+  wrong file when an override is set or both `config.yaml` copies exist (the
+  root one loads).
 - **Never source a dotenv file.** Parse it and quote path arguments. A dotenv
   value overrides nothing that the shell exported, including an exported empty
   value.

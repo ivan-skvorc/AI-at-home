@@ -5,12 +5,15 @@ and the environment: block, idempotent, backing up first, and hard-aborting on
 duplicate sandbox: keys. Container mode writes the CAD image by default (the
 stock tag where Apple Container runs the sandboxes: macOS with its CLI and an
 open sandbox.network.mode); IMAGE=stock and IMAGE=cad pick one, and on a
-section already in container mode only the image: line changes.
+section already in container mode only the image: line changes. The file it
+edits is the one the Gateway loads.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -459,6 +462,116 @@ class TestGuards:
         rc = toggle.toggle("enable", config)
         assert rc == 1
         assert "No top-level `sandbox:` section" in capsys.readouterr().out
+
+
+class TestTheGatewaysConfigIsEdited:
+    """`make sandbox-enable` edits the config.yaml the Gateway loads.
+
+    The CAD messages send operators to `make sandbox-enable MODE=container
+    IMAGE=...`. A lookup that differs from the Gateway's (DEER_FLOW_CONFIG_PATH,
+    then the project root's config.yaml, then backend/'s, then the checkout's,
+    relative paths from backend/) reports success on a file nothing loads.
+
+    The script runs as a copy in a temporary checkout, from the checkout root as
+    `make` starts it on backend-python.sh's host-python branch. Two hosts: a
+    Docker-only host's python3, which cannot import the harness, and the backend
+    venv, which asks the harness resolver. The venv variant always provides a
+    project-root or explicit config: past those, the harness falls back to the
+    checkout it is installed from, the developer's own.
+    """
+
+    CAD_LINE = f"image: {CAD}"
+
+    @pytest.fixture(params=["host-python3", "backend-venv"])
+    def checkout(self, request, tmp_path, monkeypatch):
+        for name in ("DEER_FLOW_CONFIG_PATH", "DEER_FLOW_PROJECT_ROOT", "DEER_FLOW_ENV_FILE"):
+            # setenv first so teardown restores the prior state: the lookup
+            # writes DEER_FLOW_PROJECT_ROOT, and the .env case DEER_FLOW_CONFIG_PATH.
+            monkeypatch.setenv(name, "")
+            monkeypatch.delenv(name)
+        if request.param == "host-python3":
+            monkeypatch.setitem(sys.modules, "deerflow.config.app_config", None)
+        repo = tmp_path / "checkout"
+        (repo / "backend").mkdir(parents=True)
+        (repo / "scripts").mkdir()
+        for name in ("sandbox_toggle.py", "config_upgrade.py"):
+            shutil.copyfile(SCRIPT_PATH.parent / name, repo / "scripts" / name)
+        monkeypatch.chdir(repo)
+        return repo
+
+    @staticmethod
+    def _configs(*paths: Path) -> list[Path]:
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(LOCAL_CONFIG, encoding="utf-8")
+        return list(paths)
+
+    @staticmethod
+    def _enable(repo: Path) -> int:
+        spec = importlib.util.spec_from_file_location("sandbox_toggle_in_checkout", repo / "scripts" / "sandbox_toggle.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.main(["sandbox_toggle.py", "enable", "--mode", "container"])
+
+    def _assert_only_edited(self, target: Path, configs: list[Path]) -> None:
+        assert self.CAD_LINE in target.read_text(encoding="utf-8")
+        for other in configs:
+            if other != target:
+                assert other.read_text(encoding="utf-8") == LOCAL_CONFIG, other
+
+    def test_the_checkout_copy_wins_over_the_backend_copy(self, checkout):
+        root, backend = configs = self._configs(checkout / "config.yaml", checkout / "backend" / "config.yaml")
+
+        assert self._enable(checkout) == 0
+        self._assert_only_edited(root, configs)
+        assert backend.read_text(encoding="utf-8") == LOCAL_CONFIG
+        # The lookup runs from backend/ and gives the working directory back.
+        assert Path.cwd().resolve() == checkout.resolve()
+
+    @pytest.mark.parametrize("checkout", ["host-python3"], indirect=True)
+    def test_the_backend_copy_is_found_on_its_own(self, checkout):
+        configs = self._configs(checkout / "backend" / "config.yaml")
+
+        assert self._enable(checkout) == 0
+        self._assert_only_edited(configs[0], configs)
+
+    @pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative"])
+    def test_an_explicit_config_path_wins_and_resolves_from_backend(self, checkout, monkeypatch, relative):
+        configs = self._configs(checkout / "config.yaml", checkout / "backend" / "config.yaml", checkout / "custom.yaml", checkout / "backend" / "custom.yaml")
+        target = checkout / "backend" / "custom.yaml"
+        # The checkout-root custom.yaml is what a lookup from the working directory would take.
+        monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", "custom.yaml" if relative else str(target))
+
+        assert self._enable(checkout) == 0
+        self._assert_only_edited(target, configs)
+
+    @pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative"])
+    def test_the_project_root_config_wins_and_resolves_from_backend(self, checkout, monkeypatch, relative):
+        configs = self._configs(checkout / "config.yaml", checkout / "backend" / "config.yaml", checkout / "project" / "config.yaml", checkout.parent / "project" / "config.yaml")
+        target = checkout / "project" / "config.yaml"
+        # From backend/, ../project is <checkout>/project; from the checkout root it is the sibling.
+        monkeypatch.setenv("DEER_FLOW_PROJECT_ROOT", "../project" if relative else str(target.parent))
+
+        assert self._enable(checkout) == 0
+        self._assert_only_edited(target, configs)
+
+    def test_a_config_path_set_in_dotenv_is_honoured(self, checkout):
+        # serve.sh exports .env, and the Gateway loads it, before the config is resolved.
+        configs = self._configs(checkout / "config.yaml", checkout / "backend" / "config.yaml", checkout / "backend" / "custom.yaml")
+        (checkout / ".env").write_text("DEER_FLOW_CONFIG_PATH=custom.yaml\n", encoding="utf-8")
+
+        assert self._enable(checkout) == 0
+        self._assert_only_edited(checkout / "backend" / "custom.yaml", configs)
+
+    def test_a_missing_explicit_config_path_edits_nothing(self, checkout, monkeypatch, capsys):
+        configs = self._configs(checkout / "config.yaml", checkout / "backend" / "config.yaml")
+        monkeypatch.setenv("DEER_FLOW_CONFIG_PATH", str(checkout / "missing.yaml"))
+
+        assert self._enable(checkout) == 1
+        assert "DEER_FLOW_CONFIG_PATH" in capsys.readouterr().out
+        for config in configs:
+            assert config.read_text(encoding="utf-8") == LOCAL_CONFIG
+        assert not list(checkout.rglob("*.bak"))
 
 
 class TestExtractEnvironment:

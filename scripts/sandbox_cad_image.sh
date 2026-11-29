@@ -164,6 +164,16 @@ _lock_pid() {
     printf '%s\n' "$pid"
 }
 
+# Who holds the lock, for the messages: a foreground `make sandbox-cad-image`
+# writes to its own terminal, so only a background build has the log to follow.
+_lock_holder() {
+    if [ -f "$LOCK_DIR/foreground" ]; then
+        printf 'by make sandbox-cad-image in another terminal, pid %s\n' "$(_lock_pid)"
+    else
+        printf 'in the background, pid %s, log: %s\n' "$(_lock_pid)" "$LOG_SHOWN"
+    fi
+}
+
 # True when the lock was left by a build that died (killed, a reboot).
 _lock_is_stale() {
     local pid
@@ -234,22 +244,46 @@ BUILD_PID=""
 # 1 in the background build, which leads a process group of its own.
 BUILD_GROUP=0
 
+# TERM to the direct children of pid $1: pkill -P (procps, macOS), else a ps
+# that lists pid and ppid (procps and BSD ps both do). Git Bash has no pkill
+# and its ps prints no such columns, so there nothing is signalled.
+_term_children() {
+    local parent="$1" pid ppid status=0
+    if command -v pkill >/dev/null 2>&1; then
+        pkill -TERM -P "$parent" 2>/dev/null || status=$?
+        # 1 is no child; above it pkill could not match by parent, so ps does.
+        [ "$status" -le 1 ] && return 0
+    fi
+    ps -A -o pid= -o ppid= 2>/dev/null | while read -r pid ppid; do
+        [ "$ppid" = "$parent" ] && kill -TERM "$pid" 2>/dev/null
+    done
+    return 0
+}
+
 # A TERM, INT or HUP to the pid this script reports (the background build
-# ignores HUP, as nohup intends) stops the docker build client first, because
-# ending the client cancels a BuildKit build, and waits for it; only then does
-# the exit (and the EXIT trap) release the lock. A lock released while the
-# build still ran would let the next launch start a second build beside it. A
-# stopped build records no failure: nothing failed, so the next launch builds
-# again.
+# ignores HUP, as nohup intends) stops the docker build first, the client and
+# the buildx plugin it runs, and waits for the client; only then does the exit
+# (and the EXIT trap) release the lock. A lock released while the build still
+# ran would let the next launch start a second build beside it. A stopped
+# build records no failure: nothing failed, so the next launch builds again.
 _stop_build() {
     # A second signal while the client stops must not release the lock early.
     trap '' HUP INT TERM
     if [ -n "$BUILD_PID" ]; then
-        # The background build's group holds only this build, so all of it
-        # goes, the buildx plugin the client runs included; this shell ignores
-        # its own copy. A foreground build shares the terminal's group, so
-        # there only the client is signalled.
-        [ "$BUILD_GROUP" -eq 1 ] && kill -TERM -- "-$$" 2>/dev/null
+        if [ "$BUILD_GROUP" -eq 1 ]; then
+            # The background build's group holds only this build, so all of it
+            # goes, the plugin included; this shell ignores its own copy.
+            kill -TERM -- "-$$" 2>/dev/null
+        else
+            # A foreground build stays in the terminal's process group, so a
+            # Ctrl-C reaches the client and its plugin directly, which is what
+            # the docker CLI relies on: with its stdout on a terminal it
+            # forwards no signal to the plugin and waits for it. A group of its
+            # own would make the build a background job that Ctrl-C reaches only
+            # through this trap. A kill of this script's pid reaches neither, so
+            # the client's children are signalled here, before the client.
+            _term_children "$BUILD_PID"
+        fi
         kill -TERM "$BUILD_PID" 2>/dev/null
         wait "$BUILD_PID" 2>/dev/null
         echo "✗ $(date '+%Y-%m-%d %H:%M:%S') The CAD image build was stopped; it records no failure, so the next launch builds again." >&2
@@ -291,11 +325,12 @@ cmd_build() {
     _take_lock
     rc=$?
     if [ "$rc" -eq 1 ]; then
-        echo "✗ A CAD image build is already running (pid $(_lock_pid)); its log is $LOG_SHOWN." >&2
+        echo "✗ A CAD image build is already running ($(_lock_holder))." >&2
         return 1
     fi
     if [ "$rc" -eq 0 ]; then
         printf '%s\n' "$$" > "$LOCK_DIR/pid"
+        : > "$LOCK_DIR/foreground"
         trap '_release_lock' EXIT
     else
         echo "⚠ Cannot write $LOG_DIR, so this build runs without the build lock and records no failure." >&2
@@ -472,7 +507,7 @@ cmd_ensure() {
     started="$(_start_background_build "$hash")"
     case "$started:$state" in
         running:*)
-            echo "CAD sandbox image: a background build of $CAD_IMAGE is already running (log: $LOG_SHOWN); until it is done, $meanwhile."
+            echo "CAD sandbox image: a build of $CAD_IMAGE is already running ($(_lock_holder)); until it is done, $meanwhile."
             ;;
         unwritable\ *)
             echo "⚠ CAD sandbox image: cannot write ${started#unwritable } (fix its owner or permissions), so no background build started; run make sandbox-cad-image. Meanwhile $meanwhile." >&2

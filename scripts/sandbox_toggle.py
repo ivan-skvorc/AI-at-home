@@ -34,6 +34,11 @@ other keys an operator set survive the switch; without ``--image`` that line
 goes back to the default.
 
 Guarantees:
+- Edits the config.yaml the Gateway loads, the one config-upgrade.sh upgrades:
+  DEER_FLOW_CONFIG_PATH, then ${DEER_FLOW_PROJECT_ROOT:-checkout}/config.yaml,
+  then backend/config.yaml, then the checkout's, relative paths from backend/.
+  A missing DEER_FLOW_CONFIG_PATH file or an invalid DEER_FLOW_PROJECT_ROOT
+  aborts (exit 1) instead of editing a fallback file.
 - config.yaml is backed up to config.yaml.bak before any write.
 - Idempotent: enabling the mode and image already set / disabling when
   already-local prints a notice and does not rewrite (no new backup).
@@ -45,6 +50,7 @@ Guarantees:
 from __future__ import annotations
 
 import importlib.util
+import os
 import platform
 import re
 import shutil
@@ -119,17 +125,40 @@ def _load_yaml_guard():
         return module.safe_load_guarded, module.DuplicateKeyError
 
 
-def resolve_config_path() -> Path | None:
-    """Resolve config.yaml: $DEER_FLOW_CONFIG_PATH > backend/ > repo root."""
-    import os
+def _load_config_upgrade():
+    """Load scripts/config_upgrade.py by path: this script runs without scripts/ on sys.path."""
+    spec = importlib.util.spec_from_file_location("_deerflow_config_upgrade", Path(__file__).resolve().parent / "config_upgrade.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    env_path = os.environ.get("DEER_FLOW_CONFIG_PATH")
-    if env_path and Path(env_path).is_file():
-        return Path(env_path)
-    for candidate in (REPO_ROOT / "backend" / "config.yaml", REPO_ROOT / "config.yaml"):
-        if candidate.is_file():
-            return candidate
-    return None
+
+def resolve_config_path() -> Path | None:
+    """Return the config.yaml the Gateway loads, or None when none exists yet.
+
+    The lookup is config_upgrade.resolve_config_path, which asks the harness
+    resolver where it is importable and applies the same order by hand where it
+    is not (a Docker-only host's python3). With both <checkout>/config.yaml and
+    backend/config.yaml present the Gateway reads the checkout copy, so editing
+    the backend copy would change a file nothing loads.
+
+    Relative DEER_FLOW_CONFIG_PATH and DEER_FLOW_PROJECT_ROOT values resolve
+    from backend/, where the Gateway runs (serve.sh's resolve_gateway_config
+    anchors them there too). Only the uv branch of backend-python.sh starts
+    in backend/; its host-python branch and configure.py start in the
+    checkout, so the lookup runs from backend/ whatever the working directory.
+
+    Raises ValueError when DEER_FLOW_CONFIG_PATH names a missing file,
+    DEER_FLOW_PROJECT_ROOT is invalid or DEER_FLOW_ENV_FILE is unreadable: the
+    Gateway would not start, so no fallback file may be edited in its place.
+    """
+    config_upgrade = _load_config_upgrade()
+    previous = os.getcwd()
+    os.chdir(REPO_ROOT / "backend")
+    try:
+        return config_upgrade.resolve_config_path(REPO_ROOT)
+    finally:
+        os.chdir(previous)
 
 
 def find_section_bounds(lines: list[str], key: str) -> tuple[int, int] | None:
@@ -451,7 +480,12 @@ def main(argv: list[str]) -> int:
         print(f"✗ --image {image} needs --mode container (make sandbox-enable MODE=container IMAGE={image}):", file=sys.stderr)
         print("  external mode connects to the one container `make sandbox-up` starts, which never uses the configured image.", file=sys.stderr)
         return 2
-    config_path = resolve_config_path()
+    try:
+        config_path = resolve_config_path()
+    except ValueError as exc:
+        print(f"✗ {exc}")
+        print("  The Gateway would not start with this setting either; fix it, then retry.")
+        return 1
     if config_path is None:
         print("✗ No config.yaml found.")
         print("  Run `make config` (or `make setup`) to create it first.")

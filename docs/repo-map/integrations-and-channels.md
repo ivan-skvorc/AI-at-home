@@ -207,10 +207,10 @@ Tests: backend/tests/test_web_fetch_dispatcher.py, backend/tests/test_camoufox_f
 ### Sandbox and file tools
 What: bash and file tools run in a local or per-thread container sandbox (also E2B, BoxLite, OpenSandbox, Tenki), with clone-and-run of repos, exposed ports, debuggers, optional KVM and private GitHub access.
 Entry points: bash, read_file, write_file, str_replace, ls and search tools, make sandbox-enable, repo-runner skill
-Files: backend/packages/harness/deerflow/sandbox/**, backend/packages/harness/deerflow/community/aio_sandbox/**, backend/packages/harness/deerflow/config/sandbox_config.py, scripts/sandbox_toggle.py, scripts/sandbox_cad_image.sh, scripts/sandbox-mode.sh, scripts/setup-sandbox.sh, docker/docker-compose.sandbox.yml, docker/provisioner/**, skills/public/repo-runner/**
+Files: backend/packages/harness/deerflow/sandbox/**, backend/packages/harness/deerflow/community/aio_sandbox/**, backend/packages/harness/deerflow/config/sandbox_config.py, scripts/sandbox_toggle.py, scripts/sandbox_cad_image.sh, scripts/sandbox-mode.sh, scripts/sandbox-preflight.sh, scripts/setup-sandbox.sh, docker/docker-compose.sandbox.yml, docker/provisioner/**, skills/public/repo-runner/**
 Data: thread workspace, uploads and outputs directories, sandbox containers
 External: Docker or a remote sandbox provider
-Tests: backend/tests/test_sandbox_tools_security.py, backend/tests/test_local_sandbox_command_timeout.py, backend/tests/test_aio_sandbox_provider.py, backend/tests/test_aio_sandbox_git_credentials.py, backend/tests/test_sandbox_toggle.py, backend/tests/test_sandbox_cad_image_script.py, backend/tests/test_docker_sandbox_mode_detection.py, backend/tests/test_provisioner_mount_contract.py
+Tests: backend/tests/test_sandbox_tools_security.py, backend/tests/test_local_sandbox_command_timeout.py, backend/tests/test_aio_sandbox_provider.py, backend/tests/test_aio_sandbox_git_credentials.py, backend/tests/test_sandbox_toggle.py, backend/tests/test_sandbox_cad_image_script.py, backend/tests/test_docker_sandbox_mode_detection.py, backend/tests/test_provisioner_mount_contract.py, backend/tests/test_sandbox_preflight_script.py, backend/tests/test_serve_preflight_config.py, backend/tests/test_setup_sandbox.py
 
 ### Browser control
 What: the agent drives a real browser in the sandbox while you watch (and can take over) in the live browser view.

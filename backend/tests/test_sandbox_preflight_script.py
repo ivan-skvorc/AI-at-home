@@ -8,6 +8,7 @@ functions before PATH lookups), keeping the tests hermetic.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -16,9 +17,22 @@ from pathlib import Path
 from shutil import which
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "sandbox-preflight.sh"
+
+
+def _load_script(name: str, filename: str):
+    spec = importlib.util.spec_from_file_location(name, REPO_ROOT / "scripts" / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The two Python readers of sandbox.network.mode: migration 80 and make sandbox-enable.
+config_upgrade = _load_script("config_upgrade_for_preflight", "config_upgrade.py")
+sandbox_toggle = _load_script("sandbox_toggle_for_preflight", "sandbox_toggle.py")
 BASH_CANDIDATES = [
     Path(r"C:\Program Files\Git\bin\bash.exe"),
     Path(which("bash")) if which("bash") else None,
@@ -396,7 +410,81 @@ class TestSandboxNetworkMode:
         assert _printed_value(config, "sandbox_network_mode_from_config") == "<open>"
 
 
-FAKE_DOCKER = '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$FAKE_CALLS/docker"\nexit 0\n'
+# The shapes PyYAML reads a network mode from. Migration 80 and the toggle read
+# it with PyYAML and write the CAD tag for a restricted mode, so the preflight
+# must read the same mode, or it takes the Apple Container branch and never
+# builds the tag the Gateway's Docker then needs.
+_AIO_USE = "  use: deerflow.community.aio_sandbox:AioSandboxProvider\n"
+NETWORK_SHAPES = [
+    pytest.param("sandbox:\n" + _AIO_USE + "  network:\n    mode: {mode}\n", id="block"),
+    pytest.param("sandbox:\n" + _AIO_USE + '  "network":\n    \'mode\': "{mode}"  # quoted\n', id="block-quoted-keys"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  network: {{mode: {mode}}}\n", id="flow"),
+    pytest.param("sandbox:\n" + _AIO_USE + '  "network": {{"mode": "{mode}"}}\n', id="flow-quoted"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  network: {{allow_domains: [pypi.org, 'a,b'], 'mode': {mode}, approval: prompt}}  # egress\n", id="flow-with-a-list"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  network: &net {{mode: {mode}}}\n", id="flow-anchored"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  network:\n    {{mode: {mode}}}\n", id="flow-below-the-heading"),
+    pytest.param('sandbox: {{use: "deerflow.community.aio_sandbox:AioSandboxProvider", network: {{mode: {mode}}}}}\n', id="flow-section"),
+    pytest.param("x-net: &net\n  mode: isolated\nsandbox:\n" + _AIO_USE + "  network:\n    <<: *net\n    mode: {mode}\n", id="merge-key-overridden"),
+]
+ABSENT_NETWORK_SHAPES = [
+    pytest.param("sandbox:\n" + _AIO_USE, id="no-network"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  network:\n", id="null-network"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  network: null\n", id="null-network-scalar"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  network: {}\n", id="empty-flow"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  network: {mode: }\n", id="flow-null-mode"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  network: {allow_domains: [pypi.org]}\n", id="flow-without-mode"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  network:\n    allow_domains:\n      - pypi.org\n", id="block-without-mode"),
+]
+
+
+def _python_network_modes(config: str) -> tuple[str, str]:
+    data = yaml.safe_load(config)
+    sandbox = data.get("sandbox") if isinstance(data, dict) else None
+    return config_upgrade.sandbox_network_mode(sandbox), sandbox_toggle.sandbox_network_mode(sandbox)
+
+
+class TestNetworkModeParity:
+    @pytest.mark.parametrize("shape", SHAPES)
+    @pytest.mark.parametrize("config", NETWORK_SHAPES)
+    @pytest.mark.parametrize("mode", ["open", "allowlist", "isolated"])
+    def test_shell_and_python_read_the_same_mode(self, shape, config, mode):
+        text = shape(config.format(mode=mode))
+        assert _python_network_modes(text) == (mode, mode)
+        assert _printed_value(text, "sandbox_network_mode_from_config") == f"<{mode}>"
+
+    @pytest.mark.parametrize("shape", SHAPES)
+    @pytest.mark.parametrize("config", ABSENT_NETWORK_SHAPES)
+    def test_shell_and_python_agree_on_the_open_default(self, shape, config):
+        text = shape(config)
+        assert _python_network_modes(text) == ("open", "open")
+        assert _printed_value(text, "sandbox_network_mode_from_config") == "<open>"
+
+    def test_a_missing_config_is_open_everywhere(self):
+        assert _python_network_modes("") == ("open", "open")
+        assert _printed_value(None, "sandbox_network_mode_from_config") == "<open>"
+
+
+# What the shell walk cannot read, though PyYAML reads isolated from each one.
+UNREADABLE_NETWORK = [
+    pytest.param("x-net: &net\n  mode: isolated\nsandbox:\n" + _AIO_USE + "  image: deerflow-sandbox-cad:local\n  network: *net\n", id="alias"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  image: deerflow-sandbox-cad:local\n  network: {mode: isolated,\n    allow_domains: []}\n", id="flow-over-two-lines"),
+    pytest.param("sandbox:\n" + _AIO_USE + "  image: deerflow-sandbox-cad:local\n  network: {  # restricted\n    mode: isolated}\n", id="flow-with-a-comment-inside"),
+    pytest.param("x-net: &net\n  mode: isolated\nsandbox:\n" + _AIO_USE + "  image: deerflow-sandbox-cad:local\n  network:\n    <<: *net\n", id="merge-key-in-network"),
+    pytest.param("x-sandbox: &sb\n  network: {mode: isolated}\nsandbox:\n  <<: *sb\n" + _AIO_USE + "  image: deerflow-sandbox-cad:local\n", id="merge-key-in-sandbox"),
+]
+
+
+class TestUnreadableNetworkMode:
+    @pytest.mark.parametrize("config", UNREADABLE_NETWORK)
+    def test_it_is_unknown_not_open(self, config):
+        assert _python_network_modes(config) == ("isolated", "isolated")
+        assert _printed_value(config, "sandbox_network_mode_from_config") == "<unknown>"
+        # The other lookups keep reading the section.
+        assert _printed_value(config, "sandbox_image_from_config") == "<deerflow-sandbox-cad:local>"
+
+
+# FAKE_DOCKER_DOWN makes `docker info` fail, as with a stopped daemon.
+FAKE_DOCKER = '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$FAKE_CALLS/docker"\nif [ "$1" = info ] && [ -n "${FAKE_DOCKER_DOWN:-}" ]; then exit 1; fi\nexit 0\n'
 # Records how the preflight called it, the way test_sandbox_cad_image_script.py's
 # launcher checkout does, so no real build, lock or log is touched.
 FAKE_CAD_SCRIPT = '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$FAKE_CALLS/cad"\nexit 0\n'
@@ -458,22 +546,43 @@ class TestAppleContainerDetection:
         (bin_dir / "container").unlink()
         assert _bash(["-c", probe, "probe", script, config], env).returncode == 1
 
-    def test_the_open_mode_takes_the_apple_container_branch(self, mac_host, tmp_path):
+    @pytest.mark.parametrize(("image", "warned"), [("deerflow-sandbox-cad:local", True), ("ghcr.io/agent-infra/sandbox:1.11.0", False)])
+    def test_the_open_mode_takes_the_apple_container_branch(self, mac_host, tmp_path, image, warned):
+        """Apple Container cannot see the local CAD tag, so the preflight says so, through ensure.
+
+        A restricted-mode Mac gets the tag, and switching the mode to open
+        afterwards leaves every sandbox unable to start. The real
+        sandbox_cad_image.sh prints the warning; it builds nothing here, and
+        the launch goes on.
+        """
         checkout, _, env, calls_of = mac_host
+        shutil.copy2(REPO_ROOT / "scripts" / "sandbox_cad_image.sh", checkout / "scripts" / "sandbox_cad_image.sh")
         config = tmp_path / "config.yaml"
-        config.write_text(NETWORK_CONFIG.format(mode="open"), encoding="utf-8", newline="")
+        config.write_text(NETWORK_CONFIG.format(mode="open").replace("deerflow-sandbox-cad:local", image), encoding="utf-8", newline="")
 
         result = _bash([str(checkout / "scripts" / "sandbox-preflight.sh"), str(config)], env)
 
         assert result.returncode == 0, result.stderr
         assert "Apple Container detected" in result.stdout
-        assert calls_of("docker") == [] and calls_of("cad") == []
+        assert ("cannot see the local Docker tag" in result.stdout) is warned
+        assert ("IMAGE=stock" in result.stdout) is warned
+        assert calls_of("docker") == []
+        assert not (checkout / "logs").exists()
 
     @pytest.mark.parametrize("shape", SHAPES)
-    def test_a_restricted_mode_checks_docker_and_ensures_the_cad_image(self, mac_host, tmp_path, shape):
+    @pytest.mark.parametrize(
+        "network",
+        [
+            pytest.param("  network:\n    mode: allowlist\n", id="block"),
+            # The shapes migration 80 reads a restricted mode from, and writes the tag for.
+            pytest.param("  network: {mode: isolated}\n", id="flow"),
+            pytest.param('  "network": {"mode": "isolated"}\n', id="flow-quoted"),
+        ],
+    )
+    def test_a_restricted_mode_checks_docker_and_ensures_the_cad_image(self, mac_host, tmp_path, shape, network):
         checkout, _, env, calls_of = mac_host
         config = tmp_path / "config.yaml"
-        config.write_text(shape(NETWORK_CONFIG.format(mode="allowlist")), encoding="utf-8", newline="")
+        config.write_text(shape(NETWORK_CONFIG.split("  network:")[0] + network), encoding="utf-8", newline="")
 
         result = _bash([str(checkout / "scripts" / "sandbox-preflight.sh"), str(config)], env)
 
@@ -483,3 +592,39 @@ class TestAppleContainerDetection:
         # ensure gets the config the preflight checked, so its own Apple
         # Container check reads the same network mode.
         assert calls_of("cad") == [f"ensure --config {config}"]
+
+    @pytest.mark.parametrize("config", UNREADABLE_NETWORK)
+    @pytest.mark.parametrize(("docker_down", "apple"), [(False, 1), (True, 0)], ids=["docker-usable", "docker-down"])
+    def test_an_unreadable_mode_assumes_docker_only_where_docker_is_usable(self, mac_host, tmp_path, config, docker_down, apple):
+        checkout, _, env, _ = mac_host
+        if docker_down:
+            env = {**env, "FAKE_DOCKER_DOWN": "1"}
+        path = tmp_path / "config.yaml"
+        path.write_text(config, encoding="utf-8", newline="")
+
+        result = _bash(["-c", 'source "$1" && apple_container_runs_sandboxes "$2"', "probe", str(checkout / "scripts" / "sandbox-preflight.sh"), str(path)], env)
+
+        assert result.returncode == apple, result.stderr
+
+    @pytest.mark.parametrize("docker_down", [False, True], ids=["docker-usable", "docker-down"])
+    def test_an_unreadable_mode_never_fails_the_launch_and_says_what_it_assumed(self, mac_host, tmp_path, docker_down):
+        checkout, _, env, calls_of = mac_host
+        if docker_down:
+            env = {**env, "FAKE_DOCKER_DOWN": "1"}
+        config = tmp_path / "config.yaml"
+        config.write_text(UNREADABLE_NETWORK[0].values[0], encoding="utf-8", newline="")
+
+        result = _bash([str(checkout / "scripts" / "sandbox-preflight.sh"), str(config)], env)
+
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "cannot read sandbox.network" in result.stderr
+        # Either way ensure gets the config: on Docker it provides the tag a
+        # restricted mode needs; on Apple Container it warns about the tag.
+        assert calls_of("cad") == [f"ensure --config {config}"]
+        if docker_down:
+            assert "Assuming Apple Container" in result.stderr
+            assert "Apple Container detected" in result.stdout
+        else:
+            assert "Assuming Docker" in result.stderr
+            assert "Apple Container detected" not in result.stdout
+            assert "info" in calls_of("docker")

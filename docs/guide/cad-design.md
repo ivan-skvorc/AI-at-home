@@ -29,7 +29,8 @@ Then restart (`make dev`, `make start`, `make up` or `make docker-start`).
 
 **The CAD image sets itself up.** Container mode runs on
 `deerflow-sandbox-cad:local`, built on this host and never pulled. Every start
-checks it before the Gateway starts:
+reads the image from the `config.yaml` the Gateway loads (the project root's
+when `backend/config.yaml` exists too) and checks it before the Gateway starts:
 
 - **Current:** nothing happens.
 - **Missing** (a fresh install): the stock sandbox image is pulled if needed and
@@ -43,6 +44,15 @@ checks it before the Gateway starts:
 - **A failed build** never stops a start. The same sources are retried
   automatically once a day; `make sandbox-cad-image` builds the image now, in
   the foreground, and that build counts as current too.
+- **A `logs/` or build log you cannot write** (root's, after a `sudo make dev`
+  or `sudo make up`): the start names the file and starts no build. Fix its
+  owner, or run `make sandbox-cad-image`.
+- **Stopping a build.** Killing the pid a build reports (in its log, or
+  when a second `make sandbox-cad-image` refuses to start) stops its
+  `docker build` before the lock is released, so the next start cannot begin
+  a second build beside it. A start that finds a build running says whether it
+  runs in the background, with its log, or as `make sandbox-cad-image` in
+  another terminal, whose output stays in that terminal.
 
 A sandbox that was already running when a build finished keeps its old image
 until it idles out or the Gateway restarts, so start a new design, or restart,
@@ -55,10 +65,17 @@ that rewrites the file; then the comments go and `config.yaml.bak` keeps the
 original. A custom `image:` is never touched.
 
 - **Opting out.** `make sandbox-enable MODE=container IMAGE=stock` keeps the
-  stock image (and the Designs page without OpenSCAD). On macOS with Apple
-  Container, which cannot see a locally built Docker image, container mode
-  uses the stock image by default; `IMAGE=cad` works there only under
-  `make up` and `make docker-start`, whose sandboxes run on Docker.
+  stock image (and the Designs page without OpenSCAD).
+- **Apple Container uses the stock image.** It cannot see a locally built
+  Docker image. On a Mac with its `container` CLI, `make dev` and
+  `make start` run the sandboxes on it in the open network mode, which is also
+  what a section without `network:` means, so there container mode uses the
+  stock image by default. The restricted modes (`allowlist`, `isolated`) need
+  Docker's networks and run on Docker, so they get the CAD image as on any
+  other host. When the CAD image is configured but Apple Container runs the
+  sandboxes (for example after the mode went back to open), the start warns
+  and names `IMAGE=stock`. `IMAGE=cad` always works under `make up` and
+  `make docker-start`, whose sandboxes run on Docker.
 - **The cost is Docker and a large image.** The image is the pinned AIO sandbox
   (`ghcr.io/agent-infra/sandbox:1.11.0`, over 13 GB unpacked) plus OpenSCAD
   2021.01, PrusaSlicer 2.4, the DejaVu and Liberation fonts, and trimesh,
