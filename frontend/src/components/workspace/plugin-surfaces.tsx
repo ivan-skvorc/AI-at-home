@@ -30,6 +30,7 @@ import { useLocalSettings } from "@/core/settings/hooks";
 import { cn } from "@/lib/utils";
 
 import { usePluginComposerControls } from "./plugin-composer-controls";
+import { usePluginThreadUsage } from "./plugin-thread-usage";
 
 function Surface({
   entry,
@@ -62,6 +63,9 @@ function Surface({
   });
   const composerHost = useRef(composer.host);
   composerHost.current = composer.host;
+  const usage = usePluginThreadUsage();
+  const usageHost = useRef(usage.host);
+  usageHost.current = usage.host;
   const [failed, setFailed] = useState(false);
   const fill = surface.layout === "full";
   useEffect(() => {
@@ -95,6 +99,10 @@ function Surface({
           mount: (element, options) =>
             composerHost.current.mount(element, options),
         },
+        threadUsage: {
+          mount: (element, threadId) =>
+            usageHost.current.mount(element, threadId),
+        },
         models: {
           get list() {
             return currentModels.current.list.map((model) => ({ ...model }));
@@ -124,6 +132,7 @@ function Surface({
       {failed && <p role="alert">{t.extensions.viewFailed}</p>}
       <div ref={ref} className={cn(fill && "min-h-0 flex-1")} />
       {composer.portals}
+      {usage.portals}
     </section>
   );
 }

@@ -103,7 +103,8 @@ original. A custom `image:` is never touched.
    chat's choice. For a mechanism the assistant may first offer two or three
    ways to build it and ask you to pick.
 2. **Watch it work.** The conversation follows the run live, with each tool call
-   as one line. Every time the assistant renders, a new version appears on the
+   as one line. The bar at the top shows the design conversation's tokens and
+   cost, the same indicator the chat header shows, and updates after each step. Every time the assistant renders, a new version appears on the
    right; the page lists the versions again after each tool result and when the
    run ends.
 3. **Look at a version.** The newest is selected by default. The tabs:

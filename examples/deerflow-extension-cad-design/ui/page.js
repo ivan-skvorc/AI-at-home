@@ -173,12 +173,23 @@ export function mountPage(root, context) {
   const renameButton = button(text.rename, () => renameDesign(S.design, title));
   const runStatus = element("span", "muted");
   runStatus.setAttribute("role", "status");
+  // The chat header's token and cost indicator for this design's conversation,
+  // drawn by the host; an older host has none, and the bar goes without it.
+  const usageSlot = element("span", "usage");
+  let usage = null;
+  try {
+    usage = context.threadUsage?.mount(usageSlot) ?? null;
+  } catch {
+    usage = null;
+  }
+  usageSlot.hidden = !usage;
   designBar.append(
     back,
     title,
     renameButton,
     element("span", "grow"),
     runStatus,
+    usageSlot,
   );
   const designBanner = element("div");
   const designNotice = element("div", "notice");
@@ -637,6 +648,7 @@ export function mountPage(root, context) {
     models.clear();
     reads.clear();
     title.textContent = S.design.title || text.untitled;
+    usage?.setThread(ID.test(S.design.thread_id ?? "") ? S.design.thread_id : null);
     viewer?.reset();
     setOverlay(null);
     renderBanner();
@@ -657,6 +669,7 @@ export function mountPage(root, context) {
     loadToken += 1;
     S.design = null;
     S.loaded = null;
+    usage?.setThread(null);
     models.clear();
     reads.clear();
     designView.hidden = true;
@@ -763,6 +776,9 @@ export function mountPage(root, context) {
   async function refreshOnce() {
     const design = S.design;
     if (!design || !ID.test(design.thread_id ?? "")) return;
+    // Each listing follows a step of the run (a tool result, a poll, its end),
+    // so the cost in the bar is read again with it.
+    usage?.refresh();
     if (!files) {
       setNotice(designNotice, text.errors.noFiles, "info");
       return;
@@ -1499,6 +1515,8 @@ export function mountPage(root, context) {
     viewer = null;
     controls?.dispose();
     controls = null;
+    usage?.dispose();
+    usage = null;
     models.clear();
     reads.clear();
     root.replaceChildren();

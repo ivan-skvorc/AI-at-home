@@ -5,6 +5,7 @@ import type {
   SurfaceComposerControlsOptions,
   SurfaceContext,
   SurfaceThreadFileEntry,
+  SurfaceThreadUsageHandle,
 } from "./contracts";
 
 /** The host side of `threadFiles`: every read takes the page-bound signal. */
@@ -34,6 +35,21 @@ export type HostComposerControls = {
   ) => SurfaceComposerControlsHandle;
 };
 
+/** The host side of `threadUsage`; the page wrapper owns lifetime and errors. */
+export type HostThreadUsage = {
+  mount: (
+    element: HTMLElement,
+    threadId: string | null,
+  ) => SurfaceThreadUsageHandle;
+};
+
+function usageThread(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || value.length === 0 || value.length > 128)
+    throw new TypeError("threadUsage needs a thread id string or null");
+  return value;
+}
+
 /** Shadow DOM scopes styles, not privileges: packages are administrator-trusted code. */
 export function mountSurface(
   container: HTMLElement,
@@ -45,6 +61,7 @@ export function mountSurface(
     | "joinRunStream"
     | "threadFiles"
     | "composerControls"
+    | "threadUsage"
   > & {
     openConversation?: (threadId: string, signal: AbortSignal) => Promise<void>;
     joinRunStream?: (
@@ -54,6 +71,7 @@ export function mountSurface(
     ) => AsyncIterable<RunStreamEvent>;
     threadFiles?: HostThreadFiles;
     composerControls?: HostComposerControls;
+    threadUsage?: HostThreadUsage;
   },
   onError: () => void,
 ) {
@@ -62,6 +80,7 @@ export function mountSurface(
     signal ? AbortSignal.any([abort.signal, signal]) : abort.signal;
   const files = context.threadFiles;
   const controls = context.composerControls;
+  const usage = context.threadUsage;
   // Every mounted set of composer controls ends with the page, disposed or not.
   const mountedControls = new Set<() => void>();
   const shadow =
@@ -178,6 +197,42 @@ export function mountSurface(
               };
               mountedControls.add(dispose);
               return { runContext: () => handle.runContext(), dispose };
+            },
+          }
+        : undefined,
+      threadUsage: usage
+        ? {
+            mount(element, options) {
+              abort.signal.throwIfAborted();
+              if (!(element instanceof HTMLElement))
+                throw new TypeError("threadUsage needs an HTMLElement");
+              const handle = usage.mount(
+                element,
+                usageThread(options?.threadId),
+              );
+              let disposed = false;
+              const dispose = () => {
+                if (disposed) return;
+                disposed = true;
+                mountedControls.delete(dispose);
+                try {
+                  handle.dispose();
+                } catch {
+                  /* Contain host cleanup failures. */
+                }
+              };
+              mountedControls.add(dispose);
+              return {
+                setThread(threadId) {
+                  if (disposed || abort.signal.aborted) return;
+                  handle.setThread(usageThread(threadId));
+                },
+                refresh() {
+                  if (disposed || abort.signal.aborted) return;
+                  handle.refresh();
+                },
+                dispose,
+              };
             },
           }
         : undefined,

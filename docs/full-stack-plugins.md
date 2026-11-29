@@ -302,6 +302,19 @@ it throws stays in the page. `dispose()` unmounts the controls and removes their
 element, and the page's unmount disposes any still mounted. Older hosts omit
 `composerControls`: show no model choice and let the server default apply.
 
+The optional `threadUsage` helper puts the chat header's token and cost indicator on
+a page, for a conversation the page runs. `mount(element, { threadId? })` renders the
+same button and menu the chat header shows for that thread (tokens, the cost with
+its per-step chart and auxiliary spend, the context window, the view presets that
+share the user's preference), in a shadow root of its own like `composerControls`;
+without token usage enabled it shows the context badge, as the chat does. It reads
+what the Gateway recorded for the thread, through the owner-checked usage route, so
+it shows nothing for a thread the user does not own. It returns `{ setThread(threadId
+| null), refresh(), dispose() }`: `setThread` switches threads (null shows nothing),
+`refresh()` reads the usage again, so call it when a run step or the run ends, and
+`dispose()` unmounts it; the page's unmount disposes any still mounted. Older hosts
+omit `threadUsage`: show no cost.
+
 Since extension API 0.2.15, `HostPolicySnapshot.sandbox_container` (on
 `ExtensionRuntimeDeps.policy` and `AgentBuildContext.policy`) is true when the host
 runs per-thread AIO containers, the only mode in which a run's shell writes into the

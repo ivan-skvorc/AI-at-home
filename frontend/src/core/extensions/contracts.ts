@@ -102,6 +102,29 @@ export type SurfaceComposerControls = {
     options?: SurfaceComposerControlsOptions,
   ) => SurfaceComposerControlsHandle;
 };
+export type SurfaceThreadUsageOptions = {
+  /** The thread whose usage and cost to show; null or absent shows nothing. */
+  threadId?: string | null;
+};
+export type SurfaceThreadUsageHandle = {
+  /** Shows another thread's usage and cost, or nothing with null. */
+  setThread: (threadId: string | null) => void;
+  /** Reads the thread's usage again, for example after a run step or when a run ends. */
+  refresh: () => void;
+  /** Unmounts the indicator; the page's own cleanup also disposes it. */
+  dispose: () => void;
+};
+/**
+ * The main chat's token and cost indicator for one thread, rendered by the
+ * host inside a plugin element (in a shadow root of its own): the header
+ * button and its menu with the cost, the per-step chart and the view presets.
+ */
+export type SurfaceThreadUsage = {
+  mount: (
+    element: HTMLElement,
+    options?: SurfaceThreadUsageOptions,
+  ) => SurfaceThreadUsageHandle;
+};
 export type SurfaceContext = {
   namespace: string;
   locale: string;
@@ -131,6 +154,8 @@ export type SurfaceContext = {
   models?: SurfaceModels;
   /** The chat composer's run controls for a plugin element. Older hosts omit it. */
   composerControls?: SurfaceComposerControls;
+  /** The chat header's token and cost indicator for a thread. Older hosts omit it. */
+  threadUsage?: SurfaceThreadUsage;
 };
 export type PluginSurface = {
   id: string;
