@@ -240,3 +240,53 @@ export function viewImages(files) {
       return rank(a) - rank(b) || a.localeCompare(b);
     });
 }
+
+// -- the Designs list's thumbnails -------------------------------------------------
+
+/** How many versions, newest first, the list looks in for a render. */
+export const THUMB_TRIES = 3;
+/** A render above this size is not shown in the list (cadkit's is 0.1-0.3 MB). */
+export const MAX_THUMB_BYTES = 8 * 1024 * 1024;
+const SHADED = /^shaded[^/]*\.png$/i;
+
+/** The version folders to look in for a list thumbnail, newest first. */
+export const thumbnailVersions = (numbers, tries = THUMB_TRIES) =>
+  Array.isArray(numbers) && tries > 0 ? numbers.slice(-tries).reverse() : [];
+
+/**
+ * The views/ image a list thumbnail shows: shaded.png, the render as modelled,
+ * else the first posed render (shaded-<pose>.png) by name. viewImages ranks
+ * shaded-open.png first, so it is not this. Null when there is none, or each
+ * one is over MAX_THUMB_BYTES.
+ */
+export function shadedImage(files) {
+  const posed = [...files.keys()]
+    .filter((name) => name !== "shaded.png" && SHADED.test(name))
+    .sort();
+  const names = files.has("shaded.png") ? ["shaded.png", ...posed] : posed;
+  return (
+    names.find((name) => {
+      const size = files.get(name)?.size;
+      return !(typeof size === "number" && size > MAX_THUMB_BYTES);
+    }) ?? null
+  );
+}
+
+/**
+ * The newest rendered view of a design for the list: `{ n, entry }`, or null
+ * when none of the newest THUMB_TRIES versions has one. `list(path)` resolves
+ * a folder's entries, or null when it does not exist; any other error stops
+ * the search and rejects.
+ */
+export async function newestRender(list, folder = FOLDER) {
+  for (const n of thumbnailVersions(versionNumbers(await list(folder)))) {
+    const views = filesByName(await list(`${folder}/v${n}/views`));
+    const name = shadedImage(views);
+    if (name) return { n, entry: views.get(name) };
+  }
+  return null;
+}
+
+/** A file's URL that changes when it is rewritten, so the browser fetches it anew. */
+export const freshUrl = (url, entry) =>
+  `${url}${url.includes("?") ? "&" : "?"}t=${encodeURIComponent(entry?.modified_at ?? "")}`;

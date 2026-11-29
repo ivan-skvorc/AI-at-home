@@ -1,11 +1,11 @@
 # CAD design page
 
-**Designs** in the sidebar opens a page of its own for designing a part with the
-assistant. You describe the part on the left; the assistant writes it as
-parametric OpenSCAD in this design's own sandbox container, renders every body,
-checks the bodies against each other and against the printer, and each render
-becomes a version you can open on the right: the bodies in 3D, the view images,
-the check results, the code and the files. It is a bundled extension,
+**Designs**, in the sidebar right under New chat, opens a page of its own for
+designing a part with the assistant. You describe the part on the left; the
+assistant writes it as parametric OpenSCAD in this design's own sandbox
+container, renders every body, checks the bodies against each other and against
+the printer, and each render becomes a version you can open on the right: the
+bodies in 3D, the view images, the check results, the code and the files. It is a bundled extension,
 `examples/deerflow-extension-cad-design`, on by default; the maintainer's
 reasoning is in [FORK.md §58](../../FORK.md).
 
@@ -94,8 +94,12 @@ original. A custom `image:` is never touched.
 
 ## Using it
 
-1. **Designs → New design.** Describe the part with its sizes in millimetres,
-   what moves and what it must fit. Under the prompt are the chat's own
+1. **Designs → New design.** The page opens on your designs. Each card shows
+   the shaded render of the design's newest version that has one, cropped to
+   its iso view, and the card's line names that version (`v3 · …`); a card
+   says "No render yet" when none of the design's last three versions has a
+   render. Coming back from a design shows its latest render. Describe the part
+   with its sizes in millimetres, what moves and what it must fit. Under the prompt are the chat's own
    controls: the model picker (search, sorting, prices), the mode (Flash,
    Reasoning, Pro, Ultra, and Plus and Double Plus Ultracode when Script
    workflows is on) and the reasoning effort. They apply to this design's turns

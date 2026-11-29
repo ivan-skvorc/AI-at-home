@@ -33,6 +33,11 @@ import { isIMEComposing } from "@/lib/ime";
  * and "Remove from project" when the thread is assigned. Archived projects
  * never appear because only the "active" list is queried.
  *
+ * A sub-conversation that follows its conversation into a project
+ * (`inheritedProjectId`, FORK.md §59) is shown there, so that project is the
+ * checked one; it has no project of its own to remove, so a hint says why
+ * instead of "Remove from project".
+ *
  * Renders ONLY menu content. DropdownMenuContent unmounts its children when
  * the menu closes, so the create dialog lives outside the menu: the
  * "New project…" item delegates to `onNewProject`, and the caller mounts
@@ -41,17 +46,21 @@ import { isIMEComposing } from "@/lib/ime";
  */
 export function MoveToProjectMenu({
   thread,
+  inheritedProjectId = null,
   onNewProject,
   onMoveProject,
 }: {
   thread: AgentThread;
+  /** The project the row renders in because its conversation is there. */
+  inheritedProjectId?: string | null;
   onNewProject: () => void;
   onMoveProject: (projectId: string | null) => void;
 }) {
   const { t } = useI18n();
   const { data: projects } = useProjects("active");
 
-  const currentProjectId = projectIdOfThread(thread);
+  const followsProject = inheritedProjectId !== null;
+  const currentProjectId = inheritedProjectId ?? projectIdOfThread(thread);
 
   // Presentational only: the move mutation lives on the persistent
   // `ThreadSidebarItem` (this submenu unmounts when the dropdown closes, so
@@ -91,10 +100,17 @@ export function MoveToProjectMenu({
           <Plus className="text-muted-foreground" />
           <span>{t.projects.newProject}…</span>
         </DropdownMenuItem>
-        {currentProjectId !== null && (
+        {currentProjectId !== null && !followsProject && (
           <DropdownMenuItem onSelect={() => handleMove(null)}>
             <FolderMinus className="text-muted-foreground" />
             <span>{t.projects.removeFromProject}</span>
+          </DropdownMenuItem>
+        )}
+        {followsProject && (
+          <DropdownMenuItem data-testid="thread-follows-project-hint" disabled>
+            <span className="text-xs">
+              {t.chats.subConversations.followsProject}
+            </span>
           </DropdownMenuItem>
         )}
         <DropdownMenuSeparator />

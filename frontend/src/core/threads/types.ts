@@ -11,7 +11,15 @@ import type {
 
 /** Gateway status outside the SDK's closed RunStatus union. */
 export type AppRunStatus = Run["status"] | "waiting_for_input";
-export type AppRun = Omit<Run, "status"> & { status: AppRunStatus };
+export type AppRun = Omit<Run, "status"> & {
+  status: AppRunStatus;
+  /**
+   * The model the run used (`RunRecord.model_name`): the requested name at
+   * admission, then the effective one the worker assembled. `null` for a run
+   * refused before admission or stored before the field existed.
+   */
+  model_name?: string | null;
+};
 
 export interface GoalState {
   objective: string;

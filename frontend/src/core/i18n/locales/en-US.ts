@@ -2088,6 +2088,23 @@ export const enUS: Translations = {
     retryLoadChats: "Retry",
     searchChats: "Search chats",
     branchLabel: (title, parentTitle) => `${title}, branch of ${parentTitle}`,
+    subConversations: {
+      show: (count, title) =>
+        `Show ${count} ${count === 1 ? "sub-conversation" : "sub-conversations"} of “${title}”`,
+      hide: (count, title) =>
+        `Hide ${count} ${count === 1 ? "sub-conversation" : "sub-conversations"} of “${title}”`,
+      withUnread: (label) => `${label}, has new activity`,
+      label: (title, parentTitle) =>
+        `${title}, sub-conversation of ${parentTitle}`,
+      followsFolder: "Stays in its conversation's folder",
+      followsProject: "Stays in its conversation's project",
+      keptInFolder: (count) =>
+        count === 1
+          ? "The sub-conversation stays in its conversation's folder"
+          : `${count} sub-conversations stay in their conversation's folder`,
+      keptInFolderHint:
+        "File it in another folder, or move the conversation itself.",
+    },
     loadMoreToSearch: "Load more to search older conversations",
     loadingMore: "Loading more...",
     loadOlderChats: "Load older chats",

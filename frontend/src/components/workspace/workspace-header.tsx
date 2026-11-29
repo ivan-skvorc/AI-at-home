@@ -3,6 +3,7 @@
 import { MessageSquarePlus, UsersRoundIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { type ReactNode } from "react";
 
 import {
   SidebarMenu,
@@ -17,7 +18,17 @@ import { cn } from "@/lib/utils";
 import { useWorkspaceSidebarExpanded } from "./workspace-sidebar-frame";
 import { WorkspaceSidebarTrigger } from "./workspace-sidebar-trigger";
 
-export function WorkspaceHeader({ className }: { className?: string }) {
+export function WorkspaceHeader({
+  className,
+  startEntries,
+}: {
+  className?: string;
+  /**
+   * Menu items listed right after Democracy: the extension pages placed under
+   * New chat. A slot, so this header calls no query hook of its own.
+   */
+  startEntries?: ReactNode;
+}) {
   const { t } = useI18n();
   const { isMobile } = useSidebar();
   const isSidebarOpen = useWorkspaceSidebarExpanded();
@@ -92,6 +103,7 @@ export function WorkspaceHeader({ className }: { className?: string }) {
             </Link>
           </SidebarMenuButton>
         </SidebarMenuItem>
+        {startEntries}
         {/* No image-generation entry here, deliberately. Generation still
             works — the media tools stay bound and `/workspace/image/new`
             still renders — but the feature is no longer advertised in the

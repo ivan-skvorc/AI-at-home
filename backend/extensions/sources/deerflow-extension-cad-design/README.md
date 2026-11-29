@@ -1,12 +1,14 @@
 # deerflow-extension-cad-design
 
-The CAD design page (`/workspace/extensions/cad-design/designs`). Each design is
-a conversation with the assistant beside the versions it renders: the
-assistant follows the `cad-modeling` skill in the conversation's per-thread CAD
-container (multi-body OpenSCAD, one STL per body, clash and gap checks across
-poses and sweeps, sections and a shaded render, print and strength checks,
-STEP and 3MF export), and the page shows each version's bodies in 3D, its view
-images, its checks and its files.
+The CAD design page (`/workspace/extensions/cad-design/designs`), listed in the
+sidebar right under New chat: its surface asks for
+`navigation.placement: "start"`, and a host older than that key lists it under
+Extensions. Each design is a conversation with the assistant beside the
+versions it renders: the assistant follows the `cad-modeling` skill in the
+conversation's per-thread CAD container (multi-body OpenSCAD, one STL per
+body, clash and gap checks across poses and sweeps, sections and a shaded
+render, print and strength checks, STEP and 3MF export), and the page shows
+each version's bodies in 3D, its view images, its checks and its files.
 
 - **It needs the per-thread container sandbox.** Run
   `make sandbox-enable MODE=container` and restart the Gateway: container mode
@@ -31,6 +33,14 @@ images, its checks and its files.
   thread file routes (`context.threadFiles`, outputs only, owner-checked,
   usable while a run streams), shows the newest by default, and lists them again
   on each tool result and when the run settles.
+- **The list shows each design's newest render.** Each card shows the shaded
+  render of the newest version that has one (`views/shaded.png`, else the
+  first posed `shaded-<pose>.png`; the last three versions are tried), cropped
+  to cadkit's iso quarter, with that version in the card's line, or "No render
+  yet". The page finds it through `context.threadFiles` with the design's
+  `thread_id`, only once a card scrolls near view, three cards at a time, and
+  looks again when `updated_at` changes or the design was open. Nothing is
+  kept in the browser's storage.
 - **The tabs.** Preview draws every body of the selected version in its own
   colour, each with a show/hide switch; Views shows the PNGs; Checks summarises
   `report.json`, `check.json` and `print/print.json`; Code shows the version's
@@ -61,7 +71,8 @@ images, its checks and its files.
   the design's conversation thread with every version folder (`delete_thread`),
   because that thread is hidden from the chat lists.
 
-Backend actions: `list_designs`, `create_design`, `get_design` (the design, the
+Backend actions: `list_designs` (each design's id, title, `thread_id` and
+times), `create_design`, `get_design` (the design, the
 fixed `folder` and the host's `container` flag), `rename_design`,
 `delete_design`, `restore_design`, `purge_design`, `prompt`, `messages` (each
 tool call as its name and one bounded line of its arguments), `run_status` and

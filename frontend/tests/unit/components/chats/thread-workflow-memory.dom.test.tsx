@@ -12,7 +12,7 @@
  */
 import { beforeEach, describe, expect, rs, test } from "@rstest/core";
 import { act, render } from "@testing-library/react";
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 const patches = rs.hoisted(() => ({
   calls: [] as Array<{ threadId: string; metadata: Record<string, unknown> }>,
@@ -34,8 +34,13 @@ rs.mock("@/core/threads/api", () => ({
 
 const { useThreadWorkflowMemory } =
   await import("@/components/workspace/chats/use-thread-workflow-memory");
-const { THREAD_WORKFLOW_METADATA_KEY } =
-  await import("@/core/threads/thread-workflow");
+const {
+  THREAD_WORKFLOW_METADATA_KEY,
+  localSelectionWins: localWins,
+  runModelSeed,
+} = await import("@/core/threads/thread-workflow");
+const { useThreadSettings } = await import("@/core/settings");
+const { getThreadContextOverride } = await import("@/core/settings/local");
 
 type Context = Record<string, unknown>;
 
@@ -48,11 +53,21 @@ function Harness({
   metadata,
   initialContext,
   isNewThread = false,
+  runModelName = null,
+  runsLoading = false,
+  preferRunModel = false,
+  localSelectionWins = false,
 }: {
   threadId: string;
   metadata: Record<string, unknown> | null | undefined;
   initialContext: Context;
   isNewThread?: boolean;
+  runModelName?: string | null;
+  /** The runs list has not loaded, so the run's model is not known yet. */
+  runsLoading?: boolean;
+  preferRunModel?: boolean;
+  /** This browser holds its own selection, so `applyWorkflow` declines. */
+  localSelectionWins?: boolean;
 }) {
   const [context, setContext] = useState<Context>(initialContext);
   setContextExternally = setContext;
@@ -61,9 +76,18 @@ function Harness({
     isNewThread,
     isMock: false,
     metadata,
+    runModelName: runsLoading ? undefined : runModelName,
+    preferRunModel,
     context: context as never,
+    // Like the chat routes: a seed is merged into the thread's own context,
+    // unless the selection this browser holds wins.
     applyWorkflow: (workflow) => {
+      if (localSelectionWins) {
+        return false;
+      }
       applied.push(workflow as Record<string, string>);
+      setContext((current) => ({ ...current, ...workflow }));
+      return true;
     },
   });
   promote = recordOnPromotion as (threadId: string, context: never) => void;
@@ -132,7 +156,204 @@ describe("seeding from the conversation's own record", () => {
   });
 });
 
+describe("seeding from the model the thread's runs used", () => {
+  test("a chat with no record waits for its runs, then adopts their model", async () => {
+    // Until the runs load, the composer holds the browser's default. Recording
+    // that would write a model the conversation never ran on.
+    let rerender: (ui: React.ReactElement) => void = () => undefined;
+    await act(async () => {
+      ({ rerender } = render(
+        <Harness
+          threadId="thread-a"
+          metadata={{}}
+          initialContext={{ model_name: "browser-default" }}
+          runsLoading
+        />,
+      ));
+    });
+    await act(async () => {
+      setContextExternally?.({ model_name: "browser-default", mode: "pro" });
+    });
+    expect(applied).toEqual([]);
+    expect(patches.calls).toEqual([]);
+
+    await act(async () => {
+      rerender(
+        <Harness
+          threadId="thread-a"
+          metadata={{}}
+          initialContext={{}}
+          runModelName="run-model"
+        />,
+      );
+    });
+
+    expect(applied).toEqual([{ model_name: "run-model" }]);
+    expect(patches.calls).toEqual([
+      {
+        threadId: "thread-a",
+        metadata: {
+          [THREAD_WORKFLOW_METADATA_KEY]: {
+            model_name: "run-model",
+            mode: "pro",
+          },
+        },
+      },
+    ]);
+  });
+
+  test("an extension's thread waits for its runs even when it has a record", async () => {
+    // The record may be the default an older build wrote onto the child.
+    await act(async () => {
+      render(
+        <Harness
+          threadId="child"
+          metadata={{
+            [THREAD_WORKFLOW_METADATA_KEY]: { model_name: "default-model" },
+          }}
+          initialContext={{ model_name: "browser-default" }}
+          runsLoading
+          preferRunModel
+        />,
+      );
+    });
+
+    expect(applied).toEqual([]);
+    expect(patches.calls).toEqual([]);
+  });
+
+  test("an extension's thread with no model anywhere yet records nothing", async () => {
+    let rerender: (ui: React.ReactElement) => void = () => undefined;
+    await act(async () => {
+      ({ rerender } = render(
+        <Harness
+          threadId="child"
+          metadata={{}}
+          initialContext={{ model_name: "browser-default" }}
+          runModelName={null}
+          preferRunModel
+        />,
+      ));
+    });
+    expect(patches.calls).toEqual([]);
+
+    // Its run reports the model once assembled; that is what it adopts.
+    await act(async () => {
+      rerender(
+        <Harness
+          threadId="child"
+          metadata={{}}
+          initialContext={{}}
+          runModelName="run-model"
+          preferRunModel
+        />,
+      );
+    });
+    expect(applied).toEqual([{ model_name: "run-model" }]);
+    expect(patches.calls.map((call) => call.metadata)).toEqual([
+      { [THREAD_WORKFLOW_METADATA_KEY]: { model_name: "run-model" } },
+    ]);
+  });
+
+  test("for an extension's thread the run's model beats a stale record, which is rewritten once", async () => {
+    await act(async () => {
+      render(
+        <Harness
+          threadId="child"
+          metadata={{
+            [THREAD_WORKFLOW_METADATA_KEY]: {
+              model_name: "default-model",
+              mode: "pro",
+            },
+          }}
+          initialContext={{ model_name: "browser-default" }}
+          runModelName="run-model"
+          preferRunModel
+        />,
+      );
+    });
+
+    expect(applied).toEqual([{ model_name: "run-model", mode: "pro" }]);
+    // One write, of the seed: never the browser's default the composer held
+    // before the seed landed.
+    expect(patches.calls).toEqual([
+      {
+        threadId: "child",
+        metadata: {
+          [THREAD_WORKFLOW_METADATA_KEY]: {
+            model_name: "run-model",
+            mode: "pro",
+          },
+        },
+      },
+    ]);
+
+    await act(async () => {
+      setContextExternally?.({ model_name: "run-model", mode: "pro" });
+    });
+    expect(patches.calls).toHaveLength(1);
+  });
+
+  test("an ordinary chat keeps its record over its last run's model", async () => {
+    await act(async () => {
+      render(
+        <Harness
+          threadId="thread-a"
+          metadata={{
+            [THREAD_WORKFLOW_METADATA_KEY]: { model_name: "recorded-model" },
+          }}
+          initialContext={{}}
+          runModelName="one-turn-model"
+        />,
+      );
+    });
+
+    expect(applied).toEqual([{ model_name: "recorded-model" }]);
+    expect(patches.calls).toEqual([]);
+  });
+});
+
 describe("recording the selection back onto the conversation", () => {
+  test("seeding on mount does not write the context the seed replaces", async () => {
+    // Metadata already cached: the seed and the record effect run in the same
+    // commit, and the record effect still sees the pre-seed context there.
+    // Writing it, then the seed, sends two PATCHes that can land in either
+    // order.
+    await act(async () => {
+      render(
+        <Harness
+          threadId="thread-a"
+          metadata={{
+            [THREAD_WORKFLOW_METADATA_KEY]: { model_name: "recorded-model" },
+          }}
+          initialContext={{ model_name: "browser-default" }}
+        />,
+      );
+    });
+
+    expect(applied).toEqual([{ model_name: "recorded-model" }]);
+    expect(patches.calls).toEqual([]);
+  });
+
+  test("a local selection that wins over the record is recorded on mount", async () => {
+    await act(async () => {
+      render(
+        <Harness
+          threadId="thread-a"
+          metadata={{
+            [THREAD_WORKFLOW_METADATA_KEY]: { model_name: "recorded-model" },
+          }}
+          initialContext={{ model_name: "picked-here" }}
+          localSelectionWins
+        />,
+      );
+    });
+
+    expect(patches.calls.map((call) => call.metadata)).toEqual([
+      { [THREAD_WORKFLOW_METADATA_KEY]: { model_name: "picked-here" } },
+    ]);
+  });
+
   test("a change is written to the thread", async () => {
     await act(async () => {
       render(
@@ -260,5 +481,112 @@ describe("a new chat becoming real", () => {
     });
 
     expect(patches.calls).toEqual([]);
+  });
+});
+
+describe("an extension's thread the user has run from the composer", () => {
+  const BY_EXTENSION = {
+    deerflow_origin: { kind: "extension", namespace: "community.workflows" },
+  };
+  let shown: string | undefined;
+
+  /**
+   * Wired as the chat routes are: the real per-thread settings store, the
+   * real `localSelectionWins` and `runModelSeed` over the runs list.
+   */
+  function Chat({
+    threadId,
+    runs,
+  }: {
+    threadId: string;
+    runs: { model_name: string; metadata: Record<string, unknown> }[];
+  }) {
+    const [settings, setSettings] = useThreadSettings(threadId);
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
+    shown = settings.context.model_name;
+    useThreadWorkflowMemory({
+      threadId,
+      isNewThread: false,
+      isMock: false,
+      metadata: {
+        ...BY_EXTENSION,
+        [THREAD_WORKFLOW_METADATA_KEY]: {
+          model_name: "conversation-model",
+          mode: "pro",
+        },
+      },
+      ...runModelSeed({ runs, failed: false, extensionThread: true }),
+      context: settings.context,
+      applyWorkflow: useCallback(
+        (workflow, recorded) => {
+          if (
+            localWins(getThreadContextOverride(threadId), workflow, recorded)
+          ) {
+            return false;
+          }
+          setSettings("context", {
+            ...settingsRef.current.context,
+            ...workflow,
+          } as typeof settingsRef.current.context);
+          return true;
+        },
+        [setSettings, threadId],
+      ),
+    });
+    return null;
+  }
+
+  test("a one-turn model on its newest run never becomes its selection", async () => {
+    // The user picked conversation-model in the child (the composer wrote the
+    // override and the record), then sent one turn on one-turn-model.
+    window.localStorage.setItem(
+      "deerflow.thread-context.child-one-turn",
+      JSON.stringify({ model_name: "conversation-model", mode: "pro" }),
+    );
+    await act(async () => {
+      render(
+        <Chat
+          threadId="child-one-turn"
+          runs={[
+            { model_name: "one-turn-model", metadata: {} },
+            { model_name: "step-model", metadata: BY_EXTENSION },
+          ]}
+        />,
+      );
+    });
+
+    expect(shown).toBe("conversation-model");
+    expect(patches.calls).toEqual([]);
+  });
+
+  test("a run the extension started after the user's still shows its model", async () => {
+    window.localStorage.setItem(
+      "deerflow.thread-context.child-rerun",
+      JSON.stringify({ model_name: "conversation-model", mode: "pro" }),
+    );
+    await act(async () => {
+      render(
+        <Chat
+          threadId="child-rerun"
+          runs={[
+            { model_name: "step-model", metadata: BY_EXTENSION },
+            { model_name: "conversation-model", metadata: {} },
+          ]}
+        />,
+      );
+    });
+
+    expect(shown).toBe("step-model");
+    expect(
+      patches.calls.map(
+        (call) =>
+          (
+            call.metadata[THREAD_WORKFLOW_METADATA_KEY] as {
+              model_name: string;
+            }
+          ).model_name,
+      ),
+    ).toEqual(["step-model"]);
   });
 });

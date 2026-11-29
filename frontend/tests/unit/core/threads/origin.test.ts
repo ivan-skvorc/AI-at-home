@@ -7,6 +7,7 @@ import { enUS, zhCN } from "@/core/i18n";
 import { EXTENSION_ORIGIN_KEY } from "@/core/messages/utils";
 import {
   DEERFLOW_ORIGIN_KEY,
+  DEERFLOW_PARENT_THREAD_KEY,
   labelOfThreadOrigin,
   THREAD_ORIGIN_KINDS,
   threadOriginOf,
@@ -29,6 +30,7 @@ const CONTRACT = JSON.parse(
   key: string;
   kinds: string[];
   extension_message_key: string;
+  parent_thread_key: string;
 };
 
 const thread = (metadata: Record<string, unknown>) => ({ metadata });
@@ -38,6 +40,8 @@ describe("threadOriginOf", () => {
     expect(CONTRACT.key).toBe(DEERFLOW_ORIGIN_KEY);
     expect([...THREAD_ORIGIN_KINDS].sort()).toEqual([...CONTRACT.kinds].sort());
     expect(CONTRACT.extension_message_key).toBe(EXTENSION_ORIGIN_KEY);
+    // The sidebar nests an extension's child thread under this link.
+    expect(CONTRACT.parent_thread_key).toBe(DEERFLOW_PARENT_THREAD_KEY);
   });
 
   test("deerflow_origin wins over channel_source and the legacy task id", () => {

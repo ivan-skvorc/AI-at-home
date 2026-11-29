@@ -3,6 +3,7 @@
 import {
   Archive,
   CheckSquare,
+  ChevronRight,
   Download,
   FileJson,
   FileText,
@@ -82,7 +83,6 @@ import { CHAT_DND_THREAD_MIME } from "@/core/threads/dnd";
 import { exportThread, type ThreadExportFormat } from "@/core/threads/export";
 import {
   fetchThreadExportMessages,
-  useInfiniteThreads,
   useMoveThreadsToFolder,
   useMoveThreadToFolder,
   useMoveThreadToProject,
@@ -90,22 +90,25 @@ import {
   useRenameThread,
 } from "@/core/threads/hooks";
 import { threadOriginOf } from "@/core/threads/origin";
+import { type ThreadBranchEntry } from "@/core/threads/thread-branch-tree";
 import {
-  flattenThreadBranches,
-  type ThreadBranchEntry,
-} from "@/core/threads/thread-branch-tree";
-import { buildThreadListModel } from "@/core/threads/thread-list-model";
+  effectiveFolderIdOf,
+  effectiveProjectIdOf,
+  flattenSidebarRows,
+  type SidebarRowList,
+} from "@/core/threads/thread-children";
 import {
   recentListSelectionOrder,
   THREAD_SELECTING_ATTRIBUTE,
 } from "@/core/threads/thread-selection";
 import type { AgentThread, AgentThreadState } from "@/core/threads/types";
 import { useChatFolders } from "@/core/threads/use-chat-folders";
+import { useExpandedParents } from "@/core/threads/use-expanded-parents";
+import { useSidebarThreadList } from "@/core/threads/use-sidebar-thread-list";
 import {
   channelSourceOfThread,
   isThreadPinned,
   pathOfThread,
-  projectIdOfThread,
   titleOfThread,
 } from "@/core/threads/utils";
 import { env } from "@/env";
@@ -134,33 +137,20 @@ import { VirtualThreadList } from "./thread-list-virtualizer";
 import { ThreadShareDialog } from "./thread-share-dialog";
 import { useThreadArchiveAction } from "./use-thread-archive-action";
 
-type BranchList = {
-  entriesById: Map<string, ThreadBranchEntry>;
-  threads: AgentThread[];
+/** Stable empty list, so a lookup miss never remounts the virtualizer. */
+const EMPTY_ROW_LIST: SidebarRowList = {
+  rowsById: new Map(),
+  threads: [],
 };
 
-/**
- * Project one partition of the side list into its branch lineage.
- *
- * Called per folder *after* the threads are partitioned, not once over the
- * whole list: a branch whose parent lives in a different folder simply renders
- * top-level in its own folder, which keeps the "a conversation appears exactly
- * once" rule intact without teaching the branch tree about folders.
- */
-function buildBranchList(threads: readonly AgentThread[]): BranchList {
-  const entries = flattenThreadBranches(threads);
-  return {
-    entriesById: new Map(
-      entries.map((entry) => [entry.thread.thread_id, entry]),
-    ),
-    threads: entries.map((entry) => entry.thread),
-  };
-}
-
-/** Stable empty list, so a lookup miss never remounts the virtualizer. */
-const EMPTY_BRANCH_LIST: BranchList = {
-  entriesById: new Map(),
-  threads: [],
+/** A parent row's disclosure for the sub-conversations listed under it. */
+export type ThreadSubConversations = {
+  /** Every row inside the group, nested groups included. */
+  count: number;
+  expanded: boolean;
+  /** Some row inside the group is unread (shown while it is collapsed). */
+  hasUnread: boolean;
+  onToggle: () => void;
 };
 
 /**
@@ -219,6 +209,10 @@ export function ThreadSidebarItem({
   branchEntry,
   recentThreadId,
   folderMenu,
+  nestDepth = 0,
+  extensionParent,
+  subConversations,
+  inheritedProjectId = null,
 }: {
   thread: AgentThread;
   isActive: boolean;
@@ -226,6 +220,17 @@ export function ThreadSidebarItem({
   recentThreadId?: string | undefined;
   /** The fork's **Move to folder ▸** submenu, when this list has folders. */
   folderMenu?: ReactNode;
+  /** How deep inside sub-conversation groups the row sits (0: top level). */
+  nestDepth?: number | undefined;
+  /** The conversation an extension created this one for, when nested under it. */
+  extensionParent?: AgentThread | undefined;
+  /** Set on a conversation that lists sub-conversations under it. */
+  subConversations?: ThreadSubConversations | undefined;
+  /**
+   * The project a sub-conversation renders in because its conversation is
+   * there (FORK.md §59); `null` for a row that places itself.
+   */
+  inheritedProjectId?: string | null | undefined;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -341,26 +346,64 @@ export function ThreadSidebarItem({
     ? titleOfThread(branchEntry.parentThread, t.pages.untitled)
     : null;
   const title = titleOfThread(thread, t.pages.untitled);
-  const branchLabel = parentTitle
+  // A nested row names what it hangs from: the conversation it branched from,
+  // or the one an extension created it for. The sidebar has no tree roles, so
+  // the indent alone would say nothing to a screen reader.
+  const relationLabel = parentTitle
     ? t.chats.branchLabel(title, parentTitle)
-    : undefined;
+    : extensionParent
+      ? t.chats.subConversations.label(
+          title,
+          titleOfThread(extensionParent, t.pages.untitled),
+        )
+      : undefined;
   // The open thread is being read, so it never shows the dot (the chat page
   // clears its server-side unread state).
   const unread = thread.unread === true && !isActive;
   const rowLabel = unread
-    ? unreadLabelOfThread(branchLabel ?? title, t, origin)
-    : branchLabel;
+    ? unreadLabelOfThread(relationLabel ?? title, t, origin)
+    : relationLabel;
+  // A collapsed group with an unread row marks its parent, the way the row
+  // itself would be marked: the activity is otherwise out of sight.
+  const groupUnread =
+    subConversations !== undefined &&
+    !subConversations.expanded &&
+    subConversations.hasUnread &&
+    !unread;
+  const toggleLabel = subConversations
+    ? (() => {
+        const label = subConversations.expanded
+          ? t.chats.subConversations.hide(subConversations.count, title)
+          : t.chats.subConversations.show(subConversations.count, title);
+        return groupUnread ? t.chats.subConversations.withUnread(label) : label;
+      })()
+    : undefined;
+  const nested = nestDepth > 0;
 
   return (
     <SidebarMenuItem
-      className="group/side-menu-item"
+      className={cn(
+        "group/side-menu-item",
+        // Indented with a rule on the left like a folder's children. Each row
+        // is its own (virtual) item, so the rule is drawn per row and runs up
+        // through the gap above it to read as one line.
+        nested &&
+          "before:border-sidebar-border pl-1 before:pointer-events-none before:absolute before:-top-1 before:bottom-0 before:left-0 before:border-l",
+      )}
+      data-nest-depth={nested ? nestDepth : undefined}
       data-selected={selected ? "true" : undefined}
+      style={
+        nested ? { marginLeft: `${Math.min(nestDepth, 2) * 12}px` } : undefined
+      }
     >
       {selecting && (
         <input
           aria-label={t.chats.selection.selectChat(title)}
           checked={selected}
-          className="accent-primary absolute top-2 left-2 z-10 size-4 cursor-pointer"
+          className={cn(
+            "accent-primary absolute top-2 z-10 size-4 cursor-pointer",
+            subConversations ? "left-7" : "left-2",
+          )}
           data-testid="thread-select-checkbox"
           type="checkbox"
           onChange={(event) => {
@@ -376,10 +419,39 @@ export function ThreadSidebarItem({
           }}
         />
       )}
+      {/* The group's disclosure, folder-style. A sibling of the link like the
+          checkbox, never its parent: the link keeps its drag payload and the
+          locators that climb from it, and a click here never navigates. */}
+      {subConversations && (
+        <button
+          aria-expanded={subConversations.expanded}
+          aria-label={toggleLabel}
+          className="text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ring-sidebar-ring absolute top-1 left-1 z-10 flex size-6 items-center justify-center rounded-md outline-hidden transition-colors focus-visible:ring-2"
+          data-testid="thread-children-toggle"
+          onClick={subConversations.onToggle}
+          title={toggleLabel}
+          type="button"
+        >
+          <ChevronRight
+            aria-hidden="true"
+            className={cn(
+              "size-3.5 shrink-0 transition-transform",
+              subConversations.expanded && "rotate-90",
+            )}
+          />
+        </button>
+      )}
       <SidebarMenuButton
         isActive={isActive}
         asChild
-        className={cn(selecting && "pl-7", selected && "bg-sidebar-accent/60")}
+        className={cn(
+          subConversations
+            ? selecting
+              ? "pl-12"
+              : "pl-7"
+            : selecting && "pl-7",
+          selected && "bg-sidebar-accent/60",
+        )}
       >
         <Link
           aria-label={rowLabel}
@@ -389,6 +461,7 @@ export function ThreadSidebarItem({
             branchEntry && branchEntry.depth > 0 ? branchEntry.depth : undefined
           }
           data-branch-parent-id={branchEntry?.parentThread?.thread_id}
+          data-extension-parent-id={extensionParent?.thread_id}
           // The mobile drawer closes on any link click in its capture phase,
           // before this row could cancel it; this marker tells it a selecting
           // row's click is a toggle, not a navigation.
@@ -416,7 +489,7 @@ export function ThreadSidebarItem({
                 }
               : undefined
           }
-          title={branchLabel}
+          title={relationLabel}
         >
           {branchEntry && branchEntry.depth > 0 && (
             <span
@@ -438,7 +511,16 @@ export function ThreadSidebarItem({
             />
           )}
           <span className="min-w-0 truncate">{title}</span>
-          {(channelSource !== null || unread) && (
+          {subConversations && (
+            <span
+              aria-hidden="true"
+              className="text-muted-foreground/70 shrink-0 text-[10px] tabular-nums"
+              data-testid="thread-children-count"
+            >
+              {subConversations.count}
+            </span>
+          )}
+          {(channelSource !== null || unread || groupUnread) && (
             <span className="ml-auto inline-flex shrink-0 items-center gap-1.5">
               {channelSource && (
                 <span
@@ -449,6 +531,15 @@ export function ThreadSidebarItem({
                 </span>
               )}
               {unread && <ThreadUnreadDot />}
+              {/* Announced on the disclosure button, not here: the row itself
+                  is read, only something inside its group is not. */}
+              {groupUnread && (
+                <span
+                  aria-hidden="true"
+                  className="bg-primary size-1.5 shrink-0 rounded-full"
+                  data-testid="thread-children-unread-dot"
+                />
+              )}
             </span>
           )}
         </Link>
@@ -544,6 +635,7 @@ export function ThreadSidebarItem({
             </DropdownMenuItem>
             <MoveToProjectMenu
               thread={thread}
+              inheritedProjectId={inheritedProjectId}
               onNewProject={() => setNewProjectDialogOpen(true)}
               onMoveProject={handleMoveProject}
             />
@@ -636,34 +728,22 @@ export function RecentChatList() {
     thread_id: string;
     agent_name?: string;
   }>();
+  // The loaded pages plus the parents of loaded sub-conversations, the open
+  // conversation past the cap, and the nesting — shared with the project
+  // groups so both lists place every conversation the same way.
   const {
     data: infiniteThreads,
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useInfiniteThreads({
-    archived:
-      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ? undefined : false,
-  });
-  const threadListModel = useMemo(
-    () => buildThreadListModel(infiniteThreads?.pages ?? []),
-    [infiniteThreads?.pages],
-  );
-  const { threads } = threadListModel;
-  const displayedThreads = useMemo(() => {
-    if (
-      !threadIdFromPath ||
-      threadListModel.displayedThreads.some(
-        (thread) => thread.thread_id === threadIdFromPath,
-      )
-    ) {
-      return threadListModel.displayedThreads;
-    }
-    const activeThread = threadListModel.byId.get(threadIdFromPath);
-    return activeThread
-      ? [...threadListModel.displayedThreads, activeThread]
-      : threadListModel.displayedThreads;
-  }, [threadIdFromPath, threadListModel]);
+    model: threadListModel,
+    byId: threadsById,
+    displayedThreads,
+    nesting,
+    recentThreadId,
+  } = useSidebarThreadList(threadIdFromPath);
+  const { expanded: expandedParents, toggle: toggleParentExpanded } =
+    useExpandedParents();
 
   const [localSettings] = useLocalSettings();
   // Static-demo mode never renders project groups (`ProjectsSection` is hidden
@@ -709,16 +789,17 @@ export function RecentChatList() {
   // discovery failed/loading), so no chat silently vanishes. The folder
   // partition below runs on what survives: a chat filed in a folder *and*
   // assigned to a project belongs to the project group, and the folder tree
-  // here would otherwise show it a second time.
+  // here would otherwise show it a second time. A sub-conversation goes where
+  // its parent goes unless it has a project of its own.
   const visibleThreads = useMemo(
     () =>
       projectGrouped && knownProjectIds
         ? displayedThreads.filter((thread) => {
-            const projectId = projectIdOfThread(thread);
+            const projectId = effectiveProjectIdOf(thread, nesting);
             return projectId === null || !knownProjectIds.has(projectId);
           })
         : displayedThreads,
-    [projectGrouped, displayedThreads, knownProjectIds],
+    [projectGrouped, displayedThreads, knownProjectIds, nesting],
   );
 
   const {
@@ -732,17 +813,21 @@ export function RecentChatList() {
     expandFolder,
   } = useChatFolders();
 
-  // Partition first, then flatten each partition's branches. A chat inside a
-  // folder is deliberately absent from the root list, and a chat pointing at a
-  // folder that no longer exists falls back to the root list rather than
-  // disappearing (see `groupThreadsByFolder`).
+  // Partition first, then flatten each partition's branches and groups. A
+  // chat inside a folder is deliberately absent from the root list, and a chat
+  // pointing at a folder that no longer exists falls back to the root list
+  // rather than disappearing (see `groupThreadsByFolder`). A sub-conversation
+  // files under its parent's folder unless it is filed somewhere itself.
   const grouped = useMemo(
-    () => groupThreadsByFolder(visibleThreads, folders),
-    [visibleThreads, folders],
+    () =>
+      groupThreadsByFolder(visibleThreads, folders, (thread) =>
+        effectiveFolderIdOf(thread, nesting),
+      ),
+    [visibleThreads, folders, nesting],
   );
   const rootList = useMemo(
-    () => buildBranchList(grouped.ungrouped),
-    [grouped.ungrouped],
+    () => flattenSidebarRows(grouped.ungrouped, nesting, expandedParents),
+    [expandedParents, grouped.ungrouped, nesting],
   );
   const folderTree = grouped.tree;
   // Every folder in the tree, parents first — for the flat things a tree still
@@ -753,16 +838,17 @@ export function RecentChatList() {
   );
   // Branches are flattened per folder, *after* the partition — a branch whose
   // parent sits in a different folder renders top-level in its own folder. A
-  // subfolder's chats are its own, never rolled into the parent's list.
-  const folderBranchLists = useMemo(
+  // subfolder's chats are its own, never rolled into the parent's list. Each
+  // list holds the visible rows only: a collapsed group's rows are left out.
+  const folderRowLists = useMemo(
     () =>
       new Map(
         flatFolderNodes.map((node) => [
           node.folder.id,
-          buildBranchList(node.threads),
+          flattenSidebarRows(node.threads, nesting, expandedParents),
         ]),
       ),
-    [flatFolderNodes],
+    [expandedParents, flatFolderNodes, nesting],
   );
   const folderDepths = useMemo(() => {
     const depths = new Map<string, number>();
@@ -778,21 +864,22 @@ export function RecentChatList() {
   // The rows exactly as rendered below — folders depth-first, an open folder's
   // subfolders before its own chats, then the root list — so a shift-click
   // range is drawn over what the user sees. The DOM cannot answer this: past
-  // 60 rows most of them are not mounted.
+  // 60 rows most of them are not mounted. A collapsed group's rows are not in
+  // the lists, so they stay out of a range like a collapsed folder's.
   const selectionOrder = useMemo(
     () =>
       recentListSelectionOrder({
         tree: folderTree,
         expandedFolderIds,
         folderThreadIds: new Map(
-          [...folderBranchLists].map(([folderId, list]) => [
+          [...folderRowLists].map(([folderId, list]) => [
             folderId,
             list.threads.map((thread) => thread.thread_id),
           ]),
         ),
         rootThreadIds: rootList.threads.map((thread) => thread.thread_id),
       }),
-    [expandedFolderIds, folderBranchLists, folderTree, rootList.threads],
+    [expandedFolderIds, folderRowLists, folderTree, rootList.threads],
   );
   useRegisterSelectionOrder(
     "recent-chat-list",
@@ -811,8 +898,8 @@ export function RecentChatList() {
     if (!selectionApi || !infiniteThreads) {
       return;
     }
-    selectionApi.store.prune((threadId) => threadListModel.byId.has(threadId));
-  }, [infiniteThreads, selectionApi, threadListModel.byId]);
+    selectionApi.store.prune((threadId) => threadsById.has(threadId));
+  }, [infiniteThreads, selectionApi, threadsById]);
 
   // Every folder row's **Move folder to ▸** list, built once for the whole tree
   // rather than once per rendered row. `canMoveFolderUnder` walks the list to
@@ -882,8 +969,20 @@ export function RecentChatList() {
 
   const handleMoveToFolder = useCallback(
     (threadId: string, folderId: string | null) => {
-      const current = threadListModel.byId.get(threadId);
-      if (current && folderIdOfThread(current) === folderId) {
+      const current = threadsById.get(threadId);
+      // Where the row renders, not its own key: a sub-conversation shown in
+      // its conversation's folder is already there.
+      if (current && effectiveFolderIdOf(current, nesting) === folderId) {
+        return;
+      }
+      if (folderId === null && nesting.parentOf.has(threadId)) {
+        // With no folder of its own a sub-conversation follows its
+        // conversation, so the root list cannot hold it while the
+        // conversation is filed. Say so rather than accept a drop that
+        // changes nothing.
+        toast.info(t.chats.subConversations.keptInFolder(1), {
+          description: t.chats.subConversations.keptInFolderHint,
+        });
         return;
       }
       if (folderId) {
@@ -907,8 +1006,10 @@ export function RecentChatList() {
     [
       expandFolder,
       moveThreadToFolder,
+      nesting,
       t.chats.folders.moveFailed,
-      threadListModel.byId,
+      t.chats.subConversations,
+      threadsById,
     ],
   );
 
@@ -925,12 +1026,31 @@ export function RecentChatList() {
   const handleMoveSelection = useCallback(
     async (threadIds: readonly string[], folder: ChatFolder | null) => {
       const folderId = folder?.id ?? null;
+      // Sub-conversations that follow a filed conversation cannot go to the
+      // root list (see `handleMoveToFolder`); they are reported, not skipped
+      // without a word.
+      let keptInFolder = 0;
       const toMove = threadIds.filter((threadId) => {
-        const current = threadListModel.byId.get(threadId);
-        return !current || folderIdOfThread(current) !== folderId;
+        const current = threadsById.get(threadId);
+        if (!current) {
+          return true;
+        }
+        if (effectiveFolderIdOf(current, nesting) === folderId) {
+          return false;
+        }
+        if (folderId === null && nesting.parentOf.has(threadId)) {
+          keptInFolder += 1;
+          return false;
+        }
+        return true;
       });
       if (folderId) {
         expandFolder(folderId);
+      }
+      if (keptInFolder > 0) {
+        toast.info(t.chats.subConversations.keptInFolder(keptInFolder), {
+          description: t.chats.subConversations.keptInFolderHint,
+        });
       }
       if (toMove.length === 0) {
         selectionApi?.store.remove(threadIds);
@@ -951,8 +1071,10 @@ export function RecentChatList() {
           const stayInProjects =
             folderId && projectGrouped && knownProjectIds
               ? result.succeeded.filter((threadId) => {
-                  const current = threadListModel.byId.get(threadId);
-                  const projectId = current ? projectIdOfThread(current) : null;
+                  const current = threadsById.get(threadId);
+                  const projectId = current
+                    ? effectiveProjectIdOf(current, nesting)
+                    : null;
                   return projectId !== null && knownProjectIds.has(projectId);
                 }).length
               : 0;
@@ -984,10 +1106,11 @@ export function RecentChatList() {
       expandFolder,
       knownProjectIds,
       moveThreadsToFolder,
+      nesting,
       projectGrouped,
       selectionApi,
       t,
-      threadListModel.byId,
+      threadsById,
     ],
   );
 
@@ -1063,69 +1186,111 @@ export function RecentChatList() {
   );
 
   const renderThreadRow = useCallback(
-    (thread: AgentThread, branchList: BranchList) => (
-      <ThreadSidebarItem
-        key={thread.thread_id}
-        thread={thread}
-        isActive={pathOfThread(thread) === pathname}
-        branchEntry={branchList.entriesById.get(thread.thread_id)}
-        recentThreadId={threads[0]?.thread_id}
-        folderMenu={
-          <DropdownMenuSub>
-            <DropdownMenuSubTrigger>
-              <FolderInput className="text-muted-foreground" />
-              <span>{t.chats.folders.moveTo}</span>
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              {/* Parents before children, indented one step per level, so the
+    (thread: AgentThread, rowList: SidebarRowList) => {
+      const row = rowList.rowsById.get(thread.thread_id);
+      // A sub-conversation that follows its conversation renders in the
+      // conversation's folder and project, so the menus check those.
+      const effectiveFolder = effectiveFolderIdOf(thread, nesting);
+      const follows = nesting.parentOf.has(thread.thread_id);
+      const followsFolder = follows && effectiveFolder !== null;
+      return (
+        <ThreadSidebarItem
+          key={thread.thread_id}
+          thread={thread}
+          isActive={pathOfThread(thread) === pathname}
+          branchEntry={row?.branchEntry}
+          nestDepth={row?.nestDepth}
+          extensionParent={row?.extensionParent}
+          subConversations={
+            row?.children
+              ? {
+                  ...row.children,
+                  onToggle: () => toggleParentExpanded(thread.thread_id),
+                }
+              : undefined
+          }
+          recentThreadId={recentThreadId}
+          inheritedProjectId={
+            follows ? effectiveProjectIdOf(thread, nesting) : null
+          }
+          folderMenu={
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <FolderInput className="text-muted-foreground" />
+                <span>{t.chats.folders.moveTo}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent>
+                {/* Parents before children, indented one step per level, so the
                   menu reads as the tree the sidebar is showing rather than a
                   flat list of names that repeat across branches. */}
-              {flatFolderNodes.map(({ folder }) => (
-                <DropdownMenuItem
-                  key={folder.id}
-                  disabled={folder.id === folderIdOfThread(thread)}
-                  onSelect={() =>
-                    handleMoveToFolder(thread.thread_id, folder.id)
-                  }
-                >
-                  <span
-                    className="truncate"
-                    style={{
-                      paddingLeft: `${((folderDepths.get(folder.id) ?? 1) - 1) * 12}px`,
-                    }}
+                {flatFolderNodes.map(({ folder }) => (
+                  <DropdownMenuItem
+                    key={folder.id}
+                    disabled={folder.id === effectiveFolder}
+                    onSelect={() =>
+                      handleMoveToFolder(thread.thread_id, folder.id)
+                    }
                   >
-                    {folder.name}
-                  </span>
+                    <span
+                      className="truncate"
+                      style={{
+                        paddingLeft: `${((folderDepths.get(folder.id) ?? 1) - 1) * 12}px`,
+                      }}
+                    >
+                      {folder.name}
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+                {flatFolderNodes.length > 0 && <DropdownMenuSeparator />}
+                <DropdownMenuItem
+                  disabled={effectiveFolder === null || followsFolder}
+                  onSelect={() => handleMoveToFolder(thread.thread_id, null)}
+                >
+                  <span>{t.chats.folders.none}</span>
                 </DropdownMenuItem>
-              ))}
-              {flatFolderNodes.length > 0 && <DropdownMenuSeparator />}
-              <DropdownMenuItem
-                disabled={folderIdOfThread(thread) === null}
-                onSelect={() => handleMoveToFolder(thread.thread_id, null)}
-              >
-                <span>{t.chats.folders.none}</span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onSelect={() => {
-                  setFolderNameValue("");
-                  // Opened from this chat's menu, so the chat moves into the
-                  // folder as soon as it is named.
-                  setFolderDialog({
-                    mode: "create",
-                    threadId: thread.thread_id,
-                  });
-                }}
-              >
-                <FolderPlus className="text-muted-foreground" />
-                <span>{t.chats.folders.new}</span>
-              </DropdownMenuItem>
-            </DropdownMenuSubContent>
-          </DropdownMenuSub>
-        }
-      />
-    ),
-    [flatFolderNodes, folderDepths, handleMoveToFolder, pathname, t, threads],
+                {followsFolder && (
+                  // Why None is greyed on a row shown inside a folder: it has
+                  // no folder of its own to clear.
+                  <DropdownMenuItem
+                    data-testid="thread-follows-folder-hint"
+                    disabled
+                  >
+                    <span className="text-xs">
+                      {t.chats.subConversations.followsFolder}
+                    </span>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setFolderNameValue("");
+                    // Opened from this chat's menu, so the chat moves into the
+                    // folder as soon as it is named.
+                    setFolderDialog({
+                      mode: "create",
+                      threadId: thread.thread_id,
+                    });
+                  }}
+                >
+                  <FolderPlus className="text-muted-foreground" />
+                  <span>{t.chats.folders.new}</span>
+                </DropdownMenuItem>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          }
+        />
+      );
+    },
+    [
+      flatFolderNodes,
+      folderDepths,
+      handleMoveToFolder,
+      nesting,
+      pathname,
+      recentThreadId,
+      t,
+      toggleParentExpanded,
+    ],
   );
 
   /**
@@ -1203,12 +1368,12 @@ export function RecentChatList() {
                 <VirtualThreadList
                   estimateSize={36}
                   gap={4}
-                  items={folderBranchLists.get(folder.id)?.threads ?? []}
+                  items={folderRowLists.get(folder.id)?.threads ?? []}
                   scrollParentSelector='[data-sidebar="content"]'
                   renderItem={(thread) =>
                     renderThreadRow(
                       thread,
-                      folderBranchLists.get(folder.id) ?? EMPTY_BRANCH_LIST,
+                      folderRowLists.get(folder.id) ?? EMPTY_ROW_LIST,
                     )
                   }
                 />
@@ -1220,7 +1385,7 @@ export function RecentChatList() {
     },
     [
       expandedFolderIds,
-      folderBranchLists,
+      folderRowLists,
       folders,
       handleDeleteFolder,
       handleMoveFolder,
@@ -1347,8 +1512,8 @@ export function RecentChatList() {
                 setFolderNameValue("");
                 setFolderDialog({ mode: "create", threadIds });
               }}
-              recentThreadId={threads[0]?.thread_id}
-              threadsById={threadListModel.byId}
+              recentThreadId={recentThreadId}
+              threadsById={threadsById}
             />
           )}
           <SidebarMenu>

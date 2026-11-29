@@ -73,6 +73,45 @@ are expanded is per browser. There are at most 50 folders. Filing a chat does no
 count as activity, so it keeps its place in the recency order. Nothing to
 configure.
 
+## Sub-conversations
+
+Some extensions run work for a conversation in conversations of their own: each
+`agent()` step of a
+[Script workflows](../../README.md#script-workflows-bundled-extension) run is
+one. The sidebar lists
+these sub-conversations under the conversation they were made for, the way a
+folder holds its chats. The parent row has an arrow and a count; press the arrow
+to show or hide them. Groups start collapsed, so one workflow does not push your
+history out of view, and a dot on a collapsed parent says that one of its hidden
+sub-conversations has new activity. Opening a sub-conversation, from a link or
+its URL, opens the groups that hold it. Which groups are open is remembered per
+browser.
+
+A sub-conversation sits wherever its conversation sits: pinned, in the same
+folder, in the same project. If you pin it, file it in another folder or move it
+to another project yourself, it stays where you put it and is listed there as a
+chat of its own. Without a folder or project of its own it always follows its
+conversation, so it cannot go to the main list or leave the project on its own:
+**Move to folder ▸ No folder** is greyed on it with the reason beside it,
+**Move to project** offers no removal, and dropping it on the main list leaves
+it where it is and says so. Move the conversation instead, or file the
+sub-conversation in another folder.
+A group is placed by its most recent activity, so a running workflow lifts its
+conversation to the top, and the newest sub-conversation comes first inside
+it. Ticking a parent ticks only the parent, and a Shift-click range skips the
+rows of a collapsed group, as it skips a collapsed folder.
+
+Deleting or archiving a conversation leaves its sub-conversations alone: they
+move to the main list. A sub-conversation of a conversation the lists never
+show, such as a design's own conversation on the
+[CAD design page](cad-design.md), stays out of the lists too, and still opens
+from its URL. The **Chats** page stays a flat list.
+
+When you open a sub-conversation, its model picker shows the model its run
+used, not your default model, and the conversation remembers that model. Once
+you send a message in it yourself, it keeps the model you picked there, as any
+chat does; a model you chose for one turn only does not stick.
+
 ## Selecting several chats
 
 **Select** beside **New folder** in the *Recent chats* header, or **Select** in a

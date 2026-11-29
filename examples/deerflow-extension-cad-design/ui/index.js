@@ -7,7 +7,14 @@ export default {
       id: "designs",
       slot: "page",
       title: "Designs",
-      navigation: { label: "Designs", labelZh: "设计", icon: "box" },
+      // "start": the host lists it under New chat, as a way to start work; a
+      // host older than the key lists it under Extensions.
+      navigation: {
+        label: "Designs",
+        labelZh: "设计",
+        icon: "box",
+        placement: "start",
+      },
       layout: "full",
       mount(root, context) {
         const controller = new AbortController();

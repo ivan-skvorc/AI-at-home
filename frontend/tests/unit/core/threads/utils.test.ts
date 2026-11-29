@@ -270,3 +270,31 @@ test("titleOfThread falls back to the given label for an untitled thread", () =>
     "Weekly report",
   );
 });
+
+test("titleOfThread shows an extension's own name until the first run titles the thread", () => {
+  const step = {
+    thread_id: "t",
+    metadata: { title: "Workflow 1a2b3c4d / plan" },
+    values: {},
+  } as unknown as AgentThread;
+  expect(titleOfThread(step, "Untitled")).toBe("Workflow 1a2b3c4d / plan");
+  expect(
+    titleOfThread({ ...step, values: { title: "" } } as AgentThread, "x"),
+  ).toBe("Workflow 1a2b3c4d / plan");
+  // The display title wins once there is one.
+  expect(
+    titleOfThread(
+      { ...step, values: { title: "Plan the refactor" } } as AgentThread,
+      "Untitled",
+    ),
+  ).toBe("Plan the refactor");
+  // Only a non-blank string counts.
+  for (const title of [42, "   ", null]) {
+    expect(
+      titleOfThread(
+        { ...step, metadata: { title } } as unknown as AgentThread,
+        "Untitled",
+      ),
+    ).toBe("Untitled");
+  }
+});

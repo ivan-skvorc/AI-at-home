@@ -11,6 +11,217 @@ Newest first. Append a pass; never rewrite one. A dated line is what tells the
 next person whether the roster was checked last week or last year, and _which_
 providers that pass could actually reach.
 
+- **2026-11-29 (branch `feat/sidebar-subagent-threads`) — tier 1 for every price. No price
+  edits, no roster change, no `config_version` bump. Gemini 4 Neon has out-used both Gemini 4
+  Carbon and Gemini 3.8 Flash on OpenRouter since 11-25 but is on neither the weekly nor the
+  monthly board; it is re-judged on the first pass after Carbon's promotion ends. GLM-5.4 still
+  has no API.** The repository owner asked for this pass in words, one day after the 2026-11-28
+  pass, alongside the sidebar and design-thumbnail change. Nothing in either synced source
+  needed to change.
+
+  **Machine half.** `python3 scripts/audit_models.py` reached OpenRouter (475 models) and
+  reported 15 findings: seven price findings and eight `new_candidate` rows, the same eight as
+  last pass. There was no retired slug, no promo change and no price in any display name, and
+  the two synced sources agree. The ten catalog-less providers were skipped. All seven price
+  findings are catalog-headline artifacts; each lab's own endpoint matches the bundle:
+  - Kimi K3.1 Pro: `$0.253/$8.80` is Wafer's mxfp4 `/us` host (the headline was Relace's last
+    pass). Moonshot's own host charges `$2/$10` (cache `$0.20`).
+  - GLM-5.3: `$0.0699/$1.40` is Wafer's fp4 `/us` host. Z.AI's own host charges `$1.40/$4.40`.
+  - Gemini 3.8 Flash: `$0.825/$4.125` is the regional list at 50% off. Every routed Google
+    endpoint shows 50% off, so the standard host charges `$0.75/$3.75` against a `$1.50/$7.50`
+    list.
+  - DeepSeek V4 Pro 0813: `$0.0999/$5.00` is Relace's fp4 host. DeepSeek's own host has the
+    off-peak base `$0.66/$1.98` and the weekday peak override `$1.32/$3.96`, which the bundle
+    carries.
+  - DeepSeek V4.1 Flash 1017: the off-peak base `$0.15/$0.60`. DeepSeek's own host has the peak
+    override `$0.30/$1.20`, which the bundle carries.
+  - Nemotron 3 Ultra, new this pass: `$0.50/$2.15` is CoreWeave's bf16 host, whose price has not
+    moved; only the headline moved to it, from `$0.50/$2.20`. It did not follow KT (see below).
+  - Qwen4 Max: the endpoint running 5% off (see below).
+
+  **What the network reached.**
+  - `openrouter.ai`, 200: the catalog; `/endpoints` for all 15 routed slugs and for Gemini 4
+    Neon, Hydrogen and Carbon, GLM-5.3 Flash, GPT-6 Luna, MiniMax M3.1 Flash and Tencent Hy4
+    flash; the model pages of Qwen4 Max and Nemotron 3 Ultra; the daily-token data on the model
+    pages of Gemini 4 Neon, Carbon and Hydrogen, Gemini 3.8 Flash and 3.5 Flash-Lite, GPT-6.2
+    Sol, GPT-6.1 Sol and Hy4 flash; `/rankings`, "Usage data through Nov 28, 2026".
+  - `platform.claude.com`, 200: pricing, models overview, deprecations, release notes.
+  - `openai.com`, 200: `/api/pricing`, which redirects to `/business/pricing/#api` and carries
+    the API price cards in its page data.
+  - `developers.openai.com`, 200: `/api/docs/pricing`, `/models`, `/guides/latest-model` and
+    `/deprecations`.
+  - `docs.x.ai`, 200: models and pricing, now served under `/developers/`, and the release
+    notes ("Last updated: November 24, 2026", unchanged).
+  - `cloud.google.com`, 200, redirected to `/model-garden/pricing`. Google's home block was read
+    there again: `ai.google.dev` still redirects to `aistudio.google.com`, which the proxy
+    refused. `generativelanguage.googleapis.com` now opens through the proxy, but the API
+    answers 403 without a key, so Google's own model list is still unread.
+  - `api-docs.deepseek.com`, 200: pricing and the change log (newest entry 2026-11-13).
+  - `platform.kimi.ai`, 200: pricing, in a page script.
+  - `www.alibabacloud.com`, 200: Model Studio pricing and models, both still "Last Updated: Nov
+    27, 2026".
+  - `docs.mistral.ai`, 200: the models overview and the Large 4 and Small 4 model pages.
+    `mistral.ai/pricing` answered too.
+  - `platform.minimax.io`, 200: the pricing overview.
+  - `docs.z.ai`, 200: pricing, the GLM-5.4 page, release notes.
+  - Refused by the proxy: `aistudio.google.com`; `docs.cloud.google.com`, `deepmind.google` and
+    `blog.google`, tried this pass for Google's own description of Neon; `www.tencentcloud.com`,
+    `cloud.tencent.com` and `hunyuan.tencent.com`.
+
+  **Prices — tier 1, unchanged on every entry.**
+  - Anthropic: Fable 5.2 `$8/$40` (cache `$0.20`), Opus 5.5 `$4/$20` (`$0.20`), Opus 5 `$5/$25`
+    (`$0.50`), Sonnet 5.5 `$2/$10` (`$0.10`), Sonnet 5 `$2/$10` (`$0.20`), Haiku 5.5
+    `$0.10/$0.50` (`$0.01`, prompts up to 100K). No introductory window. All six are Active,
+    with the same earliest retirements as last pass. Sonnet 4.5 retires 2026-11-30 and Opus 4.5
+    on 2027-01-22; a grep finds neither in either source, `.env.example` or the sync script.
+    The newest release-note entries (11-23, 11-24) are Enterprise Analytics fixes.
+  - OpenAI, on both the `openai.com` price cards and the developer pricing table: GPT-6.2 Astra
+    `$8/$40`, GPT-6.2 Sol `$2/$10`, GPT-6.1 Terra `$1/$5`, GPT-6 Luna `$0.10/$0.50`. No card
+    carries a promotion. Terra and Luna still appear on the deprecations page only as
+    replacements. Nothing newer than GPT-6.2 is listed.
+  - xAI (models page and pricing table): Grok 4.7 `$2/$6`, Grok 4.3 `$1.25/$2.50` (prompts under
+    200K). Nothing newer than 4.7 is listed.
+  - Google (Cloud page): 3.8 Flash `$1.50/$7.50`, with the introductory `$0.75/$3.75` through
+    2026-12-31. 3.5 Flash-Lite `$0.30/$2.50`. 4 Carbon `$2/$10` "through November 30, 2026" (a
+    50%-credits-back promotion) and `$4/$20` "Starting December 1, 2026". The bundle has shipped
+    `$4/$20` with no `discount:` since Carbon joined, so the rise needs no edit. A `discount:`
+    with `until: 2026-11-30` would expire within a day of this pass, and the Gemini API's own
+    pricing page, which is what the home block bills through, is still refused. 4 Neon `$3/$15`
+    (cache `$0.15`), 4 Hydrogen `$1.50/$7.50`.
+  - DeepSeek: V4 Pro `$1.32/$3.96` and `deepseek-flash` `$0.30/$1.20`, both peak rates, still
+    serving V4-Pro-0813 and V4.1-Flash-1017.
+  - Moonshot: K3.1 Pro `$2/$10` (`$0.20`), K3 `$3/$15` (`$0.30`).
+  - Qwen: Qwen4 Max `$1.50/$4.50`. Qwen3.7 Plus `$0.40/$1.60`; its "20% off for a limited time"
+    still has no end date and is still not shipped.
+  - Mistral: Large 4 `$0.70/$2.10` (`$0.07`), Small 4 `$0.15/$0.60`. Both pinned ids,
+    `mistral-large-4-0` and `mistral-small-2603`, are on their model pages.
+  - MiniMax: M3 `$0.30/$1.20` ("Permanent 50% off", prompts up to 512K), M3.1 Flash
+    `$0.15/$0.60` (`$0.015`).
+  - z.ai: GLM-5.3 `$1.40/$4.40`, GLM-5.3 Flash `$0.15/$0.50`.
+
+  Routed entries, read off each `/endpoints`:
+  - Fable 5.2, Opus 5.5, Grok 4.7, GPT-6.2 Astra, GPT-6.2 Sol, Kimi K3.1 Pro, Mistral Large 4
+    and GLM-5.3 match their lab's own OpenRouter endpoint at discount 0. DeepSeek V4 Pro 0813
+    and V4.1 Flash 1017 match it too, read with the endpoint's peak-hour overrides.
+  - Llama 4 Maverick: `$0.35/$1.00` on Parasail, its only host.
+  - Nemotron 3 Ultra: NVIDIA still has no paid host. KT charges `$0.25/$2.00`, DeepInfra fp4 and
+    Venice fp8 `$0.50/$2.20`, CoreWeave bf16 `$0.50/$2.15`. Hosts the last pass did not list:
+    DeepInfra fp4 flex `$0.40/$1.76`, Fireworks and Baseten `$0.60/$2.40`, and DeepInfra's
+    priority tier `$0.75/$3.30`. The catalog headline moved to CoreWeave's `$0.50/$2.15`, not to
+    KT. The bundle keeps `$0.50/$2.20`: it is still the rate on the two hosts it was read from,
+    no host moved its price, and the headline differs from it by $0.05 on output only.
+  - MiniMax M3: MiniMax's own host is still absent. Parasail and Venice charge `$0.30/$1.20`,
+    which is MiniMax's list.
+  - Gemini 3.8 Flash: 50% off on all six Google endpoints, so its `discount:` and inherited
+    `until: 2026-12-31` stay.
+  - Qwen4 Max: unchanged since the last three passes. `/endpoints` lists only the `alibaba`
+    endpoint at `$1.425/$4.275`, discount 0.05. The model page lists two "Alibaba Cloud Int."
+    entries, `$1.425/$4.275` and `$1.50/$4.50`, with no badge. The two readings still disagree,
+    so the 5% is again **not shipped**, and the standard `$1.50/$4.50` stays.
+
+  **Synced, and step 8.**
+  - Nothing was edited in `config.example.yaml`, `providers.py`, the sync script,
+    `.env.example`, README or the stale fixture. `scripts/config_upgrade.py`, run with
+    `git show HEAD:config.example.yaml` against the working copy, reports "already up to date
+    (version 80)", and `scripts/check_config_version.sh` reports the chart current at 80, so
+    `config_version` stays.
+  - Prose copies read by eye: QUICK START, every `description=`, the sync script's docstring,
+    `.env.example`, and README's leading bullet and wizard paragraph name the current roster.
+  - Every routed name ends `(OpenRouter) (p)`, no direct name carries `(p)`, and all 42 entries
+    carry a `price:` block. The doubling, both routed pairs and the routed-only set
+    (`meta-llama` + `nvidia`) hold; `TestFirstPartyKeyCoverage` passed.
+  - `sync-api-key-models.py --dry-run` exits 0. This checkout has no `config.yaml` or `.env`, so
+    it was also run against a scratch copy of the example with all eleven keys set to dummy
+    values: all eleven blocks were enabled, with 42 active models, all 42 priced.
+  - `test_sync_api_key_models.py`, `test_setup_wizard.py` and `test_config_integrity.py`: 172
+    passed. `test_model_price_fields.py`, `test_config_integrity.py`, `test_pricing.py` and
+    `test_audit_models.py`: 158 passed. The six files in one run: 310 passed (306 last pass).
+  - The price-snapshot row (`test_run_pricing_snapshot.py`, `test_thread_token_usage.py`,
+    `test_run_repository.py`): 138 passed, 7 skipped.
+  - The tests ran under `uv run --no-sync`, so the shared environment was not re-synced.
+  - The stale fixture yields exactly four findings, one per kind. The price-in-name grep prints
+    nothing. The discount grep shows only the header's example and the two Gemini 3.8 Flash
+    discounts.
+
+  **Left alone (published, not shipped, or unknown).**
+  - Carbon's `$2/$10` promotion (it ends 11-30), Qwen3.7 Plus's 20% off and the routed Qwen4
+    Max's 5%.
+  - KT's `$0.25/$2.00` and DeepInfra flex's `$0.40/$1.76` on Nemotron 3 Ultra, above.
+  - The published cache-read rates the earlier entries listed, kept off as the conservative
+    upper bound.
+  - OpenAI's rates above 272K tokens and xAI's above 200K.
+
+  **Settings findings, carried and not edited** (each needs a live key): Mistral Large 4's
+  reasoning flag; the MiniMax home entries on plain `ChatOpenAI`; vision under-claimed by
+  `deepseek-flash` (DeepSeek's page still marks it ✓) and by Qwen3.7 Plus; the adaptive
+  Claudes' forced-tool-use and sampling-parameter limits.
+
+  **Discovery and declines** (OpenRouter rankings, "Usage data through Nov 28, 2026", read
+  2026-11-29).
+  - Weekly board: DeepSeek V4.1 Flash 1017 (90.6T), Tencent Hy4 flash (30.8T), DeepSeek V4.1
+    Flash, GLM-5.3 Flash, GPT-6 Luna, Claude Opus 5.5, MiniMax M3.1 Flash, Kimi K3.1 Pro, the
+    free Nemotron 3 Ultra and GLM-5.3. The routed V4.1 Flash is #1 in every window again.
+  - Share of implementation spend: Opus 5.5 20.4%, Kimi K3.1 Pro 9.2%, Gemini 4 Neon 8.3%,
+    DeepSeek V4.1 Flash 6.0%, Fable 5.2 5.8%, Gemini 4 Carbon 5.6%, Sonnet 5.5 4.2%, GLM-5.3
+    3.7%, GPT-6.1 Sol 3.7%, Kimi K3 2.3%.
+  - **Gemini 4 Neon: declined this pass, with a trigger.** The catalog's description calls it "a
+    fast, mid-priced model in the Gemini 4 family" and Carbon "a frontier Gemini 4 model";
+    Google's own model docs were refused. Its daily tokens passed Carbon's on every weekday from
+    11-24 (234.5B against 129.9B) and 3.8 Flash's from 11-25 (297.6B against 249.9B). On 11-28
+    it did 910.4B, against Carbon's 146.9B and 3.8 Flash's 181.4B. It is #5 on today's board
+    (829B) and #3 by share of implementation spend (8.3%, up from #6 at 4.9%), but on neither
+    the weekly nor the monthly board.
+    - The Google home block is already flagship + 2. Neon has no slot without displacing Carbon
+      (the frontier tier), 3.8 Flash (the routed, doubled entry) or 3.5 Flash-Lite (the cheap
+      pick). One strong week is short of what earlier roster changes waited for.
+    - Carbon was at half price for the whole window. That makes Neon's lead more telling, but it
+      leaves Carbon's demand at `$4/$20` unknown.
+    - **Trigger:** on the first pass after 2026-12-01, if Neon still out-uses Carbon on weekdays
+      once Carbon bills `$4/$20`, it is the candidate for Carbon's slot in the home block.
+      Carbon took Argon's slot on that evidence on 2026-11-16; weigh it against Carbon being
+      Google's frontier tier. If Neon also reaches the weekly board above 3.8 Flash, it is the
+      candidate for Google's routed slot as well, with its home entry as the doubling. Either is
+      a roster change in both synced sources and every prose copy.
+  - GPT-6.2 still leaves no room for a previous-generation slot. GPT-6.1 Sol is #9 by share of
+    implementation spend (3.7%), and on 11-28 it edged GPT-6.2 Sol again (223B against 195B).
+    But its daily tokens have halved since 11-17 (491B) and are still falling, and the rule asks
+    for a previous generation that holds its share.
+  - Declined with no new evidence: Gemini 4 Carbon as a `new_candidate` (it is the Google home
+    flagship, and only routed entries count), Pixtral Large 2502, GPT-6.2 Astra Pro, Nemotron
+    3.5 Super VL and GLM-5.3 FlashX Legal. MiniMax M3.1 Flash is already in its home block; as a
+    routed sibling it is under Watch.
+  - Watch:
+    - Gemini 4 Hydrogen: 48–111B a day from 11-22 to 11-28, below 3.8 Flash's 176–263B.
+      Re-judge when 3.8 Flash's intro ends on 2026-12-31.
+    - Further routed siblings: GLM-5.3 Flash (#4 weekly, #4 today, #3 monthly), GPT-6 Luna (#5,
+      #6, #5) and MiniMax M3.1 Flash (#7, #9, #7). None is #1 in any window, and the DeepSeek
+      precedent was #1 for three passes.
+    - GLM-5.4: unchanged. z.ai's docs list it as "New" and as Z.ai's latest flagship, for Coding
+      Plan users only: "The Model API will be made available upon completion of the security
+      assessment." It is not on z.ai's pricing page or in OpenRouter's catalog. Once both exist,
+      it is the roll candidate for GLM-5.3, home and routed.
+    - New labs, on New & Trending only: Upstage Solar Mini 4.5 (#1, 93.4B, new, labelled
+      Preview), Xiaomi MiMo-V2.6-Flash-MOPD (#2, 5.01B, new), Upstage Solar Pro 4 Contributor
+      (#3, 4.24B, new), inclusionAI LingSante 3.1 Air VL (#4, 2.67B, new) and Thinking Machines
+      Inkling 2 Mini (#10, 562B). None is on the weekly, daily or monthly board.
+  - No cloaked codename is in the catalog or on the boards read.
+
+  **Still owed:**
+  - Tencent Hy4 flash: #2 weekly (30.8T, asterisked), #2 today (2.66T) and #4 monthly (42.4T).
+    Tencent is #4 by share of requests (11.7%). Its daily tokens have held at 3.5–5.6T since
+    11-23 (4.0T on 11-28). Tencent's own OpenRouter host charges `$0.035/$0.1405` at 50% off,
+    Pearl Research `$0.05/$0.20` (new this pass), and Fireworks and DeepInfra `$0.07/$0.281`.
+    Tencent's own pages were refused again. The home block, the routed entry, `.env.example`,
+    README, FORK.md and the routed-only pin in `TestFirstPartyKeyCoverage` still need a
+    dedicated change on a network that reaches Tencent.
+  - Gemini 4 Neon, on the trigger above.
+  - GLM-5.4, once its API and price are published.
+  - Meta's Muse line under the `meta/` prefix (not on the boards read this pass).
+  - The Mistral Large 4 thinking flag and the MiniMax adapter.
+  - Fable 5.2's preserved-thinking guard, checked with a live key (none was provided).
+  - Audit-script gaps, reported only: the live parser still reads only the catalog headline, and
+    all seven price findings this pass are artifacts of that.
+
 - **2026-11-28 (branch `claude/jolly-wright-ilzpcx`) — tier 1 for every price. No price edits,
   no roster change, no `config_version` bump. Tencent Hy4 flash, now #2 on OpenRouter's weekly
   board, is still owed to a dedicated change. GLM-5.4 is out on z.ai's Coding Plan but has no

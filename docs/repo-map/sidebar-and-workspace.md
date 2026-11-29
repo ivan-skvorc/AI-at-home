@@ -8,6 +8,9 @@ flowchart LR
   subgraph sel [Select several chats]
     selToolbar["sidebar-selection-toolbar.tsx"]
   end
+  subgraph subconv [Sub-conversations]
+    childModel["thread-children.ts"]
+  end
   subgraph clean [Clean-up mode]
     cleanDialog["chat-cleanup-dialog.tsx"]
   end
@@ -73,6 +76,8 @@ flowchart LR
   sandboxFs[("thread workspace on disk")]
   fold --> recentList
   sel --> recentList
+  subconv --> recentList
+  subconv --> threadMeta
   fold --> sidebar
   sel --> sidebar
   fold --> settingsRouter
@@ -116,6 +121,14 @@ Files: frontend/src/components/workspace/sidebar-selection.tsx, frontend/src/com
 Data: thread_meta, per-user UI state
 External: none
 Tests: frontend/tests/unit/core/threads/thread-selection.test.ts, frontend/tests/unit/core/threads/bulk-thread-actions.dom.test.tsx, frontend/tests/unit/components/workspace/sidebar-selection.dom.test.tsx, frontend/tests/e2e/sidebar-multi-select.spec.ts
+
+### Sub-conversations
+What: the conversations an extension created for a chat (each agent() step of a Script workflows run) are listed under it in the sidebar, collapsed by default behind an arrow with a count, and follow its pin, folder and project; deleting or archiving the chat leaves them at the top level, and the steps of a chat the lists hide stay hidden.
+Entry points: the sidebar parent row's arrow, a sub-conversation's URL (opens its groups), AgentRuns.create_thread(parent_thread_id=...)
+Files: frontend/src/core/threads/thread-children.ts, frontend/src/core/threads/use-expanded-parents.ts, frontend/src/core/threads/use-sidebar-thread-list.ts, frontend/src/core/threads/origin.ts, frontend/src/core/threads/thread-list-model.ts, frontend/src/core/threads/thread-search-query.ts, frontend/src/components/workspace/recent-chat-list.tsx, frontend/src/components/workspace/projects-section.tsx, contracts/thread_origin_contract.json
+Data: thread_meta (deerflow_parent_thread_id, deerflow_origin), the open groups per browser (localStorage deerflow.sidebar.expanded-parents)
+External: none
+Tests: frontend/tests/unit/core/threads/thread-children.test.ts, frontend/tests/unit/core/threads/thread-list-model.test.ts, frontend/tests/unit/core/threads/thread-search-query.test.ts, frontend/tests/unit/core/threads/origin.test.ts, frontend/tests/unit/components/workspace/recent-chat-list.dom.test.tsx, frontend/tests/unit/components/workspace/sidebar-selection.dom.test.tsx, backend/tests/test_run_origin.py, backend/tests/test_threads_router.py, frontend/tests/e2e/sidebar-extension-children.spec.ts
 
 ### Clean-up mode
 What: a model you pick reads the selected conversations (or your 200 most recent), suggests clearer titles and files them into folders, shown as a preview you accept.

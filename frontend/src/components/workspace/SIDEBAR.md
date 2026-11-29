@@ -2,11 +2,15 @@
 
 Split out of [`frontend/AGENTS.md`](../../../AGENTS.md) to keep it within its
 guidance budget (`scripts/check_agent_guidance.py`). Every rule here is a fork
-feature (FORK.md §26, §32, §35, §52), and none fails a build when broken.
+feature (FORK.md §26, §32, §35, §52, §59), and none fails a build when broken.
 
-**No image-generation entry in the sidebar.** `workspace-header.tsx` carries
-exactly two entries under _New chat_: Democracy, and nothing else. Image
-generation still works — the media tools are bound, `/workspace/image/new`
+**No image-generation entry in the sidebar.** `workspace-header.tsx` lists
+_New chat_, then Democracy, then the extension pages that ask for
+`navigation.placement: "start"` (the `startEntries` slot, filled by
+`PluginStartNavigation`), and never an image route. A start-placed page is the
+extension's own choice, read through the generic contract, so core holds no
+check for any one extension; the header itself calls no query hook, which keeps
+its test free of a QueryClient. Image generation still works — the media tools are bound, `/workspace/image/new`
 still renders, and asking for a picture in chat is unchanged — but the feature
 is deliberately **unadvertised** (FORK.md §26), because the entry appeared on
 every install including the many with no GPU behind it. Re-adding a
@@ -14,7 +18,9 @@ every install including the many with no GPU behind it. Re-adding a
 renders perfectly, so the only thing standing between that and a silent revert
 is `tests/unit/components/workspace/workspace-header.dom.test.tsx`, which
 asserts on the link's **route** rather than its label. If you need the entry
-back, change the test in the same commit so the decision is visible.
+back, change the test in the same commit so the decision is visible. The same
+test pins a start-placed page right after Democracy and nowhere else, and the
+_Extensions_ group dropped when no entry is left for it.
 
 **One sidebar chat row, everywhere.** `ThreadSidebarItem` in
 `components/workspace/recent-chat-list.tsx` renders every chat row the sidebar shows —
@@ -72,7 +78,9 @@ HTML5 DnD is unreachable by keyboard. Tests:
 `core/threads/thread-selection.ts`. Six rules, each silent when broken:
 
 - **The checkbox is a sibling of the link, never its parent.** It sits in the
-  `<li>` beside the `Link`, absolutely positioned, and the link gets `pl-7`.
+  `<li>` beside the `Link`, absolutely positioned, and the link gets `pl-7`. On
+  a row with a sub-conversation toggle the checkbox moves to `left-7` and the
+  link gets `pl-12`.
   Wrapping the link breaks its drag payload (§32) and the e2e locators that
   climb from it (`thread-delete-confirm.spec`'s `xpath=..`,
   `a[data-sidebar="menu-button"]`). A selecting link carries
@@ -91,8 +99,10 @@ HTML5 DnD is unreachable by keyboard. Tests:
 - **A range comes from the data order the lists render, never from the DOM.**
   Each list registers its rendered array (project groups at rank `[0, i]`, the
   folder tree depth-first then the root list at rank `[1]`, nothing under a
-  collapsed folder) and `combineSelectionOrder` stacks them. Most rows of a long
-  list are not mounted, so a range read off the document skips them.
+  collapsed folder, nor under a closed sub-conversation group) and
+  `combineSelectionOrder` stacks them. Each list registers its visible rows
+  only, from `flattenSidebarRows`. Most rows of a long list are not mounted, so
+  a range read off the document skips them.
 - **A finished bulk action unticks only what it handled** (`store.remove`).
   The checkboxes stay live while a move runs, and the archive toast's Undo
   settles through the same mutation, so replacing the selection with the
@@ -116,6 +126,58 @@ Tests: `tests/unit/core/threads/thread-selection.test.ts`,
 `tests/unit/core/threads/use-chat-folders.dom.test.tsx`,
 `tests/unit/components/workspace/sidebar-selection.dom.test.tsx`,
 `tests/e2e/sidebar-multi-select.spec.ts`.
+
+**Sub-conversations (FORK.md §59)** — the threads an extension created for a
+conversation (Script workflows' `agent()` steps, say) list under it, over the
+pure model in `core/threads/thread-children.ts`. Seven rules, each silent when
+broken:
+
+- **Only an extension's link nests.** A thread nests when its origin kind is
+  `extension` and `metadata.deerflow_parent_thread_id` names another loaded
+  thread. The link is server-owned, so a client cannot nest one chat under
+  another. A self link, a cycle or a missing parent leaves the thread
+  top-level, never hidden.
+- **Never hide a conversation, with one exception.** A child of a deleted,
+  archived or unknown parent renders top-level. Only a child of a conversation
+  the lists hide on purpose (unlisted, a Side Chat, a hidden edit version) is
+  hidden with it, so a design thread's workflow steps do not pour into the
+  sidebar as orphans. `filterThreadSearchResults` drops those within one
+  response; `useSidebarThreadList` looks up to 20 parents no loaded page holds
+  and sorts each with `listingOfFetchedParent`. Nothing cascades on delete or
+  archive.
+- **A child inherits its parent's placement unless it has its own.** It follows
+  the parent's effective pin, folder and project; a placement of its own that
+  differs keeps it top-level there. Each conversation still appears exactly
+  once, and the inheritance is computed, never written, so no metadata key
+  joins the placement-only PATCH exemption. Having no folder or project of its
+  own is how a child follows, so it cannot reach the root list or "no project"
+  by itself: the menus and moves read the effective placement, grey those
+  targets with a hint, and report a drop on the root list instead of
+  accepting one that writes nothing.
+- **Children are rows of the one list.** `flattenSidebarRows` returns the
+  visible rows only, flattened into the same `VirtualThreadList`. A nested
+  virtualizer would break the scroll margin below and the selection order
+  above.
+- **The 200-row cap counts top-level rows** (`buildThreadListModel`): every
+  loaded child of a shown parent passes, and a fresh child brings its older
+  parent into the window.
+- **One expanded store, collapsed by default.** `use-expanded-parents.ts` is a
+  module-level store shared by the root list and the project groups, because
+  the lists unmount with the sidebar. It is per browser
+  (`deerflow.sidebar.expanded-parents`, the 200 most recently opened). Opening
+  a child writes its chain of parents into the store, as a file explorer
+  reveals the open file; a set forced at render time would make the chevron do
+  nothing while a child is open.
+- **The toggle is a sibling of the link**, before it in the `<li>`, like the
+  checkbox, so the link's drag payload and the e2e locators that climb from it
+  keep working.
+
+Tests: `tests/unit/core/threads/thread-children.test.ts`,
+`tests/unit/core/threads/thread-list-model.test.ts`,
+`tests/unit/core/threads/thread-search-query.test.ts`,
+`tests/unit/components/workspace/recent-chat-list.dom.test.tsx`,
+`tests/unit/components/workspace/sidebar-selection.dom.test.tsx`,
+`tests/e2e/sidebar-extension-children.spec.ts`.
 
 **The sidebar's chat lists virtualize inside a scroll container they do not own
 (FORK.md §35).** Past 60 rows `VirtualThreadList` mounts a window, but the

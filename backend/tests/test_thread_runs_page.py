@@ -83,6 +83,47 @@ def test_run_reads_omit_historical_client_context_without_mutating_record(endpoi
     assert record.kwargs["config"]["configurable"]["client"] == client_context
 
 
+@pytest.mark.parametrize("endpoint", ["/runs", "/runs/page", "/runs/child-run"])
+def test_run_reads_return_the_effective_model(endpoint):
+    """A child thread an extension started requests no model, so the composer can
+    only show what it ran on if the run record's effective model is returned."""
+    record = _record("child-run", "2026-01-02T00:00:00+00:00")
+    record.model_name = "actual-model"
+    older = _record("older-run", "2026-01-01T00:00:00+00:00")
+    app, run_manager = _make_app([record, older])
+    run_manager.get = AsyncMock(return_value=record)
+
+    with TestClient(app) as http:
+        response = http.get("/api/threads/thread-1" + endpoint)
+
+    assert response.status_code == 200
+    payload = response.json()
+    rows = payload["data"] if endpoint == "/runs/page" else payload if endpoint == "/runs" else [payload]
+    assert rows[0]["run_id"] == "child-run"
+    assert rows[0]["model_name"] == "actual-model"
+    if len(rows) > 1:
+        # A run with no recorded model (refused before admission, or a row
+        # written before the column existed) reads as null, not as missing.
+        assert rows[1]["model_name"] is None
+
+
+def test_run_reads_return_the_origin_of_a_run_an_extension_started():
+    """The composer of a thread an extension created shows the model of the
+    newest run the extension started, and tells those runs from the user's by
+    the server-owned origin the run record carries."""
+    origin = {"kind": "extension", "namespace": "community.workflows"}
+    started = _record("extension-run", "2026-01-02T00:00:00+00:00")
+    started.metadata = {"deerflow_origin": origin}
+    users = _record("user-run", "2026-01-01T00:00:00+00:00")
+    app, _ = _make_app([started, users])
+
+    with TestClient(app) as http:
+        rows = http.get("/api/threads/thread-1/runs").json()
+
+    assert rows[0]["metadata"]["deerflow_origin"] == origin
+    assert "deerflow_origin" not in rows[1]["metadata"]
+
+
 def test_list_runs_ignores_langgraph_sdk_limit_query():
     """SDK always sends limit=10; honoring it would shrink the existing array."""
     records = [_record(f"r{i}", f"2026-01-{i:02d}T00:00:00+00:00") for i in range(1, 4)]

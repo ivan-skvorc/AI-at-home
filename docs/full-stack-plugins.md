@@ -221,7 +221,7 @@ unsupported. Deployments with a Content Security Policy must allow `blob:` in
 allow credentialed CORS from the frontend, as for other host API calls.
 
 A page surface declares `id`, `slot: "page"`, `title`, `mount(root, context)` and
-optional `navigation: { label, labelZh?, icon? }`. The host generates the URL
+optional `navigation: { label, labelZh?, icon?, placement? }`. The host generates the URL
 `/workspace/extensions/{namespace}/{id}` and mounts only that registered page.
 `mount` runs synchronously and returns an object `{ dispose }`, whose `dispose()` is called on unmount. The context includes locale,
 public settings, an abort signal and a namespace-bound `callBackend` helper.
@@ -238,6 +238,17 @@ edge under the breadcrumb header with no title and no outer scroll; the surface 
 fills the area (`height: 100%`), so the plugin owns its own panes and scrolling. A
 `navigation.icon` is a name from the host allowlist (`bell`, `users`, `bookmark`,
 `box`, `download`, `file-json`, `file-text`); other names show a generic icon.
+
+`navigation.placement` chooses where the sidebar lists the entry. The default
+`"extensions"` lists it in the sidebar's **Extensions** group. `"start"` is for a page
+that starts a piece of work: the host lists it right under **New chat** and
+**Democracy**, styled like them, with the title as a tooltip when the sidebar is
+collapsed. The Extensions group is not shown when no entry is left for it. The key is
+presentation only: the host does not validate it, reads any value other than
+`"start"` (including one from a newer contract) as the default, and never fails the
+module over it. A host older than the key ignores it and lists the page under
+Extensions. The placement changes only where the entry appears; the page's URL and
+its mount are the same in both places.
 
 The optional `joinRunStream(threadId, runId, { signal? })` helper observes a run's
 server-sent events through the host's authenticated
@@ -325,6 +336,21 @@ in the sidebar and the chats page, like Side Chat threads, because an extension 
 presents it itself. It remains reachable by URL, keeps its search corpus, and
 behaves as an ordinary conversation otherwise. Set the key when creating the thread,
 for example `create_thread(metadata={"deerflow_listed": False})`.
+
+A thread created with `create_thread(parent_thread_id=...)` is listed in the
+sidebar under that conversation, as one of its sub-conversations, in a group that
+starts collapsed. The link (`deerflow_parent_thread_id`, `parent_thread_key` in
+`contracts/thread_origin_contract.json`) is set by the host after an owner check
+and cannot be written by a client, and only a thread an extension created (origin
+kind `extension`) nests. A sub-conversation follows its parent's pin, folder and project
+until the user pins it, files it in another folder or moves it to another project.
+Without a folder or project of its own it always follows, so the user cannot move it
+to the root list or out of the parent's project on its own. When the parent is deleted or archived it
+moves to the top level; when the parent is unlisted, as a design thread is, it is
+hidden from the lists with it. A sub-conversation also shows the model its run
+used, read from the `model_name` of the newest run the extension started, because it
+records no selection of its own; once the user runs it from the composer, its own
+recorded selection wins, as in any conversation.
 
 Conversation actions receive a conversation context and host services. The
 `latestVisibleAnswer` and `conversationText` services reuse the existing export
@@ -656,7 +682,8 @@ package purpose and usage come from `deerflow-extension.json` (see the
 takes precedence over the generated bundled snapshot; omit empty prerequisites.
 Conversation action factories, shapes and availability callbacks are guarded per plugin;
 only validated value snapshots reach the toolbar/sidebar render paths.
-`PluginNavigation` and the dynamic workspace extension route consume page declarations;
+`PluginNavigation`, `PluginStartNavigation` (the `placement: "start"` entries) and the
+dynamic workspace extension route consume page declarations;
 Capability Center defaults to the repository examples in `core/extensions/catalog.ts`,
 merged by explicit namespace with runtime descriptors. Catalog-only entries are discovery
 metadata, never module-loader inputs or proof of installation. Documented backend

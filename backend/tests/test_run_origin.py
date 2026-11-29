@@ -30,7 +30,7 @@ from app.gateway.run_origin import resolve_request_origin
 from deerflow.persistence.base import Base
 from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
-from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY, ORIGIN_KINDS, admit_origin, make_origin, origin_kind_of
+from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY, DEERFLOW_PARENT_THREAD_KEY, ORIGIN_KINDS, admit_origin, make_origin, origin_kind_of
 
 CONTRACT = json.loads((Path(__file__).resolve().parents[2] / "contracts" / "thread_origin_contract.json").read_text())
 
@@ -45,6 +45,8 @@ def test_contract_matches_the_module():
     assert CONTRACT["key"] == DEERFLOW_ORIGIN_KEY
     assert sorted(CONTRACT["kinds"]) == CONTRACT["kinds"]
     assert set(CONTRACT["kinds"]) == ORIGIN_KINDS
+    # The frontend nests an extension's child thread under this link.
+    assert CONTRACT["parent_thread_key"] == DEERFLOW_PARENT_THREAD_KEY
 
 
 def test_origin_key_is_distinct_from_the_message_level_scheduled_origin_key():

@@ -5,16 +5,22 @@ import {
   FOLDER,
   MAX_BODIES,
   MAX_LINES,
+  MAX_THUMB_BYTES,
   PALETTE,
+  THUMB_TRIES,
   bodiesOf,
   checkSummary,
   designFolder,
   fileKey,
   filesByName,
+  freshUrl,
   hasFolder,
+  newestRender,
   parseJson,
   printSummary,
   renderSummary,
+  shadedImage,
+  thumbnailVersions,
   versionNumbers,
   viewImages,
 } from "../ui/files.js";
@@ -288,4 +294,121 @@ test("view images are the PNGs, shaded before sections", () => {
     viewImages(files("sections.png", "shaded-open.png", "shaded.png", "a.txt")),
     ["shaded-open.png", "shaded.png", "sections.png"],
   );
+});
+
+test("the list thumbnail is shaded.png, else the first posed render, never a section", () => {
+  assert.equal(
+    shadedImage(files("shaded-open.png", "shaded.png", "sections.png")),
+    "shaded.png",
+  );
+  assert.equal(
+    shadedImage(
+      files("sections.png", "shaded-swing-90.png", "shaded-open.png"),
+    ),
+    "shaded-open.png",
+  );
+  assert.equal(shadedImage(files("sections.png", "shaded.txt")), null);
+  assert.equal(shadedImage(files()), null);
+  // Only plain files with a name the host links: a symlink or a folder is not one.
+  const listed = filesByName([
+    entry("shaded.png", "symlink"),
+    entry("shaded-open.png", "directory"),
+    entry("shaded\u0001.png"),
+  ]);
+  assert.equal(shadedImage(listed), null);
+});
+
+test("a render over the size cap is skipped for the next one", () => {
+  const big = { size: MAX_THUMB_BYTES + 1 };
+  const listed = filesByName([
+    entry("shaded.png", "file", big),
+    entry("shaded-open.png"),
+  ]);
+  assert.equal(shadedImage(listed), "shaded-open.png");
+  assert.equal(
+    shadedImage(filesByName([entry("shaded.png", "file", big)])),
+    null,
+  );
+  // A size the host did not give is not refused.
+  assert.equal(
+    shadedImage(filesByName([entry("shaded.png", "file", { size: null })])),
+    "shaded.png",
+  );
+});
+
+test("the thumbnail looks in the newest versions first, at most THUMB_TRIES", () => {
+  assert.equal(THUMB_TRIES, 3);
+  assert.deepEqual(thumbnailVersions([1, 2, 10]), [10, 2, 1]);
+  assert.deepEqual(thumbnailVersions([1, 2, 3, 4, 5]), [5, 4, 3]);
+  assert.deepEqual(thumbnailVersions([7]), [7]);
+  assert.deepEqual(thumbnailVersions([]), []);
+  assert.deepEqual(thumbnailVersions([1, 2], 0), []);
+  assert.deepEqual(thumbnailVersions(null), []);
+});
+
+/** A thread's folders as threadFiles.list answers: entries, or null for a missing folder. */
+function lister(tree) {
+  const asked = [];
+  const list = async (path) => {
+    asked.push(path);
+    return tree[path] ?? null;
+  };
+  return { asked, list };
+}
+const folders = (...names) => names.map((name) => entry(name, "directory"));
+const views = (n, ...names) =>
+  names.map((name) => ({
+    ...entry(name),
+    path: `${FOLDER}/v${n}/views/${name}`,
+  }));
+
+test("the newest render steps back from a version without views", async () => {
+  const { asked, list } = lister({
+    [FOLDER]: folders("v1", "v2", "v3", "notes"),
+    [`${FOLDER}/v3/views`]: views(3, "sections.png"),
+    [`${FOLDER}/v2/views`]: views(2, "shaded-open.png", "shaded.png"),
+    [`${FOLDER}/v1/views`]: views(1, "shaded.png"),
+  });
+  const found = await newestRender(list);
+  assert.equal(found.n, 2);
+  assert.equal(found.entry.path, `${FOLDER}/v2/views/shaded.png`);
+  // v1 is not listed: v2 had one.
+  assert.deepEqual(asked, [FOLDER, `${FOLDER}/v3/views`, `${FOLDER}/v2/views`]);
+});
+
+test("no render in the newest THUMB_TRIES versions, or no folder, is null", async () => {
+  const { asked, list } = lister({
+    [FOLDER]: folders("v1", "v2", "v3", "v4"),
+    [`${FOLDER}/v1/views`]: views(1, "shaded.png"),
+  });
+  assert.equal(await newestRender(list), null);
+  assert.deepEqual(asked, [
+    FOLDER,
+    `${FOLDER}/v4/views`,
+    `${FOLDER}/v3/views`,
+    `${FOLDER}/v2/views`,
+  ]);
+  assert.equal(await newestRender(lister({}).list), null);
+});
+
+test("a listing that fails stops the search and rejects", async () => {
+  const refused = Object.assign(new Error("forbidden"), { status: 403 });
+  const list = async (path) => {
+    if (path === FOLDER) return folders("v1", "v2");
+    throw refused;
+  };
+  await assert.rejects(newestRender(list), refused);
+});
+
+test("a fresh URL carries the file's time, after ? or &", () => {
+  const at = { modified_at: "2026-11-29T10:00:00+00:00" };
+  assert.equal(
+    freshUrl("/api/a.png", at),
+    "/api/a.png?t=2026-11-29T10%3A00%3A00%2B00%3A00",
+  );
+  assert.equal(
+    freshUrl("/api/a.png?download=true", at),
+    "/api/a.png?download=true&t=2026-11-29T10%3A00%3A00%2B00%3A00",
+  );
+  assert.equal(freshUrl("/api/a.png", {}), "/api/a.png?t=");
 });

@@ -11,7 +11,7 @@ import {
 import { useThreadActivity } from "@/core/threads/activity";
 
 import { WorkspaceChannelsList } from "./channels/workspace-channels-list";
-import { PluginNavigation } from "./plugin-navigation";
+import { PluginNavigation, PluginStartNavigation } from "./plugin-navigation";
 import { ProjectsSection } from "./projects-section";
 import { RecentChatList } from "./recent-chat-list";
 import { SidebarSelectionProvider } from "./sidebar-selection";
@@ -51,7 +51,7 @@ function WorkspaceSidebarContents() {
   return (
     <>
       <SidebarHeader className="py-0">
-        <WorkspaceHeader />
+        <WorkspaceHeader startEntries={<PluginStartNavigation />} />
       </SidebarHeader>
       <SidebarContent>
         <WorkspaceNavChatList />

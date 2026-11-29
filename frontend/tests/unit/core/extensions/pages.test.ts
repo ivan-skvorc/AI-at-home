@@ -5,6 +5,8 @@ import type {
   PluginSurface,
 } from "@/core/extensions/contracts";
 import {
+  pluginNavigationPages,
+  pluginNavigationPlacement,
   pluginPages,
   pluginPageTitle,
   pluginPagePath,
@@ -98,5 +100,66 @@ describe("plugin-owned pages", () => {
       expect(result[0]?.error).toBeTruthy();
       expect(pluginPages(result)).toEqual([]);
     }
+  });
+
+  test("a sidebar entry is placed under New chat only when it asks for start", () => {
+    const placed = (placement: unknown): PluginSurface => ({
+      ...library,
+      id: `p-${String(placement)}`,
+      navigation: {
+        label: String(placement),
+        placement: placement as "start" | "extensions" | undefined,
+      },
+    });
+    const surfaces = [
+      placed("start"),
+      placed("extensions"),
+      placed(undefined),
+      placed("toolbar"),
+      placed(42),
+      { ...library, id: "unlisted", navigation: undefined },
+    ];
+    expect(surfaces.map(pluginNavigationPlacement)).toEqual([
+      "start",
+      "extensions",
+      "extensions",
+      "extensions",
+      "extensions",
+      "extensions",
+    ]);
+    const entries = [
+      { ...entry, extension: { ...entry.extension!, surfaces } },
+    ];
+    expect(
+      pluginNavigationPages(entries, "start").map(({ href }) => href),
+    ).toEqual(["/workspace/extensions/community.bookmarks/p-start"]);
+    // A page without navigation keeps its URL but has no entry in either place.
+    expect(
+      pluginNavigationPages(entries, "extensions").map(({ href }) => href),
+    ).toEqual([
+      "/workspace/extensions/community.bookmarks/p-extensions",
+      "/workspace/extensions/community.bookmarks/p-undefined",
+      "/workspace/extensions/community.bookmarks/p-toolbar",
+      "/workspace/extensions/community.bookmarks/p-42",
+    ]);
+  });
+
+  test("an unknown placement never fails the module", async () => {
+    const surface = {
+      ...library,
+      navigation: { label: "Designs", placement: "sidebar-top" },
+    };
+    const importer = rs.fn(async () => ({
+      default: {
+        ...entry.extension,
+        surfaces: [surface],
+      } as FrontendExtension,
+    }));
+    const result = await loadFrontendExtensions([entry], importer);
+    expect(result[0]?.error).toBeUndefined();
+    expect(
+      pluginNavigationPages(result, "extensions").map(({ href }) => href),
+    ).toEqual(["/workspace/extensions/community.bookmarks/library"]);
+    expect(pluginNavigationPages(result, "start")).toEqual([]);
   });
 });

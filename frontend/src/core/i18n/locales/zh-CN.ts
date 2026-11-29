@@ -1966,6 +1966,19 @@ export const zhCN: Translations = {
     retryLoadChats: "重试",
     searchChats: "搜索对话",
     branchLabel: (title, parentTitle) => `${title}，分叉自 ${parentTitle}`,
+    subConversations: {
+      show: (count, title) => `展开“${title}”的 ${count} 个子对话`,
+      hide: (count, title) => `收起“${title}”的 ${count} 个子对话`,
+      withUnread: (label) => `${label}，有新动态`,
+      label: (title, parentTitle) => `${title}，${parentTitle} 的子对话`,
+      followsFolder: "跟随所属对话的文件夹",
+      followsProject: "跟随所属对话的项目",
+      keptInFolder: (count) =>
+        count === 1
+          ? "子对话留在所属对话的文件夹中"
+          : `${count} 个子对话留在所属对话的文件夹中`,
+      keptInFolderHint: "可将其移入其他文件夹，或移动所属对话本身。",
+    },
     loadMoreToSearch: "加载更多以搜索更早的对话",
     loadingMore: "正在加载...",
     loadOlderChats: "加载更早的对话",

@@ -270,6 +270,13 @@ export class DesignBackend {
     return n;
   }
 
+  /** Remove v<N>/views/: the model rendered that version without running views. */
+  dropViews(design: Design, n: number) {
+    const tree = this.trees.get(design.thread_id)!;
+    for (const key of [...tree.keys()])
+      if (key.startsWith(`${FOLDER}/v${n}/views/`)) tree.delete(key);
+  }
+
   private design(payload: Record<string, unknown>) {
     const design = this.designs.get(String(payload.design_id));
     if (!design) throw new Error("design unavailable");
@@ -285,9 +292,10 @@ export class DesignBackend {
         return {
           designs: [...this.designs.values()]
             .filter((d) => !!d.deleted_at === !!payload.trash)
-            .map(({ id, title, updated_at, deleted_at }) => ({
+            .map(({ id, title, thread_id, updated_at, deleted_at }) => ({
               id,
               title,
+              thread_id,
               updated_at,
               deleted_at,
             })),

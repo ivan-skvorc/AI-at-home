@@ -301,7 +301,8 @@ class Designs:
         if type(trash) is not bool:
             raise ValueError("trash must be boolean")
         designs = await self._call(self.store.list_designs, self._owner(context), trash=trash)
-        return {"designs": [{key: d[key] for key in ("id", "title", "updated_at", "deleted_at")} for d in designs], "container": self.sandbox.container}
+        # thread_id lets the page list each design's outputs for its thumbnail.
+        return {"designs": [{key: d[key] for key in ("id", "title", "thread_id", "updated_at", "deleted_at")} for d in designs], "container": self.sandbox.container}
 
     async def create_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         owner = self._owner(context)
