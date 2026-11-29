@@ -122,6 +122,13 @@ composer mode, must fit `FIXED_REQUEST_ALLOWANCE_TOKENS` on a 32K window
 (`test_context_fit_critical.py`). A count of spare tokens goes stale with the next prompt
 change, so changes cite the rule and date their measurements.
 
+Items **65–68** came from FrontalRobotomy's roadmap being re-aligned on 2026-11-28 with what
+its owner wants from the pair: this fork downloads tuned coding specialists and builds a
+coding agent from them, and its subagents stop all running on one model. FrontalRobotomy's
+half is in its [ROADMAP.md](https://github.com/ivan-skvorc/FrontalRobotomy/blob/main/ROADMAP.md)
+(items 20, 21, 22, 28, 34 and 35 there); these four are this fork's. They do not pull
+training into this fork; that decision stays under *Deliberately not*.
+
 ---
 
 ## At a glance
@@ -172,6 +179,16 @@ Open items, one line each. The full orchestrator prompts follow.
 - **60. The deviation monitor's live acceptance** — `make drift-eval MODE=agent` with the
   monitor off and on, on one local and one cloud model: what it catches, what it stops by
   mistake, and what each check costs.
+- **65. Tuned specialists stay out of the model list** — a model FrontalRobotomy tuned sits
+  in the same Ollama and is never offered as a chat, lead or subagent model.
+- **66. A model for each kind of subagent work** — kinds of subagent that ship with the
+  fork beyond the two built-in ones, each with its model, and a thread's picker that sets a
+  model per kind instead of one for all.
+- **67. Specialists from Settings** — a published coding specialist is found by its use tag,
+  fetched, scored on this machine and removed, by an admin and never by an agent.
+- **68. A coding agent built from specialists** — the `coder` subagent has a specialist
+  write each segment it covers, checks it, writes the rest itself, and builds and tests
+  the lot.
 
 **Suggested order for 19–25.** Voice first (19), since it is the one missing modality and it
 closes a live privacy leak. Then the injection boundary (23), *before* anything widens the
@@ -195,6 +212,12 @@ specified in [docs/companion-apps.md](docs/companion-apps.md), not designed agai
 change.
 
 **49** is independent of all of the above; it can start any time.
+
+**Suggested order for 65–68.** 65 first, and soon: FrontalRobotomy's first tune is already
+in the Ollama this fork lists. 66 any time; it needs nothing from FrontalRobotomy and is
+useful without it. 67 once FrontalRobotomy's runtime exists (its items 21, 22, 28 and 35).
+68 last, and only if FrontalRobotomy's item 34 shows that a small model writing and a big
+one checking saves anything.
 
 ---
 
@@ -1108,10 +1131,11 @@ while each app still asks for its own Grok login. The look is specified in
 - Two buttons in `Welcome`, under the greeting: **Stockton** and **Frontal Robotomy**.
   Hidden when the URL is not configured. They open a new tab. On a 390px width they
   wrap with the greeting and do not cover the input.
-- Serve them on this origin, proxied at `/apps/newsdesk/` and `/apps/frontal/`,
-  loopback only. Forward newsdesk's `Tailscale-User-Login` header; do not disable
-  that check. Do not publish FrontalRobotomy's `8742`. insider is not a third button
-  and not a third proxy; it stays where newsdesk already links it.
+- Serve newsdesk on this origin, proxied at `/apps/newsdesk/`, loopback only. Forward its
+  `Tailscale-User-Login` header; do not disable that check. Frontal Robotomy is not
+  proxied: its button opens the page's own address, which the page guards with its own
+  credential (FrontalRobotomy roadmap item 26). Do not publish `8742`. insider is not a
+  third button and not a third proxy; it stays where newsdesk already links it.
 - The URLs are operator config in `config.yaml`. Empty is the default.
 - Theme: a `deerflow-theme` cookie of `light`, `dark` or `system`, written by the
   existing appearance control and by these buttons. `system` follows
@@ -1331,6 +1355,278 @@ beside it, billed to the run.
 
 ---
 
+## 65. Tuned specialists stay out of the model list
+
+**Goal** — A model FrontalRobotomy tuned sits in the Ollama this fork lists, and is never
+offered as a chat model, a lead, a subagent's model or a Democracy panelist.
+
+**Why it fits** — The README's promise is that the model list follows `ollama pull`, and
+`scripts/sync-ollama-models.py` writes an entry for every model the daemon holds.
+FrontalRobotomy imports each tune into that same daemon as `fr-<base>-<language>-<run>`
+(its FEATURES.md §7), and its first one arrived on 2026-11-14. Such a model is tuned on one
+exact prompt, answers with a block program and calls no tools. Picked in a chat it writes
+nonsense, and on an all-local install it can become the default, because the default is
+the first configured model (`deerflow/subagents/config.py`).
+
+**Depends on** — nothing.
+
+**Scope**
+
+- The sync recognises a specialist by its name. Every model FrontalRobotomy puts into
+  Ollama — a run's tune, an adopted file, a fetched specialist — starts with `fr-`; that
+  is a contract its items 22 and 35 keep, written into `docs/companion-apps.md`. Patterns
+  the operator adds under `ollama:` in `config.yaml` cover anything imported by hand
+  before it.
+- A specialist gets no entry under `models:`. It is listed apart, with its size, so
+  Settings → Models can show it in a group of its own, read-only, saying what it is and
+  that the specialist tool uses it (item 68), and so the residency gate can count it on
+  the card.
+- It is never the default and never a `model_routing` target. `task(model=…)` and the task
+  tool's `model_name` already fail on a name that is not configured; a test pins that this
+  is what keeps a specialist out.
+- An install that already synced one: the next sync removes the entry it wrote. A thread
+  whose lead model was a specialist then runs on the default model, and one whose subagent
+  choice was a specialist follows the lead, both with the warning the lead agent logs
+  today (`_resolve_model_name` in `agents/lead_agent/agent.py`; FORK.md §3).
+- No `num_ctx` is sized for it; the runtime that serves it sets its own.
+
+**Key files** — `scripts/sync-ollama-models.py`, `backend/app/gateway/routers/models.py`,
+`frontend/src/components/workspace/settings/model-settings-page.tsx`, the `ollama:` block of
+`config.example.yaml`, `docs/companion-apps.md`, `FORK.md`.
+
+**Done when** — with an `fr-…` model in a stand-in daemon, the sync writes no chat entry for
+it and removes one an earlier sync wrote; no picker lists it — the composer's two, Democracy
+setup, Settings → Subagents, the agent dialogs; `task(model="fr-…")` fails naming it; a
+thread that had it as lead runs on the default, and one that had it as the subagent choice
+follows the lead; an install holding only that model and one ordinary model defaults to
+the ordinary one; and Settings → Models shows it in its own group with its size.
+
+---
+
+## 66. A model for each kind of subagent work
+
+**Goal** — In a run that delegates, different kinds of work go to different models without
+anyone choosing per call: each kind of subagent has its model, and a thread can change the
+table.
+
+**Why it fits** — The fork is cheap because local models do what they can and paid keys do
+the rest. Most of the machinery is here, one piece at a time. Settings → Subagents lets an
+admin create further subagent types, each with its prompt, tools and model, and
+`subagents.custom_agents` does the same from `config.yaml`. A built-in type gets a model
+only from `subagents.agents.<name>.model` in `config.yaml`. Ultra's second picker sends
+every delegation of a thread to one model (FORK.md §3). A Democracy panelist and a workflow
+step can each name theirs (FORK.md §22, the Script workflows README). And `model_routing`
+picks by what a task needs. What is missing is what a person sees: no kind ships beyond
+`general-purpose` and `bash`, so in an ordinary Ultra or Ultracode run nearly every
+delegation is `general-purpose` and lands on one model, and the thread's picker overrides
+every kind with one choice. The owner's words (2026-11-28): "in ai at home's modes where
+subagents are used, all subagents use the same model."
+
+**Depends on** — nothing shipped. Where two local models would share the card, the
+residency gate (`subagent_runtime.local_model_capacity`) stays the rule, and item 42 the
+lock.
+
+**Scope**
+
+- **Kinds that ship.** A small built-in set beyond the two: `coder`, with the file tools
+  and bash, which writes all its code itself (item 68 later gives it specialists), and a
+  read-only `reader` for search, fetch and summarise. Each has its prompt, its tool
+  allowlist and `model: inherit`, so an install that sets nothing behaves as it does today.
+  A managed or `custom_agents` definition an install already has under one of those names
+  keeps running as it is: the new kinds never take a name in use, and a test pins it.
+- **The lead picks the kind, not the model.** Each kind's `description` says when to use
+  it; the lead reads it in its subagent list (`_build_available_subagents_description` in
+  `agents/lead_agent/prompt.py`). The upstream `task` docstring is left alone. Each new
+  kind adds a line to every delegating request: state the count against
+  `FIXED_REQUEST_ALLOWANCE_TOKENS` on a 32K window (`test_context_fit_critical.py`).
+- **Settings → Subagents sets the model of a built-in kind too**, stored outside
+  `config.yaml` the way managed definitions are.
+- **The thread's picker becomes a table.** The second picker, shown in Ultra and workflow
+  modes, sets a model per kind, each "Follow lead" by default, instead of one for all.
+  `subagent_model_name` stays as the all-kinds choice, because upstream's "ask <model> to …"
+  control shares that key (FORK.md §3).
+- **One order of precedence, written down once and pinned by a test**: this call's
+  `task(model=…)`; then the thread's choice for the kind; then the thread's choice for all
+  kinds; then the kind's own setting; then the routing policy; then the lead. Today
+  routing, when a rule matches, overrides a kind that pins its own model (`task_tool.py`,
+  the block after `apply_routing_policy`); this change puts the kind's setting above
+  routing, which is what FORK.md §15 already says, and adds the test. The task tool's
+  `model_name` keeps its rule: it must not contradict the thread's choice, or the call
+  fails as it does today. Durable batches (`subagents/batch_service.py`) resolve through
+  the same function.
+- **Routing can match on the kind**: a `model_routing` rule gains a `subagent_type`
+  condition beside `needs_tools`, `needs_vision`, `needs_thinking` and the context bounds.
+- **Workflows**: `agent()` gains an optional `kind`, checked against the registered
+  subagent types. A step that names one runs on that kind's model — the thread's table,
+  then the kind's setting — unless it passes `model`. A step with neither behaves as
+  today. The extension's API version moves, and its README says so.
+- The subagent card names the model that ran and which rule chose it, as it does for
+  routing today. A specialist (item 65) is never selectable anywhere here.
+
+**Key files** — `backend/packages/harness/deerflow/subagents/config.py`, `registry.py`,
+`routing.py`, `executor.py`, `batch_service.py` and `builtins/`,
+`backend/packages/harness/deerflow/tools/builtins/task_tool.py`,
+`backend/packages/harness/deerflow/agents/lead_agent/agent.py` and `prompt.py`,
+`backend/packages/harness/deerflow/config/model_routing_config.py`,
+`backend/app/gateway/routers/subagents.py`,
+`backend/packages/harness/deerflow/persistence/managed_subagents/`,
+`frontend/src/components/workspace/input-box.tsx`,
+`frontend/src/components/workspace/settings/subagent-settings-page.tsx`,
+`backend/extensions/sources/deerflow-extension-workflows/`, `config.example.yaml`,
+`FORK.md` §3 and §15.
+
+**Done when** — in one Ultra run with two kinds set to two models, each delegation runs on
+its kind's model and its card names it; with nothing set, every delegation follows the lead
+exactly as before, and a test compares the two; the thread's table overrides a kind's
+setting for that thread only; `task(model=…)` still beats everything, by Democracy's
+existing tests; a kind's own setting beats a matching routing rule, and a rule with
+`subagent_type` matches that kind and no other; a definition an install already has named
+`coder` still runs unchanged; two kinds set to two local models that do not fit the card
+together run one after the other at the residency gate, and neither fails; and the
+context-fit critical check passes with the new kinds described.
+
+---
+
+## 67. Specialists from Settings
+
+**Goal** — A coding specialist somebody published is found, fetched, scored and removed from
+Settings, without a terminal. It writes nothing until it has been scored on this machine.
+
+**Why it fits** — The owner wants this fork to "download the models" FrontalRobotomy's users
+publish (2026-11-28). A specialist is not an ordinary model (item 65): it is useless without
+the harness that reads what it writes, and untrusted until it has a score taken here. Both
+are FrontalRobotomy's runtime, the small piece that runs beside this fork (its roadmap item
+28). So the download and the score are the runtime's (its items 22 and 35), and this fork
+holds the button. Item 16 set the rule that a download's limits are the operator's, in
+`config.yaml`. Item 49 added the rest for models: an admin's press, never an agent's tool.
+This item follows 49; item 16's `download_model` tool, for ComfyUI checkpoints, is not the
+precedent here.
+
+**Depends on** — FrontalRobotomy's items 21 (the use tag and `specialist.toml`), 22 and 35
+(fetch, adopt, score) and 28 (the runtime and its door for this page). Item 65 here. Item
+42 for the scoring run's turn on the card.
+
+**Scope**
+
+- **Settings → Specialists**, admin only. What is installed, read from the runtime: the
+  language, the library or area, the pack and its version, the held-out score with its
+  range and date, and "scored here" or "not scored".
+- **Find** by language, library or area among published specialists that carry
+  FrontalRobotomy's use tag. Before anything is fetched the page shows what the model is
+  for, its publisher's scores labelled as the publisher's, its license and its size, with
+  the fit indicator item 49 uses.
+- **Fetch** on a press. The runtime, or the Ollama daemon it hands the download to, fetches
+  at a pinned revision, checks each file against the hash `specialist.toml` gives, and
+  refuses a pack or a pack version it does not hold. Progress streams; it can be cancelled.
+- **Score** starts the runtime's held-out run, which waits its turn on the card (item 42).
+  The result is shown beside the publisher's. Until it finishes the specialist is "not
+  scored" and item 68 does not use it. Where the runtime says it cannot score one here —
+  a specialist for a mined language needs FrontalRobotomy's sandbox to rebuild its tasks —
+  the page shows that reason as it is.
+- **Remove** on a press, with a confirmation that names the specialist: the runtime takes
+  it off its roster and out of Ollama. One the `coder` is calling is not removed mid-call.
+- **A specialist for a mined language brings templates somebody else wrote**, which expand
+  into the code it writes. The page links to them as code before first use
+  (FrontalRobotomy's item 22).
+- **Operator config, in `config.yaml`**: the runtime's address, the name of the environment
+  variable that holds its credential, and a size cap. The Gateway refuses a fetch over its
+  cap before asking, with its own reason. The hub's host and the runtime's own cap are the
+  runtime's settings, shown read-only. An empty address hides the page.
+- **Not an agent tool.** No conversation, skill or MCP entry can start a fetch, a scoring
+  run or a removal. The Gateway never writes weights to disk.
+- It does not touch ComfyUI checkpoints (item 16) or ordinary Ollama models (item 49).
+
+**Key files** — a new `backend/app/gateway/routers/specialists.py`, a new page beside
+`frontend/src/components/workspace/settings/model-settings-page.tsx`, `config.example.yaml`,
+`SECURITY.md`, `docs/companion-apps.md`.
+
+**Done when** — against a stand-in runtime: an installed specialist is listed with its score
+or as not scored; a search by language returns tagged ones with the publisher's numbers
+labelled as such; a fetch over this fork's cap is refused here with the reason; one the
+runtime refuses — its cap, its host, a pack version it does not hold, a hash that does not
+match — shows the runtime's reason as it is; a permitted fetch shows progress, survives a
+page reload and ends as not scored; Score ends with this machine's score beside the
+publisher's; a removed specialist is gone from the list and from the daemon, and the next
+sync writes nothing for it; a non-admin can do none of it; no tool, skill or MCP entry
+exposes fetch, score or remove; and with no runtime address the page is absent.
+
+---
+
+## 68. A coding agent built from specialists
+
+**Goal** — Asked for code in a language a scored specialist covers, the `coder` subagent has
+the specialist write it, checks it, fixes what is wrong, builds and tests it, and says who
+wrote what.
+
+**Why it fits** — The owner's words: this fork should "build a specialized coding agent"
+(2026-11-28). A specialist is a small local model that writes in a block language. With
+one 27B model writing both, flowlang took 83% fewer tokens than FastAPI on the tasks both
+passed (flowlang handoff, 2026-11-07, section 7.1). That is the language's saving; what a
+tuned small model adds or loses is what FrontalRobotomy's item 34 measures, and this item
+is not started before that table shows a saving. A specialist is also not a chat model:
+one prompt, block programs, no tools. So the agent's own model is an ordinary one from the
+list (item 66), and the specialist is a tool it calls.
+
+**Depends on** — FrontalRobotomy's items 34 (the measurement, which gates this), 20 (the
+specialist tool: an MCP server with two tools, write a segment and list the specialists) and
+28 (the runtime beside this fork). Item 66 (the `coder` kind, which exists by then) and item
+67 (a scored specialist) here. Item 42: a specialist call takes the card's lock for that
+call, never for the subagent's whole run, which would wait on itself.
+
+**Scope**
+
+- **The `coder` kind from item 66 gains two things**: the two specialist tools in its
+  allowlist, and the `specialist-coding` skill. Nothing else about it changes.
+- **A skill, `specialist-coding`.** Plan the segments and their interfaces. Ask which
+  specialists exist. For each segment one covers, call the tool with the language or
+  library, the task and the interfaces. On "nobody for that", a failure or a busy card,
+  write the segment yourself. Read what came back before using it. Assemble, then build
+  and test, and fix.
+- **The tool's entry** is a disabled example in `extensions_config.example.json`, as
+  `frontalrobotomy mcp --print-config` prints it. The shipped example is the HTTP one, to
+  the runtime's own container, with its credential read from the environment. The stdio
+  entry is documented beside it, with a pinned version, a `tool_call_timeout` taken from
+  the deadline FrontalRobotomy measured, and the fact that it puts the runtime inside the
+  Gateway's container. It is an MCP entry and not an extension because a plugin's tool
+  call is cut at 30 seconds (`deerflow/extensions/plugin_tools.py`).
+- **A file, not a retyped answer.** Where the runtime and the conversation's container
+  share a folder the tool writes its result there and answers with the path; the model
+  does not type the code out again, which would spend the tokens the specialist saved.
+- **What the coder itself runs, it runs only in the per-thread container.** An install
+  without container mode gets the setup commands, and the coder reports that it could not
+  build or test. A flowlang program is judged by FrontalRobotomy's runtime in the
+  runtime's own process, as data, and that verdict is the test. Running one in the
+  conversation's container needs an image variant built locally with flowlang's runtime
+  and its serve command (`docker/sandbox-specialist/`, a `make` target and an `IMAGE=`
+  value, the way `docker/sandbox-cad` is done); until it exists the skill says so.
+- **Without a specialist it is still a coder.** With no tool configured, or nobody scored
+  for the language, it writes everything itself and the report says so.
+- **The report** names, per segment, who wrote it and how many repair rounds it took. The
+  cost view already prices the big model per turn; nothing here claims a saving it did not
+  measure.
+- **What it costs every request.** The skill's body costs 0 tokens until it is loaded. Its
+  index line rides every request, like any enabled skill's; the change states that count,
+  with its date, against `FIXED_REQUEST_ALLOWANCE_TOKENS` on a 32K window, and
+  `test_context_fit_critical.py` passes.
+
+**Key files** — `backend/packages/harness/deerflow/subagents/builtins/` (the `coder` kind's
+allowlist), a new `skills/public/specialist-coding/`, `extensions_config.example.json`,
+`backend/packages/harness/deerflow/config/extensions_config.py`, a new
+`docker/sandbox-specialist/` and the `Makefile`, `config.example.yaml`,
+`docs/companion-apps.md`.
+
+**Done when** — against a stand-in specialist tool: a task in a covered language makes the
+`coder` call the tool, read the result, and build and test it in the container; "nobody for
+that", a failure and a busy card each end with the coder writing the segment itself, and
+the report says which; a specialist's answer that fails its build is fixed or replaced,
+never delivered as it is; with the tool not configured the run completes without it; a
+request that does not load the skill carries its index line and nothing of its body; and
+on a real install, with FrontalRobotomy's runtime beside the Gateway and one scored
+flowlang specialist, a chat asks for a small backend and gets one that runs — the
+acceptance check, named as such.
+
+---
+
 ## Deliberately not on this roadmap
 
 **GPU passthrough into the sandbox container.** The shipped media work (FORK.md §23)
@@ -1348,9 +1644,16 @@ babysat job with its own dataset management and its own failure modes; the fork 
 *inference consumer* whose whole GPU story is one card with tenants that evict each other
 (FORK.md §23). A training run holds the card for hours, which breaks every other feature on
 the machine for as long as it runs. If this is ever wanted it belongs on separate hardware,
-reached the way any other model provider is. Items 40–42 do not reverse this.
+reached the way any other model provider is. Items 40–42 and 65–68 do not reverse this.
 FrontalRobotomy keeps the trainer, on the daily PC; this fork launches it, lends it the
 model list, and takes a turn on the card. The trainer does not move into the Gateway.
+
+**A tuned specialist as a chat, lead or subagent model.** FrontalRobotomy's specialists are
+tuned on one exact prompt, answer with a block program and call no tools; one inherited
+sampling setting was enough to make a tuned copy close its blocks with braces
+(FrontalRobotomy FEATURES.md §6, 2026-11-21). Item 65 keeps them out of every picker. A
+subagent gets a model of its own from the ordinary list (item 66); a specialist is the tool
+the `coder` subagent calls (item 68).
 
 **A vector database service.** Item 21 deliberately adds a local embedding *adapter* behind
 the existing `RetrievalPort` rather than a new daemon. A personal instance's memory is
