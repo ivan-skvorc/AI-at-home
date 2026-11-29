@@ -19,6 +19,7 @@ import {
   useEditVersions,
   usePendingEditSend,
 } from "@/components/workspace/chats/use-edit-versions";
+import { useThreadWorkflowMemory } from "@/components/workspace/chats/use-thread-workflow-memory";
 import { ContextUsageBadge } from "@/components/workspace/context-usage-badge";
 import { DeviationMonitorStatus } from "@/components/workspace/deviation-monitor/deviation-monitor-status";
 import { useDeviationMonitorNewChatDefault } from "@/components/workspace/deviation-monitor/use-new-chat-default";
@@ -81,14 +82,22 @@ import { notificationBody } from "@/core/notification/body";
 import { useNotification } from "@/core/notification/hooks";
 import { useThreadScheduledTaskEvents } from "@/core/scheduled-tasks/events";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
+import { getThreadContextOverride } from "@/core/settings/local";
 import { resolveThreadContext, selectThreadModel } from "@/core/settings/store";
 import { createThread } from "@/core/threads/api";
 import {
   useThreadMetadata,
+  useThreadRuns,
   useThreadStream,
   useThreadTokenUsage,
 } from "@/core/threads/hooks";
+import { threadOriginOf } from "@/core/threads/origin";
 import { modeUsesSubagents } from "@/core/threads/run-context";
+import {
+  latestRunModelName,
+  localSelectionWins,
+  type ThreadWorkflow,
+} from "@/core/threads/thread-workflow";
 import {
   selectContextUsage,
   threadTokenUsageToCostSummary,
@@ -157,6 +166,50 @@ export default function AgentChatPage() {
     threadTokenUsage.data,
   );
   const contextUsage = selectContextUsage(threadTokenUsage.data);
+  // A conversation shows what it ran with (FORK.md §36): its record, else the
+  // model its newest run used. A custom agent's run uses the agent's model,
+  // which the composer would otherwise hide behind the account preference,
+  // and a child thread an extension started has only its run to go by.
+  // Same query key as the runs list `useThreadStream` reads.
+  const threadRuns = useThreadRuns(
+    isNewThread || isMock ? undefined : threadId,
+    { enabled: !isMock },
+  );
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  useThreadWorkflowMemory({
+    threadId,
+    isNewThread,
+    isMock,
+    metadata: threadMetadata.data?.metadata,
+    runModelName: threadRuns.isError
+      ? null
+      : latestRunModelName(threadRuns.data),
+    preferRunModel: threadMetadata.data
+      ? threadOriginOf(threadMetadata.data)?.kind === "extension"
+      : false,
+    context: settings.context,
+    applyWorkflow: useCallback(
+      (workflow: ThreadWorkflow, recorded: ThreadWorkflow | null) => {
+        // A selection this browser already holds for the thread wins.
+        if (
+          localSelectionWins(
+            getThreadContextOverride(threadId),
+            workflow,
+            recorded,
+          )
+        ) {
+          return false;
+        }
+        setSettings("context", {
+          ...settingsRef.current.context,
+          ...workflow,
+        } as typeof settingsRef.current.context);
+        return true;
+      },
+      [setSettings, threadId],
+    ),
+  });
 
   const { showNotification } = useNotification();
   const selectorVisible =

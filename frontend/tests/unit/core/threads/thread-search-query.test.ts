@@ -3,6 +3,7 @@ import { expect, test, rs } from "@rstest/core";
 import {
   buildThreadsSearchQueryOptions,
   DEFAULT_THREAD_SEARCH_PARAMS,
+  listingOfFetchedParent,
   THREAD_SEARCH_REFETCH_INTERVAL_MS,
 } from "@/core/threads/thread-search-query";
 import type { AgentThread } from "@/core/threads/types";
@@ -108,4 +109,74 @@ test("thread search hides threads an extension marked unlisted", async () => {
     makeThread("listed-1", { deerflow_listed: true }),
     makeThread("odd-1", { deerflow_listed: "false" }),
   ]);
+});
+
+const WORKFLOW_ORIGIN = {
+  deerflow_origin: { kind: "extension", namespace: "community.workflows" },
+};
+
+test("thread search hides an extension's threads for a conversation the lists hide", async () => {
+  const design = makeThread("design-1", { deerflow_listed: false });
+  const step = makeThread("step-1", {
+    ...WORKFLOW_ORIGIN,
+    deerflow_parent_thread_id: "design-1",
+  });
+  const nested = makeThread("nested-1", {
+    ...WORKFLOW_ORIGIN,
+    deerflow_parent_thread_id: "step-1",
+  });
+  const listedStep = makeThread("step-2", {
+    ...WORKFLOW_ORIGIN,
+    deerflow_parent_thread_id: "chat-1",
+  });
+  // Only an extension's link moves a thread; a stray key on a user chat does not.
+  const userChat = makeThread("user-1", {
+    deerflow_parent_thread_id: "design-1",
+  });
+  const search = rs
+    .fn()
+    .mockResolvedValue([
+      nested,
+      step,
+      listedStep,
+      userChat,
+      makeThread("chat-1"),
+      design,
+    ]);
+  const options = buildThreadsSearchQueryOptions(
+    { threads: { search } },
+    DEFAULT_THREAD_SEARCH_PARAMS,
+  );
+
+  await expect(options.queryFn()).resolves.toEqual([
+    listedStep,
+    userChat,
+    makeThread("chat-1"),
+  ]);
+});
+
+test("a parent fetched on its own decides its sub-conversations' listing", () => {
+  expect(listingOfFetchedParent(makeThread("chat-1"))).toBe("listed");
+  expect(listingOfFetchedParent(null)).toBe("absent");
+  expect(listingOfFetchedParent(undefined)).toBe("absent");
+  expect(
+    listingOfFetchedParent(makeThread("old", { deerflow_archived: true })),
+  ).toBe("absent");
+  expect(
+    listingOfFetchedParent(makeThread("design", { deerflow_listed: false })),
+  ).toBe("hidden");
+  expect(
+    listingOfFetchedParent(
+      makeThread("side", { deerflow_sidecar: true, parent_thread_id: "x" }),
+    ),
+  ).toBe("hidden");
+  expect(
+    listingOfFetchedParent(
+      makeThread("version", {
+        deerflow_edit_version: true,
+        edit_root_thread_id: "r",
+        edit_parent_thread_id: "r",
+      }),
+    ),
+  ).toBe("hidden");
 });

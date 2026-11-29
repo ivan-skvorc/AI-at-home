@@ -22,13 +22,14 @@
 > - 🔀 **Independent model per conversation, remembered by the conversation** — every chat keeps its own model, subagent model, mode and reasoning effort, recorded on the chat itself rather than in one browser. Switching conversations switches the picker to *that* chat's model instead of leaving the last one selected — on your phone and after a site-data clear too — and a brand-new chat no longer forgets its model the moment it is created.
 > - 🚦 **Concurrent chats** — leaving a chat used to cancel its run. Now a chat you leave mid-answer keeps streaming in the background and notifies you when it lands; come back and the answer is already there.
 > - 🗃️ **Folders in the sidebar, with subfolders** — the chat list is a tree. A conversation you file is **inside its folder and gone from the list outside it**, the way a file manager works, and folders nest up to five levels. Drag chats and folders around, or use the **⋯** menus. Deleting a folder never deletes the chats in it. Stored per user on the server; nothing to configure.
+> - 🪆 **Sub-conversations under their conversation** — the conversations an extension runs for a chat (each `agent()` step of a Plus Ultracode workflow, say) are listed under that chat in the sidebar, **collapsed behind an arrow with a count**, the way a folder holds its chats, instead of filling the list one step at a time. They go wherever the chat goes (its pins, folder and project), a running workflow lifts its chat to the top, opening a step opens its group, and each one's model picker shows the model it actually ran on. Deleting the chat leaves them in the main list. Nothing to configure.
 > - ☑️ **Select several chats and act on them at once** — **Select** beside *New folder* (or in a chat's **⋯** menu) puts a checkbox on every sidebar row: click to tick, Shift-click for a range, then move the batch into a folder, make a **new folder from the selection**, archive it with one Undo, or delete it. **Deleting is permanent**, as it is for one chat: the confirmation names the chats and says so, and a chat whose answer is still running stays ticked for you to try again rather than being retried on its own. Nothing to configure.
 > - 🧹 **Clean-up mode: a model renames and files your chats** — **Clean up…** in the selection toolbar (or **Clean up all…** for your 200 most recent chats) has a model you pick read each conversation, suggest a clearer title and file it into folders you name or folders it proposes. **Nothing changes until you have reviewed the plan and pressed Apply**, and applying it never reorders the sidebar. One model call per chat (plus, in auto mode, at most one to group the folders), counted in each chat's cost and stopped by your spend cap; nothing to configure.
 > - 🗂️ **A file explorer for each conversation** — a labelled **Files** button right after the token counter in the chat header (or **Show files** in a chat's sidebar menu) browses the folders the agent created in that chat: its `workspace`, your `uploads` and the `outputs`, as a tree you open folder by folder, with sizes and times. Any file opens in the preview panel or downloads, including the scratch files the agent never presented, and open folders refresh while a run is working. The tab says plainly that this folder is **deleted together with the chat**. Read-only; nothing to configure.
 > - 📒 **Shared folders remember which chats wrote to them** — a folder a conversation creates or edits inside a writable custom `sandbox.mounts` directory is recorded, with an edit log, and listed under **Shared folders** in that chat's **Files** tab. Such folders outlive the chat, so when you delete the last conversation that used one, DeerFlow **offers** to delete it: never on its own, with nothing pre-ticked, and only for a folder a conversation was seen creating. Needs the default SQL database and a writable mount; nothing else to switch on.
 > - 🧩 **Extensions whose tools produce files** — an installed extension's tool can write a file into the conversation that called it, and the file opens in the artifact panel and the Files view like one from a built-in tool. It works on the default sandbox with no shell, because the Gateway does the writing. **The tool only names a file:** it cannot choose a conversation or a folder, and an existing file is never replaced. Nothing to switch on; `plugin_outputs` in `config.yaml` caps a file at 8 MiB and one tool call at 32 MiB.
 > - 🧊 **CAD models you can turn in the file preview** — a `.glb` or `.stl` file, the bodies of a CAD design among them, opens in the artifact panel, the reader and the Files view as a model you can rotate, zoom and view from the top, the front or an angle, with its size in millimetres, on a phone too. **It never moves on its own** and draws only when you touch it, and each file is checked against fixed caps in a background worker before anything is drawn, so a file that is too large or malformed falls back to a download. The original always downloads unchanged. Bundled and on; nothing to configure, and `make extension-disable NAME=cad-preview` turns it off.
-> - 🏗️ **A design page for CAD parts** — **Designs** in the sidebar opens a page with the conversation on the left and the design's versions on the right. The prompt row has the chat's own model picker, mode and reasoning effort. The assistant writes the part as parametric multi-body OpenSCAD and runs the whole loop itself: it renders every body, **checks the bodies for clashes and gaps in every pose and through every swing**, looks at cross-sections and a shaded render, checks the print (overhangs, bridges, thin walls, a slicer run without supports) and works out the loads by hand, then fixes what failed and renders again. Each render is a version you can open: the bodies in 3D with one colour each, the view images, the check results, the code and the files. On delivery it writes a print and assembly guide (PDF) and a zip of the files with a manifest, after reading every STEP, 3MF and STL back against the body it came from; it can also try several values of one dimension side by side, cut one joint out as a short test print, and prove a body rebuilt in CadQuery as an editable STEP against the original. **The model's code runs only in the design's own sandbox container, never in the Gateway**, so the page needs Docker and per-thread container mode (`make sandbox-enable MODE=container`, which `make config` and `make setup` offer); **the CAD image it runs on sets itself up**: every start builds it in the background when it is missing or an update changed it (a local build on the pinned AIO sandbox, which is over 13 GB), and an existing container-mode install is moved to it on update. Until container mode is on, the page shows that command. Every figure is a check on the model, not on a print. Ordinary chats pay nothing for it. Bundled and on; `make extension-disable NAME=cad-design` turns it off.
+> - 🏗️ **A design page for CAD parts** — **Designs**, right under *New chat* in the sidebar, opens a page with the conversation on the left and the design's versions on the right; the list of designs shows each one's newest render. The prompt row has the chat's own model picker, mode and reasoning effort. The assistant writes the part as parametric multi-body OpenSCAD and runs the whole loop itself: it renders every body, **checks the bodies for clashes and gaps in every pose and through every swing**, looks at cross-sections and a shaded render, checks the print (overhangs, bridges, thin walls, a slicer run without supports) and works out the loads by hand, then fixes what failed and renders again. Each render is a version you can open: the bodies in 3D with one colour each, the view images, the check results, the code and the files. On delivery it writes a print and assembly guide (PDF) and a zip of the files with a manifest, after reading every STEP, 3MF and STL back against the body it came from; it can also try several values of one dimension side by side, cut one joint out as a short test print, and prove a body rebuilt in CadQuery as an editable STEP against the original. **The model's code runs only in the design's own sandbox container, never in the Gateway**, so the page needs Docker and per-thread container mode (`make sandbox-enable MODE=container`, which `make config` and `make setup` offer); **the CAD image it runs on sets itself up**: every start builds it in the background when it is missing or an update changed it (a local build on the pinned AIO sandbox, which is over 13 GB), and an existing container-mode install is moved to it on update. Until container mode is on, the page shows that command. Every figure is a check on the model, not on a print. Ordinary chats pay nothing for it. Bundled and on; `make extension-disable NAME=cad-design` turns it off.
 > - 🕯️ **Gaslight mode** — edit **either half of a turn**. Edit your own message and it replays from there; edit the assistant's answer and your text simply *becomes* what it said. Both versions are kept behind a `‹ 2/2 ›` switcher, and one conversation stays **one** sidebar entry however many times you edit it.
 > - 🌐 **An internet switch on the composer** — a globe takes *this* conversation offline: search, fetching, browser control, MCP and external agents are left out of the run, and subagents inherit it. Per chat, not a global setting.
 > - 📄 **PDF / Office uploads that just work** — `pymupdf4llm` is bundled, so PDF / DOCX / PPTX / XLSX uploads are reliably readable by the agent (`uploads.auto_convert_documents: true`).
@@ -183,6 +184,7 @@ DeerFlow has newly integrated the intelligent search and crawling toolset indepe
   - [Internet Access Switch](#internet-access-switch)
   - [Concurrent Chats](#concurrent-chats)
   - [Folders in the Sidebar](#folders-in-the-sidebar)
+  - [Sub-conversations in the Sidebar](#sub-conversations-in-the-sidebar)
   - [Selecting Several Chats at Once](#selecting-several-chats-at-once)
   - [Cleaning Up Your Chats With a Model](#cleaning-up-your-chats-with-a-model)
   - [A Conversation Remembers Its Model](#a-conversation-remembers-its-model)
@@ -1371,8 +1373,10 @@ and STL files go back to the download fallback. Details:
 
 ### CAD Design Page
 
-**Designs** in the sidebar opens a page for working on one part with the
-assistant: the conversation and the model picker on the left, and on the right
+**Designs**, right under **New chat** in the sidebar, opens a page for working
+on one part with the assistant. The list of designs shows each design's newest
+render, cropped to its iso view, or says there is none yet. A design opens with
+the conversation and the model picker on the left, and on the right
 the design's versions with tabs for **Preview**, **Views**, **Checks**, **Code**
 and **Files** (at phone width the conversation becomes one more tab). Describe
 the part and the assistant follows the bundled `cad-modeling` skill: it writes
@@ -1592,6 +1596,27 @@ browser or device; only which folders are expanded is per browser. At most **50
 folders**, and filing a chat never moves it in the recency order. Nothing to
 configure. Details: [Chat folders](docs/guide/workspace.md#chat-folders).
 
+### Sub-conversations in the Sidebar
+
+An extension can run work for a conversation in conversations of its own: each
+`agent()` step of a [Plus Ultracode](#plus-ultracode-and-double-plus-ultracode--the-plan-becomes-a-script)
+workflow is one. They used to fill the sidebar one step at a time, marked *From
+an extension*, with nothing saying which chat they belonged to. They are now
+listed **under the conversation they were made for**: the parent row has an
+arrow and a count, the group starts collapsed, and a dot on the parent says a
+hidden step has new activity. Opening a step, from a link or its URL, opens its
+group; which groups are open is remembered per browser.
+
+A sub-conversation goes wherever its conversation goes (pinned, filed in a
+folder, in a project) until you place it somewhere yourself. A running workflow
+lifts its conversation to the top, and the newest step comes first. **Deleting
+or archiving the conversation never takes its sub-conversations with it**: they
+move to the main list. The steps of a conversation the lists never show, such as
+a design's own conversation, stay hidden with it and still open from their URL.
+Each one's model picker shows the model its run used, not your default model.
+Nothing to configure. Details:
+[Sub-conversations](docs/guide/workspace.md#sub-conversations).
+
 ### Selecting Several Chats at Once
 
 Press **Select** beside **New folder** in the *Recent chats* header, or
@@ -1640,6 +1665,8 @@ That matters in three ordinary situations, all of which used to look like the ap
 - **A brand-new chat.** A new chat is addressed by a placeholder id until you send the first message, at which point the server assigns a real one. The selection used to be stranded under the placeholder, so the chat forgot its model on the very turn it had just answered with it. It now carries across.
 
 In Ultra mode the **subagent** model is remembered alongside the lead model, so a conversation that delegates to a cheap local model keeps doing so.
+
+A conversation an extension started for you (a workflow step, say) has no selection of its own, so it shows the model its run actually used, read from the run, instead of whatever your browser would pick for a new chat — and that browser default is never written onto it.
 
 Nothing to configure, and changing a model never reorders your sidebar — the recency-ordered list treats a model change as what it is, not as activity in the conversation.
 

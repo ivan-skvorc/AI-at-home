@@ -371,6 +371,21 @@ describe("chat folders model", () => {
       expect(ungrouped.map((item) => item.thread_id)).toEqual(["t2"]);
     });
 
+    it("files each chat where the caller's resolver says, still exactly once", () => {
+      // The sidebar files a sub-conversation under its parent's folder.
+      const { tree, ungrouped } = groupThreadsByFolder(
+        [thread("parent", "f1"), thread("step"), thread("t2")],
+        [folder("f1", "Work")],
+        (item) => (item.thread_id === "step" ? "f1" : folderIdOfThread(item)),
+      );
+      expect(tree[0]!.threads.map((item) => item.thread_id)).toEqual([
+        "parent",
+        "step",
+      ]);
+      expect(tree[0]!.totalThreadCount).toBe(2);
+      expect(ungrouped.map((item) => item.thread_id)).toEqual(["t2"]);
+    });
+
     it("lists a chat filed in a subfolder there and NOT in its parent", () => {
       // The exactly-once rule has to survive nesting: a chat two levels down
       // that is *also* listed in the parent duplicates it in the sidebar, and a

@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  render as renderTree,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import type { ReactElement } from "react";
 
 import { PluginPage } from "@/components/workspace/plugin-page";
 import type {
@@ -83,6 +90,16 @@ function install(surface: Omit<PluginSurface, "mount" | "slot" | "id">) {
   };
   state.entries = [entry];
   return contexts;
+}
+
+/** A plugin page also offers the chat header's usage indicator, which uses react-query. */
+function render(ui: ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return renderTree(
+    <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
+  );
 }
 
 describe("PluginPage layouts", () => {

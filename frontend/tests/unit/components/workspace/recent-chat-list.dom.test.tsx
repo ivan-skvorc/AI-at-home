@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 
 const nav = rs.hoisted(() => ({ activeThreadId: null as string | null }));
 
@@ -27,6 +34,7 @@ import {
   type InfiniteThreadsData,
 } from "@/core/threads/hooks";
 import type { AgentThread } from "@/core/threads/types";
+import { EXPANDED_PARENTS_STORAGE_KEY } from "@/core/threads/use-expanded-parents";
 
 import { expectNoRawIdentifiers } from "../../helpers/readable";
 
@@ -79,7 +87,18 @@ const THREADS: AgentThread[] = [
 
 const clients: QueryClient[] = [];
 
-function renderList(locale: Locale, activeThreadId: string | null = null) {
+function renderList(
+  locale: Locale,
+  activeThreadId: string | null = null,
+  {
+    threads = THREADS,
+    seed,
+  }: {
+    threads?: AgentThread[];
+    /** Writes to the query cache before the list mounts. */
+    seed?: (queryClient: QueryClient) => void;
+  } = {},
+) {
   nav.activeThreadId = activeThreadId;
   document.cookie = `locale=${locale}; path=/`;
   // Cached thread pages never go stale, so the list renders them without a
@@ -91,10 +110,11 @@ function renderList(locale: Locale, activeThreadId: string | null = null) {
   queryClient.setQueryData<InfiniteThreadsData>(
     [...INFINITE_THREADS_QUERY_KEY_PREFIX, { archived: false }],
     {
-      pages: [{ threads: THREADS, hiddenCount: 0, hasMore: false }],
+      pages: [{ threads, hiddenCount: 0, hasMore: false }],
       pageParams: [0],
     },
   );
+  seed?.(queryClient);
   const user = {
     id: "user-1",
     email: "user@example.test",
@@ -125,6 +145,7 @@ function rowLink(threadId: string): HTMLElement {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.removeItem(EXPANDED_PARENTS_STORAGE_KEY);
   nav.activeThreadId = null;
   document.cookie = "locale=; max-age=0; path=/";
   clients.splice(0).forEach((client) => client.clear());
@@ -218,5 +239,223 @@ describe("RecentChatList origin markers and unread state", () => {
     expectNoRawIdentifiers(container);
     expect(container.textContent).not.toContain("feishu");
     expect(container.textContent).not.toContain("channel");
+  });
+});
+
+const PARENT_ID = "e9d2a7c1-5b3f-4c0e-8a61-2f4b9d7c3e10";
+const PLAN_ID = "1a2b3c4d-0000-4000-8000-00000000a001";
+const REVIEW_ID = "1a2b3c4d-0000-4000-8000-00000000a002";
+const OTHER_ID = "7c6b5a49-3e2d-4f1a-9b8c-0d1e2f3a4b5c";
+const WORKFLOWS = {
+  deerflow_origin: { kind: "extension", namespace: "community.workflows" },
+};
+
+function at(minute: number, item: AgentThread): AgentThread {
+  const timestamp = new Date(Date.UTC(2026, 9, 5, 12, minute)).toISOString();
+  return { ...item, created_at: timestamp, updated_at: timestamp };
+}
+
+const PARENT = at(1, thread(PARENT_ID, "Refactor the auth module", {}, false));
+// Before its first run ends a step has no display title, only its own name.
+const PLAN = at(
+  4,
+  thread(
+    PLAN_ID,
+    "",
+    {
+      ...WORKFLOWS,
+      deerflow_parent_thread_id: PARENT_ID,
+      title: "Workflow 1a2b3c4d / plan",
+    },
+    true,
+  ),
+);
+const REVIEW = at(
+  3,
+  thread(
+    REVIEW_ID,
+    "Review the changes",
+    { ...WORKFLOWS, deerflow_parent_thread_id: PARENT_ID },
+    false,
+  ),
+);
+const OTHER = at(2, thread(OTHER_ID, "Weekly numbers", {}, false));
+const FAMILY = [PLAN, REVIEW, OTHER, PARENT];
+
+function rowHrefs(): string[] {
+  return [
+    ...document.querySelectorAll<HTMLAnchorElement>(
+      'a[data-sidebar="menu-button"]',
+    ),
+  ].map((link) => link.getAttribute("href") ?? "");
+}
+
+const chatPath = (threadId: string) => `/workspace/chats/${threadId}`;
+
+describe("RecentChatList sub-conversations", () => {
+  test("a parent is collapsed by default, with a count and a dot for its unread step", async () => {
+    renderList("en-US", null, { threads: FAMILY });
+    const toggle = await screen.findByRole("button", {
+      name: "Show 2 sub-conversations of “Refactor the auth module”, has new activity",
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    // A sibling of the link, never wrapping it.
+    const parentLink = rowLink(PARENT_ID);
+    expect(toggle.parentElement).toBe(parentLink.parentElement);
+    expect(parentLink.contains(toggle)).toBe(false);
+    expect(
+      within(parentLink).getByTestId("thread-children-count").textContent,
+    ).toBe("2");
+    expect(
+      within(parentLink).queryByTestId("thread-children-unread-dot"),
+    ).not.toBeNull();
+    // The parent itself is read: no row dot, no unread label.
+    expect(within(parentLink).queryByTestId("thread-unread-dot")).toBeNull();
+    expect(parentLink.getAttribute("aria-label")).toBeNull();
+    expect(rowHrefs()).toEqual([chatPath(PARENT_ID), chatPath(OTHER_ID)]);
+  });
+
+  test("expanding lists the steps right under the parent, labelled, and the choice survives a remount", async () => {
+    const view = renderList("en-US", null, { threads: FAMILY });
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: /^Show 2 sub-conversations of “Refactor the auth module”/,
+      }),
+    );
+    const toggle = screen.getByRole("button", {
+      name: "Hide 2 sub-conversations of “Refactor the auth module”",
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    // The parent's group is lifted by its freshest step, above "Weekly numbers".
+    expect(rowHrefs()).toEqual([
+      chatPath(PARENT_ID),
+      chatPath(PLAN_ID),
+      chatPath(REVIEW_ID),
+      chatPath(OTHER_ID),
+    ]);
+    expect(
+      rowLink(PARENT_ID).querySelector(
+        '[data-testid="thread-children-unread-dot"]',
+      ),
+    ).toBeNull();
+
+    const plan = screen.getByRole("link", {
+      name: "From an extension, Workflow 1a2b3c4d / plan, sub-conversation of Refactor the auth module, unread",
+    });
+    expect(plan.getAttribute("data-extension-parent-id")).toBe(PARENT_ID);
+    expect(plan.parentElement?.getAttribute("data-nest-depth")).toBe("1");
+    const review = rowLink(REVIEW_ID);
+    expect(review.getAttribute("aria-label")).toBe(
+      "Review the changes, sub-conversation of Refactor the auth module",
+    );
+    expect(
+      rowLink(OTHER_ID).parentElement?.hasAttribute("data-nest-depth"),
+    ).toBe(false);
+    expect(
+      JSON.parse(
+        window.localStorage.getItem(EXPANDED_PARENTS_STORAGE_KEY) ?? "[]",
+      ),
+    ).toEqual([PARENT_ID]);
+    expectNoRawIdentifiers(view.container);
+
+    view.unmount();
+    renderList("en-US", null, { threads: FAMILY });
+    expect(
+      (
+        await screen.findByRole("button", {
+          name: "Hide 2 sub-conversations of “Refactor the auth module”",
+        })
+      ).getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(rowHrefs()).toHaveLength(4);
+
+    fireEvent.click(screen.getByTestId("thread-children-toggle"));
+    expect(rowHrefs()).toEqual([chatPath(PARENT_ID), chatPath(OTHER_ID)]);
+    expect(window.localStorage.getItem(EXPANDED_PARENTS_STORAGE_KEY)).toBe(
+      "[]",
+    );
+  });
+
+  test("a sidebar mounted again reads the open groups from storage", async () => {
+    const view = renderList("en-US", null, { threads: FAMILY });
+    await screen.findByTestId("thread-children-toggle");
+    view.unmount();
+    // Another tab (or an earlier visit) opened the group.
+    window.localStorage.setItem(
+      EXPANDED_PARENTS_STORAGE_KEY,
+      JSON.stringify([PARENT_ID]),
+    );
+    renderList("en-US", null, { threads: FAMILY });
+    await act(async () => undefined);
+    expect(
+      screen
+        .getByTestId("thread-children-toggle")
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(rowHrefs()).toContain(chatPath(REVIEW_ID));
+  });
+
+  test("opening a step reveals it under its parent", async () => {
+    renderList("en-US", REVIEW_ID, { threads: FAMILY });
+    const review = await screen.findByRole("link", {
+      name: "Review the changes, sub-conversation of Refactor the auth module",
+    });
+    expect(review.getAttribute("data-active")).toBe("true");
+    expect(
+      screen
+        .getByTestId("thread-children-toggle")
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      JSON.parse(
+        window.localStorage.getItem(EXPANDED_PARENTS_STORAGE_KEY) ?? "[]",
+      ),
+    ).toEqual([PARENT_ID]);
+  });
+
+  test("a parent no loaded page holds is looked up and gathers its steps", async () => {
+    renderList("en-US", null, {
+      threads: [PLAN, REVIEW, OTHER],
+      seed: (queryClient) =>
+        queryClient.setQueryData(
+          ["thread", "metadata", PARENT_ID, false],
+          PARENT,
+        ),
+    });
+    const toggle = await screen.findByRole("button", {
+      name: /^Show 2 sub-conversations of “Refactor the auth module”/,
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(rowHrefs()).toEqual([chatPath(PARENT_ID), chatPath(OTHER_ID)]);
+  });
+
+  test("steps of a parent that is gone stay top-level; steps of a hidden parent leave the list", async () => {
+    const view = renderList("en-US", null, {
+      threads: [PLAN, REVIEW, OTHER],
+      seed: (queryClient) =>
+        queryClient.setQueryData(
+          ["thread", "metadata", PARENT_ID, false],
+          null,
+        ),
+    });
+    await screen.findByRole("link", { name: "Weekly numbers" });
+    expect(rowHrefs()).toEqual([
+      chatPath(PLAN_ID),
+      chatPath(REVIEW_ID),
+      chatPath(OTHER_ID),
+    ]);
+    expect(screen.queryByTestId("thread-children-toggle")).toBeNull();
+    view.unmount();
+
+    renderList("en-US", null, {
+      threads: [PLAN, REVIEW, OTHER],
+      seed: (queryClient) =>
+        queryClient.setQueryData(["thread", "metadata", PARENT_ID, false], {
+          ...PARENT,
+          metadata: { deerflow_listed: false, cad_design_id: "design-1" },
+        }),
+    });
+    await screen.findByRole("link", { name: "Weekly numbers" });
+    expect(rowHrefs()).toEqual([chatPath(OTHER_ID)]);
   });
 });

@@ -467,10 +467,16 @@ export function folderIdOfThread(
  *
  * Relative order inside each partition is the caller's order, untouched.
  * Folders keep their list order at every level.
+ *
+ * `folderOf` picks the folder a thread renders in, its own by default. The
+ * sidebar passes one under which a sub-conversation follows its parent's
+ * folder (`core/threads/thread-children.ts`); it still names one folder per
+ * thread, so rules 1 and 2 hold unchanged.
  */
 export function groupThreadsByFolder(
   threads: readonly AgentThread[],
   folders: readonly ChatFolder[],
+  folderOf: (thread: AgentThread) => string | null = folderIdOfThread,
 ): GroupedThreadList {
   // Normalize first: a caller-supplied list with a dangling parent or a loop
   // would otherwise silently drop whole branches out of the rendered tree.
@@ -495,7 +501,7 @@ export function groupThreadsByFolder(
 
   const ungrouped: AgentThread[] = [];
   for (const thread of threads) {
-    const folderId = folderIdOfThread(thread);
+    const folderId = folderOf(thread);
     const node = folderId ? nodes.get(folderId) : undefined;
     if (node) {
       node.threads.push(thread);

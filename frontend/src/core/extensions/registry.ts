@@ -163,6 +163,10 @@ export async function loadFrontendExtensions(
               throw new Error("Invalid plugin surface");
             if (surface.navigation !== undefined) {
               const nav = surface.navigation;
+              // `placement` is deliberately unchecked: it only moves the
+              // entry, and `pluginNavigationPlacement` reads any value but
+              // "start" as the default, so a value from a newer contract
+              // must not fail the whole module on this host.
               if (
                 surface.slot !== "page" ||
                 !nav ||

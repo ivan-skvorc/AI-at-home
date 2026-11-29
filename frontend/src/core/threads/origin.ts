@@ -12,6 +12,16 @@ import { channelSourceOfThread, labelOfChannelProvider } from "./utils";
  */
 export const DEERFLOW_ORIGIN_KEY = "deerflow_origin";
 
+/**
+ * Server-owned link from a thread an extension created for a conversation
+ * (`AgentRuns.create_thread(parent_thread_id=...)`) to that conversation
+ * (`metadata.deerflow_parent_thread_id`). Set once at creation, owner-checked,
+ * stripped from client writes. Pinned by `contracts/thread_origin_contract.json`
+ * (`parent_thread_key`). Not the branch link (`branch_parent_thread_id`) nor
+ * the Side Chat link (`parent_thread_id`).
+ */
+export const DEERFLOW_PARENT_THREAD_KEY = "deerflow_parent_thread_id";
+
 export const THREAD_ORIGIN_KINDS = [
   "extension",
   "github",

@@ -6,7 +6,9 @@ import {
 } from "@/core/sidecar/thread";
 
 import { isEditVersionThread } from "./edit-versions";
+import { extensionParentIdOf } from "./thread-children";
 import type { AgentThread, AgentThreadState } from "./types";
+import { isThreadArchived } from "./utils";
 
 type ThreadsSearchClient = {
   threads: {
@@ -46,6 +48,37 @@ export function isUnlistedThread(thread: Pick<AgentThread, "metadata">) {
   return thread.metadata?.[LISTED_METADATA_KEY] === false;
 }
 
+/**
+ * A thread the chat lists never show: a Side Chat, a hidden edit version, or a
+ * thread its extension presents itself (`deerflow_listed: false`).
+ */
+export function isHiddenFromThreadLists(thread: Pick<AgentThread, "metadata">) {
+  // Hidden edit versions are reachable only through the switcher on the message
+  // they diverge at; listing them would turn one conversation into a column of
+  // near-identical entries.
+  return (
+    !shouldShowInPrimaryThreadLists(thread) ||
+    isEditVersionThread(thread) ||
+    isUnlistedThread(thread)
+  );
+}
+
+/**
+ * How the sidebar treats the sub-conversations of a parent it fetched on its
+ * own because no loaded page held it: `listed` joins the list and takes its
+ * children into its group, `hidden` keeps its children out of the lists with
+ * it (an unlisted design thread's workflow steps), and `absent` (not found,
+ * archived, not loaded yet, failed) leaves them as top-level rows.
+ */
+export function listingOfFetchedParent(
+  thread: AgentThread | null | undefined,
+): "listed" | "hidden" | "absent" {
+  if (!thread || isThreadArchived(thread)) {
+    return "absent";
+  }
+  return isHiddenFromThreadLists(thread) ? "hidden" : "listed";
+}
+
 export function filterThreadSearchResults(
   threads: AgentThread[],
   params: ThreadSearchFilterParams,
@@ -53,15 +86,26 @@ export function filterThreadSearchResults(
   if (shouldIncludeSidecarThreads(params)) {
     return threads;
   }
-  // Hidden edit versions are reachable only through the switcher on the message
-  // they diverge at; listing them would turn one conversation into a column of
-  // near-identical entries.
-  return threads.filter(
-    (thread) =>
-      shouldShowInPrimaryThreadLists(thread) &&
-      !isEditVersionThread(thread) &&
-      !isUnlistedThread(thread),
+  // A thread an extension created for a conversation the lists never show
+  // goes with it: an unlisted design thread's workflow steps must not pour
+  // into the sidebar as orphans. Only parents in this same response are known
+  // here; the sidebar looks up the rest (`useSidebarThreadList`).
+  const hidden = new Set(
+    threads
+      .filter((thread) => isHiddenFromThreadLists(thread))
+      .map((thread) => thread.thread_id),
   );
+  for (let changed = hidden.size > 0; changed; ) {
+    changed = false;
+    for (const thread of threads) {
+      const parentId = extensionParentIdOf(thread);
+      if (parentId && hidden.has(parentId) && !hidden.has(thread.thread_id)) {
+        hidden.add(thread.thread_id);
+        changed = true;
+      }
+    }
+  }
+  return threads.filter((thread) => !hidden.has(thread.thread_id));
 }
 
 export function buildThreadsSearchQueryOptions(

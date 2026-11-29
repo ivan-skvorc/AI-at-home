@@ -6392,6 +6392,49 @@ def test_create_thread_marks_a_host_origin_from_request_state() -> None:
     assert response.json()["metadata"] == {"title": "t", DEERFLOW_ORIGIN_KEY: {"kind": "extension", "namespace": "community.teams"}}
 
 
+def test_thread_search_echoes_the_link_of_a_child_an_extension_created() -> None:
+    """The sidebar nests a child under its parent from the search rows alone.
+
+    ``AgentRuns.create_thread(parent_thread_id=...)`` reaches the route with
+    ``request.state.run_origin`` and ``request.state.parent_thread_id`` set (the
+    extension handle's synthetic request); both stamped keys must come back on
+    ``/api/threads/search``, filterable by the link, and on ``GET``.
+    """
+    from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY, DEERFLOW_PARENT_THREAD_KEY
+
+    app, _store, _checkpointer = _build_thread_app()
+    origin = {"kind": "extension", "namespace": "community.workflows"}
+
+    @app.middleware("http")
+    async def extension_handle(request, call_next):
+        if request.headers.get("x-test-extension-child"):
+            request.state.run_origin = origin
+            request.state.parent_thread_id = "conversation"
+        return await call_next(request)
+
+    with TestClient(app) as client:
+        assert client.post("/api/threads", json={"thread_id": "conversation", "metadata": {}}).status_code == 200
+        created = client.post(
+            "/api/threads",
+            json={"thread_id": "workflow-step", "metadata": {"title": "Workflow 1a2b3c4d / plan"}},
+            headers={"x-test-extension-child": "1"},
+        )
+        assert created.status_code == 200, created.text
+
+        rows = {row["thread_id"]: row for row in client.post("/api/threads/search", json={"limit": 10}).json()}
+        assert rows["workflow-step"]["metadata"][DEERFLOW_ORIGIN_KEY] == origin
+        assert rows["workflow-step"]["metadata"][DEERFLOW_PARENT_THREAD_KEY] == "conversation"
+        assert rows["workflow-step"]["metadata"]["title"] == "Workflow 1a2b3c4d / plan"
+        assert DEERFLOW_PARENT_THREAD_KEY not in rows["conversation"]["metadata"]
+
+        children = client.post("/api/threads/search", json={"metadata": {DEERFLOW_PARENT_THREAD_KEY: "conversation"}}).json()
+        assert [row["thread_id"] for row in children] == ["workflow-step"]
+
+        fetched = client.get("/api/threads/workflow-step")
+        assert fetched.status_code == 200, fetched.text
+        assert fetched.json()["metadata"][DEERFLOW_PARENT_THREAD_KEY] == "conversation"
+
+
 @pytest.mark.parametrize(
     "forged",
     [

@@ -1966,6 +1966,12 @@ export const zhCN: Translations = {
     retryLoadChats: "重试",
     searchChats: "搜索对话",
     branchLabel: (title, parentTitle) => `${title}，分叉自 ${parentTitle}`,
+    subConversations: {
+      show: (count, title) => `展开“${title}”的 ${count} 个子对话`,
+      hide: (count, title) => `收起“${title}”的 ${count} 个子对话`,
+      withUnread: (label) => `${label}，有新动态`,
+      label: (title, parentTitle) => `${title}，${parentTitle} 的子对话`,
+    },
     loadMoreToSearch: "加载更多以搜索更早的对话",
     loadingMore: "正在加载...",
     loadOlderChats: "加载更早的对话",

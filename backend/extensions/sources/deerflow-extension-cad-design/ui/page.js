@@ -8,7 +8,9 @@ import {
   designFolder,
   fileKey,
   filesByName,
+  freshUrl,
   hasFolder,
+  newestRender,
   parseJson,
   printSummary,
   renderSummary,
@@ -36,6 +38,13 @@ const CACHE_ENTRIES = 48;
 const ACTIVE = new Set(["pending", "running"]);
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const TABS = ["preview", "views", "checks", "code", "files"];
+/**
+ * List thumbnails fetched at once: each is one to four listings and an image,
+ * and the page's other requests share the browser's six connections per host.
+ */
+const THUMB_CONCURRENCY = 3;
+/** A card this close below the list's visible part starts its thumbnail. */
+const THUMB_MARGIN = "200px";
 
 const element = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -126,6 +135,12 @@ export function mountPage(root, context) {
   let loadToken = 0;
   const models = new Map();
   const reads = new Map();
+  // The list's thumbnails by design id: { stamp: updated_at, value: { n, entry } | null }.
+  // Settled values only, so a lookup a newer list aborted is asked again.
+  const thumbs = new Map();
+  // The current list's thumbnail lookups; each loadList replaces it, and it
+  // stops when a design opens, so the design view has the connections.
+  let thumbWork = null;
   const timers = new Set();
   const later = (fn, ms) => {
     const id = setTimeout(() => {
@@ -498,16 +513,22 @@ export function mountPage(root, context) {
   // -- list view ---------------------------------------------------------------------
 
   async function loadList() {
+    // A newer list (or an opened design) replaces this one's work: a slow
+    // list_designs never draws over a newer answer.
+    const work = startThumbs();
     setNotice(listNotice, null);
     list.replaceChildren(element("li", "empty", text.loading));
     let loaded;
     try {
       loaded = await call("list_designs", { trash: S.trash });
     } catch (error) {
+      if (work !== thumbWork) return;
+      stopThumbs();
       list.replaceChildren();
       failNotice(listNotice, error);
       return;
     }
+    if (work !== thumbWork) return;
     S.container = loaded?.container !== false;
     renderBanner();
     const designs = loaded?.designs;
@@ -522,14 +543,19 @@ export function mountPage(root, context) {
       if (!design || !ID.test(design.id ?? "")) continue;
       const card = element("li", "card");
       const name = element("span", "name", design.title || text.untitled);
-      const meta = element(
-        "span",
-        "meta",
-        formatTime(design.deleted_at ?? design.updated_at),
-      );
+      const time = formatTime(design.deleted_at ?? design.updated_at);
+      const meta = element("span", "meta", time);
+      // The newest render, decorative: the name and meta line carry the text.
+      // A span, because a button holds phrasing content only.
+      const thumb =
+        files && ID.test(design.thread_id ?? "")
+          ? element("span", "thumb")
+          : null;
+      thumb?.setAttribute("aria-hidden", "true");
+      const shown = [thumb, name, meta].filter(Boolean);
       const actions = element("div", "actions");
       if (S.trash) {
-        card.append(name, meta);
+        card.append(...shown);
         actions.append(
           button(text.restore, () => designAction("restore_design", design)),
           button(text.purge, () => {
@@ -542,7 +568,7 @@ export function mountPage(root, context) {
       } else {
         const open = element("button", "open");
         open.type = "button";
-        open.append(name, meta);
+        open.append(...shown);
         open.addEventListener("click", () => openDesign(design.id));
         card.append(open);
         actions.append(
@@ -552,7 +578,123 @@ export function mountPage(root, context) {
       }
       card.append(actions);
       list.append(card);
+      if (!thumb) continue;
+      const cached = thumbs.get(design.id);
+      if (cached && cached.stamp === design.updated_at)
+        showThumb(thumb, meta, time, design, cached.value);
+      else
+        work.watch(thumb, async () => {
+          let value;
+          try {
+            value = await thumbOf(design, work.signal);
+          } catch {
+            // Aborted, or the folder could not be listed: a blank box, no notice.
+            return;
+          }
+          if (work === thumbWork) showThumb(thumb, meta, time, design, value);
+        });
     }
+  }
+
+  // -- list thumbnails -----------------------------------------------------------------
+
+  function stopThumbs() {
+    if (!thumbWork) return;
+    thumbWork.controller.abort();
+    thumbWork.observer?.disconnect();
+    thumbWork = null;
+  }
+
+  /**
+   * New thumbnail work for one list: a card's lookup starts when the card
+   * nears the list's visible part (the list is the scroll container), at most
+   * THUMB_CONCURRENCY at a time.
+   */
+  function startThumbs() {
+    stopThumbs();
+    const controller = new AbortController();
+    const queue = [];
+    const starts = new WeakMap();
+    let active = 0;
+    const work = {
+      controller,
+      signal: AbortSignal.any([signal, controller.signal]),
+      observer: null,
+    };
+    const pump = () => {
+      while (thumbWork === work && active < THUMB_CONCURRENCY && queue.length) {
+        const start = queue.shift();
+        active += 1;
+        start().finally(() => {
+          active -= 1;
+          pump();
+        });
+      }
+    };
+    const enqueue = (node) => {
+      const start = starts.get(node);
+      if (!start) return;
+      starts.delete(node);
+      queue.push(start);
+      pump();
+    };
+    if (typeof IntersectionObserver === "function")
+      work.observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            work.observer.unobserve(entry.target);
+            enqueue(entry.target);
+          }
+        },
+        { root: list, rootMargin: THUMB_MARGIN },
+      );
+    work.watch = (node, start) => {
+      starts.set(node, start);
+      if (work.observer) work.observer.observe(node);
+      else enqueue(node);
+    };
+    thumbWork = work;
+    return work;
+  }
+
+  /** A design's newest render, looked up once per updated_at. */
+  async function thumbOf(design, workSignal) {
+    const value = await newestRender(async (path) => {
+      try {
+        return await files.list(design.thread_id, path, { signal: workSignal });
+      } catch (error) {
+        if (error?.status === 404) return null;
+        throw error;
+      }
+    });
+    if (!workSignal.aborted)
+      thumbs.set(design.id, { stamp: design.updated_at, value });
+    return value;
+  }
+
+  function showThumb(thumb, meta, time, design, value) {
+    if (!value) {
+      thumb.classList.add("none");
+      thumb.textContent = text.noRender;
+      return;
+    }
+    let url;
+    try {
+      url = files.url(design.thread_id, value.entry.path);
+    } catch {
+      return;
+    }
+    const image = element("img");
+    image.alt = "";
+    image.decoding = "async";
+    // An image that does not load leaves the blank box.
+    image.addEventListener("error", () => image.remove(), { once: true });
+    image.src = freshUrl(url, value.entry);
+    thumb.replaceChildren(image);
+    // The render may be an older version's: the line says which.
+    const label = text.versionLabel(value.n, false);
+    meta.textContent = time ? `${label} · ${time}` : label;
   }
 
   async function designAction(action, design) {
@@ -630,6 +772,9 @@ export function mountPage(root, context) {
       setNotice(listNotice, text.errors.action);
       return;
     }
+    // Here, not before get_design: a failed open stays on the list, whose
+    // thumbnails keep loading.
+    stopThumbs();
     listView.hidden = true;
     designView.hidden = false;
     setNotice(designNotice, null);
@@ -648,7 +793,9 @@ export function mountPage(root, context) {
     models.clear();
     reads.clear();
     title.textContent = S.design.title || text.untitled;
-    usage?.setThread(ID.test(S.design.thread_id ?? "") ? S.design.thread_id : null);
+    usage?.setThread(
+      ID.test(S.design.thread_id ?? "") ? S.design.thread_id : null,
+    );
     viewer?.reset();
     setOverlay(null);
     renderBanner();
@@ -667,6 +814,8 @@ export function mountPage(root, context) {
     view?.abort();
     view = null;
     loadToken += 1;
+    // A run may have rendered while the design was open: look again.
+    if (S.design) thumbs.delete(S.design.id);
     S.design = null;
     S.loaded = null;
     usage?.setThread(null);
@@ -1008,7 +1157,7 @@ export function mountPage(root, context) {
       const url = fileUrl(entry);
       if (!url) continue;
       // A rewritten image (views run again) has a new time: the browser fetches it anew.
-      const src = `${url}${url.includes("?") ? "&" : "?"}t=${encodeURIComponent(entry.modified_at ?? "")}`;
+      const src = freshUrl(url, entry);
       const figure = element("figure");
       const link = element("a");
       link.href = src;
@@ -1506,6 +1655,8 @@ export function mountPage(root, context) {
 
   return function dispose() {
     stopFollowing();
+    stopThumbs();
+    thumbs.clear();
     view?.abort();
     for (const id of timers) clearTimeout(id);
     timers.clear();

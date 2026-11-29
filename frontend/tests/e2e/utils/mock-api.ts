@@ -75,6 +75,8 @@ export type MockThread = {
   goal_outcome?: ThreadGoalOutcome | null;
   /** Thread search `unread` (a server-originated run changed since it was opened); default false. */
   unread?: boolean;
+  /** `model_name` of the thread's mocked run (the model it ran on); default null. */
+  run_model_name?: string;
 };
 
 export type MockProject = {
@@ -2393,6 +2395,7 @@ export function mockLangGraphAPI(
                   created_at: "2025-01-01T00:00:00Z",
                   updated_at:
                     matchingThread.updated_at ?? "2025-01-01T00:00:00Z",
+                  model_name: matchingThread.run_model_name ?? null,
                 },
               ]
             : [],

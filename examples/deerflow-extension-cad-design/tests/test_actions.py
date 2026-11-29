@@ -28,7 +28,7 @@ async def test_create_makes_a_hidden_owned_thread(designs, runs):
     assert runs.threads == [{"thread_id": "thread-1", "metadata": {"cad_design_id": design["id"], "deerflow_listed": False}}]
     assert design["thread_id"] == "thread-1" and design["title"] == "Bracket"
     listed = await designs.list_designs({}, action_context("alice", runs))
-    assert listed["designs"] == [{"id": design["id"], "title": "Bracket", "updated_at": design["updated_at"], "deleted_at": None}]
+    assert listed["designs"] == [{"id": design["id"], "title": "Bracket", "thread_id": "thread-1", "updated_at": design["updated_at"], "deleted_at": None}]
     assert listed["container"] is False
     assert (await designs.list_designs({}, action_context("bob", runs)))["designs"] == []
 
@@ -104,6 +104,8 @@ async def test_rename_delete_restore_purge(designs, runs):
     await designs.delete_design({"design_id": design["id"]}, context)
     trash = (await designs.list_designs({"trash": True}, context))["designs"]
     assert [d["id"] for d in trash] == [design["id"]] and trash[0]["deleted_at"]
+    # The trash keeps the thread until purge, so its card can show the render too.
+    assert trash[0]["thread_id"] == design["thread_id"]
     await designs.restore_design({"design_id": design["id"]}, context)
     with pytest.raises(AgentRunError):
         await designs.purge_design({"design_id": design["id"]}, context)

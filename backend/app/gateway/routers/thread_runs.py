@@ -349,6 +349,11 @@ class RunResponse(BaseModel):
     middleware_tokens: int = 0
     message_count: int = 0
     stop_reason: str | None = None
+    # The model the run actually used: the requested name at admission, then
+    # the effective one the worker assembled (agent default, `models[0]`,
+    # fallback). A child thread an extension started requests none, so this is
+    # the only place its real model is visible.
+    model_name: str | None = None
 
 
 class ThreadRunsPageResponse(BaseModel):
@@ -634,6 +639,7 @@ def _record_to_response(record: RunRecord) -> RunResponse:
         middleware_tokens=record.middleware_tokens,
         message_count=record.message_count,
         stop_reason=record.stop_reason,
+        model_name=record.model_name,
     )
 
 

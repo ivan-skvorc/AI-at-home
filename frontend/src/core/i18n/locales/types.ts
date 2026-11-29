@@ -1741,6 +1741,17 @@ export interface Translations {
     retryLoadChats: string;
     searchChats: string;
     branchLabel: (title: string, parentTitle: string) => string;
+    /** Conversations an extension created for a chat, listed under it. */
+    subConversations: {
+      /** The collapsed parent row's disclosure button. */
+      show: (count: number, title: string) => string;
+      /** The expanded parent row's disclosure button. */
+      hide: (count: number, title: string) => string;
+      /** Appended to the button's label when a hidden row is unread. */
+      withUnread: (label: string) => string;
+      /** A nested row's label. */
+      label: (title: string, parentTitle: string) => string;
+    };
     loadMoreToSearch: string;
     loadingMore: string;
     loadOlderChats: string;

@@ -22,6 +22,8 @@
 
 import type { LocalSettings } from "@/core/settings/local";
 
+import { holdsWorkflowSelection } from "./deviation-monitor";
+
 /** Thread-metadata key holding the conversation's own workflow selection. */
 export const THREAD_WORKFLOW_METADATA_KEY = "deerflow_workflow";
 
@@ -120,4 +122,91 @@ export function buildThreadWorkflowPatch(
   workflow: ThreadWorkflow,
 ): Record<string, unknown> {
   return { [THREAD_WORKFLOW_METADATA_KEY]: workflow };
+}
+
+/**
+ * The model the conversation's newest run used (`RunRecord.model_name`, the
+ * effective model the worker stored after assembly).
+ *
+ * `undefined` means the runs have not loaded, so a caller can wait rather than
+ * decide on a default; `null` means no run reports one (a run refused before
+ * admission, or one stored before the field existed). The list is newest
+ * first, and a run without a model is skipped rather than ending the search.
+ */
+export function latestRunModelName(
+  runs: readonly { model_name?: unknown }[] | undefined,
+): string | null | undefined {
+  if (runs === undefined) {
+    return undefined;
+  }
+  for (const run of runs) {
+    if (typeof run.model_name === "string" && run.model_name.trim()) {
+      return run.model_name.trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * What an opening conversation adopts, from its own record and its newest
+ * run's model. `undefined` means "wait": what it needs has not loaded yet.
+ *
+ * - An ordinary chat keeps its record: a model picked for one turn would make
+ *   "the last run" misreport the conversation's selection. Without a record it
+ *   adopts the model its last run used, which beats the browser's default.
+ * - A thread an extension created (`preferRunModel`) was never shown in a
+ *   composer, so its run is the only witness of its model, and a record on it
+ *   may be a default an older build wrote there. The run's model wins over the
+ *   record; with neither, it waits, so the browser's default is never recorded
+ *   as what the child ran on.
+ */
+export function seedThreadWorkflow({
+  recorded,
+  runModelName,
+  preferRunModel,
+}: {
+  recorded: ThreadWorkflow | null;
+  runModelName: string | null | undefined;
+  preferRunModel: boolean;
+}): ThreadWorkflow | null | undefined {
+  if (preferRunModel) {
+    if (runModelName === undefined) {
+      return undefined;
+    }
+    if (runModelName) {
+      return { ...(recorded ?? {}), model_name: runModelName };
+    }
+    return recorded ?? undefined;
+  }
+  if (recorded !== null) {
+    return recorded;
+  }
+  if (runModelName === undefined) {
+    return undefined;
+  }
+  return runModelName ? { model_name: runModelName } : null;
+}
+
+/**
+ * Whether the selection this browser holds for a thread wins over `seed`.
+ *
+ * A local selection is what the user is looking at, so it normally wins. The
+ * exception is a local model that only copies the record `seed` replaces: an
+ * older build seeded a child thread's local selection from a default it had
+ * recorded on the thread, and that copy is not a choice anyone made.
+ */
+export function localSelectionWins(
+  override: Record<string, unknown>,
+  seed: ThreadWorkflow,
+  recorded: ThreadWorkflow | null,
+): boolean {
+  if (!holdsWorkflowSelection(override)) {
+    return false;
+  }
+  const replaced = recorded?.model_name;
+  return (
+    replaced === undefined ||
+    seed.model_name === replaced ||
+    override.model_name !== replaced
+  );
 }

@@ -2088,6 +2088,15 @@ export const enUS: Translations = {
     retryLoadChats: "Retry",
     searchChats: "Search chats",
     branchLabel: (title, parentTitle) => `${title}, branch of ${parentTitle}`,
+    subConversations: {
+      show: (count, title) =>
+        `Show ${count} ${count === 1 ? "sub-conversation" : "sub-conversations"} of “${title}”`,
+      hide: (count, title) =>
+        `Hide ${count} ${count === 1 ? "sub-conversation" : "sub-conversations"} of “${title}”`,
+      withUnread: (label) => `${label}, has new activity`,
+      label: (title, parentTitle) =>
+        `${title}, sub-conversation of ${parentTitle}`,
+    },
     loadMoreToSearch: "Load more to search older conversations",
     loadingMore: "Loading more...",
     loadOlderChats: "Load older chats",

@@ -102,7 +102,18 @@ export function textOfMessage(message: Message) {
  * the localized `t.pages.untitled`; export filenames keep the English default.
  */
 export function titleOfThread(thread: AgentThread, untitledLabel = "Untitled") {
-  return thread.values?.title ?? untitledLabel;
+  const title = thread.values?.title;
+  if (typeof title === "string" && title.length > 0) {
+    return title;
+  }
+  // A thread an extension created names itself in `metadata.title` (Script
+  // workflows: "Workflow 1a2b3c4d / step") and has no display title until its
+  // first run ends; show that rather than "Untitled" in the meantime.
+  const metadataTitle: unknown = thread.metadata?.title;
+  if (typeof metadataTitle === "string" && metadataTitle.trim()) {
+    return metadataTitle.trim();
+  }
+  return title ?? untitledLabel;
 }
 
 export function isThreadPinned(thread: Pick<AgentThread, "metadata">) {

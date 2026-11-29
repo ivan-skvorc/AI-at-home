@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-11-28, level 1, "The CAD image builds itself on install and update"
+Synced by change cycle: 2026-11-29, level 1, "Designs under New chat, design thumbnails, sub-conversations under their conversation, the model a child ran on"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -11,7 +11,7 @@ index.
 |---|---|
 | [Chat and the agent loop](chat-and-agent.md) | 19 |
 | [Models and cost](models-and-cost.md) | 11 |
-| [Sidebar and workspace](sidebar-and-workspace.md) | 19 |
+| [Sidebar and workspace](sidebar-and-workspace.md) | 20 |
 | [Generation, media and documents](generation-and-media.md) | 6 |
 | [Tools, skills and integrations](integrations-and-channels.md) | 18 |
 | [Install, run and operate](ops-and-install.md) | 10 |
@@ -128,7 +128,7 @@ flowchart LR
 | `contracts/slash_skill_contract.json` | Skills |
 | `contracts/subagent_status_contract.json` | Delegate to subagents |
 | `contracts/thread_goal_contract.json` | Session goals and todos |
-| `contracts/thread_origin_contract.json` | Chat with the agent, Scheduled tasks, IM channels |
+| `contracts/thread_origin_contract.json` | Chat with the agent, Scheduled tasks, IM channels, Sub-conversations |
 | `contracts/ui_locales.v1.json` | Appearance and language |
 | `backend/*` | ALL |
 | `backend/Dockerfile` | Run the stack |
@@ -229,7 +229,7 @@ flowchart LR
 | `backend/app/gateway/routers/system_prompt.py` | Editable system prompt |
 | `backend/app/gateway/routers/thread_activity.py` | Conversation history and scroll-back |
 | `backend/app/gateway/routers/thread_files.py` | Conversation files and shared folders |
-| `backend/app/gateway/routers/thread_runs.py` | Chat with the agent, Concurrent chats |
+| `backend/app/gateway/routers/thread_runs.py` | Chat with the agent, Concurrent chats, Per-conversation model and mode |
 | `backend/app/gateway/routers/threads.py` | Chat with the agent, Conversation history and scroll-back, Gaslight mode, Per-conversation model and mode, Sidebar chat folders, Conversation titles, Clean-up mode, Deviation monitor |
 | `backend/app/gateway/routers/trash.py` | Archive and trash |
 | `backend/app/gateway/routers/uploads.py` | Upload files |
@@ -480,7 +480,7 @@ flowchart LR
 | `frontend/src/app/share/**` | Share and export a conversation |
 | `frontend/src/app/workspace/*.tsx` | ALL |
 | `frontend/src/app/workspace/agents/**` | Custom agents |
-| `frontend/src/app/workspace/agents/[agent_name]/chats/[thread_id]/page.tsx` | Custom agents, Deviation monitor |
+| `frontend/src/app/workspace/agents/[agent_name]/chats/[thread_id]/page.tsx` | Custom agents, Deviation monitor, Per-conversation model and mode |
 | `frontend/src/app/workspace/agents/generate/**` | Generate an agent from history |
 | `frontend/src/app/workspace/capabilities/**` | Extensions and plugins |
 | `frontend/src/app/workspace/chats/**` | Chat with the agent |
@@ -516,7 +516,7 @@ flowchart LR
 | `frontend/src/components/workspace/channels/**` | IM channels |
 | `frontend/src/components/workspace/chat-cleanup/**` | Clean-up mode |
 | `frontend/src/components/workspace/chat-folder-row.tsx` | Sidebar chat folders |
-| `frontend/src/components/workspace/chats/chat-instance.tsx` | Chat with the agent, Concurrent chats, Deviation monitor |
+| `frontend/src/components/workspace/chats/chat-instance.tsx` | Chat with the agent, Concurrent chats, Deviation monitor, Per-conversation model and mode |
 | `frontend/src/components/workspace/chats/chat-providers.tsx` | Concurrent chats |
 | `frontend/src/components/workspace/chats/keep-alive-chat-viewport.tsx` | Concurrent chats |
 | `frontend/src/components/workspace/chats/use-chat-mode.ts` | Per-conversation model and mode |
@@ -557,10 +557,10 @@ flowchart LR
 | `frontend/src/components/workspace/model-select.tsx` | Sortable model picker |
 | `frontend/src/components/workspace/move-to-project-menu.tsx` | Projects |
 | `frontend/src/components/workspace/plugin-*.tsx` | Extensions and plugins |
-| `frontend/src/components/workspace/projects-section.tsx` | Projects, Select several chats |
+| `frontend/src/components/workspace/projects-section.tsx` | Projects, Select several chats, Sub-conversations |
 | `frontend/src/components/workspace/projects/**` | Projects |
 | `frontend/src/components/workspace/read-aloud-button.tsx` | Grok Imagine and voice |
-| `frontend/src/components/workspace/recent-chat-list.tsx` | Sidebar chat folders, Select several chats, Conversation history and scroll-back |
+| `frontend/src/components/workspace/recent-chat-list.tsx` | Sidebar chat folders, Select several chats, Conversation history and scroll-back, Sub-conversations |
 | `frontend/src/components/workspace/*scheduled-task*.tsx` | Scheduled tasks |
 | `frontend/src/components/workspace/scheduled-tasks/**` | Scheduled tasks |
 | `frontend/src/components/workspace/search-message-window.tsx` | Search conversations, Concurrent chats |
@@ -685,21 +685,25 @@ flowchart LR
 | `frontend/src/core/threads/edit-versions.ts` | Gaslight mode |
 | `frontend/src/core/threads/pending-edit-send.ts` | Gaslight mode |
 | `frontend/src/core/threads/thread-branch-tree.ts` | Gaslight mode |
+| `frontend/src/core/threads/thread-children.ts` | Sub-conversations |
 | `frontend/src/core/threads/export.ts` | Share and export a conversation |
 | `frontend/src/core/threads/hooks.ts` | Chat with the agent, Conversation history and scroll-back, Concurrent chats, Deviation monitor |
 | `frontend/src/core/threads/image-generation.ts` | Local image and video generation |
 | `frontend/src/core/threads/live-chat-slots*.ts*` | Concurrent chats |
 | `frontend/src/core/threads/message-order.ts` | Conversation history and scroll-back |
+| `frontend/src/core/threads/origin.ts` | Chat with the agent, Sub-conversations |
 | `frontend/src/core/threads/run-context.ts` | Per-conversation model and mode, Internet switch, Democracy panels, Plus Ultracode |
 | `frontend/src/core/threads/static-demo.ts` | Docs site and landing page |
 | `frontend/src/core/threads/stream-state.ts` | Chat with the agent, Deviation monitor |
-| `frontend/src/core/threads/thread-list-model.ts` | Sidebar chat folders |
-| `frontend/src/core/threads/thread-search-query.ts` | Search conversations |
+| `frontend/src/core/threads/thread-list-model.ts` | Sidebar chat folders, Sub-conversations |
+| `frontend/src/core/threads/thread-search-query.ts` | Search conversations, Sub-conversations |
 | `frontend/src/core/threads/thread-selection.ts` | Select several chats |
 | `frontend/src/core/threads/thread-workflow.ts` | Per-conversation model and mode |
 | `frontend/src/core/threads/token-usage.ts` | Live cost overview, Spend caps and run limits |
 | `frontend/src/core/threads/tool-approvals.ts` | Clarifications and tool approvals |
 | `frontend/src/core/threads/ultracode.ts` | Plus Ultracode |
+| `frontend/src/core/threads/use-expanded-parents.ts` | Sub-conversations |
+| `frontend/src/core/threads/use-sidebar-thread-list.ts` | Sub-conversations, Sidebar chat folders |
 | `frontend/src/core/todos/**` | Session goals and todos |
 | `frontend/src/core/tools/**` | Chat with the agent |
 | `frontend/src/core/trash/**` | Archive and trash |

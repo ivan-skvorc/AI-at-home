@@ -33,6 +33,14 @@ a{color:var(--primary)}
 .card .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card .meta{font-size:12px;color:var(--muted-foreground)}
 .card .actions{display:flex;gap:6px;flex-wrap:wrap}
+/* The list thumbnail shows the top-left quarter of the newest shaded render:
+   cadkit.py _shaded draws iso, front, right and top on a 2x2 grid of a
+   1320x990 figure, so each quarter is 4:3 and the image at twice the box's
+   width puts the iso view in it. cadkit is hash-pinned, so a layout change
+   comes with a review of this. */
+.card .thumb{display:block;position:relative;aspect-ratio:4/3;overflow:hidden;margin-bottom:6px;border:1px solid var(--border);border-radius:6px;background:var(--muted)}
+.card .thumb img{display:block;width:200%;max-width:none;height:auto;background:#fff}
+.card .thumb.none{display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--muted-foreground)}
 .empty{padding:32px 16px;text-align:center;color:var(--muted-foreground)}
 /* design */
 .design{flex:1;min-height:0;display:flex;flex-direction:column}

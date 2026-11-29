@@ -162,7 +162,17 @@ export type PluginSurface = {
   slot: SurfaceSlot;
   title: string;
   /** Optional sidebar entry for a page surface; the host owns its URL. */
-  navigation?: { label: string; labelZh?: string; icon?: string };
+  navigation?: {
+    label: string;
+    labelZh?: string;
+    icon?: string;
+    /**
+     * "start" marks a page that starts a piece of work: the host lists it
+     * under New chat. The default "extensions" lists it in the Extensions
+     * group. A value this host does not know reads as the default.
+     */
+    placement?: "start" | "extensions";
+  };
   /** "full" mounts the page edge to edge under the header, without a title or page scroll. */
   layout?: "column" | "full";
   /** Mount synchronously; async work must observe context.signal. */

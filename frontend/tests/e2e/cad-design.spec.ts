@@ -56,6 +56,15 @@ const send = (page: Page) =>
   page.getByRole("button", { name: "Send", exact: true }).click();
 const tab = (page: Page, name: string) =>
   page.getByRole("tab", { name, exact: true });
+/** A design's card on the list; CSS selectors reach into the page's open shadow root. */
+const card = (page: Page, title: string) =>
+  page.locator("li.card").filter({ hasText: title });
+const thumbnail = (page: Page, title: string) =>
+  card(page, title).locator(".thumb img");
+const render = (n: number) =>
+  new RegExp(
+    `/artifacts/mnt/user-data/outputs/design/v${n}/views/shaded\\.png\\?t=`,
+  );
 
 test("a prompt streams the run and the preview shows the new version's bodies, views, checks, code and files", async ({
   page,
@@ -70,9 +79,16 @@ test("a prompt streams the run and the preview shows the new version's bodies, v
   await expect(page.locator("main .max-w-6xl")).toHaveCount(0);
   const box = (await surface.boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(900 - 56 - 2);
+  // The surface asks for navigation.placement "start": the sidebar lists
+  // Designs in its header under New chat, once, not in an Extensions group.
+  await expect(
+    page
+      .locator('[data-sidebar="header"]')
+      .getByRole("link", { name: "Designs", exact: true }),
+  ).toHaveAttribute("href", pageURL);
   await expect(
     page.getByRole("link", { name: "Designs", exact: true }),
-  ).toHaveAttribute("href", pageURL);
+  ).toHaveCount(1);
   await expect(
     page.getByText("make sandbox-enable MODE=container"),
   ).toHaveCount(0);
@@ -182,6 +198,87 @@ test("a prompt streams the run and the preview shows the new version's bodies, v
   await expect(
     page.getByRole("link", { name: "Download report.json" }),
   ).toBeVisible();
+});
+
+test("each card shows its design's newest render, an older version's when the newest has none, or says there is none", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  await backend.seed("Empty", 0);
+  const older = await backend.seed("Older", 2);
+  backend.dropViews(older, 2);
+  const bracket = await backend.seed("Bracket", 2);
+  const listed = bracket.updated_at;
+  await page.goto(pageURL);
+
+  await expect(thumbnail(page, "Bracket")).toHaveAttribute("src", render(2));
+  await expect(card(page, "Bracket").getByText(/^v2 · /)).toBeVisible();
+  await expect
+    .poll(() =>
+      thumbnail(page, "Bracket").evaluate(
+        (image: HTMLImageElement) => image.complete && image.naturalWidth,
+      ),
+    )
+    .toBe(1);
+  // v2 rendered no views: the card shows v1's, and says it is v1's.
+  await expect(thumbnail(page, "Older")).toHaveAttribute("src", render(1));
+  await expect(card(page, "Older").getByText(/^v1 · /)).toBeVisible();
+  await expect(card(page, "Empty").getByText("No render yet")).toBeVisible();
+  await expect(card(page, "Empty").locator("img")).toHaveCount(0);
+  // The thumbnail is decorative: it adds nothing to the card button's name.
+  await expect(page.getByRole("button", { name: /No render yet/ })).toHaveCount(
+    0,
+  );
+
+  // A run renders v3. Its own updates to the design's time are undone, as
+  // when you leave while it is still running: closing the design alone makes
+  // its card look again.
+  await page.getByRole("button", { name: /Bracket/ }).click();
+  const version = page.getByRole("combobox", { name: "Version" });
+  await expect(version).toHaveValue("2");
+  await prompt(page).fill("Make the peg taller");
+  await send(page);
+  await expect(version).toHaveValue("3");
+  await expect(prompt(page)).toBeEnabled();
+  bracket.updated_at = listed;
+  await page.getByRole("button", { name: "← Designs" }).click();
+  await expect(thumbnail(page, "Bracket")).toHaveAttribute("src", render(3));
+  await expect(card(page, "Bracket").getByText(/^v3 · /)).toBeVisible();
+  await expect(thumbnail(page, "Older")).toHaveAttribute("src", render(1));
+});
+
+test("a card looks for its render only when it scrolls near view", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  for (let i = 1; i <= 40; i++)
+    await backend.seed(`Part ${String(i).padStart(2, "0")}`);
+  await page.goto(pageURL);
+  const lookups = () =>
+    backend.fileRequests.filter((request) => request === `list ${FOLDER}`)
+      .length;
+
+  await expect(thumbnail(page, "Part 01")).toHaveAttribute("src", render(1));
+  // Wait until the lookups stop: the cards in or near view are done, and the
+  // ones further down have not listed their folders.
+  let seen = -1;
+  await expect
+    .poll(
+      () => {
+        const now = lookups();
+        const settled = now === seen;
+        seen = now;
+        return settled;
+      },
+      { intervals: [500] },
+    )
+    .toBe(true);
+  expect(seen).toBeLessThan(40);
+  await expect(thumbnail(page, "Part 40")).toHaveCount(0);
+
+  await card(page, "Part 40").scrollIntoViewIfNeeded();
+  await expect(thumbnail(page, "Part 40")).toHaveAttribute("src", render(1));
+  expect(lookups()).toBeGreaterThan(seen);
 });
 
 test("the composer's model picker, mode and effort choose the run, and the prompt carries the chat's run context", async ({

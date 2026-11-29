@@ -96,6 +96,7 @@ flowchart LR
   leadAgent --> llm
   worker --> runDb
   hist --> runDb
+  mode --> runDb
   hist --> checkpoints
   gasl --> checkpoints
   mem --> memStore
@@ -127,12 +128,12 @@ External: none
 Tests: backend/tests/test_run_history_durability.py, backend/tests/test_run_event_store.py, backend/tests/test_thread_activity_router.py, backend/tests/test_checkpoint_lineage.py, frontend/tests/e2e/thread-history.spec.ts, frontend/tests/unit/components/workspace/messages/virtual-message-list.test.ts
 
 ### Per-conversation model and mode
-What: every conversation keeps its own model, subagent model, composer mode (flash, thinking, pro, ultra) and reasoning effort, recorded on the thread, including after an edit.
+What: every conversation keeps its own model, subagent model, composer mode (flash, thinking, pro, ultra) and reasoning effort, recorded on the thread, including after an edit; a conversation an extension started shows the model its run used (RunResponse.model_name).
 Entry points: composer model picker and mode menu, PATCH /api/threads/{thread_id}, PATCH /api/v1/auth/preferences
-Files: frontend/src/components/workspace/chats/use-thread-workflow-memory.ts, frontend/src/components/workspace/chats/use-chat-mode.ts, frontend/src/core/threads/thread-workflow.ts, frontend/src/core/threads/run-context.ts, frontend/src/core/models/control.ts, frontend/src/core/settings/user-preferences.ts, frontend/src/components/workspace/mode-hover-guide.tsx, backend/app/gateway/routers/user_preferences.py, backend/packages/harness/deerflow/models/selection.py, backend/packages/harness/deerflow/persistence/thread_meta/base.py
+Files: frontend/src/components/workspace/chats/use-thread-workflow-memory.ts, frontend/src/components/workspace/chats/chat-instance.tsx, frontend/src/app/workspace/agents/[agent_name]/chats/[thread_id]/page.tsx, backend/app/gateway/routers/thread_runs.py, frontend/src/components/workspace/chats/use-chat-mode.ts, frontend/src/core/threads/thread-workflow.ts, frontend/src/core/threads/run-context.ts, frontend/src/core/models/control.ts, frontend/src/core/settings/user-preferences.ts, frontend/src/components/workspace/mode-hover-guide.tsx, backend/app/gateway/routers/user_preferences.py, backend/packages/harness/deerflow/models/selection.py, backend/packages/harness/deerflow/persistence/thread_meta/base.py
 Data: thread_meta (deerflow_workflow metadata), user preferences
 External: none
-Tests: backend/tests/test_thread_workflow_metadata.py, backend/tests/test_user_preferences.py, backend/tests/test_model_selection.py, frontend/tests/unit/core/threads/thread-workflow.test.ts, frontend/tests/unit/core/settings/thread-context-isolation.dom.test.ts, frontend/tests/e2e/thread-workflow-memory.spec.ts
+Tests: backend/tests/test_thread_workflow_metadata.py, backend/tests/test_user_preferences.py, backend/tests/test_model_selection.py, backend/tests/test_thread_runs_page.py, frontend/tests/unit/core/threads/thread-workflow.test.ts, frontend/tests/unit/components/chats/thread-workflow-memory.dom.test.tsx, frontend/tests/unit/core/settings/thread-context-isolation.dom.test.ts, frontend/tests/e2e/thread-workflow-memory.spec.ts, frontend/tests/e2e/child-thread-model.spec.ts
 
 ### Concurrent chats
 What: a chat you leave keeps streaming in the background (live chat slots) and two conversations can run at once, while two runs in one thread still serialize.

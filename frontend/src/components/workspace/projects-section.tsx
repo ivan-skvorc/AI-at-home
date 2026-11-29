@@ -41,12 +41,15 @@ import { useI18n } from "@/core/i18n/hooks";
 import { useCreateProject, useProjects, type Project } from "@/core/projects";
 import { useLocalSettings } from "@/core/settings";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
-import { useInfiniteThreads } from "@/core/threads/hooks";
-import { flattenThreadBranches } from "@/core/threads/thread-branch-tree";
-import { buildThreadListModel } from "@/core/threads/thread-list-model";
+import {
+  effectiveProjectIdOf,
+  flattenSidebarRows,
+  type SidebarNesting,
+} from "@/core/threads/thread-children";
 import type { AgentThread } from "@/core/threads/types";
-import { pathOfThread, projectIdOfThread } from "@/core/threads/utils";
-import { env } from "@/env";
+import { useExpandedParents } from "@/core/threads/use-expanded-parents";
+import { useSidebarThreadList } from "@/core/threads/use-sidebar-thread-list";
+import { pathOfThread } from "@/core/threads/utils";
 import { isIMEComposing } from "@/lib/ime";
 
 import { ThreadSidebarItem } from "./recent-chat-list";
@@ -56,14 +59,20 @@ function projectPath(projectId: string): string {
   return `/workspace/projects/${projectId}`;
 }
 
+/** Stable empty group, so a project without chats keeps its memoized rows. */
+const EMPTY_THREADS: readonly AgentThread[] = [];
+
 function ProjectThreadGroup({
   project,
   threads,
+  nesting,
   recentThreadId,
   selectionRank,
 }: {
   project: Project;
   threads: readonly AgentThread[];
+  /** Which thread nests under which (`useSidebarThreadList`). */
+  nesting: SidebarNesting;
   /** Global most-recent thread id — mirrors flat mode's `threads[0]?.thread_id`. */
   recentThreadId: string | undefined;
   /** This group's place among the sidebar's groups, for range selection. */
@@ -72,16 +81,20 @@ function ProjectThreadGroup({
   const pathname = usePathname();
   const [open, setOpen] = useState(true);
   const href = projectPath(project.id);
-  const branchEntries = useMemo(
-    () => flattenThreadBranches([...threads]),
-    [threads],
+  // The same expanded set as the root list: a conversation's group is open or
+  // closed wherever it renders.
+  const { expanded, toggle } = useExpandedParents();
+  const rows = useMemo(
+    () => flattenSidebarRows(threads, nesting, expanded),
+    [expanded, nesting, threads],
   );
   // The rows stay selectable like any chat row, so the group publishes the
   // order it renders them in — above the folder tree, and nothing while it is
-  // collapsed — for a shift-click range that runs across groups.
+  // collapsed (the group, or a conversation's sub-conversations) — for a
+  // shift-click range that runs across groups.
   const selectionOrder = useMemo(
-    () => (open ? branchEntries.map((entry) => entry.thread.thread_id) : null),
-    [branchEntries, open],
+    () => (open ? rows.threads.map((thread) => thread.thread_id) : null),
+    [rows, open],
   );
   useRegisterSelectionOrder(
     `project:${project.id}`,
@@ -108,15 +121,28 @@ function ProjectThreadGroup({
       </SidebarMenuItem>
       <CollapsibleContent>
         <SidebarMenu className="border-sidebar-border ml-4 w-auto border-l pl-2">
-          {branchEntries.map((entry) => (
-            <ThreadSidebarItem
-              key={entry.thread.thread_id}
-              thread={entry.thread}
-              isActive={pathOfThread(entry.thread) === pathname}
-              branchEntry={entry}
-              recentThreadId={recentThreadId}
-            />
-          ))}
+          {rows.threads.map((thread) => {
+            const row = rows.rowsById.get(thread.thread_id);
+            return (
+              <ThreadSidebarItem
+                key={thread.thread_id}
+                thread={thread}
+                isActive={pathOfThread(thread) === pathname}
+                branchEntry={row?.branchEntry}
+                nestDepth={row?.nestDepth}
+                extensionParent={row?.extensionParent}
+                subConversations={
+                  row?.children
+                    ? {
+                        ...row.children,
+                        onToggle: () => toggle(thread.thread_id),
+                      }
+                    : undefined
+                }
+                recentThreadId={recentThreadId}
+              />
+            );
+          })}
         </SidebarMenu>
       </CollapsibleContent>
     </Collapsible>
@@ -126,11 +152,13 @@ function ProjectThreadGroup({
 function ArchivedProjectsGroup({
   projects,
   threadsByProject,
+  nesting,
   recentThreadId,
   selectionRankOffset,
 }: {
   projects: readonly Project[];
   threadsByProject: ReadonlyMap<string, readonly AgentThread[]>;
+  nesting: SidebarNesting;
   recentThreadId: string | undefined;
   /** Ranks continue after the active projects' groups. */
   selectionRankOffset: number;
@@ -154,7 +182,8 @@ function ArchivedProjectsGroup({
             <ProjectThreadGroup
               key={project.id}
               project={project}
-              threads={threadsByProject.get(project.id) ?? []}
+              threads={threadsByProject.get(project.id) ?? EMPTY_THREADS}
+              nesting={nesting}
               recentThreadId={recentThreadId}
               selectionRank={selectionRankOffset + index}
             />
@@ -173,43 +202,26 @@ function ArchivedProjectsGroup({
 function GroupedProjectList() {
   const { data: activeProjects } = useProjects("active");
   const { data: archivedProjects } = useProjects("archived");
-  const { data: infiniteThreads } = useInfiniteThreads({
-    archived:
-      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ? undefined : false,
-  });
   const { thread_id: threadIdFromPath } = useParams<{
     thread_id: string;
     agent_name?: string;
   }>();
-  const threadListModel = useMemo(
-    () => buildThreadListModel(infiniteThreads?.pages ?? []),
-    [infiniteThreads?.pages],
-  );
-  // Same value flat mode passes to `ThreadSidebarItem` — the global most-recent
-  // thread, NOT the capped displayedThreads or any group-local first entry.
-  const globalRecentThreadId = threadListModel.threads[0]?.thread_id;
-  // Mirror `RecentChatList`'s active-thread exception: the path-active thread
-  // is appended even when it falls beyond the unpinned display cap, so it
-  // must join the partition input too — otherwise an active assigned chat
-  // renders in neither the flat list nor its project group.
-  const partitionableThreads = useMemo(() => {
-    if (
-      !threadIdFromPath ||
-      threadListModel.displayedThreads.some(
-        (thread) => thread.thread_id === threadIdFromPath,
-      )
-    ) {
-      return threadListModel.displayedThreads;
-    }
-    const activeThread = threadListModel.byId.get(threadIdFromPath);
-    return activeThread
-      ? [...threadListModel.displayedThreads, activeThread]
-      : threadListModel.displayedThreads;
-  }, [threadIdFromPath, threadListModel]);
+  // The same list `RecentChatList` reads (one query, deduplicated): the loaded
+  // pages, the parents of loaded sub-conversations, and the path-active thread
+  // even past the display cap — otherwise an active assigned chat renders in
+  // neither the flat list nor its project group. `recentThreadId` is the
+  // global most-recent thread, the value flat mode passes to the row too.
+  const {
+    displayedThreads: partitionableThreads,
+    nesting,
+    recentThreadId: globalRecentThreadId,
+  } = useSidebarThreadList(threadIdFromPath);
+  // A sub-conversation joins its parent's group unless it has a project of
+  // its own.
   const threadsByProject = useMemo(() => {
     const grouped = new Map<string, AgentThread[]>();
     for (const thread of partitionableThreads) {
-      const projectId = projectIdOfThread(thread);
+      const projectId = effectiveProjectIdOf(thread, nesting);
       if (projectId === null) {
         continue;
       }
@@ -221,7 +233,7 @@ function GroupedProjectList() {
       }
     }
     return grouped;
-  }, [partitionableThreads]);
+  }, [nesting, partitionableThreads]);
 
   if (
     (!activeProjects || activeProjects.length === 0) &&
@@ -235,7 +247,8 @@ function GroupedProjectList() {
         <ProjectThreadGroup
           key={project.id}
           project={project}
-          threads={threadsByProject.get(project.id) ?? []}
+          threads={threadsByProject.get(project.id) ?? EMPTY_THREADS}
+          nesting={nesting}
           recentThreadId={globalRecentThreadId}
           selectionRank={index}
         />
@@ -244,6 +257,7 @@ function GroupedProjectList() {
         <ArchivedProjectsGroup
           projects={archivedProjects}
           threadsByProject={threadsByProject}
+          nesting={nesting}
           recentThreadId={globalRecentThreadId}
           selectionRankOffset={activeProjects?.length ?? 0}
         />

@@ -643,11 +643,20 @@ GET /api/langgraph/threads/{thread_id}/runs
     {
       "run_id": "run123",
       "status": "success",
+      "model_name": "my-model",
       "created_at": "2024-01-15T10:30:00Z"
     }
   ]
 }
 ```
+
+Every run object the Gateway returns (`GET /api/threads/{thread_id}/runs`,
+`/runs/page`, `/runs/{run_id}` and the run-create responses) carries
+`model_name`: the model the run used, after the agent's default, the first
+configured model or a fallback was resolved. It is the requested name until the
+run is assembled, and `null` when the run recorded no model. The web client
+reads it to show the model a conversation an extension started actually ran on,
+because such a conversation records no selection of its own.
 
 #### Stream Run
 

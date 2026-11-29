@@ -81,16 +81,21 @@ import {
   selectThreadModel,
 } from "@/core/settings/store";
 import { createThread } from "@/core/threads/api";
-import { holdsWorkflowSelection } from "@/core/threads/deviation-monitor";
 import {
   INFINITE_THREADS_QUERY_KEY_PREFIX,
   useThreadMetadata,
+  useThreadRuns,
   useThreadStream,
   useThreadTokenUsage,
 } from "@/core/threads/hooks";
 import { useMaybeLiveChatSlots } from "@/core/threads/live-chat-slots-context";
+import { threadOriginOf } from "@/core/threads/origin";
 import { modeUsesSubagents } from "@/core/threads/run-context";
-import type { ThreadWorkflow } from "@/core/threads/thread-workflow";
+import {
+  latestRunModelName,
+  localSelectionWins,
+  type ThreadWorkflow,
+} from "@/core/threads/thread-workflow";
 import {
   selectContextUsage,
   threadTokenUsageToCostSummary,
@@ -235,6 +240,12 @@ function ChatInstanceContent({
   // change (and re-claiming nothing, since the stash is already consumed).
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  // The runs list, for the model the newest run used. Same query key as the
+  // one `useThreadStream` reads, so this shares its cache and adds no request.
+  const threadRuns = useThreadRuns(
+    isNewThread || isMock ? undefined : threadId,
+    { enabled: !isMock },
+  );
   // A conversation remembers what it was running with (model, subagent model,
   // mode, reasoning effort). The local per-thread store only knows the chats
   // this browser has touched, so without this an older conversation opened
@@ -244,21 +255,39 @@ function ChatInstanceContent({
     isNewThread,
     isMock,
     metadata: threadMetadata.data?.metadata,
+    // A failed read is "no run model", or seeding would wait forever: the
+    // query does not retry.
+    runModelName: threadRuns.isError
+      ? null
+      : latestRunModelName(threadRuns.data),
+    // A child thread an extension started was never shown in a composer: the
+    // model its run used is the only witness of what it ran on.
+    preferRunModel: threadMetadata.data
+      ? threadOriginOf(threadMetadata.data)?.kind === "extension"
+      : false,
     context: settings.context,
     applyWorkflow: useCallback(
-      (workflow: ThreadWorkflow) => {
+      (workflow: ThreadWorkflow, recorded: ThreadWorkflow | null) => {
         // A selection this browser already holds for the thread wins: it is
         // what the user is looking at. The record is the fallback for a chat
         // this browser has not seen before.
         // A deviation monitor choice alone (a new chat gets one from the
-        // Settings default) is not a workflow selection.
-        if (holdsWorkflowSelection(getThreadContextOverride(threadId))) {
-          return;
+        // Settings default) is not a workflow selection, and neither is a
+        // local copy of the stale record a run's model replaces.
+        if (
+          localSelectionWins(
+            getThreadContextOverride(threadId),
+            workflow,
+            recorded,
+          )
+        ) {
+          return false;
         }
         setSettings("context", {
           ...settingsRef.current.context,
           ...workflow,
         } as typeof settingsRef.current.context);
+        return true;
       },
       [setSettings, threadId],
     ),

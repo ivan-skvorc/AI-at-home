@@ -6,6 +6,7 @@ import {
   rs,
   test,
 } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -126,12 +127,23 @@ function install(
 }
 
 function renderPage() {
+  // A plugin page also offers the chat header's usage indicator (threadUsage),
+  // which reads its thread's usage through react-query.
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   return render(
-    <I18nContext.Provider
-      value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
-    >
-      <PluginSurfaces slot="page" namespace="cad-design" surfaceId="designs" />
-    </I18nContext.Provider>,
+    <QueryClientProvider client={client}>
+      <I18nContext.Provider
+        value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
+      >
+        <PluginSurfaces
+          slot="page"
+          namespace="cad-design"
+          surfaceId="designs"
+        />
+      </I18nContext.Provider>
+    </QueryClientProvider>,
   );
 }
 

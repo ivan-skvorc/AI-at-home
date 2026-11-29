@@ -54,6 +54,8 @@ rs.mock("@/core/api/fetcher", () => ({
 }));
 rs.mock("@/core/folder-ledger/events", () => ({
   notifyThreadsDeleted: mocks.notifyThreadsDeleted,
+  // The sidebar's parent lookup listens for deletions.
+  listenForDeletedThreads: () => () => undefined,
 }));
 rs.mock("@/core/threads/chat-folders-api", () => ({
   fetchChatFolders: async () => null,
@@ -85,6 +87,7 @@ import {
 import { THREAD_SELECTING_ATTRIBUTE } from "@/core/threads/thread-selection";
 import type { AgentThread } from "@/core/threads/types";
 import { CHAT_FOLDERS_QUERY_KEY } from "@/core/threads/use-chat-folders";
+import { EXPANDED_PARENTS_STORAGE_KEY } from "@/core/threads/use-expanded-parents";
 
 const WORK = "folder-work";
 
@@ -117,7 +120,12 @@ const clients: QueryClient[] = [];
 function renderSidebar({
   withProvider = true,
   permissions,
-}: { withProvider?: boolean; permissions?: string[] } = {}) {
+  threads = THREADS,
+}: {
+  withProvider?: boolean;
+  permissions?: string[];
+  threads?: AgentThread[];
+} = {}) {
   document.cookie = "locale=en-US; path=/";
   window.localStorage.setItem(
     CHAT_FOLDERS_EXPANDED_STORAGE_KEY,
@@ -133,7 +141,7 @@ function renderSidebar({
   queryClient.setQueryData<InfiniteThreadsData>(
     [...INFINITE_THREADS_QUERY_KEY_PREFIX, { archived: false }],
     {
-      pages: [{ threads: THREADS, hiddenCount: 0, hasMore: false }],
+      pages: [{ threads, hiddenCount: 0, hasMore: false }],
       pageParams: [0],
     },
   );
@@ -615,5 +623,69 @@ describe("sidebar multi-select", () => {
     fireEvent.click(cleanupButton);
     const stub = await screen.findByTestId("cleanup-dialog-stub");
     expect(stub.textContent?.split(",").sort()).toEqual(["r3", "w2"]);
+  });
+});
+
+describe("sidebar multi-select over sub-conversations", () => {
+  const step = (id: string, title: string): AgentThread => {
+    const base = thread(id, title);
+    return {
+      ...base,
+      metadata: {
+        deerflow_origin: {
+          kind: "extension",
+          namespace: "community.workflows",
+        },
+        deerflow_parent_thread_id: "p1",
+      },
+    };
+  };
+  const FAMILY = [
+    thread("r1", "Root one"),
+    thread("p1", "Plan the launch"),
+    step("s1", "Launch step one"),
+    step("s2", "Launch step two"),
+    thread("r2", "Root two"),
+  ];
+
+  test("a range runs through an open group's rows and skips a closed group's", async () => {
+    window.localStorage.setItem(
+      EXPANDED_PARENTS_STORAGE_KEY,
+      JSON.stringify(["p1"]),
+    );
+    renderSidebar({ threads: FAMILY });
+    await startSelecting();
+    // Rendered order: Root one, Plan the launch, its two steps, Root two.
+    fireEvent.click(checkbox("Root one"));
+    fireEvent.click(checkbox("Root two"), { shiftKey: true });
+    expect(selectedCount()).toBe("5 selected");
+    expect(checkbox("Launch step two").checked).toBe(true);
+
+    // The parent's checkbox moves past the disclosure, both beside the link.
+    const toggle = screen.getByTestId("thread-children-toggle");
+    expect(checkbox("Plan the launch").parentElement).toBe(
+      toggle.parentElement,
+    );
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("chat-selection-toolbar")).toBeNull(),
+    );
+    fireEvent.click(toggle);
+    await startSelecting();
+    fireEvent.click(checkbox("Root one"));
+    fireEvent.click(checkbox("Root two"), { shiftKey: true });
+    expect(selectedCount()).toBe("3 selected");
+    expect(screen.queryByRole("checkbox", { name: /Launch step/ })).toBeNull();
+
+    // A ticked parent is only the parent: its steps stay unticked.
+    fireEvent.click(checkbox("Root one"));
+    fireEvent.click(checkbox("Root two"));
+    expect(checkbox("Plan the launch").checked).toBe(true);
+    expect(selectedCount()).toBe("1 selected");
+    fireEvent.click(toggle);
+    expect(checkbox("Launch step one").checked).toBe(false);
+    expect(checkbox("Launch step two").checked).toBe(false);
+    expect(selectedCount()).toBe("1 selected");
   });
 });
