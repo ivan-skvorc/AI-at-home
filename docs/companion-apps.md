@@ -1,6 +1,6 @@
 # Companion apps — StocktonRich and FrontalRobotomy
 
-The design behind roadmap items 40–42. Read this before dispatching any of them.
+The design behind roadmap items 40–42 and 65–68. Read this before dispatching any of them.
 The items are the units of work; this file is the contract they share, including
 the look, so two agents don't invent two themes.
 
@@ -8,7 +8,7 @@ Nothing here is built yet. StocktonRich and FrontalRobotomy stay their own
 repositories and their own processes. This fork does not absorb their code, and
 it does not start training models. That last point is already a decision — see
 [roadmap.md](../roadmap.md), *Deliberately not on this roadmap*, "Fine-tuning or
-LoRA training on the host". Items 40–42 do not reverse it.
+LoRA training on the host". Items 40–42 and 65–68 do not reverse it.
 
 ## What is being united
 
@@ -16,7 +16,7 @@ LoRA training on the host". Items 40–42 do not reverse it.
 | --- | --- | --- | --- |
 | **AI-at-home** | this fork of [bytedance/deer-flow](https://github.com/bytedance/deer-flow) | The chat, the agents, the model list, the Grok sign-in | Nginx on port 2026, over Tailscale |
 | **StocktonRich** | [ivan-skvorc/StocktonRich](https://github.com/ivan-skvorc/StocktonRich) (private) | newsdesk, the newsroom and stock-picking assistant, plus insider, the bills and lobbying ledger, in the same image | newsdesk on `127.0.0.1:2028`, insider on `127.0.0.1:2029` (Tailscale Serve on 8029). Glance reads newsdesk's status bar |
-| **FrontalRobotomy** | [ivan-skvorc/FrontalRobotomy](https://github.com/ivan-skvorc/FrontalRobotomy) (private) | Tunes small open models into coding specialists. The page scores and trains; a real GPU run through it is still ahead | Loopback `127.0.0.1:8742`. `compose.yaml` is the page on the home server |
+| **FrontalRobotomy** | [ivan-skvorc/FrontalRobotomy](https://github.com/ivan-skvorc/FrontalRobotomy) (private) | Tunes small open models into coding specialists. The page scores and trains, and has run on a real GPU; its tunes sit in this fork's Ollama as `fr-…` models | Loopback `127.0.0.1:8742`. `compose.yaml` is the page on the home server |
 
 insider is not a third splash button. It already lives inside the StocktonRich
 stack and already shares newsdesk's look. One Stockton button opens newsdesk;
@@ -157,7 +157,7 @@ training page is not a launcher.
 
 Prefer a path on this fork's own origin, proxied by nginx
 (`docker/nginx/nginx.conf` and `nginx.local.conf`, and the dev config beside
-them): `/apps/newsdesk/` and `/apps/frontal/`. One origin means one Tailscale
+them): `/apps/newsdesk/`. One origin means one Tailscale
 certificate and a theme the button can actually hand over.
 
 newsdesk refuses every page except `/healthz` without a `Tailscale-User-Login`
@@ -167,8 +167,10 @@ strips the header, the button opens a login wall and the integration has
 failed. insider is not proxied separately; it stays on its own Serve port,
 linked from newsdesk as it is today.
 
-FrontalRobotomy binds loopback and has no login. Proxying it is what keeps it
-off the LAN. Do not publish `8742` to do this.
+FrontalRobotomy binds loopback and has no login. This fork's nginx has no login of its own
+either, so a proxied path would be guarded by nothing, and that page can start a training
+run. The page keeps its own address behind its own credential, and the welcome button
+opens that address. Do not publish `8742`.
 
 The URLs are operator config in `config.yaml` (where the other things that
 cause code to run already live — not in `extensions_config.json`). Empty means
@@ -242,6 +244,23 @@ the wordmark at weight 600, the current page an underline (newsdesk) or weight
 600 (FrontalRobotomy) — pick the underline, it's already the quieter of the
 two. Muted links for the utility pages (Runs, Settings, doctor). No new
 illustration.
+
+## Specialists — items 65–68
+
+A specialist is a small model FrontalRobotomy tuned to write one language or library in
+blocks. It is not a model for this fork's list: it answers one exact prompt with a block
+program and calls no tools. Four things follow.
+
+- **A name.** Every model FrontalRobotomy puts into Ollama starts with `fr-`. This fork's
+  sync keeps those out of every picker (item 65).
+- **A runtime.** FrontalRobotomy's runtime is a small process beside this fork that holds
+  the harness, the roster of scored specialists and the call that has one write a segment.
+  This fork never imports it and never trains.
+- **A page.** Settings → Specialists asks that runtime to find, fetch, score and remove a
+  published specialist, on an admin's press (item 67). No agent can.
+- **A tool.** The `coder` subagent reaches a specialist through one MCP tool, checks what
+  comes back, and builds and tests it (item 68). Each call takes the card's lock for that
+  call only (item 42).
 
 ## Item 42 — one card, one turn
 
