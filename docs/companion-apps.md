@@ -6,9 +6,11 @@ the look, so two agents don't invent two themes.
 
 Nothing here is built yet. StocktonRich and FrontalRobotomy stay their own
 repositories and their own processes. This fork does not absorb their code, and
-it does not start training models. That last point is already a decision — see
-[roadmap.md](../roadmap.md), *Deliberately not on this roadmap*, "Fine-tuning or
-LoRA training on the host". Items 40–42 and 65–68 do not reverse it.
+it does not train models. Item 67's level 3 asks FrontalRobotomy to queue a run,
+on an admin's yes or a preset inside the operator's ceiling, and the run stays
+there. Not training here is already a decision — see [roadmap.md](../roadmap.md),
+*Deliberately not on this roadmap*, "Fine-tuning or LoRA training on the host".
+Items 40–42 and 65–68 do not reverse it.
 
 ## What is being united
 
@@ -80,9 +82,11 @@ newsdesk already *reads* this fork, it does not *use* it:
 
 FrontalRobotomy shares less. It talks to Ollama through
 `frontalrobotomy/ollama/client.py` and has no `config.yaml`, no API keys and no
-Grok sign-in. Its teacher is an Ollama model. The big model that will one day
-conduct the specialists is FrontalRobotomy roadmap item 12, and it is not built.
-When it is, it should be a name from this fork's list, not a third client.
+Grok sign-in. Its teacher is an Ollama model. In this fork the lead and the
+`coder` subagent conduct the specialists, on models from this fork's list
+(item 68). FrontalRobotomy's own orchestrator is its roadmap item 12, and it is
+not built. When it is, its big model should be a name from this fork's list,
+not a third client.
 
 ## Item 40 — one model plane
 
@@ -254,8 +258,10 @@ program and calls no tools. Four things follow.
 - **A name.** Every model FrontalRobotomy puts into Ollama starts with `fr-`. This fork's
   sync keeps those out of every picker (item 65).
 - **A runtime.** FrontalRobotomy's runtime is a small process beside this fork that holds
-  the harness, the roster of scored specialists and the call that has one write a segment.
-  This fork never imports it and never trains.
+  the harness, the roster of specialists and their scores, the levels, and the calls that
+  write a segment, check a segment and list the specialists. This fork never imports the
+  runtime and never trains; at level 3 it asks the runtime's door to queue a run, and the
+  run stays there (item 67).
 - **A page, and three levels.** Settings → Specialists asks that runtime to find, fetch,
   score and remove a published specialist. For a language nobody is installed for, a level
   says how far this fork goes by itself — use what is here, fetch one, or ask

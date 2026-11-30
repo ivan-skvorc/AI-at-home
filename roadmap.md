@@ -127,7 +127,8 @@ its owner wants from the pair: this fork downloads tuned coding specialists and 
 coding agent from them, and its subagents stop all running on one model. FrontalRobotomy's
 half is in its [ROADMAP.md](https://github.com/ivan-skvorc/FrontalRobotomy/blob/main/ROADMAP.md)
 (items 20, 21, 22, 28, 34, 35 and 37 there); these four are this fork's. They do not pull
-training into this fork; that decision stays under *Deliberately not*.
+training into this fork: item 67's level 3 asks FrontalRobotomy to queue a run, and the
+run stays there. That decision stays under *Deliberately not*.
 
 ---
 
@@ -217,8 +218,8 @@ change.
 **Suggested order for 65–68.** 65 first, and soon: FrontalRobotomy's first tune is already
 in the Ollama this fork lists. 66 any time; it needs nothing from FrontalRobotomy and is
 useful without it. 67 once FrontalRobotomy's runtime exists (its items 21, 22, 28, 35 and 37).
-68 last, and only if FrontalRobotomy's item 34 shows that a small model writing and a big
-one checking saves anything.
+68 last, and only if FrontalRobotomy's item 34 shows that a small model drafting and a big
+one cleaning up saves anything.
 
 ---
 
@@ -1248,7 +1249,8 @@ Gateway never writes weights to disk.
 - A size cap and the registry host are operator config, in `config.yaml`, not in anything
   the API can write.
 - After a pull, run the existing sync so the new entry gets its `num_ctx`.
-- Not an agent tool. A model in a conversation cannot start a download.
+- Not an agent tool. A model in a conversation cannot start a download here. A specialist's
+  fetch is item 67's, by its level and inside the operator's ceiling.
 - It does not touch ComfyUI checkpoints; item 16 owns those.
 
 **Key files** — `scripts/sync-ollama-models.py`,
@@ -1380,8 +1382,8 @@ the first configured model (`deerflow/subagents/config.py`).
   before it.
 - A specialist gets no entry under `models:`. It is listed apart, with its size, so
   Settings → Models can show it in a group of its own, read-only, saying what it is and
-  that the specialist tool uses it (item 68), and so the residency gate can count it on
-  the card.
+  that the specialist tool uses it once it is scored here (items 67 and 68), and so the
+  residency gate can count it on the card.
 - It is never the default and never a `model_routing` target. `task(model=…)` and the task
   tool's `model_name` already fail on a name that is not configured; a test pins that this
   is what keeps a specialist out.
@@ -1760,19 +1762,22 @@ diffusion checkpoints, and wrong for this fork. Training is a long-running, stat
 babysat job with its own dataset management and its own failure modes; the fork is an
 *inference consumer* whose whole GPU story is one card with tenants that evict each other
 (FORK.md §23). A training run holds the card for hours, which breaks every other feature on
-the machine for as long as it runs. If this is ever wanted it belongs on separate hardware,
-reached the way any other model provider is. Items 40–42 and 65–68 do not reverse this.
+the machine for as long as it runs. Where it is wanted, FrontalRobotomy runs it, reached
+through its runtime's door, and a queued run starts only when no run of this fork is active
+(item 67). Items 40–42 and 65–68 do not reverse this.
 Item 67's level 3 asks FrontalRobotomy to queue a run, on an admin's yes or a preset inside
 the operator's ceiling; the run, its data and its failures stay there.
-FrontalRobotomy keeps the trainer, on the daily PC; this fork launches it, lends it the
+FrontalRobotomy keeps the trainer, on the daily PC; this fork opens its page, lends it the
 model list, and takes a turn on the card. The trainer does not move into the Gateway.
 
 **A tuned specialist as a chat, lead or subagent model.** FrontalRobotomy's specialists are
 tuned on one exact prompt, answer with a block program and call no tools; one inherited
 sampling setting was enough to make a tuned copy close its blocks with braces
 (FrontalRobotomy FEATURES.md §6, 2026-11-21). Item 65 keeps them out of every picker. A
-subagent gets a model of its own from the ordinary list (item 66); a specialist is the tool
-the `coder` subagent calls (item 68).
+subagent gets a model of its own from the ordinary list (item 66). The subagent the owner
+describes as "split into two" is the `coder` on an ordinary model, which cleans up; the
+specialist is the tool that drafts, called by the `coder`, or by the lead in a mode
+without subagents (item 68).
 
 **A vector database service.** Item 21 deliberately adds a local embedding *adapter* behind
 the existing `RetrievalPort` rather than a new daemon. A personal instance's memory is
