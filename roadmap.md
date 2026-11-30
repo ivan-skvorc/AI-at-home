@@ -126,7 +126,7 @@ Items **65–68** came from FrontalRobotomy's roadmap being re-aligned on 2026-1
 its owner wants from the pair: this fork downloads tuned coding specialists and builds a
 coding agent from them, and its subagents stop all running on one model. FrontalRobotomy's
 half is in its [ROADMAP.md](https://github.com/ivan-skvorc/FrontalRobotomy/blob/main/ROADMAP.md)
-(items 20, 21, 22, 28, 34 and 35 there); these four are this fork's. They do not pull
+(items 20, 21, 22, 28, 34, 35 and 37 there); these four are this fork's. They do not pull
 training into this fork; that decision stays under *Deliberately not*.
 
 ---
@@ -185,10 +185,11 @@ Open items, one line each. The full orchestrator prompts follow.
   fork beyond the two built-in ones, each with its model, and a thread's picker that sets a
   model per kind instead of one for all.
 - **67. Specialists from Settings** — a published coding specialist is found by its use tag,
-  fetched, scored on this machine and removed, by an admin and never by an agent.
-- **68. A coding agent built from specialists** — the `coder` subagent has a specialist
-  write each segment it covers, checks it, writes the rest itself, and builds and tests
-  the lot.
+  fetched, scored on this machine and removed; how far the fork goes by itself — use, fetch
+  or train — is a level an admin presets or answers on a card in the chat.
+- **68. A coding agent built from specialists** — the lead cuts the work into chunks, a
+  specialist drafts each, a `coder` on a bigger model cleans it up, and the lead finishes
+  the whole.
 
 **Suggested order for 19–25.** Voice first (19), since it is the one missing modality and it
 closes a live privacy leak. Then the injection boundary (23), *before* anything widens the
@@ -215,7 +216,7 @@ change.
 
 **Suggested order for 65–68.** 65 first, and soon: FrontalRobotomy's first tune is already
 in the Ollama this fork lists. 66 any time; it needs nothing from FrontalRobotomy and is
-useful without it. 67 once FrontalRobotomy's runtime exists (its items 21, 22, 28 and 35).
+useful without it. 67 once FrontalRobotomy's runtime exists (its items 21, 22, 28, 35 and 37).
 68 last, and only if FrontalRobotomy's item 34 shows that a small model writing and a big
 one checking saves anything.
 
@@ -1489,35 +1490,88 @@ context-fit critical check passes with the new kinds described.
 
 ## 67. Specialists from Settings
 
-**Goal** — A coding specialist somebody published is found, fetched, scored and removed from
-Settings, without a terminal. It writes nothing until it has been scored on this machine.
+**Goal** — A coding specialist somebody published is found, fetched, scored and removed
+without a terminal, and how far the fork may go by itself for a language nobody is
+installed for — use what is here, fetch one, or have one trained — is the person's choice,
+set ahead in Settings or asked for in the chat. A specialist writes nothing until it has
+been scored on this machine.
 
 **Why it fits** — The owner wants this fork to "download the models" FrontalRobotomy's users
-publish (2026-11-28). A specialist is not an ordinary model (item 65): it is useless without
-the harness that reads what it writes, and untrusted until it has a score taken here. Both
-are FrontalRobotomy's runtime, the small piece that runs beside this fork (its roadmap item
-28). So the download and the score are the runtime's (its items 22 and 35), and this fork
-holds the button. Item 16 set the rule that a download's limits are the operator's, in
-`config.yaml`. Item 49 added the rest for models: an admin's press, never an agent's tool.
-This item follows 49; item 16's `download_model` tool, for ComfyUI checkpoints, is not the
-precedent here.
+publish (2026-11-28), and two days later gave the rule for it: "The user can pick out of 3
+levels. If the level 1 is checked, only downloaded models are used, level 2 allows checking
+and downloading form huggingface or other provider and level 3 allows for training (if the
+user expects to do similar work again)", and "The levels can be popups or preset". A
+specialist is not an ordinary model (item 65): it is useless without the harness that reads
+what it writes, and untrusted until it has a score taken here. Both are FrontalRobotomy's
+runtime, the small piece that runs beside this fork (its roadmap item 28). So the download,
+the score and the levels are the runtime's (its items 22, 35 and 37), and this fork holds
+the setting, the button and the card that asks. A press and an answered card keep item
+49's rule: a model in a conversation cannot start a download. A preset level 2 or 3 leaves
+it the way item 16 does: a model's call starts one, inside limits the operator wrote in
+`config.yaml`.
 
 **Depends on** — FrontalRobotomy's items 21 (the use tag and `specialist.toml`), 22 and 35
-(fetch, adopt, score) and 28 (the runtime and its door for this page). Item 65 here. Item
-42 for the scoring run's turn on the card.
+(fetch, adopt, score), 28 (the runtime and its door for this page) and 37 (the levels).
+Item 65 here. Item 42 for the scoring run's turn on the card. The card needs a specialist
+tool call in a conversation, which is item 68's entry: this item builds and tests the card
+against a stand-in MCP tool, and it is first seen live with item 68.
 
 **Scope**
 
 - **Settings → Specialists**, admin only. What is installed, read from the runtime: the
   language, the library or area, the pack and its version, the held-out score with its
-  range and date, and "scored here" or "not scored".
+  range and date, "scored here" or "not scored", and what started it — a press, a preset,
+  or whose answer to which question.
+- **The setting** has four values, for everything or per language: 1, 2, 3 or *ask*. 1 is
+  the default and never asks; nothing is looked up. *Ask* is what shows the card. A preset
+  2 or 3 holds the languages and libraries it acts on, written one by one, and also asks
+  when a name or a publisher is not on its list. The page writes it to the runtime's door;
+  it is the runtime's setting, shown here.
+- **The operator's ceiling, in `config.yaml`**: `specialists.max_level`, default 1, the
+  highest level the page may set or a card may offer, and the publishers a preset may fetch
+  from. Neither is writable through the API. A fetch a preset starts does not pass the
+  Gateway, so the page refuses level 2 or 3 while the runtime's own size cap is above this
+  fork's.
+- **The card.** The runtime keeps the question, not the model. When its answer was "nobody
+  for that" and the setting is *ask*, its door lists an open question with an id: the
+  language and how often it came up. After a specialist tool call returns in a
+  conversation the Gateway reads the door's open questions and shows a card built only
+  from what the door returned, never from the tool's text or anything the model wrote. It
+  asks in two steps. First: go on without, look for one, have one trained; nothing is
+  looked up before a yes. After "look for one" it shows what was found — the repository,
+  its publisher, license, size and the publisher's own scores — and asks again before the
+  fetch. A press calls a new Gateway route that takes the answer to the door with its
+  credential.
+- **The card is new.** It is not item 36's approval, nor the tool approval this fork has
+  (`deerflow/approvals/`, `hitl_approval`): those ask before a call, offer approve or
+  reject, and hold the call. This one comes after an answer, offers three choices and
+  holds nothing.
+- **Who may answer.** Only an admin sees the card, and only an admin's interactive session
+  can answer it; the route refuses a PAT and an internal call. In a non-admin's
+  conversation, a channel conversation or a scheduled run no card is shown and nothing
+  starts; the question waits on Settings → Specialists.
+- **The job at hand goes on.** A fetch has to be scored and a training takes a whole run,
+  so the answer serves the next job; this one is written by the `coder` itself (item 68).
+  Where the admin chose to wait for a fetch, the tool answers "being fetched and scored,
+  ask again after …" until the score is in.
+- **Level 3 is asked of the door.** This fork does not train (*Deliberately not*) and holds
+  one address, the door's. The door says whether it can train; the page and the card offer
+  level 3 only when it says yes, and show its reason when it says no. A queued run does not
+  start while a run of this fork is active: item 42's lock is taken per call, so "the card
+  is free" alone would start a training between two calls of the job that asked for it. The
+  Gateway tells the door when its last run ended, and the admin can set the hours a queued
+  run may start in. Publishing what was trained is FrontalRobotomy's (its item 21); this
+  fork uploads nothing.
+- **Counted by day.** A language counts once a day however many calls named it, so one
+  looping run cannot reach the number of times a preset waits for.
 - **Find** by language, library or area among published specialists that carry
   FrontalRobotomy's use tag. Before anything is fetched the page shows what the model is
   for, its publisher's scores labelled as the publisher's, its license and its size, with
   the fit indicator item 49 uses.
-- **Fetch** on a press. The runtime, or the Ollama daemon it hands the download to, fetches
-  at a pinned revision, checks each file against the hash `specialist.toml` gives, and
-  refuses a pack or a pack version it does not hold. Progress streams; it can be cancelled.
+- **Fetch** on a press, or by the level. The runtime, or the Ollama daemon it hands the
+  download to, fetches at a pinned revision, checks each file against the hash
+  `specialist.toml` gives, and refuses a pack or a pack version it does not hold. Progress
+  streams; it can be cancelled.
 - **Score** starts the runtime's held-out run, which waits its turn on the card (item 42).
   The result is shown beside the publisher's. Until it finishes the specialist is "not
   scored" and item 68 does not use it. Where the runtime says it cannot score one here —
@@ -1526,84 +1580,140 @@ precedent here.
 - **Remove** on a press, with a confirmation that names the specialist: the runtime takes
   it off its roster and out of Ollama. One the `coder` is calling is not removed mid-call.
 - **A specialist for a mined language brings templates somebody else wrote**, which expand
-  into the code it writes. The page links to them as code before first use
+  into the code it writes. The page and the card link to them as code before first use
   (FrontalRobotomy's item 22).
-- **Operator config, in `config.yaml`**: the runtime's address, the name of the environment
-  variable that holds its credential, and a size cap. The Gateway refuses a fetch over its
-  cap before asking, with its own reason. The hub's host and the runtime's own cap are the
-  runtime's settings, shown read-only. An empty address hides the page.
-- **Not an agent tool.** No conversation, skill or MCP entry can start a fetch, a scoring
-  run or a removal. The Gateway never writes weights to disk.
+- **Operator config, in `config.yaml`**, beside the ceiling: the runtime's address, the
+  name of the environment variable that holds its credential, and a size cap. The Gateway
+  refuses a fetch over its cap before asking, with its own reason. The hub's host and the
+  runtime's own cap are the runtime's settings, shown read-only. An empty address hides the
+  page.
+- **No agent decides.** No conversation, skill or MCP entry can start a fetch, a scoring
+  run, a training or a removal by itself, set a level, answer a card, or name a repository
+  to fetch. A model's call can cause the question to be asked; only an admin's answer, or
+  a preset inside the operator's ceiling, starts anything. The Gateway never writes weights
+  to disk.
 - It does not touch ComfyUI checkpoints (item 16) or ordinary Ollama models (item 49).
 
 **Key files** — a new `backend/app/gateway/routers/specialists.py`, a new page beside
-`frontend/src/components/workspace/settings/model-settings-page.tsx`, `config.example.yaml`,
-`SECURITY.md`, `docs/companion-apps.md`.
+`frontend/src/components/workspace/settings/model-settings-page.tsx`, a new card under
+`frontend/src/components/workspace/`, `config.example.yaml`, `SECURITY.md`,
+`docs/companion-apps.md`.
 
 **Done when** — against a stand-in runtime: an installed specialist is listed with its score
-or as not scored; a search by language returns tagged ones with the publisher's numbers
-labelled as such; a fetch over this fork's cap is refused here with the reason; one the
-runtime refuses — its cap, its host, a pack version it does not hold, a hash that does not
-match — shows the runtime's reason as it is; a permitted fetch shows progress, survives a
-page reload and ends as not scored; Score ends with this machine's score beside the
-publisher's; a removed specialist is gone from the list and from the daemon, and the next
-sync writes nothing for it; a non-admin can do none of it; no tool, skill or MCP entry
-exposes fetch, score or remove; and with no runtime address the page is absent.
+or as not scored, and with what started it; a search by language returns tagged ones with
+the publisher's numbers labelled as such; a fetch over this fork's cap is refused here with
+the reason; one the runtime refuses — its cap, its host, a pack version it does not hold, a
+hash that does not match — shows the runtime's reason as it is; a permitted fetch shows
+progress, survives a page reload and ends as not scored; Score ends with this machine's
+score beside the publisher's; a removed specialist is gone from the list and from the
+daemon, and the next sync writes nothing for it; with the default nothing is asked and
+nothing starts; with *ask*, a "nobody for that" shows the card, built from the door's
+question alone, and no request leaves the runtime until it is answered; with `max_level` 1
+the page offers no level 2 or 3 and no card offers a fetch; a preset level 2 with a listed
+language and publisher starts the fetch with no card, and a name it does not list asks; a
+non-admin's conversation, a channel conversation and a scheduled run show no card, and the
+question is listed on the page; the answer route refuses a non-admin, a PAT and an internal
+call; a level-3 answer given during a run starts no training before that run ends; against
+a door that reports it cannot train, level 3 is absent from the page and the card, with the
+door's reason; twenty calls for one language in one run count as one; and with no runtime
+address the page is absent.
 
 ---
 
 ## 68. A coding agent built from specialists
 
-**Goal** — Asked for code in a language a scored specialist covers, the `coder` subagent has
-the specialist write it, checks it, fixes what is wrong, builds and tests it, and says who
-wrote what.
+**Goal** — Asked for code, the lead cuts the work into chunks and picks each one's language.
+For each chunk a `coder` subagent gets a specialist's draft, cleans it up, builds and tests
+it. The lead cleans up the whole when the chunks are done, and the run says who wrote what.
 
 **Why it fits** — The owner's words: this fork should "build a specialized coding agent"
-(2026-11-28). A specialist is a small local model that writes in a block language. With
-one 27B model writing both, flowlang took 83% fewer tokens than FastAPI on the tasks both
-passed (flowlang handoff, 2026-11-07, section 7.1). That is the language's saving; what a
-tuned small model adds or loses is what FrontalRobotomy's item 34 measures, and this item
-is not started before that table shows a saving. A specialist is also not a chat model:
-one prompt, block programs, no tools. So the agent's own model is an ordinary one from the
-list (item 66), and the specialist is a tool it calls.
+(2026-11-28), and, as an example (2026-11-30): "once the orchestrator LLM picks a language,
+the subagent implementing it is split into two, one big model (for instance qwen 27B) to do
+the cleanup and a base model doing the programming. The base model is the tuned one,
+usually a tuned qwen 4B doing programs it (it's expected to be incomplete but to cut down
+the total time and resources used) and then the bigger one cleans it up. The orchestrator
+then moves to the next chunk (or they're ran in paralell if the hardware allows it) and
+cleans it up completely when done." A specialist is a small local model that writes in a
+block language. With one 27B model writing both, flowlang took 83% fewer tokens than
+FastAPI on the tasks both passed (flowlang handoff, 2026-11-07, section 7.1). That is the
+language's saving; what a tuned small model adds or loses, and how early it should hand
+over, is what FrontalRobotomy's item 34 measures, and this item is not started before that
+table shows a saving. A specialist is also not a chat model: one prompt, block programs,
+no tools. So it is a tool, and the two models around it are ordinary ones from the list.
 
 **Depends on** — FrontalRobotomy's items 34 (the measurement, which gates this), 20 (the
-specialist tool: an MCP server with two tools, write a segment and list the specialists) and
-28 (the runtime beside this fork). Item 66 (the `coder` kind, which exists by then) and item
-67 (a scored specialist) here. Item 42: a specialist call takes the card's lock for that
-call, never for the subagent's whole run, which would wait on itself.
+specialist tool: an MCP server with three tools — write a segment, check a segment, list
+the specialists) and 28 (the runtime beside this fork). Item 66 (the `coder` kind and its
+model, which exist by then) and item 67 (a scored specialist, and the levels) here. Item
+42: a specialist call takes the card's lock for that call, never for a subagent's whole
+run, which would wait on itself.
 
 **Scope**
 
-- **The `coder` kind from item 66 gains two things**: the two specialist tools in its
+- **Three roles.** The lead is the orchestrator, on the thread's model. The `coder` kind's
+  own model is the one that cleans up — the local 27B in the owner's example — set like
+  any kind's (item 66). The specialist is the tool.
+- **The `coder` kind from item 66 gains two things**: the three specialist tools in its
   allowlist, and the `specialist-coding` skill. Nothing else about it changes.
-- **A skill, `specialist-coding`.** Plan the segments and their interfaces. Ask which
-  specialists exist. For each segment one covers, call the tool with the language or
-  library, the task and the interfaces. On "nobody for that", a failure or a busy card,
-  write the segment yourself. Read what came back before using it. Assemble, then build
-  and test, and fix.
+- **A skill, `specialist-coding`, in two parts.** For the lead: cut the work into chunks
+  with their interfaces, pick each chunk's language or library, and delegate one chunk per
+  `coder`. For the `coder`: ask the tool for a draft of the chunk; read it; finish it —
+  a draft may come back marked "not passed" with what is wrong and with the language's
+  reference, and that is expected; check the result with the tool; then build and test.
+  On "nobody for that", write the chunk yourself. On "busy", ask again while the entry's
+  deadline allows if another draft holds the card; write it yourself if a training holds
+  it or the wait ran out. On "being fetched and scored", hold the chunk or write it
+  yourself when the time named has passed.
+- **A draft is cleaned up, not thrown away, and never delivered unfinished.** What the
+  specialist wrote is the starting point even when its checker failed it. A chunk still
+  marked "not passed" after the `coder`'s cleanup is reported as such, not handed on.
+- **Side by side where the hardware allows.** The lead delegates chunks together: 3 at
+  once and 6 in a run by default (`subagent_runtime.max_running`,
+  `subagents.max_total_per_run`). A `task` call over either is dropped, so the lead cuts
+  no more chunks than the run may delegate and writes the rest itself. Each specialist
+  call waits its turn for the card inside its deadline, so on one card the drafts are
+  written one after another, while a cleanup on a model that is not on that card runs
+  alongside. The subagent cards show what waited.
+- **In a mode without subagents the lead has no `task` tool.** It is then the coder itself:
+  it holds the same three tools and follows the coder's part chunk by chunk.
+- **The lead finishes.** When the chunks are back it assembles them, builds and tests the
+  whole, and fixes the joins.
 - **The tool's entry** is a disabled example in `extensions_config.example.json`, as
-  `frontalrobotomy mcp --print-config` prints it. The shipped example is the HTTP one, to
-  the runtime's own container, with its credential read from the environment. The stdio
-  entry is documented beside it, with a pinned version, a `tool_call_timeout` taken from
-  the deadline FrontalRobotomy measured, and the fact that it puts the runtime inside the
-  Gateway's container. It is an MCP entry and not an extension because a plugin's tool
-  call is cut at 30 seconds (`deerflow/extensions/plugin_tools.py`).
+  `frontalrobotomy mcp --print-config` prints it. Its key is `frontalrobotomy` with
+  `tool_name_prefix` on, and the `coder`'s allowlist names the three tools as they are
+  bound, `frontalrobotomy_<tool>`; a test fails if the key and the allowlist drift apart.
+  The shipped example is the HTTP one, to the runtime's own container, with its credential
+  read from the environment. The stdio entry is documented beside it, with a pinned
+  version, a `tool_call_timeout` taken from the deadline FrontalRobotomy measured, and the
+  fact that it puts the runtime inside the Gateway's container. It is an MCP entry and not
+  an extension because a plugin's tool call is cut at 30 seconds
+  (`deerflow/extensions/plugin_tools.py`).
+- **With tool approval on** (`hitl_approval.enabled`, and item 36 when it lands) an MCP
+  tool is reviewed before every call, and a subagent's call waits at most
+  `child_approval_timeout_seconds`. The documented entry lists the three bound names under
+  `hitl_approval.allow_tools`, and says that without them each draft waits for a yes and a
+  scheduled run gets none. The level (item 67), not this approval, is what guards a fetch.
+- **With the conversation's internet switch off no MCP tool is bound** (FORK.md §27), the
+  local specialist tool included, so the coder writes everything itself and the report
+  says why. Exempting a loopback entry from the switch is the owner's decision, not taken
+  here.
 - **A file, not a retyped answer.** Where the runtime and the conversation's container
-  share a folder the tool writes its result there and answers with the path; the model
-  does not type the code out again, which would spend the tokens the specialist saved.
+  share a folder the tool writes its draft there and answers with the path; the model
+  edits that file and does not type the code out again.
 - **What the coder itself runs, it runs only in the per-thread container.** An install
   without container mode gets the setup commands, and the coder reports that it could not
   build or test. A flowlang program is judged by FrontalRobotomy's runtime in the
-  runtime's own process, as data, and that verdict is the test. Running one in the
-  conversation's container needs an image variant built locally with flowlang's runtime
-  and its serve command (`docker/sandbox-specialist/`, a `make` target and an `IMAGE=`
-  value, the way `docker/sandbox-cad` is done); until it exists the skill says so.
+  runtime's own process, as data, through the tool's check; that verdict is the test.
+  Running one in the conversation's container needs an image variant built locally with
+  flowlang's runtime and its serve command (`docker/sandbox-specialist/`, a `make` target
+  and an `IMAGE=` value, the way `docker/sandbox-cad` is done); until it exists the skill
+  says so.
 - **Without a specialist it is still a coder.** With no tool configured, or nobody scored
-  for the language, it writes everything itself and the report says so.
-- **The report** names, per segment, who wrote it and how many repair rounds it took. The
-  cost view already prices the big model per turn; nothing here claims a saving it did not
-  measure.
+  for the language, it writes the chunk itself and the report says so. What happens about
+  that language afterwards is the level (item 67).
+- **The report** names, per chunk, who drafted it, whether the draft had passed, what the
+  cleanup changed, and how many rounds it took. The cost view already prices each model
+  per turn; nothing here claims a saving it did not measure.
 - **What it costs every request.** The skill's body costs 0 tokens until it is loaded. Its
   index line rides every request, like any enabled skill's; the change states that count,
   with its date, against `FIXED_REQUEST_ALLOWANCE_TOKENS` on a 32K window, and
@@ -1615,16 +1725,22 @@ allowlist), a new `skills/public/specialist-coding/`, `extensions_config.example
 `docker/sandbox-specialist/` and the `Makefile`, `config.example.yaml`,
 `docs/companion-apps.md`.
 
-**Done when** — against a stand-in specialist tool: a task in a covered language makes the
-`coder` call the tool, read the result, and build and test it in the container; "nobody for
-that", a failure and a busy card each end with the coder writing the segment itself, and
-the report says which; a specialist's answer that fails its build is fixed or replaced,
-never delivered as it is; with the tool not configured the run completes without it; a
-request that does not load the skill carries its index line and nothing of its body; and
-on a real install, with FrontalRobotomy's runtime beside the Gateway and one scored
-flowlang specialist, a chat asks for a small backend and gets one that runs — the
-acceptance check, named as such.
-
+**Done when** — against a stand-in specialist tool, in Ultra: a task in a covered language
+makes the lead delegate its chunks to `coder` subagents; each calls the tool, finishes the
+draft it got, checks it with the tool, and builds and tests it in the container; a draft
+marked "not passed" is finished and passes, or is reported as not passed and not handed
+on; "nobody for that" ends with the coder writing the chunk itself, and the report says
+so; two chunks whose drafting shares one card are both drafted by the specialist, one
+after the other, and a card held by a training ends with the coder writing the chunk
+itself; a job cut into more chunks than a run may delegate loses none; in a mode without
+subagents the lead does the coder's part itself; with `hitl_approval` on and the three
+tools in `allow_tools`, a draft raises no approval; with the internet switch off the run
+completes without the tool and the report says why; the lead's last step builds and tests
+the whole; with the tool not configured the run completes without it; a request that does
+not load the skill carries its index line and nothing of its body; and on a real install,
+with FrontalRobotomy's runtime beside the Gateway and one scored flowlang specialist, a
+chat in Ultra asks for a small backend and gets one that runs — the acceptance check,
+named as such.
 ---
 
 ## Deliberately not on this roadmap
@@ -1645,6 +1761,8 @@ babysat job with its own dataset management and its own failure modes; the fork 
 (FORK.md §23). A training run holds the card for hours, which breaks every other feature on
 the machine for as long as it runs. If this is ever wanted it belongs on separate hardware,
 reached the way any other model provider is. Items 40–42 and 65–68 do not reverse this.
+Item 67's level 3 asks FrontalRobotomy to queue a run, on an admin's yes or a preset inside
+the operator's ceiling; the run, its data and its failures stay there.
 FrontalRobotomy keeps the trainer, on the daily PC; this fork launches it, lends it the
 model list, and takes a turn on the card. The trainer does not move into the Gateway.
 
