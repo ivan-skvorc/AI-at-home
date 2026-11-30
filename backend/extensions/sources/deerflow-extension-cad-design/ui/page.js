@@ -25,6 +25,7 @@ import {
 } from "./choice.js";
 import {
   emptyHistory,
+  endedTurnStays,
   liveView,
   mergeRows,
   needsOlder,
@@ -269,6 +270,8 @@ export function mountPage(root, context) {
     if (S.library.job) S.library.job.cancelled = true;
   });
   cancelExport.hidden = true;
+  // Deletes the ticked designs' logged runs for good; their switches stay as they are.
+  const clearButton = button(text.clearLogs, () => clearLogs());
   const exportStatus = element("span", "muted status");
   exportStatus.setAttribute("role", "status");
   const libraryRow = element("div", "row");
@@ -279,6 +282,7 @@ export function mountPage(root, context) {
     formatLabel,
     exportButton,
     cancelExport,
+    clearButton,
   );
   const optionsRow = element("div", "row");
   optionsRow.append(
@@ -849,7 +853,9 @@ export function mountPage(root, context) {
       box.disabled = busy || !exportable(design);
     }
     exportButton.disabled = busy || !state.count;
-    cancelExport.hidden = !busy;
+    clearButton.disabled = busy || !state.count;
+    // Clearing is a few short requests; only an export can be cancelled.
+    cancelExport.hidden = !busy || S.library.job.clearing === true;
     for (const input of [
       formatSelect,
       reasoningOption.input,
@@ -1004,6 +1010,47 @@ export function mountPage(root, context) {
       if (S.library.job === job) S.library.job = null;
       if (!signal.aborted) renderSelection();
     }
+  }
+
+  /**
+   * Clear the ticked designs' logs after a confirm: every logged run goes,
+   * each design's Detailed log switch stays as it is. The Library reloads,
+   * so the sizes and tick boxes show what is left.
+   */
+  async function clearLogs() {
+    if (S.library.job) return;
+    const designs = S.library.designs.filter(
+      (design) => S.library.selected.has(design.id) && exportable(design),
+    );
+    if (!designs.length) return;
+    const only =
+      designs.length === 1 ? designs[0].title || text.untitled : null;
+    if (!window.confirm(text.confirmClear(designs.length, only))) return;
+    const job = { cancelled: false, clearing: true };
+    S.library.job = job;
+    renderSelection();
+    setExportStatus(text.clearing);
+    let failed = false;
+    try {
+      await mapLimit(
+        designs,
+        EXPORT_CONCURRENCY,
+        (design) => call("clear_trace", { design_id: design.id }),
+        () => signal.aborted,
+      );
+    } catch {
+      failed = true;
+    } finally {
+      if (S.library.job === job) S.library.job = null;
+    }
+    if (signal.aborted) return;
+    setExportStatus(
+      failed ? text.errors.clear : text.cleared(designs.length),
+      failed,
+    );
+    // Even a partial failure cleared some: show what is left.
+    if (S.view === "library") loadList();
+    else renderSelection();
   }
 
   // -- list thumbnails -----------------------------------------------------------------
@@ -1981,12 +2028,19 @@ export function mountPage(root, context) {
       S.history.rows,
     );
 
-  /** The ended run leaves the screen once the history holds all it streamed. */
+  /** The ended run leaves the screen once the history holds what it streamed (endedTurnStays). */
   function settleFinished() {
     const run = S.finished;
     if (!run) return;
-    const left = liveOf(run);
-    if (!left.prompt && !left.assistant.length && !left.calls.length)
+    if (
+      !endedTurnStays(
+        run,
+        [...run.state.messages.keys()],
+        assistantMessages(run.state),
+        toolCalls(run.state),
+        S.history.rows,
+      )
+    )
       S.finished = null;
   }
 

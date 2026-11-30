@@ -23,3 +23,5 @@ CHOICE_KEYS = ("model_name", "mode", "reasoning_effort", "subagent_model_name")
 WORKFLOWS_NAMESPACE = "community.workflows"
 #: The detailed log's own file, beside ``designs.sqlite`` (traces.py).
 TRACES_FILE = "traces.sqlite"
+#: Where a stored message held an image: the image is a log body of its own, by digest.
+IMAGE_REF = "image_ref"

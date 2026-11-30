@@ -84,7 +84,7 @@ each version's bodies in 3D, its view images, its checks and its files.
   design's runs in full, in the extension's own `traces.sqlite` beside
   `designs.sqlite`, never in the design's outputs. With it on, a mode that
   records no reasoning (Flash, or a model without thinking) shows "Flash
-  records no reasoning; pick Thinking or Pro".
+  records no reasoning; pick Reasoning or Pro".
 - **The Library.** The list bar's **Library** shows each live design's
   thumbnail, a tick box and its log's runs, size and answering models; a
   design without a logged run is disabled ("No detailed log"). **Select all**
@@ -93,11 +93,15 @@ each version's bodies in 3D, its view images, its checks and its files.
   Cancel) and builds one file in the browser (`ui/library.js`): Markdown (one
   `.md` for all ticked designs), OpenAI chat JSONL (one line per run,
   `{messages, tools, metadata}`; a run whose context was compacted gives one
-  line per segment) or ShareGPT JSONL for LLaMA-Factory (`conversations` with
-  `human`, `gpt`, `function_call` and `observation`, `system`, and `tools` as
-  a JSON string). Options: include reasoning (on), redact secrets (on, done by
+  line per segment; earlier turns at `weight: 0`) or ShareGPT JSONL for
+  LLaMA-Factory (`conversations` with `human`, `gpt`, `function_call` and
+  `observation`, `system`, and `tools` as a JSON string; a line holds only the
+  run's own turns, and earlier ones ride in `system` as text, so each answer
+  is a target once). Options: include reasoning (on), redact secrets (on, done by
   `export_run`) and only runs that made a version (a cadkit render line with a
-  body rendered in the run's own tool results). DeerFlow trains nothing.
+  body rendered in the run's own tool results). **Clear logs** deletes the
+  ticked designs' logged runs after a confirm (`clear_trace`); their switches
+  stay as they are. DeerFlow trains nothing.
 - **The brief reaches only design runs.** A lead middleware at `MODEL_LOGICAL`
   appends a short design brief to the system message of a run whose
   `cad-design` option names a live design whose thread is the run's own;

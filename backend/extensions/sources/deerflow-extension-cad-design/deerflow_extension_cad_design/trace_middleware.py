@@ -29,7 +29,7 @@ from deerflow_extension_api import plugin_run_options
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
-from .constants import ID, NAMESPACE, RUN_ID
+from .constants import ID, IMAGE_REF, NAMESPACE, RUN_ID
 from .notes import DETAIL_NOTE
 from .store import Store
 from .traces import Body, Call, Traces
@@ -39,6 +39,10 @@ logger = logging.getLogger(__name__)
 #: What the run asked for, from its context: the record keeps it beside the model that answered.
 REQUESTED_KEYS = ("model_name", "mode", "thinking_enabled", "is_plan_mode", "subagent_enabled", "reasoning_effort")
 MAX_ERROR_CHARS = 300
+#: The host's view-image context message (ViewImageMiddleware): built anew for every request,
+#: its id this prefix and a random suffix.
+IMAGE_CONTEXT_ID = "view-image-context"
+IMAGE_CONTEXT_MARKER = "deerflow_view_image_context"
 
 
 def canonical(value: Any) -> str:
@@ -56,6 +60,40 @@ def dump_message(message: Any) -> dict[str, Any]:
     if isinstance(message, Mapping):
         return dict(message)
     return {"type": "unknown", "content": str(message)}
+
+
+def _is_image(part: Any) -> bool:
+    return isinstance(part, Mapping) and part.get("type") in ("image_url", "image")
+
+
+def stored_message(message: Any) -> tuple[dict[str, Any], list[Body]]:
+    """A message as the log stores it, and the images it held.
+
+    Each image part goes into a body of its own (kind ``image``), keyed by its
+    digest, and the message keeps ``{"type": "image_ref", "sha": ...}`` in its
+    place: an image is stored once per design however many requests resend it.
+    The host builds its view-image context message anew for every request,
+    with a fresh random id; that id is left out, so the same images are the
+    same message and a retried request has the same digest (the next attempt).
+    """
+    dump = dump_message(message)
+    extra = dump.get("additional_kwargs")
+    message_id = dump.get("id")
+    if (isinstance(message_id, str) and message_id.startswith(IMAGE_CONTEXT_ID)) or (isinstance(extra, Mapping) and extra.get(IMAGE_CONTEXT_MARKER) is True):
+        dump = {**dump, "id": None}
+    content = dump.get("content")
+    if not isinstance(content, list) or not any(_is_image(part) for part in content):
+        return dump, []
+    images: list[Body] = []
+    parts = []
+    for part in content:
+        if _is_image(part):
+            image = body("image", part)
+            images.append(image)
+            parts.append({"type": IMAGE_REF, "sha": image.sha})
+        else:
+            parts.append(part)
+    return {**dump, "content": parts}, images
 
 
 def system_text(message: Any) -> str:
@@ -138,7 +176,11 @@ class DesignTrace(AgentMiddleware):
         system = system_text(request.system_message)
         system_body = body("system", system)
         tools_body = body("tools", [tool_schema(tool) for tool in request.tools or ()])
-        messages = [body("message", dump_message(message)) for message in request.messages]
+        messages, images = [], []
+        for message in request.messages:
+            stored, held = stored_message(message)
+            messages.append(body("message", stored))
+            images.extend(held)
         request_sha = hashlib.sha256("".join([system_body.sha, tools_body.sha, *(message.sha for message in messages)]).encode()).hexdigest()
         requested = {key: context[key] for key in REQUESTED_KEYS if isinstance(context.get(key), str | bool)}
         return Call(
@@ -150,6 +192,7 @@ class DesignTrace(AgentMiddleware):
             system=system_body,
             tools=tools_body,
             messages=messages,
+            images=images,
             request_sha=request_sha,
             detail_note=DETAIL_NOTE in system,
             started_ms=int(time.time() * 1000),

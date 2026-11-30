@@ -663,6 +663,11 @@ export class DesignBackend {
         if (!logged) throw new Error("no detailed log for this run");
         return { record: logged.record };
       }
+      case "clear_trace": {
+        const design = this.design(payload);
+        this.logs.delete(design.id);
+        return { cleared: true };
+      }
       case "rename_design": {
         const design = this.design(payload);
         design.title = String(payload.title);

@@ -131,8 +131,11 @@ export function needsOlder(page, shownNewest, rowsSoFar) {
  * the streamed message's id, and may arrive after its tool result, so this
  * matches by id, never by position. Provider tool-call ids repeat across
  * runs, so a call id counts only among the run's own assistant rows. A
- * checkpoint row has no run id: there the prompt counts as arrived once the
- * history holds more user rows than when the run began.
+ * feed row carries its run id, so among feed rows only the run's own user row
+ * is its prompt: an older page loaded during the run brings user rows of
+ * earlier runs. A checkpoint row has no run id: there the prompt counts as
+ * arrived once the history holds more checkpoint user rows than when the run
+ * began (`userRows`).
  */
 export function liveView(run, assistant, calls, rows) {
   const ids = new Set();
@@ -144,7 +147,7 @@ export function liveView(run, assistant, calls, rows) {
     if (typeof row.id === "string" && row.id) ids.add(row.id);
     const own = !!run?.id && row.run_id === run.id;
     if (row.role === "user") {
-      users += 1;
+      if (!isSeq(row.seq)) users += 1;
       if (own) ownPrompt = true;
     }
     if (own)
@@ -163,7 +166,35 @@ export function liveView(run, assistant, calls, rows) {
   };
 }
 
-/** How many user rows the history holds: a run's prompt has arrived once there are more. */
+/**
+ * Whether an ended run's turn must stay on screen. It leaves once the history
+ * holds all it streamed, or once the history holds its prompt and the last
+ * message it streamed (`order` is the streamed message ids, oldest first). A
+ * model call that failed mid-stream and was retried (a timeout, a dropped
+ * connection, a fallback) streamed its partial text under an id the feed never
+ * writes, while each answer that completed reaches the feed in order: with the
+ * last one there, nothing more will come. A run whose last call failed keeps
+ * what it streamed, beside its error.
+ */
+export function endedTurnStays(run, order, assistant, calls, rows) {
+  const left = liveView(run, assistant, calls, rows);
+  if (!left.prompt && !left.assistant.length && !left.calls.length)
+    return false;
+  if (left.prompt) return true;
+  const ids = Array.isArray(order) ? order : [];
+  const last = ids[ids.length - 1];
+  return !(
+    typeof last === "string" &&
+    last &&
+    (Array.isArray(rows) ? rows : []).some((row) => row?.id === last)
+  );
+}
+
+/**
+ * How many checkpoint user rows (no feed position) the history holds: a run's
+ * prompt has arrived once there are more. Feed rows are matched by run id.
+ */
 export const userRows = (rows) =>
-  (Array.isArray(rows) ? rows : []).filter((row) => row?.role === "user")
-    .length;
+  (Array.isArray(rows) ? rows : []).filter(
+    (row) => row?.role === "user" && !isSeq(row.seq),
+  ).length;

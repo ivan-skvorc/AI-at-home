@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   emptyHistory,
+  endedTurnStays,
   liveView,
   mergeRows,
   needsOlder,
@@ -11,6 +12,12 @@ import {
   rowKey,
   userRows,
 } from "../ui/history.js";
+import {
+  assistantMessages,
+  createRunState,
+  foldRunEvent,
+  toolCalls,
+} from "../ui/run-stream.js";
 
 const row = (seq, extra = {}) => ({
   id: `m-${seq}`,
@@ -229,4 +236,96 @@ test("in a checkpoint history the prompt counts as arrived once a user row was a
     liveView({ id: "run-3", prompt: null }, [], [], []).prompt,
     null,
   );
+});
+
+test("an older page loaded during a run keeps the run's prompt until the feed brings its own user row", () => {
+  // The rows shown belong to runs r5 and r6; r7 is live and began with 2 user rows shown.
+  const shown = [
+    row(50, { role: "user", run_id: "r5" }),
+    row(51, { run_id: "r5" }),
+    row(60, { role: "user", run_id: "r6" }),
+    row(61, { run_id: "r6" }),
+  ];
+  const run = {
+    id: "r7",
+    prompt: "Make it taller",
+    usersBefore: userRows(shown),
+  };
+  assert.equal(liveView(run, [], [], shown).prompt, "Make it taller");
+  // "Show earlier messages" merges r1's turn before them.
+  const { rows: older } = mergeRows(shown, [
+    row(10, { role: "user", run_id: "r1" }),
+    row(11, { run_id: "r1" }),
+  ]);
+  assert.equal(liveView(run, [], [], older).prompt, "Make it taller");
+  // The prompt goes once the run's own user row is in the history.
+  const { rows: newest } = mergeRows(older, [
+    row(70, { role: "user", run_id: "r7" }),
+  ]);
+  assert.equal(liveView(run, [], [], newest).prompt, null);
+});
+
+test("a prompt sent before the first history load keeps its bubble when that load brings older runs", () => {
+  const run = { id: "r2", prompt: "A hinge", usersBefore: userRows([]) };
+  const { rows: loaded } = mergeRows(emptyHistory().rows, [
+    row(1, { role: "user", run_id: "r1" }),
+    row(2, { run_id: "r1" }),
+  ]);
+  assert.equal(liveView(run, [], [], loaded).prompt, "A hinge");
+});
+
+const chunk = (id, content, extra = {}) => ({
+  event: "messages",
+  data: [{ type: "AIMessageChunk", id, content, ...extra }, {}],
+});
+const stays = (run, state, rows) =>
+  endedTurnStays(
+    run,
+    [...state.messages.keys()],
+    assistantMessages(state),
+    toolCalls(state),
+    rows,
+  );
+
+test("a model call that failed mid-stream and was retried leaves the ended turn once the retry's answer is in the history", () => {
+  const run = { id: "r1", prompt: "make it wider", usersBefore: 0 };
+  const state = createRunState();
+  // Attempt 1 streams part of its answer, then the provider stalls and the call is retried.
+  foldRunEvent(state, chunk("lc_run--attempt1", "The bracket is 40 mm wi"));
+  foldRunEvent(
+    state,
+    chunk("lc_run--attempt2", "The bracket is 40 mm wide. v2 is ready."),
+  );
+  const prompt = row(10, { id: "h", role: "user", run_id: "r1" });
+  // The feed writes only the answer that completed.
+  assert.equal(stays(run, state, [prompt]), true);
+  const answered = [
+    prompt,
+    row(12, { id: "lc_run--attempt2", run_id: "r1", text: "v2 is ready." }),
+  ];
+  assert.equal(stays(run, state, answered), false);
+  // Without its prompt the turn still shows something the history lacks.
+  assert.equal(stays(run, state, answered.slice(1)), true);
+});
+
+test("an ended turn stays while its last streamed message has not reached the history", () => {
+  const run = { id: "r1", prompt: null };
+  const state = createRunState();
+  foldRunEvent(
+    state,
+    chunk("ai-1", "Rendering", {
+      tool_call_chunks: [{ index: 0, id: "call-1", name: "bash", args: "{}" }],
+    }),
+  );
+  foldRunEvent(state, chunk("ai-2", "v1 is rea"));
+  // The feed may hold the last answer back for its token counts.
+  const first = [row(5, { id: "ai-1", run_id: "r1" })];
+  assert.equal(stays(run, state, first), true);
+  // Everything streamed is in the history.
+  assert.equal(
+    stays(run, state, [...first, row(7, { id: "ai-2", run_id: "r1" })]),
+    false,
+  );
+  // Nothing streamed, nothing to keep.
+  assert.equal(stays(run, createRunState(), []), false);
 });

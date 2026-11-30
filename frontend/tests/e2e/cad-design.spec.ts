@@ -723,7 +723,7 @@ test("the Detailed log switch is the design's, and Flash says it records no reas
 
   const toggle = page.getByRole("button", { name: "Detailed log" });
   const hint = page.getByText(
-    "Flash records no reasoning; pick Thinking or Pro",
+    "Flash records no reasoning; pick Reasoning or Pro",
   );
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(composerControls(page).getByText("Main agent")).toBeVisible();
@@ -860,4 +860,52 @@ test("the Library shows each design's render, select all ticks every design with
   expect(markdown.text).toContain("### Run 1");
   expect(markdown.text).toContain("| Versions | v1 |");
   expect(markdown.text).not.toContain("## Alpha bracket");
+});
+
+test("Clear logs deletes the ticked designs' logs after a confirm and keeps their switches", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  const alpha = await backend.seed("Alpha bracket");
+  backend.seedLog(alpha, 2);
+  const beta = await backend.seed("Beta hinge", 2);
+  backend.seedLog(beta, 1);
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "Library" }).click();
+
+  const box = (title: string): Locator =>
+    page.getByRole("checkbox", { name: title, exact: true });
+  const clear = page.getByRole("button", { name: "Clear logs" });
+  await expect(card(page, "Alpha bracket").getByText(/^2 runs/)).toBeVisible();
+  await expect(clear).toBeDisabled();
+  await box("Alpha bracket").check();
+
+  // Dismissed: nothing is cleared.
+  const asked: string[] = [];
+  page.once("dialog", (dialog) => {
+    asked.push(dialog.message());
+    void dialog.dismiss();
+  });
+  await clear.click();
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0]).toContain("“Alpha bracket”");
+  expect(backend.calledWith("clear_trace")).toHaveLength(0);
+  await expect(box("Alpha bracket")).toBeChecked();
+
+  page.once("dialog", (dialog) => void dialog.accept());
+  await clear.click();
+  await expect(page.getByText("Log cleared.")).toBeVisible();
+  expect(backend.calledWith("clear_trace").map((c) => c.payload)).toEqual([
+    { design_id: alpha.id },
+  ]);
+  // The switch stays on; the design has no run to export any more.
+  await expect(
+    card(page, "Alpha bracket").getByText(
+      "Detailed log on · no run recorded yet",
+    ),
+  ).toBeVisible();
+  await expect(box("Alpha bracket")).toBeDisabled();
+  await expect(box("Alpha bracket")).not.toBeChecked();
+  await expect(card(page, "Beta hinge").getByText(/^1 run ·/)).toBeVisible();
+  await expect(clear).toBeDisabled();
 });

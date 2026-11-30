@@ -8,11 +8,16 @@ converts it to a file format. Its parts:
   models the calls reported, with counts, tokens and times.
 - ``segments``: the run as training examples. A segment is a stretch of calls
   whose requests only grew: same system text, same tools, each call's messages
-  starting with the previous call's. Compaction, write elision or a new date
-  reminder start the next one. Its ``messages`` are the last call's request
-  plus that call's answer, in OpenAI chat form (assistant ``reasoning_content``
-  and ``tool_calls`` with JSON-string ``arguments``); assistant turns before
+  starting with the previous call's. Compaction or a new date reminder start
+  the next one. Its ``messages`` are the last call's request plus that call's
+  answer, in OpenAI chat form (assistant ``reasoning_content`` and
+  ``tool_calls`` with JSON-string ``arguments``); assistant turns before
   ``trainable_from`` came from an earlier context and carry ``"weight": 0``.
+  From ``trainable_from`` on, an assistant turn is the answer as recorded, not
+  a later request's copy of it, which the host may have rewritten (a blocked
+  write's payload is elided in every later request). A turn holding a tool
+  call the provider could not parse keeps it, with its raw arguments, so its
+  tool result still has its call, and carries ``"weight": 0``.
   A segment lists ``tools`` only when they differ from the record's.
 - ``calls``: every attempt, retries and failures included, for filtering.
 
@@ -20,15 +25,18 @@ What the student model will not see is removed by default: secrets in the
 shapes of API keys, tokens and PEM private keys (``redact``), the user's
 ``<memory>`` facts (``strip_memory``) and the detailed-log note itself
 (``strip_detail_note``); images become ``[image]`` unless ``images`` is set.
+Images are stored apart from their messages (trace_middleware.stored_message)
+and read only when ``images`` is set (``image_refs``).
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
+from .constants import IMAGE_REF
 from .notes import DETAIL_NOTE
 from .traces import stamp
 
@@ -134,8 +142,8 @@ def _image_url(part: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _content(content: Any, clean: _Clean, *, context: bool, images: bool, joiner: str) -> str | list[dict[str, Any]]:
-    """Message content as text, or as OpenAI parts when images are kept and present."""
+def _content(content: Any, clean: _Clean, *, context: bool, images: Mapping[str, Any] | None, joiner: str) -> str | list[dict[str, Any]]:
+    """Message content as text, or as OpenAI parts when images are kept (``images``: their bodies) and present."""
     if isinstance(content, str):
         return clean.text(content, context=context)
     parts: list[dict[str, Any]] = []
@@ -144,30 +152,43 @@ def _content(content: Any, clean: _Clean, *, context: bool, images: bool, joiner
             parts.append({"type": "text", "text": clean.text(part, context=context)})
         elif isinstance(part, Mapping) and part.get("type", "text") == "text" and isinstance(part.get("text"), str):
             parts.append({"type": "text", "text": clean.text(part["text"], context=context)})
-        elif isinstance(part, Mapping) and part.get("type") in ("image_url", "image"):
-            url = _image_url(part) if images else None
+        elif isinstance(part, Mapping) and part.get("type") in ("image_url", "image", IMAGE_REF):
+            image = images.get(part.get("sha")) if images is not None and part.get("type") == IMAGE_REF else part
+            url = _image_url(image) if images is not None and isinstance(image, Mapping) else None
             parts.append({"type": "image_url", "image_url": {"url": url}} if url else {"type": "text", "text": IMAGE})
     if any(part["type"] == "image_url" for part in parts):
         return parts
     return joiner.join(part["text"] for part in parts)
 
 
-def openai_message(dump: Mapping[str, Any], clean: _Clean, *, images: bool, reasoning: Mapping[str, str]) -> dict[str, Any] | None:
-    """One stored LangChain message dump in OpenAI chat form, or None for a kind it has no form for."""
+def openai_message(dump: Mapping[str, Any], clean: _Clean, *, images: Mapping[str, Any] | None, reasoning: Mapping[str, str]) -> dict[str, Any] | None:
+    """One stored LangChain message dump in OpenAI chat form, or None for a kind it has no form for.
+
+    ``images`` holds the image bodies when images are exported, else None.
+    """
     kind = dump.get("type")
     role = _ROLES.get(dump.get("role") if kind == "chat" else kind)
     if role is None:
         return None
     if role in ("system", "user"):
-        return {"role": role, "content": _content(dump.get("content"), clean, context=True, images=images and role == "user", joiner="\n")}
+        return {"role": role, "content": _content(dump.get("content"), clean, context=True, images=images if role == "user" else None, joiner="\n")}
     if role == "tool":
-        return {"role": "tool", "tool_call_id": str(dump.get("tool_call_id") or ""), "name": str(dump.get("name") or ""), "content": _content(dump.get("content"), clean, context=False, images=False, joiner="\n")}
-    text = _content(dump.get("content"), clean, context=False, images=False, joiner="")
+        return {"role": "tool", "tool_call_id": str(dump.get("tool_call_id") or ""), "name": str(dump.get("name") or ""), "content": _content(dump.get("content"), clean, context=False, images=None, joiner="\n")}
+    text = _content(dump.get("content"), clean, context=False, images=None, joiner="")
     calls = [
         {"id": str(call.get("id") or ""), "type": "function", "function": {"name": str(call.get("name") or ""), "arguments": json.dumps(clean.data(call.get("args") if call.get("args") is not None else {}), ensure_ascii=False)}}
         for call in dump.get("tool_calls") or ()
         if isinstance(call, Mapping)
     ]
+    # A call the provider sent unparseable arguments for (LangChain's invalid_tool_calls):
+    # the host answers it with an error result for its id, so it stays, as the provider
+    # was sent it, with its raw arguments; it is no answer to imitate.
+    invalid = [
+        {"id": str(call.get("id") or ""), "type": "function", "function": {"name": str(call.get("name") or ""), "arguments": clean.text(call["args"]) if isinstance(call.get("args"), str) else ""}}
+        for call in dump.get("invalid_tool_calls") or ()
+        if isinstance(call, Mapping)
+    ]
+    calls += invalid
     message: dict[str, Any] = {"role": "assistant", "content": text if text or not calls else None}
     # The request's copy of an earlier answer may have lost its reasoning; the recorded answer has it.
     thought = reasoning_of(dump) or reasoning.get(str(dump.get("id") or ""), "")
@@ -175,7 +196,37 @@ def openai_message(dump: Mapping[str, Any], clean: _Clean, *, images: bool, reas
         message["reasoning_content"] = clean.text(thought)
     if calls:
         message["tool_calls"] = calls
+    if invalid:
+        message["weight"] = 0
     return message
+
+
+def as_answered(copy: Mapping[str, Any], answer: Mapping[str, Any]) -> dict[str, Any]:
+    """A request's copy of an earlier answer, with what the model wrote.
+
+    The host may rewrite an answer in later requests: a blocked write's payload
+    becomes a placeholder. The text and reasoning are the answer's; the calls
+    are the copy's (the ones whose results follow), each with the answer's
+    arguments where the answer holds a call of that id. Call ids repeat across
+    turns, so they are matched within this one message only.
+    """
+
+    def calls(key: str) -> list[Any]:
+        recorded = {str(call.get("id")): call for call in answer.get(key) or () if isinstance(call, Mapping) and call.get("id")}
+        return [recorded.get(str(call.get("id") or ""), call) if isinstance(call, Mapping) else call for call in copy.get(key) or ()]
+
+    return {**answer, "tool_calls": calls("tool_calls"), "invalid_tool_calls": calls("invalid_tool_calls")}
+
+
+def image_refs(bodies: Iterable[Any]) -> set[str]:
+    """The image bodies the stored messages refer to; read only when images are exported."""
+    shas: set[str] = set()
+    for dump in bodies:
+        content = dump.get("content") if isinstance(dump, Mapping) else None
+        for part in content if isinstance(content, list) else ():
+            if isinstance(part, Mapping) and part.get("type") == IMAGE_REF and isinstance(part.get("sha"), str):
+                shas.add(part["sha"])
+    return shas
 
 
 def _usable(call: Mapping[str, Any], bodies: Mapping[str, Any]) -> bool:
@@ -220,8 +271,12 @@ def build_record(
     clean = _Clean(options)
     note: Callable[[str], str] = strip_detail_note if options["strip_detail_note"] else (lambda text: text)
     groups = _groups(calls, bodies)
-    reasoning = {str(bodies[call["response_sha"]].get("id") or ""): reasoning_of(bodies[call["response_sha"]]) for group in groups for call in group}
-    reasoning.pop("", None)
+    # Each answer as recorded, by message id: the request copies of earlier
+    # answers may have lost their reasoning, or been rewritten.
+    answers = {str(bodies[call["response_sha"]].get("id") or ""): bodies[call["response_sha"]] for group in groups for call in group}
+    answers.pop("", None)
+    reasoning = {key: reasoning_of(answer) for key, answer in answers.items()}
+    images = bodies if options["images"] else None
     tools_sha = groups[0][0]["tools_sha"] if groups else None
     segments, segment_of = [], {}
     for index, group in enumerate(groups):
@@ -231,7 +286,12 @@ def build_record(
         for position, dump in enumerate(dumps):
             if position == len(first["message_shas"]):
                 trainable_from = len(messages)
-            message = openai_message(dump, clean, images=options["images"], reasoning=reasoning) if isinstance(dump, Mapping) else None
+            if not isinstance(dump, Mapping):
+                continue
+            answer = answers.get(str(dump.get("id") or "")) if position >= len(first["message_shas"]) else None
+            if answer is not None and _ROLES.get(dump.get("type")) == "assistant":
+                dump = as_answered(dump, answer)
+            message = openai_message(dump, clean, images=images, reasoning=reasoning)
             if message is None:
                 continue
             if message["role"] == "assistant" and position < len(first["message_shas"]):

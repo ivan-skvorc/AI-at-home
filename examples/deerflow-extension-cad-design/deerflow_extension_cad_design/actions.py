@@ -31,7 +31,7 @@ from typing import Any
 from deerflow_extension_api import PLUGIN_OPTIONS_CONTEXT_KEY, AgentRunError
 
 from .constants import CHOICE_KEYS, FOLDER, ID, NAMESPACE, RUN_ID
-from .export import build_record, check_options, needed_bodies
+from .export import build_record, check_options, image_refs, needed_bodies
 from .notes import VIEWING_SUFFIX
 from .store import Conflict, NotFound, Store, clean_title, new_id
 from .traces import Traces
@@ -43,6 +43,8 @@ MAX_PROMPT_CHARS = 8000
 #: the default. The whole history is never capped: the page asks for older pages.
 MAX_MESSAGES = 200
 DEFAULT_MESSAGES = 100
+#: Feed refusals that mean "no feed here", so the conversation comes from the checkpoint.
+FEED_UNAVAILABLE = frozenset({404, 501, 503})
 #: The host's sequence numbers are SQLite integers.
 MAX_SEQ = 2**63 - 1
 MAX_MESSAGE_CHARS = 20000
@@ -500,8 +502,9 @@ class Designs:
         The cursor is the host's, never derived from the shown entries: hidden
         rows are left out, so a page can be short, or empty while ``has_more``.
         ``source`` says where the page came from: ``feed`` (durable, paged) or
-        ``checkpoint`` (an older host, or a thread with no feed rows): then the
-        whole checkpoint comes back at once and an older page is empty.
+        ``checkpoint`` (an older host, a thread with no feed rows, or a host
+        that cannot serve the feed): then the whole checkpoint comes back at
+        once and an older page is empty.
         """
         design = await self._call(self.store.get_design, self._owner(context), _id(payload, "design_id"))
         before_seq = _optional_int(payload, "before_seq", 1, MAX_SEQ, None)
@@ -509,9 +512,18 @@ class Designs:
         runs = self._runs(context)
         read_feed = getattr(runs, "list_messages", None)
         if callable(read_feed):
-            page = await read_feed(thread_id=design["thread_id"], before_seq=before_seq, limit=limit)
+            try:
+                page = await read_feed(thread_id=design["thread_id"], before_seq=before_seq, limit=limit)
+            except AgentRunError as exc:
+                # No feed to read: the memory database backend has no feedback
+                # store, so a page holding a run's last answer is refused (503),
+                # and a host may not serve the route (404, 501). The checkpoint
+                # still holds the conversation. A refusal (403, 422) is the answer.
+                if exc.status_code not in FEED_UNAVAILABLE:
+                    raise
+                page = None
             rows = page.get("data") if isinstance(page, Mapping) else None
-            if rows or before_seq is not None:
+            if isinstance(page, Mapping) and (rows or before_seq is not None):
                 more = page.get("has_more") is True
                 return {"messages": simplify_rows(rows), "has_more": more, "next_before_seq": _cursor(page.get("next_before_seq")) if more else None, "source": "feed"}
         if before_seq is not None:
@@ -573,6 +585,9 @@ class Designs:
         def build() -> dict[str, Any]:
             calls = self.traces.calls(design["id"], run_id)
             bodies = self.traces.bodies(design["id"], needed_bodies(calls))
+            # Images are bodies of their own, read only when they are exported.
+            if options["images"]:
+                bodies.update(self.traces.bodies(design["id"], image_refs(bodies.values())))
             return build_record(design=design, run=run, calls=calls, bodies=bodies, evidence=evidence, status=status if isinstance(status, str) else None, options=options)
 
         return {"record": await self._call(build)}

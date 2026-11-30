@@ -13,9 +13,9 @@ and edit those, it would see its own log, and the page treats them as untrusted.
 It is created on the first switch, so a Gateway whose users never log creates
 nothing, and an unlogged run never opens it.
 
-Bodies are content-addressed per design: a system text, a tool list and each
-message is stored once however many calls resend it, and a call keeps the
-ordered digests. Everything is keyed by design, so purging one is one DELETE
+Bodies are content-addressed per design: a system text, a tool list, each
+message and each image is stored once however many calls resend it, and a call
+keeps the ordered digests of its messages, which refer to their images by digest. Everything is keyed by design, so purging one is one DELETE
 per table. Caps bound a design and an owner; past one, calls are still
 counted but their bodies are not stored, and the run reads as truncated.
 Parallel designs write at once: WAL, a busy timeout and one short transaction
@@ -78,6 +78,8 @@ class Call:
     request_sha: str
     detail_note: bool
     started_ms: int
+    #: The images the messages refer to (trace_middleware.stored_message), each its own body.
+    images: list[Body] = field(default_factory=list)
     latency_ms: int = 0
     ok: bool = False
     response: Body | None = None
@@ -187,7 +189,7 @@ class Traces:
 
     def record(self, call: Call) -> bool:
         """Store one provider call. Returns False when the design's log is off (nothing written)."""
-        bodies = {body.sha: body for body in (call.system, call.tools, *call.messages, *([call.response] if call.response else []))}
+        bodies = {body.sha: body for body in (call.system, call.tools, *call.messages, *call.images, *([call.response] if call.response else []))}
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             design = db.execute("SELECT owner, detailed, bytes FROM trace_designs WHERE design_id=?", (call.design_id,)).fetchone()

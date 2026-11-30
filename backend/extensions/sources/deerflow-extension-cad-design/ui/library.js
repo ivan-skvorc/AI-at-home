@@ -293,6 +293,37 @@ const think = (parts) => {
   return body ? `<think>\n${body}\n</think>\n\n` : "";
 };
 
+/** The heads of the context a ShareGPT line carries as text. */
+export const EARLIER = "Earlier in this conversation:";
+export const SINCE = "Since then:";
+
+/**
+ * Turns as plain text, for context that must be no training target: the
+ * user's and the assistant's text, each call with its arguments, each tool
+ * result as the model got it. System messages and reasoning are left out.
+ */
+export function transcript(messages) {
+  const lines = [];
+  for (const message of messages) {
+    if (message.role === "user") lines.push(`User: ${textOf(message.content)}`);
+    else if (message.role === "tool")
+      lines.push(
+        `Tool result${message.name ? ` (${str(message.name)})` : ""}: ${textOf(message.content)}`,
+      );
+    else if (message.role === "assistant") {
+      const text = textOf(message.content);
+      if (text) lines.push(`Assistant: ${text}`);
+      for (const call of list(message.tool_calls).filter(record)) {
+        const { name, arguments: args } = callOf(call);
+        lines.push(
+          `Assistant called ${name}: ${typeof args === "string" ? args : JSON.stringify(args)}`,
+        );
+      }
+    }
+  }
+  return lines.join("\n\n");
+}
+
 /**
  * ShareGPT JSONL for LLaMA-Factory (`formatting: sharegpt`; columns
  * `conversations`, `system`, `tools`): one line per run, or per segment as in
@@ -300,6 +331,17 @@ const think = (parts) => {
  * function_call holding a list. Reasoning rides as `<think>…</think>` before a
  * turn. A function_call value must be JSON after that block, so the text the
  * model wrote beside a call goes into the block, after its reasoning.
+ *
+ * LLaMA-Factory trains every gpt and function_call turn, and reads no
+ * `weight`, so a line holds only the segment's own turns as turns: it starts
+ * at the user message before `trainable_from` (the run's prompt). What came
+ * before it (earlier runs, a compacted summary) rides in `system` as text
+ * after `EARLIER`; when an earlier line already holds turns between that user
+ * message and `trainable_from` (a context rewritten mid-run), they follow the
+ * prompt in the human turn as text after `SINCE`. So each answer is a target
+ * in one line only. An assistant turn the export marks `weight: 0` after
+ * `trainable_from` (a call the provider could not parse) is left out with its
+ * results.
  */
 export function toShareGPT(rec, { reasoning = true } = {}) {
   const segments = segmentsOf(rec);
@@ -307,18 +349,55 @@ export function toShareGPT(rec, { reasoning = true } = {}) {
   const designId = str(rec?.design?.id);
   const lines = [];
   segments.forEach((segment, index) => {
+    const messages = messagesOf(segment);
+    const from = Math.min(start(segment), messages.length);
+    let prompt = -1;
+    for (let k = from - 1; k >= 0; k--)
+      if (messages[k].role === "user") {
+        prompt = k;
+        break;
+      }
+    const head = prompt < 0 ? [] : messages.slice(prompt + 1, from);
+    const since = head.some((message) => message.role === "assistant");
     const system = [str(segment.system)];
-    const turns = [];
-    for (const message of messagesOf(segment)) {
+    for (const message of messages)
       if (message.role === "system") system.push(textOf(message.content));
-      else if (message.role === "user")
+    const earlier = transcript(
+      messages
+        .slice(0, Math.max(prompt, 0))
+        .filter((message) => message.role !== "system"),
+    );
+    if (earlier) system.push(`${EARLIER}\n\n${earlier}`);
+    const turns = [];
+    let rest = messages.slice(Math.max(prompt, 0));
+    if (since) {
+      pushTurn(turns, {
+        from: "human",
+        value: join(
+          textOf(messages[prompt].content),
+          `${SINCE}\n\n${transcript(head.filter((m) => m.role !== "system"))}`,
+        ),
+      });
+      rest = messages.slice(from);
+    }
+    const skipped = new Set();
+    rest.forEach((message, k) => {
+      const own = since || Math.max(prompt, 0) + k >= from;
+      if (message.role === "system") return;
+      if (message.role === "assistant" && own && message.weight === 0) {
+        for (const call of list(message.tool_calls).filter(record))
+          skipped.add(str(call.id));
+        return;
+      }
+      if (message.role === "user")
         pushTurn(turns, { from: "human", value: textOf(message.content) });
-      else if (message.role === "tool")
+      else if (message.role === "tool") {
+        if (skipped.has(str(message.tool_call_id))) return;
         pushTurn(turns, {
           from: "observation",
           value: textOf(message.content),
         });
-      else if (message.role === "assistant") {
+      } else if (message.role === "assistant") {
         const calls = list(message.tool_calls).filter(record).map(callOf);
         pushTurn(turns, {
           from: calls.length ? "function_call" : "gpt",
@@ -327,7 +406,7 @@ export function toShareGPT(rec, { reasoning = true } = {}) {
           calls,
         });
       }
-    }
+    });
     while (turns.length && side(turns[turns.length - 1]) === "user")
       turns.pop();
     if (turns.length < 2) return;
@@ -402,7 +481,7 @@ export function markdownDesign(design, summaries) {
   ])}`;
 }
 
-function markdownMessage(message, reasoning) {
+function markdownMessage(message, reasoning, context) {
   if (message.role === "user")
     return `**User**\n\n${fence(textOf(message.content), "text")}\n`;
   if (message.role === "system")
@@ -414,7 +493,9 @@ function markdownMessage(message, reasoning) {
   }
   if (message.role !== "assistant") return "";
   let out = "**Assistant**";
-  if (message.weight === 0) out += " (earlier context)";
+  // A turn of the run itself at weight 0 holds a call the provider could not parse.
+  if (message.weight === 0)
+    out += context ? " (earlier context)" : " (not a training target)";
   out += "\n\n";
   const thought = str(message.reasoning_content);
   if (reasoning && thought)
@@ -483,8 +564,9 @@ export function markdownRun(rec, { reasoning = true, index = 1 } = {}) {
     if (text && text !== system)
       out += `<details><summary>System prompt</summary>\n\n${fence(text, "text")}\n</details>\n\n`;
     system = text;
-    for (const message of messages.slice(from))
-      out += markdownMessage(message, reasoning);
+    messages.slice(from).forEach((message, k) => {
+      out += markdownMessage(message, reasoning, from + k < start(segment));
+    });
   });
   return out;
 }

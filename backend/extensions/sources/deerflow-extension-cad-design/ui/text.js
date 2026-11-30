@@ -33,10 +33,16 @@ const EN = {
     `Download started: ${name} (${runs === 1 ? "1 run" : `${runs} runs`}).`,
   exportEmpty: "No run matched the options; nothing was exported.",
   exportCancelled: "Export cancelled.",
+  clearLogs: "Clear logs",
+  confirmClear: (count, title) =>
+    `Delete the detailed log${title ? ` of “${title}”` : `s of ${count} designs`} for good? Every logged run goes; Detailed log stays on or off as it is.`,
+  clearing: "Clearing the logs…",
+  cleared: (count) =>
+    count === 1 ? "Log cleared." : `Logs of ${count} designs cleared.`,
   detailed: "Detailed log",
   detailedHelp:
     "Record every model call of this design's runs in full (prompts, reasoning, tool calls and results), for export from the Library.",
-  flashHint: "Flash records no reasoning; pick Thinking or Pro",
+  flashHint: "Flash records no reasoning; pick Reasoning or Pro",
   showEarlier: "Show earlier messages",
   loadingEarlier: "Loading earlier messages…",
   retry: "Retry",
@@ -147,6 +153,7 @@ const EN = {
     stream: "Lost the live stream; the result appears when the run ends.",
     history: "Some messages could not be loaded. Nothing shown was lost.",
     export: "The export failed. Try again.",
+    clear: "Some logs could not be cleared. Try again.",
     list: "The design's files could not be listed.",
     noFiles:
       "This DeerFlow version cannot show a design's files. Update DeerFlow to see the versions.",
@@ -187,10 +194,16 @@ const ZH = {
   exported: (name, runs) => `已开始下载：${name}（${runs} 次运行）。`,
   exportEmpty: "没有符合选项的运行，未导出任何内容。",
   exportCancelled: "导出已取消。",
+  clearLogs: "清除日志",
+  confirmClear: (count, title) =>
+    `要彻底删除${title ? `“${title}”` : ` ${count} 个设计`}的详细日志吗？所有记录的运行都会被删除；“详细日志”开关保持原样。`,
+  clearing: "正在清除日志…",
+  cleared: (count) =>
+    count === 1 ? "日志已清除。" : `已清除 ${count} 个设计的日志。`,
   detailed: "详细日志",
   detailedHelp:
     "完整记录此设计运行中的每次模型调用（提示、推理、工具调用和结果），以便在资料库中导出。",
-  flashHint: "Flash 不记录推理过程；请选择 Thinking 或 Pro",
+  flashHint: "闪速模式不记录推理过程；请选择思考或 Pro",
   showEarlier: "显示更早的消息",
   loadingEarlier: "正在加载更早的消息…",
   retry: "重试",
@@ -289,6 +302,7 @@ const ZH = {
     stream: "实时流已断开；运行结束后会显示结果。",
     history: "部分消息无法加载。已显示的内容没有丢失。",
     export: "导出失败，请重试。",
+    clear: "部分日志无法清除，请重试。",
     list: "无法列出此设计的文件。",
     noFiles: "此 DeerFlow 版本无法显示设计的文件。请更新 DeerFlow 以查看版本。",
   },

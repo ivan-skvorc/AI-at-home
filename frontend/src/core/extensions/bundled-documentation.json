@@ -105,7 +105,7 @@
           },
           {
             "title": "每个设计记住自己的模型，完整保留对话",
-            "description": "输入框上方是聊天使用的模型、模式和推理强度选择器。每个设计会记住上一次发送消息时使用的选择，重新打开时恢复；新建设计沿用你最近一次的选择。两个设计可以同时用不同的模型运行。设计的整段对话都会保留，向上滚动可以加载更早的消息。"
+            "description": "输入框下方是聊天使用的模型、模式和推理强度选择器。每个设计会记住上一次发送消息时使用的选择，重新打开时恢复；新建设计沿用你最近一次的选择。两个设计可以同时用不同的模型运行。设计的整段对话都会保留，点击对话顶部的“显示更早的消息”可以加载更早的消息。"
           },
           {
             "title": "导出文件",
@@ -113,7 +113,7 @@
           },
           {
             "title": "为训练记录详细日志",
-            "description": "在设计中打开“详细日志”后，之后每次运行都会被完整记录：主模型每次调用收到的确切请求（系统提示、工具和消息），以及它的回答、推理、工具调用、令牌数和耗时。日志保存在此服务器上、扩展自己的存储中，默认关闭，可以随时清除，彻底删除设计时也会一并删除。闪速模式不产生推理内容，请选择思考或 Pro 模式；Ultra 模式下子代理的调用不会被记录。"
+            "description": "在设计中打开“详细日志”后，之后每次运行都会被完整记录：主模型每次调用收到的确切请求（系统提示、工具和消息），以及它的回答、推理、工具调用、令牌数和耗时。日志保存在此服务器上、扩展自己的存储中，默认关闭，可以随时在“资料库”中用“清除日志”删除，彻底删除设计时也会一并删除。闪速模式不产生推理内容，请选择思考或 Pro 模式；Ultra 模式下子代理的调用不会被记录。"
           },
           {
             "title": "在“资料库”中导出日志",
@@ -144,7 +144,7 @@
           },
           {
             "title": "Each design keeps its own model and its whole conversation",
-            "description": "Above the message box are the chat's own model, mode and reasoning-effort pickers. Each design remembers what its last message was sent with and reopens on it; a new design starts from your most recent choice. Two designs can run side by side on different models. A design's whole conversation is kept: scroll up to load older messages."
+            "description": "Below the message box are the chat's own model, mode and reasoning-effort pickers. Each design remembers what its last message was sent with and reopens on it; a new design starts from your most recent choice. Two designs can run side by side on different models. A design's whole conversation is kept: Show earlier messages at the top of the conversation loads older ones."
           },
           {
             "title": "Export the files",
@@ -152,7 +152,7 @@
           },
           {
             "title": "Keep a detailed log for training",
-            "description": "Switch on Detailed log in a design to record its next runs in full: the exact request each call of the main model received (system prompt, tools and messages), and its answer with reasoning, tool calls, token counts and timings. The log stays on this server in the extension's own store. It is off by default, you can clear it at any time, and Delete forever removes it with the design. Flash produces no reasoning, so pick Thinking or Pro; subagent calls in Ultra are not recorded."
+            "description": "Switch on Detailed log in a design to record its next runs in full: the exact request each call of the main model received (system prompt, tools and messages), and its answer with reasoning, tool calls, token counts and timings. The log stays on this server in the extension's own store. It is off by default, Clear logs in the Library deletes it at any time, and Delete forever removes it with the design. Flash produces no reasoning, so pick Reasoning or Pro; subagent calls in Ultra are not recorded."
           },
           {
             "title": "Export logs from the Library",

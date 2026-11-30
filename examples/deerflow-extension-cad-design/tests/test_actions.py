@@ -437,6 +437,36 @@ async def test_messages_fall_back_to_the_checkpoint(designs, runs, monkeypatch):
     assert await designs.messages({"design_id": design["id"], "before_seq": 5}, context) == {"messages": [], "has_more": False, "next_before_seq": None, "source": "checkpoint"}
 
 
+@pytest.mark.parametrize("status", [404, 501, 503])
+async def test_messages_use_the_checkpoint_when_the_host_cannot_serve_the_feed(designs, runs, monkeypatch, status):
+    """The memory database backend has no feedback store: a feed page holding a run's last answer is a 503."""
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    runs.rows = turns(2)
+    runs.state = {"values": {"messages": [{"type": "human", "id": "1", "content": "a cube"}, {"type": "ai", "id": "2", "content": "Done."}]}}
+
+    async def unavailable(**_):
+        raise AgentRunError(status, "Feedback not available")
+
+    monkeypatch.setattr(runs, "list_messages", unavailable)
+    page = await designs.messages({"design_id": design["id"]}, context)
+    assert page == {"messages": simplify_messages(runs.state["values"]["messages"]), "has_more": False, "next_before_seq": None, "source": "checkpoint"}
+    assert await designs.messages({"design_id": design["id"], "before_seq": 5}, context) == {"messages": [], "has_more": False, "next_before_seq": None, "source": "checkpoint"}
+
+
+@pytest.mark.parametrize("status", [403, 422])
+async def test_a_refused_feed_read_is_not_hidden_behind_the_checkpoint(designs, runs, monkeypatch, status):
+    design = await new_design(designs, runs)
+
+    async def refused(**_):
+        raise AgentRunError(status, "Permission denied: runs:read")
+
+    monkeypatch.setattr(runs, "list_messages", refused)
+    with pytest.raises(AgentRunError) as caught:
+        await designs.messages({"design_id": design["id"]}, action_context("alice", runs))
+    assert caught.value.status_code == status
+
+
 async def test_feed_rows_simplify_like_the_chat_shows_them(designs, runs):
     design = await new_design(designs, runs)
     call = {"id": "call-1", "name": "write_file", "args": {"path": "/mnt/user-data/workspace/design/model.scad", "content": "x" * 50000}}

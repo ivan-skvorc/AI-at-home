@@ -6,8 +6,10 @@ installed (backend/.venv). The record's shape is what the Library converts to
 training files, so it is asserted field by field.
 """
 
+import base64
 import json
 import sqlite3
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -208,8 +210,9 @@ async def test_a_run_is_recorded_call_by_call_with_bodies_stored_once(designs, l
     with sqlite3.connect(designs.traces.path) as db:
         kinds = dict(db.execute("SELECT kind, count(*) FROM trace_blobs GROUP BY kind").fetchall())
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-    # Two tool lists, one system text; the reminder, prompt, answer and result once each however often resent.
-    assert kinds == {"system": 1, "tools": 2, "message": 7, "response": 3}
+    # Two tool lists, one system text; the reminder, prompt, answer and result once each however often resent;
+    # the image apart from its message.
+    assert kinds == {"system": 1, "tools": 2, "message": 7, "response": 3, "image": 1}
     tools = designs.traces.bodies(design["id"], [first["tools_sha"]])[first["tools_sha"]]
     assert [t["function"]["name"] for t in tools] == ["bash", "read_file"]
     assert tools[1]["function"]["description"] == "Read a file from the design folder."
@@ -302,6 +305,96 @@ async def test_the_export_can_keep_what_it_removes_by_default(designs, runs, log
     assert first["messages"][0]["content"] == REMINDER and KEY in first["messages"][1]["content"]
     assert PEM in first["messages"][3]["content"]
     assert second["messages"][2]["content"] == [{"type": "text", "text": "Make it taller, like this:"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]
+
+
+def view_context(*names):
+    """The host's view-image message (ViewImageMiddleware): built for each request, with a fresh id."""
+    blocks = [{"type": "text", "text": "Here are the images you've viewed:"}]
+    for name in names:
+        data = base64.b64encode(name.encode() * 2000).decode()
+        blocks += [{"type": "text", "text": f"\n- **{name}.png** (image/png)"}, {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}}]
+    return HumanMessage(id=f"view-image-context:{uuid.uuid4().hex}", content=blocks, additional_kwargs={"hide_from_ui": True, "deerflow_view_image_context": True})
+
+
+async def test_an_image_is_stored_once_and_a_retry_after_a_view_is_the_next_attempt(designs, runs, logged, monkeypatch):
+    design = await logged()
+    wrapper, diagnostics = recorder(designs)
+    context = run_context(design)
+    viewed = [PROMPT, AIMessage(content="", id="ai-v", tool_calls=[{"id": "call-v", "name": "view_image", "args": {"image_path": "iso.png"}}]), ToolMessage(content="ok", tool_call_id="call-v", name="view_image", id="t-v")]
+    # The provider times out; the host retries, and the view-image message is built again with a new id.
+    with pytest.raises(TimeoutError):
+        await wrapper.awrap_model_call(model_request([*viewed, view_context("iso", "top")], context), failing(TimeoutError("provider timed out")))
+    await wrapper.awrap_model_call(model_request([*viewed, view_context("iso", "top")], context), answer(AIMessage(content="It looks right.", id="ai-w")))
+    # The next view step sends the two images again with two new ones.
+    later = [*viewed, AIMessage(content="It looks right.", id="ai-w"), HumanMessage(content="Now the sides.", id="h-2"), view_context("iso", "top", "front", "side")]
+    await wrapper.awrap_model_call(model_request(later, context), answer(AIMessage(content="Both sides are flat.", id="ai-x")))
+    assert not diagnostics
+    calls = designs.traces.calls(design["id"], "run-1")
+    assert [(c["seq"], c["attempt"], c["ok"]) for c in calls] == [(1, 0, False), (1, 1, True), (2, 0, True)]
+    with sqlite3.connect(designs.traces.path) as db:
+        images = dict(db.execute("SELECT sha256, bytes FROM trace_blobs WHERE kind='image'").fetchall())
+        largest = db.execute("SELECT max(bytes) FROM trace_blobs WHERE kind='message'").fetchone()[0]
+    assert len(images) == 4, "each image once, however many requests resend it"
+    assert largest < min(images.values()), "a message refers to its images; it does not hold them"
+
+    # The Library's export never reads the image bodies.
+    read = []
+    bodies = designs.traces.bodies
+    monkeypatch.setattr(designs.traces, "bodies", lambda design_id, shas: read.extend(shas := list(shas)) or bodies(design_id, shas))
+    context = action_context("alice", runs)
+    record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, context))["record"]
+    assert not set(read) & set(images)
+    # The image message rides one request only, so the next call starts a segment.
+    assert [segment["messages"][-2]["content"].count("[image]") for segment in record["segments"]] == [2, 4]
+    assert record["run"]["calls"] == 2 and record["run"]["attempts"] == 3
+    kept = (await designs.export_run({"design_id": design["id"], "run_id": "run-1", "images": True}, context))["record"]
+    parts = kept["segments"][1]["messages"][-2]["content"]
+    assert [part["image_url"]["url"][:22] for part in parts if part["type"] == "image_url"] == ["data:image/png;base64,"] * 4
+
+
+PAYLOAD = "cube(40);\n" * 300  # a model.scad over the elision threshold
+ELIDED = "[payload elided: 3000 chars; this write_file call was blocked]"
+
+
+def write_call(content):
+    return AIMessage(content="", id="ai-w", tool_calls=[{"id": "call-w", "name": "write_file", "args": {"path": "model.scad", "content": content}}], response_metadata={"model_name": "gpt-oss:120b"})
+
+
+async def test_a_trainable_turn_is_the_answer_as_recorded_not_a_rewritten_copy(designs, runs, logged):
+    """The host elides a blocked write's payload in every later request; the export keeps what the model wrote."""
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    context = run_context(design)
+    blocked = ToolMessage(content="Blocked: read model.scad first.", tool_call_id="call-w", name="write_file", id="t-w")
+    await wrapper.awrap_model_call(model_request([PROMPT], context), answer(write_call(PAYLOAD)))
+    history = [PROMPT, write_call(ELIDED), blocked]
+    await wrapper.awrap_model_call(model_request(history, context), answer(SECOND))
+    # A new tool list starts a new segment: there the write is context, as the model saw it.
+    await wrapper.awrap_model_call(model_request([*history, SECOND, HumanMessage(content="Again.", id="h-2")], context, tools=(BASH,)), answer(AIMessage(content="Done.", id="ai-9")))
+    record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, action_context("alice", runs)))["record"]
+    first, second = record["segments"]
+    prompt, write, result, final = first["messages"]
+    assert first["trainable_from"] == 1 and "weight" not in write
+    assert json.loads(write["tool_calls"][0]["function"]["arguments"]) == {"path": "model.scad", "content": PAYLOAD}
+    assert result["tool_call_id"] == "call-w" and final["content"] == SECOND.content
+    context_write = second["messages"][1]
+    assert context_write["weight"] == 0 and json.loads(context_write["tool_calls"][0]["function"]["arguments"])["content"] == ELIDED
+
+
+async def test_a_call_the_provider_could_not_parse_keeps_its_result_paired_and_is_no_target(designs, runs, logged):
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    context = run_context(design)
+    raw = '{"command": "cadkit.py render'
+    bad = AIMessage(content="", id="ai-bad", invalid_tool_calls=[{"type": "invalid_tool_call", "id": "call-bad", "name": "bash", "args": raw, "error": "Malformed args."}])
+    await wrapper.awrap_model_call(model_request([PROMPT], context), answer(bad))
+    error = ToolMessage(content="Error: the arguments were not valid JSON.", tool_call_id="call-bad", name="bash", id="t-bad", status="error")
+    await wrapper.awrap_model_call(model_request([PROMPT, bad, error], context), answer(SECOND))
+    record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, action_context("alice", runs)))["record"]
+    (segment,) = record["segments"]
+    prompt, call, result, final = segment["messages"]
+    assert call == {"role": "assistant", "content": None, "tool_calls": [{"id": "call-bad", "type": "function", "function": {"name": "bash", "arguments": raw}}], "weight": 0}
+    assert result["tool_call_id"] == "call-bad" and "weight" not in final
 
 
 @pytest.mark.parametrize("bad", [{"redact": "no"}, {"images": 1}, {"strip_memory": None}, {"run_id": "a/b"}, {"run_id": None}])

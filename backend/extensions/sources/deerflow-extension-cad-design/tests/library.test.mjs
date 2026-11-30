@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  EARLIER,
   FORMATS,
   SCHEMA,
+  SINCE,
   exportable,
   fence,
   fileName,
@@ -279,16 +281,11 @@ test("OpenAI JSONL without reasoning drops reasoning_content only", () => {
 test("ShareGPT JSONL alternates human and model turns the way LLaMA-Factory checks them", () => {
   const [line, second] = toShareGPT(traceRecord());
   assert.equal(line.id, `${"a".repeat(32)}/run-2/0`);
-  assert.equal(line.system, "You are DeerFlow.");
   assert.deepEqual(JSON.parse(line.tools), TOOLS);
   const turns = line.conversations;
   assert.deepEqual(
     turns.map((t) => t.from),
     [
-      "human",
-      "function_call",
-      "observation",
-      "gpt",
       "human",
       "function_call",
       "observation",
@@ -306,8 +303,9 @@ test("ShareGPT JSONL alternates human and model turns the way LLaMA-Factory chec
       `${i}: ${turn.from}`,
     ),
   );
+  assert.equal(turns[0].value, "Make the peg taller");
   // Reasoning, then the text written beside the call, ride in the think block.
-  const callTurn = turns[5].value;
+  const callTurn = turns[1].value;
   assert.ok(
     callTurn.startsWith(
       "<think>\nThe peg must be 25 mm.\n\nRendering the plate.\n</think>\n\n",
@@ -318,33 +316,158 @@ test("ShareGPT JSONL alternates human and model turns the way LLaMA-Factory chec
     arguments: { command: "cadkit render" },
   });
   // Parallel calls are one list; their results one observation.
-  assert.deepEqual(JSON.parse(turns[7].value.split("</think>\n\n")[1]), [
+  assert.deepEqual(JSON.parse(turns[3].value.split("</think>\n\n")[1]), [
     { name: "bash", arguments: { command: "cadkit check" } },
     { name: "bash", arguments: { command: "cadkit views" } },
   ]);
-  assert.ok(turns[8].value.includes("views written"));
-  assert.ok(turns[8].value.includes("v3: 0/2 bodies rendered"));
+  assert.ok(turns[4].value.includes("views written"));
+  assert.ok(turns[4].value.includes("v3: 0/2 bodies rendered"));
   assert.equal(
-    turns[9].value,
+    turns[5].value,
     "<think>\nAll checks pass.\n</think>\n\nv2 is ready:\n```scad\ncube(1);\n```",
   );
   assert.deepEqual(JSON.parse(second.tools), SHORT_TOOLS);
   assert.deepEqual(
     second.conversations.map((t) => t.from),
-    ["human", "gpt", "human", "gpt"],
+    ["human", "gpt"],
+  );
+});
+
+test("ShareGPT makes each answer a target once: earlier turns ride in the system text", () => {
+  const [line, second] = toShareGPT(traceRecord());
+  // The earlier run is context: text after the system prompt, never a turn.
+  assert.ok(
+    line.system.startsWith(`You are DeerFlow.\n\n${EARLIER}\n\nUser: A plate`),
+  );
+  assert.ok(
+    line.system.includes('Assistant called bash: {"command":"cadkit render"}'),
+  );
+  assert.ok(line.system.includes("Assistant: v1 is ready."));
+  assert.ok(!line.conversations.some((t) => t.value.includes("v1 is ready.")));
+  // After compaction, the summary and the turn kept from before are context too.
+  assert.equal(
+    second.system,
+    `You are DeerFlow, compacted.\n\n${EARLIER}\n\nUser: Summary of the work so far.\n\nAssistant: Continuing.`,
+  );
+
+  // Three runs of one design: each answer is a target in exactly one line.
+  const history = [];
+  const targets = {};
+  for (let run = 1; run <= 3; run++) {
+    const own = [
+      { role: "user", content: `prompt ${run}` },
+      { role: "assistant", content: `answer ${run}` },
+    ];
+    const before = history.map((m) =>
+      m.role === "assistant" ? { ...m, weight: 0 } : m,
+    );
+    const rec = {
+      ...traceRecord(),
+      segments: [
+        {
+          system: "S",
+          messages: [...before, ...own],
+          trainable_from: before.length + 1,
+        },
+      ],
+    };
+    for (const out of toShareGPT(rec))
+      for (const turn of out.conversations)
+        if (turn.from === "gpt")
+          targets[turn.value] = (targets[turn.value] ?? 0) + 1;
+    history.push(...own);
+  }
+  assert.deepEqual(targets, { "answer 1": 1, "answer 2": 1, "answer 3": 1 });
+});
+
+test("ShareGPT puts turns an earlier line holds after the prompt as text, and leaves out a call that could not be parsed", () => {
+  const rec = {
+    ...traceRecord(),
+    segments: [
+      {
+        system: "S",
+        // The context was rewritten mid-run: this run's first turns came before the boundary.
+        messages: [
+          { role: "user", content: "A plate" },
+          {
+            role: "assistant",
+            content: "Rendering.",
+            tool_calls: [call("call-1", { command: "cadkit render" })],
+            weight: 0,
+          },
+          { role: "tool", tool_call_id: "call-1", name: "bash", content: "v1" },
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                id: "call-bad",
+                type: "function",
+                function: { name: "bash", arguments: '{"command": "cad' },
+              },
+            ],
+            weight: 0,
+          },
+          {
+            role: "tool",
+            tool_call_id: "call-bad",
+            name: "bash",
+            content: "Error: invalid arguments",
+          },
+          {
+            role: "assistant",
+            content: null,
+            tool_calls: [call("call-2", { command: "cadkit check" })],
+          },
+          { role: "tool", tool_call_id: "call-2", name: "bash", content: "ok" },
+          { role: "assistant", content: "v1 passes." },
+        ],
+        trainable_from: 3,
+      },
+    ],
+  };
+  const [line] = toShareGPT(rec);
+  assert.equal(line.system, "S");
+  assert.deepEqual(
+    line.conversations.map((t) => t.from),
+    ["human", "function_call", "observation", "gpt"],
+  );
+  assert.equal(
+    line.conversations[0].value,
+    `A plate\n\n${SINCE}\n\nAssistant: Rendering.\n\nAssistant called bash: {"command":"cadkit render"}\n\nTool result (bash): v1`,
+  );
+  assert.deepEqual(JSON.parse(line.conversations[1].value), {
+    name: "bash",
+    arguments: { command: "cadkit check" },
+  });
+  assert.ok(!JSON.stringify(line).includes("call-bad"));
+  assert.ok(!JSON.stringify(line).includes("invalid arguments"));
+  // The Markdown keeps every turn and says which ones are no target.
+  const markdown = toMarkdown([{ design: rec.design, records: [rec] }]).join(
+    "",
+  );
+  assert.ok(
+    markdown.includes(
+      "**Assistant** (earlier context)\n\n```markdown\nRendering.",
+    ),
+  );
+  assert.ok(
+    markdown.includes(
+      "**Assistant** (not a training target)\n\n**Tool call** `bash` `call-bad`",
+    ),
   );
 });
 
 test("ShareGPT without reasoning keeps a call's text in the block and drops the rest", () => {
   const [line] = toShareGPT(traceRecord(), { reasoning: false });
   assert.ok(
-    line.conversations[5].value.startsWith(
+    line.conversations[1].value.startsWith(
       "<think>\nRendering the plate.\n</think>\n\n{",
     ),
   );
-  assert.ok(line.conversations[7].value.startsWith("["));
+  assert.ok(line.conversations[3].value.startsWith("["));
   assert.equal(
-    line.conversations[9].value,
+    line.conversations[5].value,
     "v2 is ready:\n```scad\ncube(1);\n```",
   );
 });

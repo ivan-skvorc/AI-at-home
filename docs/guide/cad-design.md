@@ -154,8 +154,10 @@ on the model you picked for another one.
   model, mode, effort and subagent model, recorded on the server once the run
   was accepted. So another browser, or one whose storage was cleared, reopens
   each design on its own model.
-- **A new design** starts from the last choice the page showed or sent, and on
-  a freshly loaded page from the design you last sent a message in.
+- **A new design** starts from the last choice the page showed or sent. On a
+  freshly loaded page it starts from the most recent choice the server
+  recorded: the one a message ran with, or the one a new design started with,
+  whichever came last.
 - **A choice you never sent** stays in this browser only. Designs from before
   this change show your default model until their next message.
 - **The Gateway still decides.** Model access, the mode rules and the subagent
@@ -182,8 +184,9 @@ the model is sent on its next turn; the page still shows everything.
   20,000 characters of your or the assistant's text, 4,000 of a tool's output.
   Messages the chat hides and subagents' messages are not shown.
 - **Without a stored history.** With `run_events.backend: memory` the history
-  is gone after a Gateway restart; the page then shows the conversation's
-  working copy instead, which after a compaction holds only the recent part.
+  is gone after a Gateway restart, and with `database.backend: memory` the
+  Gateway cannot serve it; the page then shows the conversation's working copy
+  instead, which after a compaction holds only the recent part.
 
 ## The detailed log
 
@@ -199,7 +202,7 @@ server, so it holds in every browser, and only the design's owner can turn it on
   descriptions of a small context window among them). With it the answer:
   reasoning, text, tool calls, token counts, the model that answered, how long
   the call took, and every retry. A system prompt or tool list is stored once
-  per design, and a message once however many calls resend it.
+  per design, and a message or an image once however many calls resend it.
 - **What is not recorded.** Runs started before the switch went on. Subagent
   calls (Ultra delegates to them) and the steps a Script workflow runs in
   conversations of their own: only the main model of the design's own
@@ -228,8 +231,8 @@ server, so it holds in every browser, and only the design's owner can turn it on
   export, not when a call is recorded (below).
 - **Stopping and deleting.** Switching off stops recording from the next model
   call and keeps what was recorded. **Delete forever** removes the design's log
-  with the design. The backend's `clear_trace` action empties a log and keeps the
-  switch; the page has no button for it.
+  with the design. **Clear logs** in the Library empties the ticked designs'
+  logs after you confirm, and keeps each design's switch as it was.
 
 ## The Library: exporting logs
 
@@ -250,7 +253,7 @@ says "No detailed log", or "Detailed log on · no run recorded yet".
    - **OpenAI chat JSONL**: one line per run, for fine-tuning with tool calls
      and reasoning.
    - **ShareGPT JSONL (LLaMA-Factory)**: one line per run, in LLaMA-Factory's
-     ShareGPT layout.
+     ShareGPT layout, holding only that run's own turns as turns.
    - **Include reasoning** (on), **Redact secrets** (on) and **Only runs that
      made a version** (off): a run counts when its own `cadkit` render output
      reports a version with at least one body rendered.
@@ -261,6 +264,10 @@ says "No detailed log", or "Detailed log on · no run recorded yet".
    `<design-title>-log.<ext>` for one design, else
    `cad-design-logs-<date>.<ext>`, with `md`, `openai.jsonl` or
    `sharegpt.jsonl` as the extension.
+
+**Clear logs** deletes every logged run of the ticked designs for good, after
+a confirm. Their Detailed log switches stay as they were, so a design whose log
+is on records its next runs again.
 
 **DeerFlow trains nothing.** The file is built in your browser from the
 recorded runs, and the training happens in your own tooling.
@@ -284,9 +291,15 @@ will run without it), and shows an image as `[image]`.
   result is `{"role": "tool", "tool_call_id", "name", "content"}`. Assistant
   turns from before the run (earlier messages of the design the model had as
   context) carry `"weight": 0`, and `metadata.trainable_from` is the index of
-  the first message the run produced. A run whose context was compacted or
-  otherwise rewritten while it ran gives one line per stretch the model really
-  saw (`metadata.segment` of `metadata.segments`). `metadata` has the same keys
+  the first message the run produced. From there on, an assistant message is
+  the answer as the model gave it, even where DeerFlow later sent the model a
+  shortened copy (the payload of a blocked file write is elided in later
+  requests). A turn whose tool call the provider could not parse keeps that
+  call with its raw `arguments`, so its error result still has its call, and
+  carries `"weight": 0` too. A run whose context was compacted or otherwise
+  rewritten while it ran gives one line per stretch the model really saw
+  (`metadata.segment` of `metadata.segments`); so does each step where the
+  model looked at images, because the images ride only that one request. `metadata` has the same keys
   on every line: the design, the run, the requested model, mode and effort,
   `effective_model` (the configured model), `provider_models` (the names the
   provider answered with), `status`, the times, the versions and `truncated`.
@@ -297,7 +310,13 @@ will run without it), and shows an image as `[image]`.
   `function_call` value must be JSON after that block, so the text the model
   wrote beside a call goes inside the block, after the reasoning; parallel
   calls are one `function_call` holding a list, and their results one
-  `observation`.
+  `observation`. LLaMA-Factory trains every `gpt` and `function_call` turn and
+  reads no weight, so a line starts at the run's prompt and holds only the
+  run's own turns: what came before (earlier runs, a compacted summary) is
+  text in `system` after "Earlier in this conversation:", and turns an earlier
+  line of the same run already holds follow the prompt as text after "Since
+  then:". Each answer is a training target in one line only. A turn whose
+  tool call the provider could not parse is left out with its result.
 
 Prefer the OpenAI format when the student model should learn tool calls with
 their reasoning. Filter lines on `metadata` before training: drop runs a
@@ -319,8 +338,11 @@ against the version you install before a long training run.
 - **TRL** (`SFTTrainer`): load the OpenAI file with
   `datasets.load_dataset("json", data_files=...)`; it reads the `messages`
   column as a conversation and, in recent versions, `tools` as the tool list.
-  It does not read `weight`. `assistant_only_loss=True` needs a chat template
-  with generation markers.
+  It does not read `weight`, so it trains the `weight: 0` turns as well: with
+  several runs of one design, the earlier runs' answers are trained again in
+  every later run's line. Drop those turns before training, or train on the
+  ShareGPT file, whose lines hold each answer once. `assistant_only_loss=True`
+  needs a chat template with generation markers.
 - **LLaMA-Factory**: list the ShareGPT file in `dataset_info.json` with
   `"formatting": "sharegpt"` and `"columns": {"messages": "conversations",
   "system": "system", "tools": "tools"}`; the `from` values are its default
