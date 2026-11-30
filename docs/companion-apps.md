@@ -256,11 +256,15 @@ program and calls no tools. Four things follow.
 - **A runtime.** FrontalRobotomy's runtime is a small process beside this fork that holds
   the harness, the roster of scored specialists and the call that has one write a segment.
   This fork never imports it and never trains.
-- **A page.** Settings → Specialists asks that runtime to find, fetch, score and remove a
-  published specialist, on an admin's press (item 67). No agent can.
-- **A tool.** The `coder` subagent reaches a specialist through one MCP tool, checks what
-  comes back, and builds and tests it (item 68). Each call takes the card's lock for that
-  call only (item 42).
+- **A page, and three levels.** Settings → Specialists asks that runtime to find, fetch,
+  score and remove a published specialist. For a language nobody is installed for, a level
+  says how far this fork goes by itself — use what is here, fetch one, or ask
+  FrontalRobotomy to train one — preset on that page, inside a ceiling the operator sets,
+  or answered by an admin on a card in the chat (item 67). No agent decides.
+- **A tool.** The lead cuts the work into chunks; for each, a `coder` subagent gets a
+  specialist's draft through one MCP tool, finishes it, checks it, and builds and tests it
+  (item 68). The draft may be unfinished; that is expected. Each call takes the card's lock
+  for that call only (item 42).
 
 ## Item 42 — one card, one turn
 
