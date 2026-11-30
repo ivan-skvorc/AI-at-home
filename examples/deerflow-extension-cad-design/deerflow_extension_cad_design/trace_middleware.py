@@ -1,0 +1,214 @@
+"""The detailed log's recorder: every provider call of a logged design run, exactly as sent.
+
+A lead-scoped middleware at ``Placement.MODEL_PHYSICAL``: inner of every
+request transform (tool-result envelopes, elision, system coalescing, the
+context guard's short tool schemas), so it sees the request the provider
+receives, and a retry or fallback re-enters it as another attempt. It only
+observes: it hands on the request it was given and returns the handler's
+answer, and the host's wrapper drops anything else.
+
+It records only when the run's ``cad-design`` option carries ``detail``, which
+``prompt`` sets from the design's stored switch, never from the page. That
+flag is checked first, so an ordinary run touches no store at all. A flagged
+run must then be a live design's own conversation (the same thread binding as
+the brief) whose switch is still on. Recording fails open: an error is logged
+and the run goes on. Store work runs in a worker thread, never on the event loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import time
+from collections.abc import Mapping
+from typing import Any
+
+from deerflow_extension_api import plugin_run_options
+from langchain.agents.middleware import AgentMiddleware
+from langchain_core.utils.function_calling import convert_to_openai_tool
+
+from .constants import ID, NAMESPACE, RUN_ID
+from .notes import DETAIL_NOTE
+from .store import Store
+from .traces import Body, Call, Traces
+
+logger = logging.getLogger(__name__)
+
+#: What the run asked for, from its context: the record keeps it beside the model that answered.
+REQUESTED_KEYS = ("model_name", "mode", "thinking_enabled", "is_plan_mode", "subagent_enabled", "reasoning_effort")
+MAX_ERROR_CHARS = 300
+
+
+def canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def body(kind: str, value: Any) -> Body:
+    text = canonical(value)
+    return Body(hashlib.sha256(text.encode()).hexdigest(), kind, text)
+
+
+def dump_message(message: Any) -> dict[str, Any]:
+    if hasattr(message, "model_dump"):
+        return message.model_dump()
+    if isinstance(message, Mapping):
+        return dict(message)
+    return {"type": "unknown", "content": str(message)}
+
+
+def system_text(message: Any) -> str:
+    content = getattr(message, "content", "") if message is not None else ""
+    if isinstance(content, str):
+        return content
+    return "\n".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content or ())
+
+
+def tool_schema(tool: Any) -> dict[str, Any]:
+    """A bound tool as the provider receives it; the guard may already have sent the short dict form."""
+    if isinstance(tool, Mapping):
+        return dict(tool)
+    try:
+        return convert_to_openai_tool(tool)
+    except Exception:
+        return {"type": "function", "function": {"name": str(getattr(tool, "name", type(tool).__name__))}}
+
+
+def model_identity(model: Any) -> dict[str, Any]:
+    """The chat model's class and model id; never its URL, headers or keys."""
+    identity: dict[str, Any] = {"class": type(model).__name__}
+    for attribute in ("model", "model_name", "model_id"):
+        value = getattr(model, attribute, None)
+        if isinstance(value, str) and value:
+            identity["id"] = value
+            break
+    return identity
+
+
+def answer_message(response: Any) -> Any:
+    """The assistant message in a handler's answer (a ModelResponse, its extended form, or a message)."""
+    response = getattr(response, "model_response", response)
+    result = getattr(response, "result", None)
+    for message in reversed(result if isinstance(result, list) else [response]):
+        if getattr(message, "type", None) in ("ai", "AIMessageChunk"):
+            return message
+    return None
+
+
+def reasoning_of(message: Any) -> str:
+    extra = getattr(message, "additional_kwargs", None) or {}
+    text = extra.get("reasoning_content") if isinstance(extra, Mapping) else None
+    if isinstance(text, str) and text:
+        return text
+    content = getattr(message, "content", None)
+    if isinstance(content, list):
+        return "".join(str(part.get("reasoning") or part.get("thinking") or part.get("text") or "") for part in content if isinstance(part, Mapping) and part.get("type") in ("reasoning", "thinking"))
+    return ""
+
+
+def _context(runtime: Any) -> Mapping[str, Any]:
+    context = getattr(runtime, "context", None)
+    return context if isinstance(context, Mapping) else {}
+
+
+class DesignTrace(AgentMiddleware):
+    def __init__(self, store: Store, traces: Traces):
+        super().__init__()
+        self.store = store
+        self.traces = traces
+
+    @staticmethod
+    def target(runtime: Any) -> tuple[str, str, str, Mapping[str, Any]] | None:
+        """The design, thread and run of a logged run, from the run options alone (no store)."""
+        context = _context(runtime)
+        options = plugin_run_options(context, NAMESPACE)
+        if options.get("detail") is not True:
+            return None
+        design_id, thread_id, run_id = options.get("design_id"), context.get("thread_id"), context.get("run_id")
+        if not isinstance(design_id, str) or not ID.fullmatch(design_id) or not isinstance(thread_id, str) or not thread_id or not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+            return None
+        return design_id, thread_id, run_id, context
+
+    def capture(self, request: Any, target: tuple[str, str, str, Mapping[str, Any]]) -> Call | None:
+        """The request as sent, if this run's design is bound to its thread and still logged."""
+        design_id, thread_id, run_id, context = target
+        if self.store.design_for_thread(design_id, thread_id) is None or not self.traces.detailed(design_id):
+            return None
+        system = system_text(request.system_message)
+        system_body = body("system", system)
+        tools_body = body("tools", [tool_schema(tool) for tool in request.tools or ()])
+        messages = [body("message", dump_message(message)) for message in request.messages]
+        request_sha = hashlib.sha256("".join([system_body.sha, tools_body.sha, *(message.sha for message in messages)]).encode()).hexdigest()
+        requested = {key: context[key] for key in REQUESTED_KEYS if isinstance(context.get(key), str | bool)}
+        return Call(
+            design_id=design_id,
+            run_id=run_id,
+            thread_id=thread_id,
+            requested=requested,
+            model=model_identity(request.model),
+            system=system_body,
+            tools=tools_body,
+            messages=messages,
+            request_sha=request_sha,
+            detail_note=DETAIL_NOTE in system,
+            started_ms=int(time.time() * 1000),
+        )
+
+    def finish(self, call: Call, response: Any, error: BaseException | None, latency_ms: int) -> None:
+        call.latency_ms = latency_ms
+        message = answer_message(response) if error is None else None
+        if message is None:
+            call.error = f"{type(error).__name__}: {str(error)[:MAX_ERROR_CHARS]}" if error is not None else "no assistant message"
+        else:
+            call.ok = True
+            call.response = body("response", dump_message(message))
+            metadata = getattr(message, "response_metadata", None) or {}
+            provider = next((metadata.get(key) for key in ("model_name", "model") if isinstance(metadata.get(key), str) and metadata.get(key)), None)
+            call.provider_model = provider
+            call.finish_reason = next((str(metadata[key]) for key in ("finish_reason", "done_reason", "stop_reason") if metadata.get(key)), None)
+            usage = getattr(message, "usage_metadata", None)
+            call.usage = json.loads(canonical(usage)) if isinstance(usage, Mapping) else {}
+            call.tool_calls = len(getattr(message, "tool_calls", None) or ())
+            call.reasoning_chars = len(reasoning_of(message))
+        self.traces.record(call)
+
+    @staticmethod
+    def _safely(step, *args) -> Any:
+        try:
+            return step(*args)
+        except Exception:
+            logger.warning("cad-design: the detailed log skipped a model call", exc_info=True)
+            return None
+
+    def wrap_model_call(self, request, handler):
+        target = self.target(request.runtime)
+        if target is None:
+            return handler(request)
+        call = self._safely(self.capture, request, target)
+        if call is None:
+            return handler(request)
+        call.started_ms, started = int(time.time() * 1000), time.monotonic()
+        try:
+            response = handler(request)
+        except Exception as exc:
+            self._safely(self.finish, call, None, exc, int((time.monotonic() - started) * 1000))
+            raise
+        self._safely(self.finish, call, response, None, int((time.monotonic() - started) * 1000))
+        return response
+
+    async def awrap_model_call(self, request, handler):
+        target = self.target(request.runtime)
+        if target is None:
+            return await handler(request)
+        call = await asyncio.to_thread(self._safely, self.capture, request, target)
+        if call is None:
+            return await handler(request)
+        call.started_ms, started = int(time.time() * 1000), time.monotonic()
+        try:
+            response = await handler(request)
+        except Exception as exc:
+            await asyncio.to_thread(self._safely, self.finish, call, None, exc, int((time.monotonic() - started) * 1000))
+            raise
+        await asyncio.to_thread(self._safely, self.finish, call, response, None, int((time.monotonic() - started) * 1000))
+        return response

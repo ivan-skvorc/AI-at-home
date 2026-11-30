@@ -1,0 +1,292 @@
+"""One logged run as the canonical record ``cad-design.trace/1``, for the Library's export.
+
+The record is built here, from the stored calls (traces.py), so the page only
+converts it to a file format. Its parts:
+
+- ``run``: what was asked (model, mode, effort) and what answered: the
+  effective config model from the host's assembly evidence and the provider
+  models the calls reported, with counts, tokens and times.
+- ``segments``: the run as training examples. A segment is a stretch of calls
+  whose requests only grew: same system text, same tools, each call's messages
+  starting with the previous call's. Compaction, write elision or a new date
+  reminder start the next one. Its ``messages`` are the last call's request
+  plus that call's answer, in OpenAI chat form (assistant ``reasoning_content``
+  and ``tool_calls`` with JSON-string ``arguments``); assistant turns before
+  ``trainable_from`` came from an earlier context and carry ``"weight": 0``.
+  A segment lists ``tools`` only when they differ from the record's.
+- ``calls``: every attempt, retries and failures included, for filtering.
+
+What the student model will not see is removed by default: secrets in the
+shapes of API keys, tokens and PEM private keys (``redact``), the user's
+``<memory>`` facts (``strip_memory``) and the detailed-log note itself
+(``strip_detail_note``); images become ``[image]`` unless ``images`` is set.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
+
+from .notes import DETAIL_NOTE
+from .traces import stamp
+
+SCHEMA = "cad-design.trace/1"
+REDACTED = "[REDACTED]"
+IMAGE = "[image]"
+OPTIONS = {"redact": True, "strip_memory": True, "strip_detail_note": True, "images": False}
+
+#: Secret shapes, replaced wherever they appear: private keys, provider and platform tokens.
+SECRETS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----", re.S), REDACTED),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), REDACTED),
+    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}"), REDACTED),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"), REDACTED),
+    (re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"), REDACTED),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), REDACTED),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{35}"), REDACTED),
+    (re.compile(r"\bhf_[A-Za-z0-9]{30,}"), REDACTED),
+    (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/-]{8,}=*"), r"\1 " + REDACTED),
+)
+MEMORY = re.compile(r"<memory>.*?</memory>\n*", re.S)
+_ROLES = {
+    "system": "system",
+    "SystemMessageChunk": "system",
+    "human": "user",
+    "user": "user",
+    "HumanMessageChunk": "user",
+    "ai": "assistant",
+    "assistant": "assistant",
+    "AIMessageChunk": "assistant",
+    "tool": "tool",
+    "ToolMessageChunk": "tool",
+}
+
+
+def redact(text: str) -> str:
+    for pattern, replacement in SECRETS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def strip_memory(text: str) -> str:
+    return MEMORY.sub("", text)
+
+
+def strip_detail_note(text: str) -> str:
+    return text.replace("\n\n" + DETAIL_NOTE, "").replace(DETAIL_NOTE, "")
+
+
+def check_options(payload: Mapping[str, Any]) -> dict[str, bool]:
+    options = {}
+    for key, default in OPTIONS.items():
+        value = payload.get(key, default)
+        if type(value) is not bool:
+            raise ValueError(f"{key} must be true or false")
+        options[key] = value
+    return options
+
+
+class _Clean:
+    """The export options applied to text: memory only in context (system, user), secrets everywhere."""
+
+    def __init__(self, options: Mapping[str, bool]):
+        self.options = options
+
+    def text(self, value: str, *, context: bool = False) -> str:
+        if context and self.options["strip_memory"]:
+            value = strip_memory(value)
+        return redact(value) if self.options["redact"] else value
+
+    def data(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self.text(value)
+        if isinstance(value, list):
+            return [self.data(item) for item in value]
+        if isinstance(value, Mapping):
+            return {key: self.data(item) for key, item in value.items()}
+        return value
+
+
+def reasoning_of(dump: Mapping[str, Any]) -> str:
+    extra = dump.get("additional_kwargs")
+    text = extra.get("reasoning_content") if isinstance(extra, Mapping) else None
+    if isinstance(text, str) and text:
+        return text
+    content = dump.get("content")
+    if isinstance(content, list):
+        return "".join(str(part.get("reasoning") or part.get("thinking") or part.get("text") or "") for part in content if isinstance(part, Mapping) and part.get("type") in ("reasoning", "thinking"))
+    return ""
+
+
+def _image_url(part: Mapping[str, Any]) -> str | None:
+    image = part.get("image_url")
+    if isinstance(image, Mapping) and isinstance(image.get("url"), str):
+        return image["url"]
+    if isinstance(image, str):
+        return image
+    if isinstance(part.get("url"), str):
+        return part["url"]
+    data = part.get("base64") or (part.get("data") if part.get("source_type") == "base64" else None)
+    if isinstance(data, str):
+        return f"data:{part.get('mime_type') or 'image/png'};base64,{data}"
+    return None
+
+
+def _content(content: Any, clean: _Clean, *, context: bool, images: bool, joiner: str) -> str | list[dict[str, Any]]:
+    """Message content as text, or as OpenAI parts when images are kept and present."""
+    if isinstance(content, str):
+        return clean.text(content, context=context)
+    parts: list[dict[str, Any]] = []
+    for part in content if isinstance(content, list) else []:
+        if isinstance(part, str):
+            parts.append({"type": "text", "text": clean.text(part, context=context)})
+        elif isinstance(part, Mapping) and part.get("type", "text") == "text" and isinstance(part.get("text"), str):
+            parts.append({"type": "text", "text": clean.text(part["text"], context=context)})
+        elif isinstance(part, Mapping) and part.get("type") in ("image_url", "image"):
+            url = _image_url(part) if images else None
+            parts.append({"type": "image_url", "image_url": {"url": url}} if url else {"type": "text", "text": IMAGE})
+    if any(part["type"] == "image_url" for part in parts):
+        return parts
+    return joiner.join(part["text"] for part in parts)
+
+
+def openai_message(dump: Mapping[str, Any], clean: _Clean, *, images: bool, reasoning: Mapping[str, str]) -> dict[str, Any] | None:
+    """One stored LangChain message dump in OpenAI chat form, or None for a kind it has no form for."""
+    kind = dump.get("type")
+    role = _ROLES.get(dump.get("role") if kind == "chat" else kind)
+    if role is None:
+        return None
+    if role in ("system", "user"):
+        return {"role": role, "content": _content(dump.get("content"), clean, context=True, images=images and role == "user", joiner="\n")}
+    if role == "tool":
+        return {"role": "tool", "tool_call_id": str(dump.get("tool_call_id") or ""), "name": str(dump.get("name") or ""), "content": _content(dump.get("content"), clean, context=False, images=False, joiner="\n")}
+    text = _content(dump.get("content"), clean, context=False, images=False, joiner="")
+    calls = [
+        {"id": str(call.get("id") or ""), "type": "function", "function": {"name": str(call.get("name") or ""), "arguments": json.dumps(clean.data(call.get("args") if call.get("args") is not None else {}), ensure_ascii=False)}}
+        for call in dump.get("tool_calls") or ()
+        if isinstance(call, Mapping)
+    ]
+    message: dict[str, Any] = {"role": "assistant", "content": text if text or not calls else None}
+    # The request's copy of an earlier answer may have lost its reasoning; the recorded answer has it.
+    thought = reasoning_of(dump) or reasoning.get(str(dump.get("id") or ""), "")
+    if thought:
+        message["reasoning_content"] = clean.text(thought)
+    if calls:
+        message["tool_calls"] = calls
+    return message
+
+
+def _usable(call: Mapping[str, Any], bodies: Mapping[str, Any]) -> bool:
+    shas = [call["system_sha"], call["tools_sha"], call["response_sha"], *call["message_shas"]]
+    return call["ok"] and call["complete"] and all(isinstance(sha, str) and sha in bodies for sha in shas)
+
+
+def _groups(calls: Sequence[Mapping[str, Any]], bodies: Mapping[str, Any]) -> list[list[Mapping[str, Any]]]:
+    """The final good attempt of each call, grouped into segments whose requests only grew."""
+    final: dict[int, Mapping[str, Any]] = {}
+    for call in calls:  # ordered by seq, attempt: a later good attempt wins
+        if _usable(call, bodies):
+            final[call["seq"]] = call
+    groups: list[list[Mapping[str, Any]]] = []
+    for seq in sorted(final):
+        call, previous = final[seq], groups[-1][-1] if groups else None
+        if previous is not None and (call["system_sha"], call["tools_sha"]) == (previous["system_sha"], previous["tools_sha"]) and call["message_shas"][: len(previous["message_shas"])] == previous["message_shas"]:
+            groups[-1].append(call)
+        else:
+            groups.append([call])
+    return groups
+
+
+def needed_bodies(calls: Sequence[Mapping[str, Any]]) -> set[str]:
+    shas: set[str] = set()
+    for call in calls:
+        shas.update(sha for sha in (call["system_sha"], call["tools_sha"], call["response_sha"]) if sha)
+        shas.update(call["message_shas"])
+    return shas
+
+
+def build_record(
+    *,
+    design: Mapping[str, Any],
+    run: Mapping[str, Any],
+    calls: Sequence[Mapping[str, Any]],
+    bodies: Mapping[str, Any],
+    evidence: Mapping[str, Any] | None,
+    status: str | None,
+    options: Mapping[str, bool],
+) -> dict[str, Any]:
+    clean = _Clean(options)
+    note: Callable[[str], str] = strip_detail_note if options["strip_detail_note"] else (lambda text: text)
+    groups = _groups(calls, bodies)
+    reasoning = {str(bodies[call["response_sha"]].get("id") or ""): reasoning_of(bodies[call["response_sha"]]) for group in groups for call in group}
+    reasoning.pop("", None)
+    tools_sha = groups[0][0]["tools_sha"] if groups else None
+    segments, segment_of = [], {}
+    for index, group in enumerate(groups):
+        first, last = group[0], group[-1]
+        dumps = [bodies[sha] for sha in last["message_shas"]] + [bodies[last["response_sha"]]]
+        messages, trainable_from = [], None
+        for position, dump in enumerate(dumps):
+            if position == len(first["message_shas"]):
+                trainable_from = len(messages)
+            message = openai_message(dump, clean, images=options["images"], reasoning=reasoning) if isinstance(dump, Mapping) else None
+            if message is None:
+                continue
+            if message["role"] == "assistant" and position < len(first["message_shas"]):
+                message["weight"] = 0
+            messages.append(message)
+        segment: dict[str, Any] = {"system": clean.text(note(str(bodies[last["system_sha"]])), context=True), "messages": messages, "trainable_from": trainable_from, "calls": [call["seq"] for call in group]}
+        if last["tools_sha"] != tools_sha:
+            segment["tools"] = clean.data(bodies[last["tools_sha"]])
+        segments.append(segment)
+        segment_of.update({id(call): index for call in group})
+    final = [call for group in groups for call in group]
+    tool_ms = sum(max(0, after["started_ms"] - before["started_ms"] - before["latency_ms"]) for before, after in zip(final, final[1:], strict=False) if before["tool_calls"])
+    return {
+        "schema": SCHEMA,
+        "exported_at": stamp(),
+        "options": dict(options),
+        "design": {key: design[key] for key in ("id", "title", "thread_id")},
+        "run": {
+            "run_id": run["run_id"],
+            "started_at": run["started_at"],
+            "ended_at": run["ended_at"],
+            "status": status,
+            "fidelity": "detailed",
+            "requested": run["requested"],
+            "effective_model": evidence.get("model") if isinstance(evidence, Mapping) and isinstance(evidence.get("model"), str) else None,
+            "parameters": dict(evidence.get("parameters") or {}) if isinstance(evidence, Mapping) and isinstance(evidence.get("parameters"), Mapping) else {},
+            "provider_models": run["provider_models"],
+            "calls": len({call["seq"] for call in calls}),
+            "attempts": len(calls),
+            "tool_calls": sum(call["tool_calls"] for call in final),
+            "tokens": {"input": run["input_tokens"], "output": run["output_tokens"]},
+            "reasoning_chars": run["reasoning_chars"],
+            "model_seconds": round(run["model_ms"] / 1000, 3),
+            "tool_seconds": round(tool_ms / 1000, 3),
+            "truncated": bool(run["truncated"]) or any(not call["complete"] for call in calls),
+            "detail_note": run["detail_note"],
+        },
+        "tools": clean.data(bodies[tools_sha]) if tools_sha else [],
+        "segments": segments,
+        "calls": [
+            {
+                "seq": call["seq"],
+                "attempt": call["attempt"],
+                "ok": call["ok"],
+                "started_at": stamp(call["started_ms"]),
+                "latency_ms": call["latency_ms"],
+                "model": call["model"],
+                "provider_model": call["provider_model"],
+                "finish_reason": call["finish_reason"],
+                "usage": call["usage"],
+                "tool_calls": call["tool_calls"],
+                "reasoning_chars": call["reasoning_chars"],
+                "error": clean.text(call["error"]) if call["error"] else None,
+                "segment": segment_of.get(id(call)),
+            }
+            for call in calls
+        ],
+    }

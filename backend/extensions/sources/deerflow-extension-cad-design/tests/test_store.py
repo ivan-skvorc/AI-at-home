@@ -14,8 +14,9 @@ def test_the_file_is_created_on_first_use_only(tmp_path):
     assert store.exists()
     with sqlite3.connect(store.path) as db:
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
-        # Versions are the run's folders: a new file has no table for them.
-        assert [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["designs"]
+        # Versions are the run's folders: a new file has no table for them. A design's run
+        # choice sits in a table of its own, never in a column on designs.
+        assert [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["designs", "design_choices"]
 
 
 def test_a_relative_path_is_refused():
@@ -110,6 +111,83 @@ def test_a_file_from_the_first_release_keeps_working_unchanged(tmp_path):
     store.purge("alice", "a" * 32)
 
     with sqlite3.connect(path) as db:
-        assert sorted(db.execute("SELECT type, name, sql FROM sqlite_master").fetchall()) == before, "the schema was altered"
+        after = sorted(db.execute("SELECT type, name, sql FROM sqlite_master").fetchall())
         assert db.execute("SELECT count(*) FROM versions").fetchone()[0] == 0
         assert db.execute("SELECT head_version_id FROM designs WHERE id=?", ("b" * 32,)).fetchone()[0] is None
+    # The first release's objects are byte-identical, and the only addition is the choice table.
+    assert [entry for entry in after if entry in before] == before, "the first release's schema was altered"
+    assert [entry[:2] for entry in after if entry not in before] == [("index", "sqlite_autoindex_design_choices_1"), ("table", "design_choices")]
+
+
+def test_a_downgrade_still_reads_a_file_with_choices(tmp_path):
+    """An earlier release reads designs with SELECT * and its own field list; the new table is invisible to it."""
+    store = Store(tmp_path / "designs.sqlite")
+    store.create_design("alice", "a" * 32, "One", "thread-1", choice={"model_name": "qwen3:8b"})
+    with sqlite3.connect(store.path) as db:
+        db.row_factory = sqlite3.Row
+        (row,) = db.execute("SELECT * FROM designs").fetchall()
+    assert set(row.keys()) == {"id", "owner", "title", "thread_id", "run_id", "created_at", "updated_at", "deleted_at"}
+
+
+FAST = {"model_name": "qwen3:8b", "mode": "flash"}
+SMART = {"model_name": "gpt-oss:120b", "mode": "pro", "reasoning_effort": "high"}
+
+
+def test_a_design_remembers_the_choice_of_its_last_prompt(store):
+    store.create_design("alice", "a" * 32, "One", "thread-1")
+    assert store.choice("alice", "a" * 32) is None
+    store.set_run("alice", "a" * 32, "run-1", choice=FAST)
+    assert store.choice("alice", "a" * 32) == FAST
+    store.set_run("alice", "a" * 32, "run-2", choice=SMART)
+    assert store.choice("alice", "a" * 32) == SMART
+    # Clearing the run when it ends keeps what it ran with.
+    store.set_run("alice", "a" * 32, None)
+    assert store.choice("alice", "a" * 32) == SMART
+    with pytest.raises(NotFound):
+        store.choice("bob", "a" * 32)
+    store.delete("alice", "a" * 32)
+    with pytest.raises(NotFound):
+        store.choice("alice", "a" * 32)
+
+
+def test_a_new_design_starts_from_the_given_choice_or_the_owners_most_recent(store):
+    store.create_design("alice", "a" * 32, "One", "thread-1")
+    store.create_design("bob", "b" * 32, "Bob's", "thread-2")
+    assert store.create_design("alice", "c" * 32, "Fresh", "thread-3") and store.choice("alice", "c" * 32) is None
+    store.set_run("alice", "a" * 32, "run-1", choice=FAST)
+    store.set_run("bob", "b" * 32, "run-2", choice=SMART)
+    # Bob's newer choice is his alone.
+    store.create_design("alice", "d" * 32, "Copy", "thread-4")
+    assert store.choice("alice", "d" * 32) == FAST
+    # The newest record wins within the same second; a rename, which moves the list, does not count.
+    store.set_run("alice", "c" * 32, "run-3", choice=SMART)
+    store.rename("alice", "a" * 32, "Renamed")
+    store.create_design("alice", "e" * 32, "Copy 2", "thread-5")
+    assert store.choice("alice", "e" * 32) == SMART
+    store.create_design("alice", "f" * 32, "Given", "thread-6", choice={"mode": "ultra"})
+    assert store.choice("alice", "f" * 32) == {"mode": "ultra"}
+
+
+def test_copying_a_choice_leaves_the_source_design_alone(store):
+    """The list order and the page's thumbnail cache are keyed on updated_at."""
+    store.create_design("alice", "a" * 32, "One", "thread-1")
+    store.set_run("alice", "a" * 32, None, choice=FAST)
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE designs SET updated_at='2026-01-01T00:00:00Z' WHERE id=?", ("a" * 32,))
+    store.create_design("alice", "b" * 32, "Two", "thread-2")
+    assert store.get_design("alice", "a" * 32)["updated_at"] == "2026-01-01T00:00:00Z"
+
+
+def test_a_purged_design_takes_its_choice_and_a_bad_row_reads_as_none(store):
+    store.create_design("alice", "a" * 32, "One", "thread-1", choice=FAST)
+    store.create_design("alice", "b" * 32, "Two", "thread-2", choice=FAST)
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE design_choices SET choice=? WHERE design_id=?", ("{not json", "b" * 32))
+    assert store.choice("alice", "b" * 32) is None
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE design_choices SET choice=? WHERE design_id=?", ('{"model_name": 7, "mode": "pro", "other": "x"}', "b" * 32))
+    assert store.choice("alice", "b" * 32) == {"mode": "pro"}
+    store.delete("alice", "a" * 32)
+    store.purge("alice", "a" * 32)
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT design_id FROM design_choices").fetchall() == [("b" * 32,)]

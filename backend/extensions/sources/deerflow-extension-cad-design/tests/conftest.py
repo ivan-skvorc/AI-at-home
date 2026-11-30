@@ -26,6 +26,11 @@ class FakeRuns:
         self.cancelled = []
         self.status = "running"
         self.state = {"values": {"messages": []}}
+        #: The durable message feed, oldest first: rows as GET /messages/page returns them.
+        self.rows = []
+        self.pages = []
+        self.evidence = {}
+        self.evidence_refuse = None
         self.refuse = None
         self.deleted = []
         self.delete_refuse = None
@@ -56,6 +61,19 @@ class FakeRuns:
 
     async def get_state(self, *, thread_id):
         return self.state
+
+    async def list_messages(self, *, thread_id, before_seq=None, limit=50):
+        """The host's backward page: the newest ``limit`` rows before ``before_seq``, oldest first."""
+        self.pages.append({"thread_id": thread_id, "before_seq": before_seq, "limit": limit})
+        older = [row for row in self.rows if before_seq is None or row["seq"] < before_seq]
+        page = older[-limit:]
+        more = len(older) > len(page)
+        return {"data": page, "has_more": more, "next_before_seq": page[0]["seq"] if more else None}
+
+    async def configuration_evidence(self, *, thread_id, run_id):
+        if self.evidence_refuse:
+            raise AgentRunError(*self.evidence_refuse)
+        return {"run_id": run_id, "thread_id": thread_id, **self.evidence}
 
     async def cancel(self, *, thread_id, run_id, execution_fence=None):
         self.cancelled.append((thread_id, run_id))

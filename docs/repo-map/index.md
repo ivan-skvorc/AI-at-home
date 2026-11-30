@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-11-29, level 1, "Designs under New chat, design thumbnails, sub-conversations under their conversation, the model a child ran on"
+Synced by change cycle: 2026-11-30, level 1, "Each design keeps its model, the whole design conversation, the detailed log and the Library export"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

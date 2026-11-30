@@ -79,9 +79,30 @@ export type SurfaceRunContext = {
   max_concurrent_subagents?: number;
   plugin_options?: Record<string, Record<string, unknown>>;
 };
+/**
+ * A selection a page hands the controls to show, for example the one a
+ * document last ran with. Keys the host does not know and values that fail its
+ * checks are ignored.
+ */
+export type SurfaceComposerSelection = {
+  model_name?: string;
+  mode?: SurfaceComposerMode;
+  reasoning_effort?: string;
+  subagent_model_name?: string;
+};
 export type SurfaceComposerControlsOptions = {
-  /** Keeps a separate selection per control set on one page; 1-64 of `A-Za-z0-9._-`. */
+  /**
+   * Keeps a separate selection per key on one page, for example one per
+   * document; 1-64 of `A-Za-z0-9._-`, `default` when absent.
+   */
   storageKey?: string;
+  /**
+   * Shown while this browser stores no selection for the key. It is held in
+   * memory and stored only once the user chooses in the controls, so a
+   * selection chosen in this browser always wins over it. A value that is not
+   * an object throws a `TypeError`.
+   */
+  initial?: SurfaceComposerSelection;
   /** Called with the new run context each time the selection changes. */
   onChange?: (context: SurfaceRunContext) => void;
 };
@@ -94,7 +115,7 @@ export type SurfaceComposerControlsHandle = {
 /**
  * The main chat's model picker, mode menu and reasoning-effort menu, rendered
  * by the host inside a plugin element (in a shadow root of their own). The
- * selection persists per page in this browser.
+ * selection persists per page and per `storageKey` in this browser.
  */
 export type SurfaceComposerControls = {
   mount: (

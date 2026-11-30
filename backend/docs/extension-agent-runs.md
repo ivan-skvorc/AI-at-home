@@ -88,7 +88,37 @@ capabilities or interpret the revision as cross-process recovery authority.
   of the waiting task leaves the Agent run active; call `cancel` explicitly.
 - `get_state(thread_id)` returns the latest normal thread-state projection,
   including values, next nodes and interrupt information. This is **mutable
-  thread state**, not a snapshot permanently associated with a run ID.
+  thread state**, not a snapshot permanently associated with a run ID. Context
+  compaction replaces its `values.messages` with a short tail, so do not build
+  a conversation view from it; use `list_messages`.
+- `list_messages(thread_id, before_seq=None, limit=50)` (API 0.2.16) pages the
+  thread's **durable message feed** backwards: the rows
+  `GET /api/threads/{thread_id}/messages/page` returns to the chat. The feed is
+  append-only, so it keeps every turn a compaction removed from the
+  checkpoint. It returns `{"data": [...], "has_more": bool,
+  "next_before_seq": int | None}` with the rows oldest first. Each row has
+  `thread_id`, `run_id`, `seq`, `event_type` (`llm.human.input`,
+  `llm.ai.response` or `llm.tool.result`), `category`, `content` (the
+  message's `model_dump()`, with tool-call arguments and tool results whole),
+  `metadata` (assistant rows carry `model`, `provider`, `usage`, token counts
+  and `latency_ms`), `created_at` and `feedback`. Rows can hold whole files a
+  tool read or wrote, so send a browser page only the fields it shows.
+
+  The host applies the chat's visibility rules: middleware rows, subagent
+  answers, and superseded or edit-replayed runs are left out. Rows the chat
+  hides on the client are still there: `hide_from_ui` messages and subagent
+  tool results (`metadata.caller` starting with `subagent:`). For the next
+  older page, pass `next_before_seq` back as `before_seq`. Take it from the
+  page, not from the rows you kept after filtering, and never infer missing
+  rows from `seq`, which is thread-global and skips the numbers of trace rows.
+  `limit` is an integer from 1 to 200 and `before_seq` a positive integer or
+  `None`; anything else, `bool` included, raises `AgentRunError(422)` before
+  the read. It needs `runs:read` and an owned thread, like the route.
+
+  Keep a fallback: with `run_events.backend: memory` the feed is empty after a
+  restart, and a host without a SQL database answers 503, as the chat's own
+  page route does. Declare `@extension(api="0.2.16")`, or look the method up
+  with `getattr` so an older host keeps working.
 - `resume(thread_id, resume, idempotency_key=None)` submits an explicit LangGraph
   interrupt response through ordinary admission. It never decides whether a
   pending action should be approved.

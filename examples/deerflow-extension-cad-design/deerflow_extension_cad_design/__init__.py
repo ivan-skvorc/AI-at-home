@@ -7,8 +7,10 @@ the next version folder under ``/mnt/user-data/outputs/design``. The Gateway
 executes nothing: the backend actions (actions.py) manage designs and runs,
 the lead middleware (middleware.py) adds the design brief to design runs only,
 and the page lists and reads the version folders through the host's thread
-file routes. The browser half is under ``ui/`` and ships as ``static/dist``
-with ``ui_manifest.json``.
+file routes. A design whose detailed log is on also has its runs' model calls
+recorded (trace_middleware.py) into the extension's own file (traces.py), for
+the Library to export (export.py). The browser half is under ``ui/`` and ships
+as ``static/dist`` with ``ui_manifest.json``.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from .actions import ACTIONS, Designs, HostSandbox
 from .constants import NAMESPACE
 from .middleware import Contributor
 from .store import Store
+from .traces import Traces
 
 __all__ = ["NAMESPACE", "install"]
 
@@ -54,14 +57,17 @@ def resolve_config(config: Mapping[str, Any]) -> dict[str, Any]:
     return resolved
 
 
-# 0.2.15 is the first API whose host policy says whether runs have per-thread containers;
-# 0.2.14 added AgentRuns.start(stream_mode=...) and delete_thread, which this also uses.
-@extension(api="0.2.15", name="cad-design")
+# 0.2.16 is the first API with AgentRuns.list_messages, the durable conversation feed;
+# 0.2.15 says whether runs have per-thread containers, and 0.2.14 added
+# AgentRuns.start(stream_mode=...) and delete_thread, which this also uses.
+@extension(api="0.2.16", name="cad-design")
 def install(registry: ExtensionRegistry, config: Mapping[str, Any]) -> None:
     resolved = resolve_config(config)
     store = Store(resolved["storage_path"])
+    # The detailed log's own file, beside the design store; created on the first switch.
+    traces = Traces.beside(store.path)
     sandbox = HostSandbox()
-    designs = Designs(store, sandbox)
+    designs = Designs(store, sandbox, traces)
     accepted = registry.plugin(
         PluginContribution(
             namespace=NAMESPACE,
@@ -76,7 +82,7 @@ def install(registry: ExtensionRegistry, config: Mapping[str, Any]) -> None:
         raise RuntimeError("The CAD design page requires the full-stack plugin host")
     # Registered even when the record starts disabled: an administrator can switch the
     # plugin on at runtime, and the brief must reach only design runs from the start.
-    registry.middlewares(Contributor(store))
+    registry.middlewares(Contributor(store, traces))
     # Reads the host's sandbox mode once the Gateway is up (HostPolicySnapshot.sandbox_container).
     registry.service(sandbox)
 

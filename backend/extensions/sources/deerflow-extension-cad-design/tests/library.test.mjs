@@ -1,0 +1,511 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  FORMATS,
+  SCHEMA,
+  exportable,
+  fence,
+  fileName,
+  jsonLine,
+  mapLimit,
+  runOutcome,
+  runSummary,
+  selectionState,
+  slug,
+  toMarkdown,
+  toOpenAI,
+  toShareGPT,
+  unwrapTool,
+} from "../ui/library.js";
+
+const envelope = (content, status = "success") =>
+  JSON.stringify({
+    deerflow_tool_meta: { status, source: "tool_return" },
+    content,
+  });
+const call = (id, args) => ({
+  id,
+  type: "function",
+  function: { name: "bash", arguments: JSON.stringify(args) },
+});
+const TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "bash",
+      description: "Run a command in the design's container.",
+      parameters: {
+        type: "object",
+        properties: { command: { type: "string" } },
+      },
+    },
+  },
+];
+const SHORT_TOOLS = [{ type: "function", function: { name: "bash" } }];
+
+/** A run as export.py builds it: an earlier run as context, then this run, then a compaction. */
+function traceRecord() {
+  return {
+    schema: SCHEMA,
+    exported_at: "2026-11-30T12:00:00.000Z",
+    options: {
+      redact: true,
+      strip_memory: true,
+      strip_detail_note: true,
+      images: false,
+    },
+    design: {
+      id: "a".repeat(32),
+      title: "Hinge bracket",
+      thread_id: "thread-1",
+    },
+    run: {
+      run_id: "run-2",
+      started_at: "2026-11-30T10:00:00.000Z",
+      ended_at: "2026-11-30T10:01:30.000Z",
+      status: "success",
+      fidelity: "detailed",
+      requested: {
+        model_name: "gpt-oss-120b",
+        mode: "pro",
+        reasoning_effort: "high",
+        thinking_enabled: true,
+      },
+      effective_model: "gpt-oss-120b",
+      parameters: { temperature: 0.6 },
+      provider_models: ["gpt-oss:120b"],
+      calls: 4,
+      attempts: 5,
+      tool_calls: 3,
+      tokens: { input: 1200, output: 300 },
+      reasoning_chars: 80,
+      model_seconds: 4.5,
+      tool_seconds: 2.5,
+      truncated: false,
+      detail_note: true,
+    },
+    tools: TOOLS,
+    segments: [
+      {
+        system: "You are DeerFlow.",
+        messages: [
+          { role: "user", content: "A plate" },
+          {
+            role: "assistant",
+            content: "Done.",
+            tool_calls: [call("call-0", { command: "cadkit render" })],
+            weight: 0,
+          },
+          {
+            role: "tool",
+            tool_call_id: "call-0",
+            name: "bash",
+            content: envelope("v1: 2/2 bodies rendered in 2.0 s -> v1"),
+          },
+          { role: "assistant", content: "v1 is ready.", weight: 0 },
+          { role: "user", content: "Make the peg taller" },
+          {
+            role: "assistant",
+            content: "Rendering the plate.",
+            reasoning_content: "The peg must be 25 mm.",
+            tool_calls: [call("call-1", { command: "cadkit render" })],
+          },
+          {
+            role: "tool",
+            tool_call_id: "call-1",
+            name: "bash",
+            content: envelope("v2: 2/2 bodies rendered in 2.5 s -> v2"),
+          },
+          {
+            role: "assistant",
+            content: null,
+            reasoning_content: "Check both poses.",
+            tool_calls: [
+              call("call-2", { command: "cadkit check" }),
+              call("call-3", { command: "cadkit views" }),
+            ],
+          },
+          {
+            role: "tool",
+            tool_call_id: "call-2",
+            name: "bash",
+            content: envelope("v3: 0/2 bodies rendered", "error"),
+          },
+          {
+            role: "tool",
+            tool_call_id: "call-3",
+            name: "bash",
+            content: "views written",
+          },
+          {
+            role: "assistant",
+            content: "v2 is ready:\n```scad\ncube(1);\n```",
+            reasoning_content: "All checks pass.",
+          },
+        ],
+        trainable_from: 5,
+        calls: [1, 2, 3],
+      },
+      {
+        system: "You are DeerFlow, compacted.",
+        tools: SHORT_TOOLS,
+        messages: [
+          { role: "user", content: "Summary of the work so far." },
+          { role: "assistant", content: "Continuing.", weight: 0 },
+          { role: "user", content: "Go on" },
+          { role: "assistant", content: "All done." },
+        ],
+        trainable_from: 3,
+        calls: [4],
+      },
+    ],
+    calls: [],
+  };
+}
+
+test("the formats name their files and types", () => {
+  assert.deepEqual(Object.keys(FORMATS), ["markdown", "openai", "sharegpt"]);
+  assert.equal(
+    fileName("markdown", [{ title: "Hinge bracket" }]),
+    "hinge-bracket-log.md",
+  );
+  assert.equal(
+    fileName(
+      "openai",
+      [{ title: "a" }, { title: "b" }],
+      new Date("2026-11-30T23:00:00Z"),
+    ),
+    "cad-design-logs-2026-11-30.openai.jsonl",
+  );
+  assert.equal(
+    fileName("sharegpt", [{ title: "x" }, { title: "y" }], new Date("x")),
+    "cad-design-logs-export.sharegpt.jsonl",
+  );
+});
+
+test("a slug keeps letters and digits of any script and nothing else", () => {
+  assert.equal(slug("Hinge Bracket v2!"), "hinge-bracket-v2");
+  assert.equal(slug("Crème brûlée"), "creme-brulee");
+  assert.equal(slug("铰链 支架"), "铰链-支架");
+  assert.equal(slug("../../etc/passwd"), "etc-passwd");
+  assert.equal(slug("  "), "design");
+  assert.equal(slug(null), "design");
+  assert.ok(slug("x".repeat(200)).length <= 60);
+});
+
+test("a fence is longer than any backtick run inside it", () => {
+  assert.equal(fence("plain", "text"), "```text\nplain\n```\n");
+  assert.equal(fence("a ```b``` c"), "````\na ```b``` c\n````\n");
+  assert.equal(fence("````\n"), "`````\n````\n`````\n");
+  assert.equal(fence(""), "```\n```\n");
+});
+
+test("a tool result in the harness's envelope is unwrapped, other text is not", () => {
+  assert.deepEqual(unwrapTool(envelope("ok", "error")), {
+    text: "ok",
+    status: "error",
+  });
+  assert.deepEqual(unwrapTool("{not json"), {
+    text: "{not json",
+    status: null,
+  });
+  assert.deepEqual(unwrapTool('{"content":"x"}'), {
+    text: '{"content":"x"}',
+    status: null,
+  });
+  assert.deepEqual(
+    unwrapTool([{ type: "text", text: "a" }, { type: "image_url" }]),
+    { text: "a\n[image]", status: null },
+  );
+});
+
+test("a run's versions come from its own cadkit render lines with a body rendered", () => {
+  // v1 is an earlier run's (context), v3 rendered no body.
+  assert.deepEqual(runOutcome(traceRecord()).versions, [2]);
+  assert.deepEqual(runOutcome({ segments: [] }).versions, []);
+  assert.deepEqual(runOutcome(null).versions, []);
+  const summary = runSummary(traceRecord());
+  assert.equal(summary.run_id, "run-2");
+  assert.deepEqual(summary.requested, {
+    model_name: "gpt-oss-120b",
+    mode: "pro",
+    reasoning_effort: "high",
+  });
+  assert.deepEqual(summary.versions, [2]);
+  assert.deepEqual(summary.tokens, { input: 1200, output: 300 });
+});
+
+test("OpenAI JSONL: one line per run, a compacted run one per segment, system first", () => {
+  const record = traceRecord();
+  const lines = toOpenAI(record);
+  assert.equal(lines.length, 2);
+  const [first, second] = lines;
+  assert.deepEqual(first.messages[0], {
+    role: "system",
+    content: "You are DeerFlow.",
+  });
+  assert.deepEqual(first.messages.slice(1), record.segments[0].messages);
+  assert.deepEqual(first.tools, TOOLS);
+  assert.equal(first.metadata.trainable_from, 6);
+  assert.equal(first.messages[6].content, "Rendering the plate.");
+  assert.equal(first.metadata.segment, 0);
+  assert.equal(first.metadata.segments, 2);
+  assert.deepEqual(first.metadata.versions, [2]);
+  assert.equal(first.metadata.schema, SCHEMA);
+  // Every line carries the same metadata keys, so a dataset loader infers one schema.
+  assert.deepEqual(Object.keys(first.metadata), Object.keys(second.metadata));
+  assert.deepEqual(second.tools, SHORT_TOOLS);
+  assert.equal(second.metadata.segment, 1);
+  // The context's turns keep weight 0; arguments stay JSON strings.
+  assert.equal(first.messages[2].weight, 0);
+  assert.equal(
+    first.messages[6].tool_calls[0].function.arguments,
+    '{"command":"cadkit render"}',
+  );
+  // Each line is one JSON line that parses back to itself.
+  const text = jsonLine(first);
+  assert.ok(text.endsWith("\n") && !text.slice(0, -1).includes("\n"));
+  assert.deepEqual(JSON.parse(text), first);
+});
+
+test("OpenAI JSONL without reasoning drops reasoning_content only", () => {
+  const [first] = toOpenAI(traceRecord(), { reasoning: false });
+  assert.ok(first.messages.every((m) => !("reasoning_content" in m)));
+  assert.equal(first.messages[6].tool_calls.length, 1);
+  assert.equal(first.messages[2].weight, 0);
+});
+
+test("ShareGPT JSONL alternates human and model turns the way LLaMA-Factory checks them", () => {
+  const [line, second] = toShareGPT(traceRecord());
+  assert.equal(line.id, `${"a".repeat(32)}/run-2/0`);
+  assert.equal(line.system, "You are DeerFlow.");
+  assert.deepEqual(JSON.parse(line.tools), TOOLS);
+  const turns = line.conversations;
+  assert.deepEqual(
+    turns.map((t) => t.from),
+    [
+      "human",
+      "function_call",
+      "observation",
+      "gpt",
+      "human",
+      "function_call",
+      "observation",
+      "function_call",
+      "observation",
+      "gpt",
+    ],
+  );
+  // Odd positions are human or observation, even ones gpt or function_call.
+  turns.forEach((turn, i) =>
+    assert.ok(
+      i % 2 === 0
+        ? turn.from === "human" || turn.from === "observation"
+        : turn.from === "gpt" || turn.from === "function_call",
+      `${i}: ${turn.from}`,
+    ),
+  );
+  // Reasoning, then the text written beside the call, ride in the think block.
+  const callTurn = turns[5].value;
+  assert.ok(
+    callTurn.startsWith(
+      "<think>\nThe peg must be 25 mm.\n\nRendering the plate.\n</think>\n\n",
+    ),
+  );
+  assert.deepEqual(JSON.parse(callTurn.split("</think>\n\n")[1]), {
+    name: "bash",
+    arguments: { command: "cadkit render" },
+  });
+  // Parallel calls are one list; their results one observation.
+  assert.deepEqual(JSON.parse(turns[7].value.split("</think>\n\n")[1]), [
+    { name: "bash", arguments: { command: "cadkit check" } },
+    { name: "bash", arguments: { command: "cadkit views" } },
+  ]);
+  assert.ok(turns[8].value.includes("views written"));
+  assert.ok(turns[8].value.includes("v3: 0/2 bodies rendered"));
+  assert.equal(
+    turns[9].value,
+    "<think>\nAll checks pass.\n</think>\n\nv2 is ready:\n```scad\ncube(1);\n```",
+  );
+  assert.deepEqual(JSON.parse(second.tools), SHORT_TOOLS);
+  assert.deepEqual(
+    second.conversations.map((t) => t.from),
+    ["human", "gpt", "human", "gpt"],
+  );
+});
+
+test("ShareGPT without reasoning keeps a call's text in the block and drops the rest", () => {
+  const [line] = toShareGPT(traceRecord(), { reasoning: false });
+  assert.ok(
+    line.conversations[5].value.startsWith(
+      "<think>\nRendering the plate.\n</think>\n\n{",
+    ),
+  );
+  assert.ok(line.conversations[7].value.startsWith("["));
+  assert.equal(
+    line.conversations[9].value,
+    "v2 is ready:\n```scad\ncube(1);\n```",
+  );
+});
+
+test("ShareGPT repairs a conversation a stopped run or a queued message left uneven", () => {
+  const record = {
+    ...traceRecord(),
+    segments: [
+      {
+        system: "S",
+        trainable_from: 0,
+        messages: [
+          { role: "assistant", content: "Orphan" },
+          { role: "system", content: "Date: today" },
+          { role: "user", content: "One" },
+          { role: "user", content: "Two" },
+          {
+            role: "assistant",
+            content: "Trying",
+            tool_calls: [call("c1", { command: "x" })],
+          },
+          { role: "tool", tool_call_id: "c1", name: "bash", content: "r1" },
+          // The run was stopped before the model read r1.
+          { role: "user", content: "Three" },
+          { role: "tool", tool_call_id: "zz", name: "bash", content: "stray" },
+          { role: "assistant", content: "A" },
+          { role: "assistant", content: "B" },
+          { role: "user", content: "Unanswered" },
+        ],
+      },
+      {
+        system: "S",
+        trainable_from: 0,
+        messages: [{ role: "user", content: "x" }],
+      },
+    ],
+  };
+  const lines = toShareGPT(record);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].system, "S\n\nDate: today");
+  assert.deepEqual(lines[0].conversations, [
+    { from: "human", value: "One\n\nTwo" },
+    { from: "gpt", value: "Trying" },
+    { from: "human", value: "Three" },
+    { from: "gpt", value: "A\n\nB" },
+  ]);
+});
+
+test("Markdown: one file with a section per design and per run, prompt first, content fenced", () => {
+  const record = traceRecord();
+  const text = toMarkdown([{ design: record.design, records: [record] }], {
+    exportedAt: "2026-11-30T12:00:00Z",
+  }).join("");
+  assert.ok(
+    text.startsWith(
+      "# CAD design logs\n\nExported 2026-11-30T12:00:00Z · 1 design · 1 run",
+    ),
+  );
+  assert.ok(text.includes("## Hinge bracket\n"));
+  assert.ok(text.includes("| Versions | v2 |"));
+  assert.ok(text.includes("### Run 1 · 2026-11-30T10:00:00.000Z"));
+  assert.ok(text.includes("| Asked for | gpt-oss-120b · pro · effort high |"));
+  // The run starts at its own prompt; the earlier run is not repeated here.
+  assert.ok(text.includes("**User**\n\n```text\nMake the peg taller\n```"));
+  assert.ok(!text.includes("A plate"));
+  assert.ok(text.includes("<details><summary>Reasoning</summary>"));
+  assert.ok(text.includes("The peg must be 25 mm."));
+  // The envelope is unwrapped; an error status is named.
+  assert.ok(text.includes("v2: 2/2 bodies rendered"));
+  assert.ok(!text.includes("deerflow_tool_meta"));
+  assert.ok(text.includes("**Tool result** `bash` (error)"));
+  // Text holding a fence gets a longer one.
+  assert.ok(text.includes("````markdown\nv2 is ready:\n```scad"));
+  // The compaction is said, and the new system prompt shown.
+  assert.ok(text.includes("> The context changed here"));
+  assert.ok(text.includes("You are DeerFlow, compacted."));
+  assert.ok(text.includes("All done."));
+  const plain = toMarkdown([{ design: record.design, records: [record] }], {
+    reasoning: false,
+  }).join("");
+  assert.ok(!plain.includes("Reasoning"));
+  assert.ok(!plain.includes("The peg must be 25 mm."));
+});
+
+test("Markdown keeps table cells on one line and their pipes escaped", () => {
+  const record = traceRecord();
+  record.run.requested.model_name = "a|b\nc";
+  const text = toMarkdown([{ design: record.design, records: [record] }]).join(
+    "",
+  );
+  assert.ok(text.includes("| Asked for | a\\|b c · pro · effort high |"));
+});
+
+test("select all counts only designs whose detailed log holds runs", () => {
+  const designs = [
+    { id: "a", runs: 2, bytes: 100 },
+    { id: "b", runs: 0, bytes: 0, detailed: true },
+    { id: "c", runs: 1, bytes: 50 },
+    { id: "d" },
+  ];
+  assert.deepEqual(designs.map(exportable), [true, false, true, false]);
+  assert.deepEqual(selectionState(designs, new Set()), {
+    exportable: 2,
+    count: 0,
+    all: false,
+    some: false,
+    bytes: 0,
+  });
+  assert.deepEqual(selectionState(designs, new Set(["a", "b"])), {
+    exportable: 2,
+    count: 1,
+    all: false,
+    some: true,
+    bytes: 100,
+  });
+  assert.deepEqual(selectionState(designs, new Set(["a", "c"])), {
+    exportable: 2,
+    count: 2,
+    all: true,
+    some: false,
+    bytes: 150,
+  });
+  assert.equal(selectionState([], new Set()).all, false);
+});
+
+test("mapLimit keeps at most `limit` calls in flight and the results in order", async () => {
+  let active = 0;
+  let peak = 0;
+  const results = await mapLimit([1, 2, 3, 4, 5, 6, 7], 3, async (n) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, 8 - n));
+    active -= 1;
+    return n * 10;
+  });
+  assert.deepEqual(results, [10, 20, 30, 40, 50, 60, 70]);
+  assert.equal(peak, 3);
+  assert.deepEqual(await mapLimit([], 3, async () => 1), []);
+});
+
+test("mapLimit starts nothing new once stopped or after a failure", async () => {
+  const started = [];
+  let stop = false;
+  await mapLimit(
+    [1, 2, 3, 4, 5],
+    2,
+    async (n) => {
+      started.push(n);
+      if (n === 2) stop = true;
+    },
+    () => stop,
+  );
+  assert.deepEqual(started, [1, 2]);
+
+  const seen = [];
+  await assert.rejects(
+    mapLimit([1, 2, 3, 4, 5], 1, async (n) => {
+      seen.push(n);
+      if (n === 2) throw new Error("boom");
+    }),
+    /boom/,
+  );
+  assert.deepEqual(seen, [1, 2]);
+});

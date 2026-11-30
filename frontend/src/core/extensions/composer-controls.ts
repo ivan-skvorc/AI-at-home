@@ -10,6 +10,7 @@ import {
   applyThreadContextOverride,
   getLocalSettings,
   type LocalSettings,
+  type ThreadContextOverride,
 } from "../settings/local";
 import {
   getBaseSettingsSnapshot,
@@ -41,12 +42,28 @@ export type ComposerSelection = {
 };
 
 const STORAGE_KEY = /^[A-Za-z0-9._-]{1,64}$/;
+// A seed's model and effort pass the checks a run's do: the CAD package's
+// `MODEL_NAME` and the config's effort token pattern (`model_config.py`).
+const MODEL_NAME = /^[A-Za-z0-9._:/@+-]{1,128}$/;
+const REASONING_EFFORT = /^[A-Za-z0-9_.-]{1,32}$/;
+// `getResolvedMode` passes an unknown mode string through to the run, so the
+// seed allowlists the modes; `satisfies` fails the build when a mode is added.
+const INPUT_MODES = {
+  flash: true,
+  thinking: true,
+  pro: true,
+  ultra: true,
+  democracy: true,
+  ultracode: true,
+  double_ultracode: true,
+} as const satisfies Record<InputMode, true>;
 
 /**
  * The per-thread settings scope a page's selection is stored under. It sits
  * beside the conversations' own overrides (`deerflow.thread-context.<scope>`),
  * so it is browser-local, never an account preference, and never collides with
- * a thread id. The account id keeps two accounts on one browser apart.
+ * a thread id. The account id keeps two accounts on one browser apart, and the
+ * key keeps one page's documents apart: each key is its own selection.
  */
 export function composerControlsScope(
   owner: string,
@@ -60,6 +77,48 @@ export function composerControlsScope(
     );
   }
   return `plugin:${owner}:${namespace}/${surfaceId}/${storageKey}`;
+}
+
+/**
+ * The selection a page's `initial` option may hold, each key checked as a
+ * run's context checks it: a model name, an `InputMode`, an effort token and a
+ * subagent model name, each a string. Anything else is dropped without an
+ * error, so a record written by a newer server never breaks the mount.
+ * Undefined, null or nothing valid is no seed; a value that is not a plain
+ * object is a page bug.
+ */
+export function composerSeed(
+  value: unknown,
+): ThreadContextOverride | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new TypeError("initial must be an object");
+  }
+  const own = (key: string): unknown =>
+    Object.prototype.hasOwnProperty.call(value, key)
+      ? (value as Record<string, unknown>)[key]
+      : undefined;
+  const seed: ThreadContextOverride = {};
+  const model = own("model_name");
+  if (typeof model === "string" && MODEL_NAME.test(model)) {
+    seed.model_name = model;
+  }
+  const mode = own("mode");
+  if (
+    typeof mode === "string" &&
+    Object.prototype.hasOwnProperty.call(INPUT_MODES, mode)
+  ) {
+    seed.mode = mode as InputMode;
+  }
+  const effort = own("reasoning_effort");
+  if (typeof effort === "string" && REASONING_EFFORT.test(effort)) {
+    seed.reasoning_effort = effort;
+  }
+  const subagent = own("subagent_model_name");
+  if (typeof subagent === "string" && MODEL_NAME.test(subagent)) {
+    seed.subagent_model_name = subagent;
+  }
+  return Object.keys(seed).length > 0 ? seed : undefined;
 }
 
 /** The scope's context as `useThreadSettings(scope)` reads it: account defaults under the page's own choices. */

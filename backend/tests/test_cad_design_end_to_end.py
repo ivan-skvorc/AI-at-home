@@ -331,6 +331,58 @@ def test_the_page_run_context_reaches_the_run_and_a_forged_design_flag_is_replac
     assert "task" in call["tools"], "the mode-derived context did not reach the lead agent"
 
 
+def test_the_conversation_pages_the_durable_feed_and_the_design_keeps_its_choice(client):
+    """The messages action reads the host's message feed (API 0.2.16), page by page with the host's cursor."""
+    design = _action(client, "create_design", {"title": "Block"})["design"]
+    runs = []
+    for text in ("First", "Second"):
+        started = _action(client, "prompt", {"design_id": design["id"], "text": text, "context": FLASH})
+        assert _settle(client, design["id"], started["run_id"]) == "success"
+        runs.append(started["run_id"])
+
+    newest = _action(client, "messages", {"design_id": design["id"], "limit": 2})
+    assert newest["source"] == "feed" and newest["has_more"] is True
+    assert [(m["role"], m["text"], m["run_id"]) for m in newest["messages"]] == [("user", "Second", runs[1]), ("assistant", "Done.", runs[1])]
+    assert newest["next_before_seq"] == newest["messages"][0]["seq"]
+    older = _action(client, "messages", {"design_id": design["id"], "limit": 2, "before_seq": newest["next_before_seq"]})
+    assert [(m["text"], m["run_id"]) for m in older["messages"]] == [("First", runs[0]), ("Done.", runs[0])]
+    assert older["has_more"] is False and older["next_before_seq"] is None
+    # The design reopens on what its last prompt ran with, and a new design starts from it.
+    assert _action(client, "get_design", {"design_id": design["id"]})["choice"] == {"model_name": MODEL, "mode": "flash"}
+    assert _action(client, "create_design", {"title": "Next"})["choice"] == {"model_name": MODEL, "mode": "flash"}
+
+
+@pytest.mark.parametrize("client", ["container"], indirect=True)
+def test_a_logged_design_run_records_what_the_model_received(client):
+    """The detailed log keeps the request as the provider got it; an ordinary chat leaves no log."""
+    from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE
+
+    design = _action(client, "create_design", {"title": "Block"})["design"]
+    _chat(client, {"plugin_options": {"cad-design": {"design_id": design["id"], "detail": True}}})
+    assert _action(client, "library", {})["designs"][0]["runs"] == 0
+    assert _action(client, "set_detailed", {"design_id": design["id"], "on": True}) == {"detailed": True}
+    CALLS.clear()
+    started = _action(client, "prompt", {"design_id": design["id"], "text": "A plate", "context": FLASH})
+    assert _settle(client, design["id"], started["run_id"]) == "success"
+
+    (call,) = CALLS
+    assert DESIGN_BRIEF + "\n\n" + DETAIL_NOTE in call["system"]
+    (run,) = _action(client, "trace_runs", {"design_id": design["id"]})["runs"]
+    assert (run["run_id"], run["calls"], run["detail_note"], run["requested"]["mode"]) == (started["run_id"], 1, True, "flash")
+    record = _action(client, "export_run", {"design_id": design["id"], "run_id": started["run_id"], "strip_detail_note": False})["record"]
+    (segment,) = record["segments"]
+    assert segment["system"] == call["system"]
+    # Every tool the model was given, in its order. (RunInputMiddleware drops manage_current_work
+    # inner of the MODEL_PHYSICAL anchor, so the log can list that one tool the model did not get.)
+    traced = [tool["function"]["name"] for tool in record["tools"]]
+    assert [name for name in traced if name in call["tools"]] == call["tools"]
+    assert segment["messages"][-1] == {"role": "assistant", "content": "Done."}
+    assert (record["run"]["status"], record["run"]["effective_model"]) == ("success", MODEL)
+    assert DETAIL_NOTE not in _action(client, "export_run", {"design_id": design["id"], "run_id": started["run_id"]})["record"]["segments"][0]["system"]
+    (entry,) = _action(client, "library", {})["designs"]
+    assert (entry["detailed"], entry["runs"], entry["calls"]) == (True, 1, 1)
+
+
 def test_the_owner_reads_a_version_folder_through_the_host_routes_the_page_uses(client):
     """The design's thread is unlisted and the plugin created it; its owner still lists and opens its outputs."""
     from deerflow.config.paths import get_paths, make_safe_user_id

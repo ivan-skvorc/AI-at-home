@@ -48,17 +48,56 @@ each version's bodies in 3D, its view images, its checks and its files.
 - **A message names an older version.** When the user writes while looking at
   an older version, the message tells the model which one
   (`prompt` with `viewing` and `newest`).
-- **The chat's model picker, mode and effort.** The composer row holds the
-  host's composer controls (`context.composerControls`): the same searchable,
-  sorted model picker, mode menu (Flash to Double Plus Ultracode; Democracy is not offered,
-  because a panel needs the New-chat dialog's roster, and a remembered Democracy is sent as Ultra) and reasoning-effort menu as the chat, with the
-  choice kept per page in this browser. Each prompt sends their `runContext()`
+- **The chat's model picker, mode and effort, remembered by each design.** The
+  composer row holds the host's composer controls (`context.composerControls`):
+  the same searchable, sorted model picker, mode menu (Flash to Double Plus
+  Ultracode; Democracy is not offered, because a panel needs the New-chat
+  dialog's roster, and a remembered Democracy is sent as Ultra) and
+  reasoning-effort menu as the chat. The page mounts them when a design opens,
+  under that design's own `storageKey` (`d.<id>`, `ui/choice.js`), and disposes
+  them when it closes, so two designs keep two choices and a design never runs
+  on another's model. A pick is stored in this browser once it is made; until
+  then the controls show the design's `choice` from `get_design` (its last
+  prompt's model, mode and effort, recorded on the server), so another browser
+  reopens each design on its own. A new design starts from the last choice the
+  page showed or sent (`create_design` with `choice`), else the owner's most
+  recent one. Each prompt sends their `runContext()`
   as `context`; `prompt` keeps only the keys the chat sends (model, mode,
   thinking, plan mode, subagents and their limits, effort, Democracy roster,
   other plugins' `plugin_options`), checks their types and bounds, drops the
   rest, and always sets the `cad-design` option itself. On a host without the
   controls the page shows no choice and the server's default model and mode
   apply. The Gateway still enforces model access and the mode rules.
+- **The whole conversation stays.** `messages` pages the thread's durable
+  message feed (`AgentRuns.list_messages`), which compaction never rewrites:
+  the page shows the newest 100 messages, and **Show earlier messages** reads
+  the page before them with the host's cursor (`before_seq`). The page only
+  ever merges what arrives (`ui/history.js`): a failed load keeps every row
+  and offers Retry, a reload reads back until it meets the rows shown, a
+  reopened design shows what it showed while it reloads, a finished turn stays
+  on screen until the history holds it, and the view follows the bottom only
+  while the reader is there. An older host, or a thread with no feed rows
+  (`run_events.backend: memory` after a restart), falls back to the
+  checkpoint (`source: "checkpoint"`), which holds only what compaction kept.
+- **Detailed log.** The design bar's **Detailed log** switch (`set_detailed`,
+  off by default, stored on the server) records every model call of the
+  design's runs in full, in the extension's own `traces.sqlite` beside
+  `designs.sqlite`, never in the design's outputs. With it on, a mode that
+  records no reasoning (Flash, or a model without thinking) shows "Flash
+  records no reasoning; pick Thinking or Pro".
+- **The Library.** The list bar's **Library** shows each live design's
+  thumbnail, a tick box and its log's runs, size and answering models; a
+  design without a logged run is disabled ("No detailed log"). **Select all**
+  ticks every design with a log. **Export** fetches each ticked design's runs
+  (`trace_runs`, then `export_run` per run, three at a time, with progress and
+  Cancel) and builds one file in the browser (`ui/library.js`): Markdown (one
+  `.md` for all ticked designs), OpenAI chat JSONL (one line per run,
+  `{messages, tools, metadata}`; a run whose context was compacted gives one
+  line per segment) or ShareGPT JSONL for LLaMA-Factory (`conversations` with
+  `human`, `gpt`, `function_call` and `observation`, `system`, and `tools` as
+  a JSON string). Options: include reasoning (on), redact secrets (on, done by
+  `export_run`) and only runs that made a version (a cadkit render line with a
+  body rendered in the run's own tool results). DeerFlow trains nothing.
 - **The brief reaches only design runs.** A lead middleware at `MODEL_LOGICAL`
   appends a short design brief to the system message of a run whose
   `cad-design` option names a live design whose thread is the run's own;
@@ -72,12 +111,16 @@ each version's bodies in 3D, its view images, its checks and its files.
   because that thread is hidden from the chat lists.
 
 Backend actions: `list_designs` (each design's id, title, `thread_id` and
-times), `create_design`, `get_design` (the design, the
-fixed `folder` and the host's `container` flag), `rename_design`,
-`delete_design`, `restore_design`, `purge_design`, `prompt`, `messages` (each
-tool call as its name and one bounded line of its arguments), `run_status` and
-`cancel`. It needs extension API 0.2.15
-(`HostPolicySnapshot.sandbox_container`).
+times), `create_design` (optional `choice`), `get_design` (the design, the
+fixed `folder`, the host's `container` flag, the design's `choice` and
+whether its log is `detailed`), `rename_design`, `delete_design`,
+`restore_design`, `purge_design` (the log too), `prompt`, `messages` (a page
+of the conversation, each tool call as its id, name and one bounded line of
+its arguments, with `has_more`, `next_before_seq` and `source`),
+`run_status`, `cancel`, `set_detailed`, `library`, `trace_runs`, `export_run`
+(one run as the record `cad-design.trace/1`) and `clear_trace`. It needs
+extension API 0.2.16 (`HostPolicySnapshot.sandbox_container`,
+`AgentRuns.list_messages`).
 
 Configuration (`plugins:` record `cad-design` in `config.yaml`):
 

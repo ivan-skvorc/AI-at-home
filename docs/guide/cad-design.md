@@ -11,7 +11,10 @@ reasoning is in [FORK.md §58](../../FORK.md).
 
 The assistant follows the bundled `cad-modeling` skill, the same one an ordinary
 chat on a container sandbox uses. The page gives that work a fixed place: one
-design, one conversation, one folder of versions.
+design, one conversation, one folder of versions. Each design keeps its own
+model and its whole conversation, and a design's **Detailed log** records its
+runs in full, which the **Library** exports as Markdown or as JSONL for
+fine-tuning a smaller model.
 
 ## Before you start: the CAD container
 
@@ -102,15 +105,17 @@ original. A custom `image:` is never touched.
    with its sizes in millimetres, what moves and what it must fit. Under the prompt are the chat's own
    controls: the model picker (search, sorting, prices), the mode (Flash,
    Reasoning, Pro, Ultra, and Plus and Double Plus Ultracode when Script
-   workflows is on) and the reasoning effort. They apply to this design's turns
-   and are remembered for the Designs page in this browser, apart from any
-   chat's choice. For a mechanism the assistant may first offer two or three
-   ways to build it and ask you to pick.
+   workflows is on) and the reasoning effort. They belong to this design, apart
+   from any chat's choice and any other design's: the design reopens on the
+   model, mode and effort its last message ran with
+   ([below](#each-design-keeps-its-model)). For a mechanism the assistant may
+   first offer two or three ways to build it and ask you to pick.
 2. **Watch it work.** The conversation follows the run live, with each tool call
    as one line. The bar at the top shows the design conversation's tokens and
    cost, the same indicator the chat header shows, and updates after each step. Every time the assistant renders, a new version appears on the
    right; the page lists the versions again after each tool result and when the
-   run ends.
+   run ends. The conversation keeps every message: **Show earlier messages** at
+   its top loads older ones ([below](#the-whole-conversation)).
 3. **Look at a version.** The newest is selected by default. The tabs:
    - **Preview**: every body of the version in 3D, each in its own colour and
      with its own show and hide switch, with Fit, Top, Front and Iso views and
@@ -128,9 +133,202 @@ original. A custom `image:` is never touched.
    version, reads every file back against its body, and packs them into
    `design-v<N>.zip` with a manifest. The print-layout STLs are there from the
    first render.
+6. **Keep a log, and export it.** Switch on **Detailed log** in the design's top
+   bar before the runs you want to keep; **Library**, on the Designs list,
+   exports the logs as Markdown or as JSONL for fine-tuning
+   ([below](#the-detailed-log)).
 
 At 768 px and narrower the page becomes tabs, with the conversation as one of
 them.
+
+## Each design keeps its model
+
+The model picker, the mode, the reasoning effort and, on a mode that delegates,
+the subagent model under the prompt belong to the design that is open. The page
+mounts them when you open a design, under that design's own key, and removes
+them when you leave it, so two designs keep two choices and a design never runs
+on the model you picked for another one.
+
+- **What a design shows.** A choice you made for this design in this browser
+  wins there. Without one, the design shows what its last message ran with: the
+  model, mode, effort and subagent model, recorded on the server once the run
+  was accepted. So another browser, or one whose storage was cleared, reopens
+  each design on its own model.
+- **A new design** starts from the last choice the page showed or sent, and on
+  a freshly loaded page from the design you last sent a message in.
+- **A choice you never sent** stays in this browser only. Designs from before
+  this change show your default model until their next message.
+- **The Gateway still decides.** Model access, the mode rules and the subagent
+  limits apply as in the chat, and a model that is no longer configured falls
+  back as in the chat.
+
+## The whole conversation
+
+The conversation comes from the design conversation's message history, the one
+the chat reads, which keeps every message. Context compaction shortens only what
+the model is sent on its next turn; the page still shows everything.
+
+- **Paging.** Opening a design shows the newest 100 messages. **Show earlier
+  messages** at the top loads the 100 before them, and the view keeps your
+  place.
+- **Nothing shown goes away.** A load that fails keeps every message on screen
+  and offers **Retry**. A design you reopen shows what it showed while it
+  reloads. While a run streams, its finished steps move from the live view into
+  the history, and the finished turn stays until the history holds it. The view
+  follows new messages only while you are at the bottom, so you can read back
+  during a run.
+- **What a message shows.** An assistant message names the model that answered.
+  A tool call is one line. A very long message stops at "Shortened here.":
+  20,000 characters of your or the assistant's text, 4,000 of a tool's output.
+  Messages the chat hides and subagents' messages are not shown.
+- **Without a stored history.** With `run_events.backend: memory` the history
+  is gone after a Gateway restart; the page then shows the conversation's
+  working copy instead, which after a compaction holds only the recent part.
+
+## The detailed log
+
+**Detailed log**, a switch in the design's top bar, records the design's next
+runs in full, so you can train a smaller model on a larger one's CAD work
+(knowledge distillation), for example a small local model on runs by a large
+one. It is per design and **off by default**; the switch is stored on the
+server, so it holds in every browser, and only the design's owner can turn it on.
+
+- **What is recorded.** Every call of the main model on the design's runs, as
+  the provider received it: the system prompt, the tool list and the messages,
+  after every change DeerFlow makes to a request (the shortened tool
+  descriptions of a small context window among them). With it the answer:
+  reasoning, text, tool calls, token counts, the model that answered, how long
+  the call took, and every retry. A system prompt or tool list is stored once
+  per design, and a message once however many calls resend it.
+- **What is not recorded.** Runs started before the switch went on. Subagent
+  calls (Ultra delegates to them) and the steps a Script workflow runs in
+  conversations of their own: only the main model of the design's own
+  conversation is logged. Flash produces no reasoning, so with the log on and
+  Flash (or a model without thinking) selected, the page says Flash records no
+  reasoning; pick the Reasoning mode or Pro for runs you mean to train on.
+- **What it costs.** On a logged run in Flash, Reasoning, Pro or Ultra, the
+  design's instructions gain a note of about 60 tokens asking the model to say
+  before each tool call what it will do and why, and after each `cadkit`
+  command what passed and what it changes next, so the record explains itself.
+  That note rides every model call of the run, and the answers grow by those
+  sentences. In Plus and Double Plus Ultracode the note is left out, because
+  the Ultracode instructions leave no room for it, so those runs are recorded
+  but not narrated. Recording itself sends nothing to the model.
+- **Where it lives.** In the extension's own `traces.sqlite`, next to
+  `designs.sqlite` under `DEER_FLOW_HOME` (`cad-design/traces.sqlite` by
+  default), created the first time a design's log is switched on, and never in
+  the design's outputs, where the model could read its own log. `make backup`
+  includes it. A design's log holds at most 128 MiB and one user's logs 2 GiB;
+  past that, calls are still counted but no longer stored, and the run is
+  marked truncated.
+- **Privacy.** The log is stored as the model saw it: your messages, the files
+  and command output it read, and the system prompt with your memory facts.
+  The page lists and exports only your own designs' logs; anyone who can read
+  the server's files can read `traces.sqlite`. Secrets are removed when you
+  export, not when a call is recorded (below).
+- **Stopping and deleting.** Switching off stops recording from the next model
+  call and keeps what was recorded. **Delete forever** removes the design's log
+  with the design. The backend's `clear_trace` action empties a log and keeps the
+  switch; the page has no button for it.
+
+## The Library: exporting logs
+
+**Library**, next to Trash on the Designs list, shows each of your designs (not
+the Trash) with its thumbnail, a tick box and its log: the runs, the size and
+the models that answered. A design without a logged run cannot be ticked and
+says "No detailed log", or "Detailed log on · no run recorded yet".
+
+1. Tick designs, or **Select all**, which ticks every design that has a log. The
+   bar shows how many are ticked and roughly how large their logs are.
+2. Pick a format and the options:
+   - **Markdown (.md)**: one file to read. A section per design (runs, models,
+     tokens, versions), then each run: a table of what was asked and what
+     answered (requested model, mode and effort, configured model, answering
+     models, status, calls, tokens, model and tool time, versions, tools), the
+     system prompt, and each turn from the run's prompt on, with reasoning
+     folded in `<details>` and all text in code fences.
+   - **OpenAI chat JSONL**: one line per run, for fine-tuning with tool calls
+     and reasoning.
+   - **ShareGPT JSONL (LLaMA-Factory)**: one line per run, in LLaMA-Factory's
+     ShareGPT layout.
+   - **Include reasoning** (on), **Redact secrets** (on) and **Only runs that
+     made a version** (off): a run counts when its own `cadkit` render output
+     reports a version with at least one body rendered.
+3. **Export.** The page fetches each ticked design's runs three at a time, shows
+   its progress and stops on **Cancel** or when you leave the Library. It then
+   hands one file to the browser and says "Download started", because the
+   browser may still ask where to save it. The file is named
+   `<design-title>-log.<ext>` for one design, else
+   `cad-design-logs-<date>.<ext>`, with `md`, `openai.jsonl` or
+   `sharegpt.jsonl` as the extension.
+
+**DeerFlow trains nothing.** The file is built in your browser from the
+recorded runs, and the training happens in your own tooling.
+
+**What an export leaves out.** With **Redact secrets** on, text in the shape of
+an API key or token (`sk-…`, GitHub `ghp_…` and `github_pat_…`, Slack `xox…-`,
+AWS `AKIA…`, Google `AIza…`, Hugging Face `hf_…`), a `Bearer` token and a PEM
+private key becomes `[REDACTED]`. That is pattern matching: a password, a
+private address or a name in your messages stays, so read the Markdown export
+before you share a dataset. Every Library export also drops the `<memory>`
+facts from the system prompt and the detailed log's own note (the trained model
+will run without it), and shows an image as `[image]`.
+
+**The JSONL lines.**
+
+- **OpenAI chat JSONL**: `{"messages": [...], "tools": [...], "metadata": {...}}`.
+  The system prompt is the first message, then the conversation as the model
+  had it on the run's last call, then its last answer. Assistant messages carry
+  `content`, `reasoning_content` (when the model reasoned and Include reasoning
+  is on) and `tool_calls`, whose `function.arguments` is a JSON string; a tool
+  result is `{"role": "tool", "tool_call_id", "name", "content"}`. Assistant
+  turns from before the run (earlier messages of the design the model had as
+  context) carry `"weight": 0`, and `metadata.trainable_from` is the index of
+  the first message the run produced. A run whose context was compacted or
+  otherwise rewritten while it ran gives one line per stretch the model really
+  saw (`metadata.segment` of `metadata.segments`). `metadata` has the same keys
+  on every line: the design, the run, the requested model, mode and effort,
+  `effective_model` (the configured model), `provider_models` (the names the
+  provider answered with), `status`, the times, the versions and `truncated`.
+- **ShareGPT JSONL**: `{"id", "conversations": [{"from", "value"}], "system",
+  "tools"}`, with `from` one of `human`, `gpt`, `function_call` and
+  `observation`, alternating as LLaMA-Factory requires, and `tools` as a JSON
+  string. Reasoning comes first in a turn as `<think>…</think>`. A
+  `function_call` value must be JSON after that block, so the text the model
+  wrote beside a call goes inside the block, after the reasoning; parallel
+  calls are one `function_call` holding a list, and their results one
+  `observation`.
+
+Prefer the OpenAI format when the student model should learn tool calls with
+their reasoning. Filter lines on `metadata` before training: drop runs a
+fallback model answered (`provider_models`), runs that did not finish
+(`status`) and runs marked `truncated`.
+
+### Loading an export for training
+
+These are facts about outside tools that DeerFlow does not test; check them
+against the version you install before a long training run.
+
+- **First, render one line with your model's template.** In Python with
+  `transformers`, `tokenizer.apply_chat_template(line["messages"],
+  tools=line["tools"], tokenize=False)` on the model you will train shows
+  whether the template takes `reasoning_content` (Qwen3-style templates write it
+  as `<think>`, some only for turns after the last user message), tool calls
+  with `arguments` as a string (parse them to objects if it wants a mapping)
+  and the tool list.
+- **TRL** (`SFTTrainer`): load the OpenAI file with
+  `datasets.load_dataset("json", data_files=...)`; it reads the `messages`
+  column as a conversation and, in recent versions, `tools` as the tool list.
+  It does not read `weight`. `assistant_only_loss=True` needs a chat template
+  with generation markers.
+- **LLaMA-Factory**: list the ShareGPT file in `dataset_info.json` with
+  `"formatting": "sharegpt"` and `"columns": {"messages": "conversations",
+  "system": "system", "tools": "tools"}`; the `from` values are its default
+  tags. Pick the template that matches the model you train.
+- **Axolotl**: the OpenAI file with `type: chat_template` and
+  `field_messages: messages`. Its per-message training flag is named by
+  `message_field_training`; point it at `weight`, or convert the field, if you
+  want context turns left out of the loss.
 
 ## What a version holds
 
@@ -206,7 +404,15 @@ Every check runs on the model in the container; none of them is a print.
   design again in the container.
 - **Designs are yours.** They are stored per user and kept out of the chat list.
   **Delete** moves a design to the Trash, where you can restore it; **Delete
-  forever** also deletes its conversation and every version folder.
+  forever** also deletes its conversation, every version folder and its log.
+- **A reload reads back at most 1,000 messages** to meet what the page shows.
+  If more arrived while the design was open somewhere else, reload the page.
+- **A log's tool list can name one tool too many.** The host drops
+  `manage_current_work` from a request when no queued message waits, after the
+  log has seen the request, so an exported tool list can carry it although the
+  provider was not sent it.
+- **Tool time in a log is an estimate**: the gap between a model call that asked
+  for tools and the next call.
 
 The design instructions reach design runs only; ordinary chats and subagents
 never see them and pay no tokens for them.
@@ -228,8 +434,10 @@ plugins:
       storage_path: cad-design/designs.sqlite  # relative = under DEER_FLOW_HOME
 ```
 
-The design store lives under `DEER_FLOW_HOME`, so `make backup` includes it; the
-version folders are the conversation's outputs. Config migration 79 removes a
+The design store lives under `DEER_FLOW_HOME`, so `make backup` includes it,
+and so does the detailed log, `traces.sqlite` beside `designs.sqlite`; the
+version folders are the conversation's outputs. The log has no setting of its
+own: it is switched per design on the page. Config migration 79 removes a
 `max_source_bytes` key that sized the old drafts; until it runs, the key is
 accepted and ignored. Turn the page off with
 `make extension-disable NAME=cad-design` and restart the Gateway; the record

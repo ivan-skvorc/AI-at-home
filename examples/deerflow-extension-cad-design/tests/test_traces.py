@@ -1,0 +1,405 @@
+"""The detailed log: the recorder, its store and the exported record.
+
+The recorder sits at ``MODEL_PHYSICAL``, where the host's wrapper only lets it
+observe, so the cases that matter run through that wrapper when the host is
+installed (backend/.venv). The record's shape is what the Library converts to
+training files, so it is asserted field by field.
+"""
+
+import json
+import sqlite3
+from types import SimpleNamespace
+
+import pytest
+from conftest import action_context
+from deerflow_extension_api import AgentBuildContext, AgentRunError, AgentScope, HostPolicySnapshot, Placement
+from langchain.agents.middleware.types import ModelRequest, ModelResponse
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import tool
+
+import deerflow_extension_cad_design.traces as traces_module
+from deerflow_extension_cad_design.export import SCHEMA, redact, strip_memory
+from deerflow_extension_cad_design.middleware import Contributor
+from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE
+from deerflow_extension_cad_design.store import Store
+from deerflow_extension_cad_design.trace_middleware import DesignTrace
+from deerflow_extension_cad_design.traces import Traces
+
+BASH = {"type": "function", "function": {"name": "bash", "description": "Run a command", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}}}}
+SYSTEM = "BASE\n\n" + DESIGN_BRIEF + "\n\n" + DETAIL_NOTE
+REMINDER = "<system-reminder>\n<memory>The user's name is Ivan and he lives in Zagreb.</memory>\n\n<current_date>2026-11-30, Monday</current_date>\n</system-reminder>"
+KEY = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789"
+PEM = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA1234\n-----END RSA PRIVATE KEY-----"
+
+
+@tool
+def read_file(path: str) -> str:
+    """Read a file from the design folder."""
+    return path
+
+
+class ChatOllama:
+    """A chat model as the request carries it: the record keeps its class and model, never its URL."""
+
+    model = "gpt-oss:120b"
+    base_url = "http://192.168.1.5:11434"
+
+
+@pytest.fixture
+def logged(designs, runs):
+    """A design with its detailed log on, and the run context of one of its runs."""
+
+    async def make(user="alice"):
+        design = (await designs.create_design({"title": "Bracket"}, action_context(user, runs)))["design"]
+        await designs.set_detailed({"design_id": design["id"], "on": True}, action_context(user, runs))
+        return design
+
+    return make
+
+
+def run_context(design, run="run-1", **extra):
+    option = {"design_id": design["id"], "detail": True}
+    return {"thread_id": design["thread_id"], "run_id": run, "plugin_options": {"cad-design": option}, "model_name": "gpt-oss", "mode": "pro", "thinking_enabled": True, **extra}
+
+
+def model_request(messages, context, *, system=SYSTEM, tools=(BASH, read_file)):
+    return ModelRequest(model=ChatOllama(), messages=list(messages), system_message=SystemMessage(content=system), tools=list(tools), state={}, runtime=SimpleNamespace(context=context))
+
+
+def answer(message):
+    async def handler(request):
+        handler.seen.append(request)
+        return ModelResponse(result=[message])
+
+    handler.seen = []
+    return handler
+
+
+def failing(exc):
+    async def handler(request):
+        raise exc
+
+    return handler
+
+
+def recorder(designs, isolate=True):
+    """The recorder as the host injects it: the MODEL_PHYSICAL contribution in the host's wrapper."""
+    contributor = Contributor(designs.store, designs.traces)
+    (placed,) = [p for p in contributor.contribute_middlewares(None, AgentBuildContext(scope=AgentScope.LEAD, policy=HostPolicySnapshot(sandbox_container=True))) if p.placement == Placement.MODEL_PHYSICAL]
+    if not isolate:
+        return placed.middleware, []
+    injection = pytest.importorskip("deerflow.extensions.injection")
+    diagnostics = []
+    return injection.isolate(placed, "cad-design", diagnostics.append), diagnostics
+
+
+# The conversation of one design run, as three provider calls see it.
+PROMPT = HumanMessage(content=f"A 30 mm cube with a hole. My key is {KEY}", id="h-1")
+FIRST = AIMessage(
+    content="",
+    id="ai-1",
+    tool_calls=[{"id": "call-1", "name": "bash", "args": {"command": "cadkit.py render model.scad", "env": "Authorization: Bearer abcdefghijklmnop"}}],
+    additional_kwargs={"reasoning_content": "A cube first. ghp_abcdefghijklmnopqrstuvwxyz0123"},
+    response_metadata={"model_name": "gpt-oss:120b", "done_reason": "stop"},
+    usage_metadata={"input_tokens": 900, "output_tokens": 40, "total_tokens": 940},
+)
+#: The same answer as the next request carries it: the provider adapter left the reasoning out.
+FIRST_IN_HISTORY = AIMessage(content="", id="ai-1", tool_calls=FIRST.tool_calls)
+RESULT = ToolMessage(content=f"rendered v1\n{PEM}", tool_call_id="call-1", name="bash", id="t-1")
+SECOND = AIMessage(
+    content="v1 is a 30 mm cube; the hole check passes.",
+    id="ai-2",
+    additional_kwargs={"reasoning_content": "Checks pass."},
+    response_metadata={"model_name": "gpt-oss:120b", "done_reason": "stop"},
+    usage_metadata={"input_tokens": 1000, "output_tokens": 20, "total_tokens": 1020},
+)
+
+
+async def record_a_run(designs, design, wrapper):
+    """Two calls that grow one conversation, a retried call, then a compacted one with fewer tools."""
+    context = run_context(design)
+    await wrapper.awrap_model_call(model_request([SystemMessage(content=REMINDER, id="r-1"), PROMPT], context), answer(FIRST))
+    second = [SystemMessage(content=REMINDER, id="r-1"), PROMPT, FIRST_IN_HISTORY, RESULT]
+    with pytest.raises(TimeoutError):
+        await wrapper.awrap_model_call(model_request(second, context), failing(TimeoutError("provider timed out")))
+    await wrapper.awrap_model_call(model_request(second, context), answer(SECOND))
+    image = HumanMessage(content=[{"type": "text", "text": "Make it taller, like this:"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}], id="h-2")
+    compacted = [HumanMessage(content="Summary: a 30 mm cube with a hole.", id="s-1"), AIMessage(content="Earlier: v1 rendered.", id="ai-0"), image]
+    third = AIMessage(content="v2 is 40 mm tall.", id="ai-3", response_metadata={"model": "gpt-oss:120b"}, usage_metadata={"input_tokens": 300, "output_tokens": 10, "total_tokens": 310})
+    await wrapper.awrap_model_call(model_request(compacted, context, tools=(BASH,)), answer(third))
+
+
+# -- recording ----------------------------------------------------------------------
+
+
+async def test_an_ordinary_run_touches_no_store(tmp_path):
+    store, traces = Store(tmp_path / "designs.sqlite"), Traces(tmp_path / "traces.sqlite")
+
+    def never(*args):
+        raise AssertionError("an unlogged run read a store")
+
+    store.design_for_thread = never
+    middleware = DesignTrace(store, traces)
+    for context in ({}, {"thread_id": "t", "run_id": "r"}, {"thread_id": "t", "run_id": "r", "plugin_options": {"cad-design": {"design_id": "a" * 32}}}):
+        handler = answer(AIMessage(content="hi"))
+        await middleware.awrap_model_call(model_request([PROMPT], context), handler)
+        middleware.wrap_model_call(model_request([PROMPT], context), lambda request: ModelResponse(result=[AIMessage(content="hi")]))
+    assert not store.exists() and not traces.exists()
+
+
+async def test_a_forged_or_unswitched_flag_records_nothing(designs, runs, logged):
+    design = (await designs.create_design({"title": "Plain"}, action_context("alice", runs)))["design"]
+    wrapper, diagnostics = recorder(designs)
+    # The detail option names a design whose log is off: nothing is written, and no log file appears.
+    await wrapper.awrap_model_call(model_request([PROMPT], run_context(design)), answer(FIRST))
+    assert not designs.traces.exists()
+    other = await logged()
+    # A logged design's flag on a run in another thread is no design run.
+    await wrapper.awrap_model_call(model_request([PROMPT], {**run_context(other), "thread_id": design["thread_id"]}), answer(FIRST))
+    for bad in ({"run_id": "a/b"}, {"run_id": None}, {"thread_id": ""}):
+        await wrapper.awrap_model_call(model_request([PROMPT], {**run_context(other), **bad}), answer(FIRST))
+    assert designs.traces.runs(other["id"]) == [] and not diagnostics
+
+
+async def test_the_recorder_only_observes_through_the_host_wrapper(designs, logged):
+    design = await logged()
+    wrapper, diagnostics = recorder(designs)
+    request = model_request([PROMPT], run_context(design))
+    handler = answer(FIRST)
+    response = await wrapper.awrap_model_call(request, handler)
+    (seen,) = handler.seen
+    assert seen is request, "the provider gets the very request the recorder was handed"
+    assert response.result == [FIRST] and not diagnostics
+    # The sync path records the same way.
+    sync = wrapper.wrap_model_call(model_request([PROMPT, FIRST_IN_HISTORY, RESULT], run_context(design)), lambda r: ModelResponse(result=[SECOND]))
+    assert sync.result == [SECOND]
+    assert [call["seq"] for call in designs.traces.calls(design["id"], "run-1")] == [1, 2]
+
+
+async def test_a_failing_store_never_fails_the_call(designs, logged, monkeypatch, caplog):
+    design = await logged()
+    wrapper, diagnostics = recorder(designs)
+
+    def broken(call):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(designs.traces, "record", broken)
+    response = await wrapper.awrap_model_call(model_request([PROMPT], run_context(design)), answer(FIRST))
+    assert response.result == [FIRST] and not diagnostics
+    assert "detailed log skipped" in caplog.text
+
+
+async def test_a_run_is_recorded_call_by_call_with_bodies_stored_once(designs, logged):
+    design = await logged()
+    wrapper, diagnostics = recorder(designs)
+    await record_a_run(designs, design, wrapper)
+    assert not diagnostics
+    calls = designs.traces.calls(design["id"], "run-1")
+    assert [(c["seq"], c["attempt"], c["ok"]) for c in calls] == [(1, 0, True), (2, 0, False), (2, 1, True), (3, 0, True)]
+    first, failed = calls[0], calls[1]
+    assert first["model"] == {"class": "ChatOllama", "id": "gpt-oss:120b"} and "192.168" not in json.dumps(first)
+    assert (first["provider_model"], first["finish_reason"], first["tool_calls"], first["usage"]["input_tokens"]) == ("gpt-oss:120b", "stop", 1, 900)
+    assert first["reasoning_chars"] == len(FIRST.additional_kwargs["reasoning_content"])
+    assert failed["error"].startswith("TimeoutError: provider timed out") and failed["response_sha"] is None
+    (run,) = designs.traces.runs(design["id"])
+    assert run["requested"] == {"model_name": "gpt-oss", "mode": "pro", "thinking_enabled": True}
+    assert (run["calls"], run["failed"], run["tool_calls"], run["input_tokens"], run["provider_models"]) == (4, 1, 1, 2200, ["gpt-oss:120b"])
+    assert run["detail_note"] is True and run["truncated"] is False
+    with sqlite3.connect(designs.traces.path) as db:
+        kinds = dict(db.execute("SELECT kind, count(*) FROM trace_blobs GROUP BY kind").fetchall())
+        assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    # Two tool lists, one system text; the reminder, prompt, answer and result once each however often resent.
+    assert kinds == {"system": 1, "tools": 2, "message": 7, "response": 3}
+    tools = designs.traces.bodies(design["id"], [first["tools_sha"]])[first["tools_sha"]]
+    assert [t["function"]["name"] for t in tools] == ["bash", "read_file"]
+    assert tools[1]["function"]["description"] == "Read a file from the design folder."
+
+
+async def test_a_full_log_stops_storing_bodies_and_says_so(designs, runs, logged, monkeypatch):
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    await wrapper.awrap_model_call(model_request([PROMPT], run_context(design)), answer(FIRST))
+    monkeypatch.setattr(traces_module, "MAX_DESIGN_BYTES", designs.traces.stats([design["id"]])[design["id"]]["bytes"] + 10)
+    await wrapper.awrap_model_call(model_request([PROMPT, FIRST_IN_HISTORY, RESULT], run_context(design)), answer(SECOND))
+    calls = designs.traces.calls(design["id"], "run-1")
+    assert [(c["ok"], c["complete"]) for c in calls] == [(True, True), (True, False)]
+    assert designs.traces.runs(design["id"])[0]["truncated"] is True
+    record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, action_context("alice", runs)))["record"]
+    assert record["run"]["truncated"] is True and [s["calls"] for s in record["segments"]] == [[1]]
+
+
+async def test_an_owner_cap_counts_every_design_of_the_owner(designs, logged, monkeypatch):
+    first, second = await logged(), await logged()
+    wrapper, _ = recorder(designs)
+    await wrapper.awrap_model_call(model_request([PROMPT], run_context(first)), answer(FIRST))
+    monkeypatch.setattr(traces_module, "MAX_OWNER_BYTES", designs.traces.stats([first["id"]])[first["id"]]["bytes"] + 10)
+    await wrapper.awrap_model_call(model_request([PROMPT], run_context(second, run="run-2")), answer(FIRST))
+    assert designs.traces.runs(second["id"])[0]["truncated"] is True
+
+
+async def test_switching_off_stops_recording_at_the_next_call(designs, runs, logged):
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    await wrapper.awrap_model_call(model_request([PROMPT], run_context(design)), answer(FIRST))
+    await designs.set_detailed({"design_id": design["id"], "on": False}, action_context("alice", runs))
+    await wrapper.awrap_model_call(model_request([PROMPT, FIRST_IN_HISTORY, RESULT], run_context(design)), answer(SECOND))
+    assert len(designs.traces.calls(design["id"], "run-1")) == 1
+
+
+# -- the exported record --------------------------------------------------------------
+
+
+async def test_the_record_is_the_run_as_training_segments(designs, runs, logged):
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    await record_a_run(designs, design, wrapper)
+    runs.status = "success"
+    runs.evidence = {"model": "gpt-oss-120b", "parameters": {"temperature": 0.2}}
+    record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, action_context("alice", runs)))["record"]
+    assert record["schema"] == SCHEMA == "cad-design.trace/1"
+    assert record["options"] == {"redact": True, "strip_memory": True, "strip_detail_note": True, "images": False}
+    assert record["design"] == {"id": design["id"], "title": "Bracket", "thread_id": design["thread_id"]}
+    run = record["run"]
+    assert (run["status"], run["fidelity"], run["effective_model"], run["parameters"]) == ("success", "detailed", "gpt-oss-120b", {"temperature": 0.2})
+    assert (run["calls"], run["attempts"], run["tool_calls"], run["tokens"], run["provider_models"]) == (3, 4, 1, {"input": 2200, "output": 70}, ["gpt-oss:120b"])
+    assert run["requested"] == {"model_name": "gpt-oss", "mode": "pro", "thinking_enabled": True} and run["truncated"] is False
+    assert [t["function"]["name"] for t in record["tools"]] == ["bash", "read_file"]
+
+    first, second = record["segments"]
+    # The design brief stays (the student runs on the same page); the detailed-log note goes.
+    assert first["system"] == "BASE\n\n" + DESIGN_BRIEF and second["system"] == first["system"]
+    assert first["calls"] == [1, 2] and first["trainable_from"] == 2 and "tools" not in first
+    reminder, prompt, call, result, final = first["messages"]
+    assert reminder == {"role": "system", "content": "<system-reminder>\n<current_date>2026-11-30, Monday</current_date>\n</system-reminder>"}
+    assert prompt == {"role": "user", "content": "A 30 mm cube with a hole. My key is [REDACTED]"}
+    assert call["role"] == "assistant" and call["content"] is None and "weight" not in call
+    # The request's copy had lost the reasoning; the recorded answer supplies it, redacted.
+    assert call["reasoning_content"] == "A cube first. [REDACTED]"
+    assert call["tool_calls"] == [{"id": "call-1", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "cadkit.py render model.scad", "env": "Authorization: Bearer [REDACTED]"})}}]
+    assert result == {"role": "tool", "tool_call_id": "call-1", "name": "bash", "content": "rendered v1\n[REDACTED]"}
+    assert final == {"role": "assistant", "content": "v1 is a 30 mm cube; the hole check passes.", "reasoning_content": "Checks pass."}
+
+    # Compaction started a new segment: its earlier answer is context, not a target.
+    assert second["calls"] == [3] and second["trainable_from"] == 3
+    assert [t["function"]["name"] for t in second["tools"]] == ["bash"]
+    summary, earlier, image, last = second["messages"]
+    assert earlier == {"role": "assistant", "content": "Earlier: v1 rendered.", "weight": 0}
+    assert image == {"role": "user", "content": "Make it taller, like this:\n[image]"}
+    assert last == {"role": "assistant", "content": "v2 is 40 mm tall."}
+    assert [(c["seq"], c["attempt"], c["ok"], c["segment"]) for c in record["calls"]] == [(1, 0, True, 0), (2, 0, False, None), (2, 1, True, 0), (3, 0, True, 1)]
+    assert record["calls"][1]["error"].startswith("TimeoutError")
+    json.dumps(record)  # plain JSON, as the action route sends it
+
+
+async def test_the_export_can_keep_what_it_removes_by_default(designs, runs, logged):
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    await record_a_run(designs, design, wrapper)
+    payload = {"design_id": design["id"], "run_id": "run-1", "redact": False, "strip_memory": False, "strip_detail_note": False, "images": True}
+    record = (await designs.export_run(payload, action_context("alice", runs)))["record"]
+    first, second = record["segments"]
+    assert first["system"] == SYSTEM
+    assert first["messages"][0]["content"] == REMINDER and KEY in first["messages"][1]["content"]
+    assert PEM in first["messages"][3]["content"]
+    assert second["messages"][2]["content"] == [{"type": "text", "text": "Make it taller, like this:"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]
+
+
+@pytest.mark.parametrize("bad", [{"redact": "no"}, {"images": 1}, {"strip_memory": None}, {"run_id": "a/b"}, {"run_id": None}])
+async def test_export_options_are_checked(designs, runs, logged, bad):
+    design = await logged()
+    with pytest.raises(ValueError):
+        await designs.export_run({"design_id": design["id"], "run_id": "run-1", **bad}, action_context("alice", runs))
+
+
+async def test_without_host_evidence_the_effective_model_is_unknown(designs, runs, logged):
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    await wrapper.awrap_model_call(model_request([PROMPT], run_context(design)), answer(FIRST))
+    context = action_context("alice", runs)
+    runs.evidence_refuse = (409, "Host assembly evidence unavailable")
+    assert (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, context))["record"]["run"]["effective_model"] is None
+    runs.evidence_refuse = (403, "No")
+    with pytest.raises(AgentRunError):
+        await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, context)
+
+
+async def test_trace_runs_clear_and_the_library_counts(designs, runs, logged):
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    await record_a_run(designs, design, wrapper)
+    await wrapper.awrap_model_call(model_request([PROMPT], run_context(design, run="run-2")), answer(FIRST))
+    context = action_context("alice", runs)
+    listed = (await designs.trace_runs({"design_id": design["id"]}, context))["runs"]
+    assert [r["run_id"] for r in listed] == ["run-1", "run-2"] and listed[0]["calls"] == 4
+    (entry,) = (await designs.library({}, context))["designs"]
+    assert (entry["detailed"], entry["runs"], entry["calls"], entry["provider_models"]) == (True, 2, 5, ["gpt-oss:120b"])
+    assert entry["bytes"] > 0 and entry["first_at"] <= entry["last_at"]
+    with pytest.raises(AgentRunError) as missing:
+        await designs.export_run({"design_id": design["id"], "run_id": "run-9"}, context)
+    assert missing.value.status_code == 404
+    assert await designs.clear_trace({"design_id": design["id"]}, context) == {"cleared": True}
+    assert (await designs.trace_runs({"design_id": design["id"]}, context))["runs"] == []
+    (entry,) = (await designs.library({}, context))["designs"]
+    assert (entry["detailed"], entry["runs"], entry["bytes"]) == (True, 0, 0), "clearing keeps the switch"
+    with sqlite3.connect(designs.traces.path) as db:
+        assert db.execute("SELECT count(*) FROM trace_blobs").fetchone()[0] == 0
+
+
+async def test_purge_leaves_no_log_rows(designs, runs, logged):
+    design, kept = await logged(), await logged()
+    wrapper, _ = recorder(designs)
+    await record_a_run(designs, design, wrapper)
+    await wrapper.awrap_model_call(model_request([PROMPT], run_context(kept, run="run-2")), answer(FIRST))
+    context = action_context("alice", runs)
+    await designs.delete_design({"design_id": design["id"]}, context)
+    await designs.purge_design({"design_id": design["id"]}, context)
+    with sqlite3.connect(designs.traces.path) as db:
+        for table in ("trace_designs", "trace_runs", "trace_calls", "trace_blobs"):
+            assert {row[0] for row in db.execute(f"SELECT DISTINCT design_id FROM {table}")} == {kept["id"]}, table
+
+
+def test_redaction_covers_the_common_secret_shapes():
+    secrets = [
+        KEY,
+        "sk-ant-api03-abcdefghijklmnopqrstuv",
+        "ghp_abcdefghijklmnopqrstuvwxyz0123",
+        "github_pat_11ABCDEFG0123456789_abcdefghijkl",
+        "xoxb-1234567890-abcdefghij",
+        "AKIAIOSFODNN7EXAMPLE",
+        "AIzaSyA1234567890abcdefghijklmnopqrstuv",
+        "hf_abcdefghijklmnopqrstuvwxyzABCDEF",
+        PEM,
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----",
+    ]
+    for secret in secrets:
+        assert redact(f"before {secret} after") == "before [REDACTED] after", secret
+    assert redact("Authorization: bearer abc.def-ghi_jkl") == "Authorization: bearer [REDACTED]"
+    # Ordinary text with similar words stays.
+    for text in ("the task-runner and risk-assessment-report", "a disk-image-builder-v2-final", "Bearer of good news"):
+        assert redact(text) == text
+    assert strip_memory("<system-reminder>\n<memory>facts</memory>\n\n<current_date>d</current_date>") == "<system-reminder>\n<current_date>d</current_date>"
+
+
+async def test_the_log_never_blocks_the_event_loop(designs, runs, logged):
+    """Every store read and write of the actions and the recorder runs off the event loop."""
+    blockbuster = pytest.importorskip("blockbuster")
+    import deerflow_extension_cad_design
+
+    design = await logged()
+    wrapper, _ = recorder(designs, isolate=False)
+    context = action_context("alice", runs)
+    detector = blockbuster.BlockBuster(scanned_modules=[deerflow_extension_cad_design])
+    detector.activate()
+    try:
+        created = (await designs.create_design({"title": "Second", "choice": {"mode": "pro"}}, context))["design"]
+        await designs.set_detailed({"design_id": created["id"], "on": True}, context)
+        await designs.get_design({"design_id": design["id"]}, context)
+        await designs.prompt({"design_id": design["id"], "text": "a plate", "context": {"mode": "pro"}}, context)
+        await record_a_run(designs, design, wrapper)
+        await designs.messages({"design_id": design["id"]}, context)
+        await designs.library({}, context)
+        await designs.trace_runs({"design_id": design["id"]}, context)
+        await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, context)
+        await designs.clear_trace({"design_id": design["id"]}, context)
+    finally:
+        detector.deactivate()

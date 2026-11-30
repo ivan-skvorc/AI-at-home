@@ -42,7 +42,7 @@ test("text and tool-call chunks fold into one streaming message and call", () =>
   );
   // Half the arguments: the call shows its name, without a summary yet.
   assert.deepEqual(toolCalls(state), [
-    { id: "call_1", name: "bash", summary: "", done: false },
+    { message: "m1", id: "call_1", name: "bash", summary: "", done: false },
   ]);
   foldRunEvent(
     state,
@@ -57,7 +57,7 @@ test("text and tool-call chunks fold into one streaming message and call", () =>
     ["Rendering v1."],
   );
   assert.deepEqual(toolCalls(state), [
-    { id: "call_1", name: "bash", summary: RENDER, done: false },
+    { message: "m1", id: "call_1", name: "bash", summary: RENDER, done: false },
   ]);
 });
 
@@ -128,6 +128,7 @@ test("a values event folds only this run's messages, after the last user message
   });
   assert.deepEqual(toolCalls(state), [
     {
+      message: "a1",
       id: "new",
       name: "read_file",
       summary: "/mnt/x/report.json",

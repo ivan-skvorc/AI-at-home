@@ -20,6 +20,7 @@ import {
 import { PluginSurfaces } from "@/components/workspace/plugin-surfaces";
 import type {
   SurfaceComposerControlsHandle,
+  SurfaceComposerControlsOptions,
   SurfaceContext,
   SurfaceRunContext,
 } from "@/core/extensions/contracts";
@@ -27,6 +28,10 @@ import type { LoadedContribution } from "@/core/extensions/registry";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { THREAD_CONTEXT_KEY_PREFIX } from "@/core/settings/local";
+import {
+  getThreadContextSnapshot,
+  holdThreadContext,
+} from "@/core/settings/store";
 import { threadTokenUsageQueryKey } from "@/core/threads/token-usage";
 
 /**
@@ -89,8 +94,9 @@ const WORKFLOWS = {
 let mounts: { slot: HTMLElement; context: SurfaceContext }[] = [];
 let disposePage = rs.fn();
 
+/** Installs the page; with a key it mounts one set of controls itself. */
 function install(
-  storageKey: string,
+  storageKey?: string,
   onChange?: (c: SurfaceRunContext) => void,
 ) {
   const handles: SurfaceComposerControlsHandle[] = [];
@@ -114,9 +120,14 @@ function install(
             const slot = document.createElement("div");
             root.append(slot);
             mounts.push({ slot, context });
-            handles.push(
-              context.composerControls!.mount(slot, { storageKey, onChange }),
-            );
+            if (storageKey !== undefined) {
+              handles.push(
+                context.composerControls!.mount(slot, {
+                  storageKey,
+                  onChange,
+                }),
+              );
+            }
             return { dispose: disposePage };
           },
         },
@@ -185,6 +196,22 @@ async function chooseMode(slot: HTMLElement, current: string, next: string) {
   if (!item) throw new Error(`no ${next} in the mode menu`);
   fireEvent.click(item);
 }
+
+/** Mounts a set of controls in a new element of the page, as page code would. */
+function mountControls(options: SurfaceComposerControlsOptions) {
+  const slot = document.createElement("div");
+  mounts[0]!.slot.append(slot);
+  let handle!: SurfaceComposerControlsHandle;
+  act(() => {
+    handle = mounts[0]!.context.composerControls!.mount(slot, options);
+  });
+  return { slot, handle };
+}
+
+const storedSelection = (key: string) =>
+  window.localStorage.getItem(
+    `${THREAD_CONTEXT_KEY_PREFIX}plugin:alice:cad-design/designs/${key}`,
+  );
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -343,6 +370,187 @@ describe("composer controls on a plugin page", () => {
     expect(
       mounts[1]!.slot.querySelectorAll('[data-slot="composer-controls-host"]'),
     ).toHaveLength(1);
+  });
+});
+
+// The store keeps each scope's override in memory for the whole file, so
+// every test here uses keys of its own.
+describe("a selection per key, and the page's initial selection", () => {
+  test("each key keeps its own selection; initial shows on a key this browser stores nothing for and is stored only with a pick", async () => {
+    install();
+    renderPage();
+    await waitFor(() => expect(mounts).toHaveLength(1));
+    const initial = {
+      model_name: "smart",
+      mode: "ultra" as const,
+      reasoning_effort: "high",
+      subagent_model_name: "plain",
+    };
+    const a = mountControls({ storageKey: "keys.a", initial });
+    // Held before the first render: runContext() reads it straight away.
+    expect(a.handle.runContext()).toMatchObject({
+      ...initial,
+      subagent_enabled: true,
+    });
+    const b = mountControls({ storageKey: "keys.b" });
+    await waitFor(() => controlsIn(a.slot));
+    await waitFor(() => controlsIn(b.slot));
+    expect(
+      within(controlsIn(a.slot)).getByText(enUS.inputBox.ultraMode),
+    ).toBeTruthy();
+    // Another key shows the account default, not the first key's selection.
+    expect(b.handle.runContext()).toMatchObject({
+      model_name: "smart",
+      mode: "pro",
+    });
+    // Rendered and repaired, and still not in storage.
+    await act(async () => undefined);
+    expect(storedSelection("keys.a")).toBeNull();
+
+    // A pick in one key stores that key's selection only.
+    await chooseMode(b.slot, enUS.inputBox.proMode, enUS.inputBox.flashMode);
+    await waitFor(() =>
+      expect(b.handle.runContext()).toMatchObject({ mode: "flash" }),
+    );
+    expect(a.handle.runContext()).toMatchObject({ mode: "ultra" });
+    expect(storedSelection("keys.a")).toBeNull();
+    expect(JSON.parse(storedSelection("keys.b")!)).toMatchObject({
+      mode: "flash",
+    });
+
+    // A pick stores the selection shown, the held keys with it.
+    await chooseMode(a.slot, enUS.inputBox.ultraMode, enUS.inputBox.proMode);
+    await waitFor(() =>
+      expect(JSON.parse(storedSelection("keys.a") ?? "{}")).toEqual({
+        model_name: "smart",
+        mode: "pro",
+        reasoning_effort: "medium",
+        subagent_model_name: "plain",
+      }),
+    );
+    expect(b.handle.runContext()).toMatchObject({ mode: "flash" });
+  });
+
+  test("a selection stored in this browser beats initial", async () => {
+    install();
+    renderPage();
+    await waitFor(() => expect(mounts).toHaveLength(1));
+    const first = mountControls({ storageKey: "stored.a" });
+    await waitFor(() => controlsIn(first.slot));
+    await chooseMode(
+      first.slot,
+      enUS.inputBox.proMode,
+      enUS.inputBox.flashMode,
+    );
+    await waitFor(() => expect(storedSelection("stored.a")).not.toBeNull());
+    act(() => first.handle.dispose());
+
+    const again = mountControls({
+      storageKey: "stored.a",
+      initial: { model_name: "plain", mode: "ultra" },
+    });
+    expect(again.handle.runContext()).toMatchObject({
+      model_name: "smart",
+      mode: "flash",
+    });
+    await waitFor(() => controlsIn(again.slot));
+    expect(
+      within(controlsIn(again.slot)).getByText("Smart Model"),
+    ).toBeTruthy();
+  });
+
+  test("a second initial replaces the first, so no key of the first lingers", async () => {
+    install();
+    renderPage();
+    await waitFor(() => expect(mounts).toHaveLength(1));
+    const first = mountControls({
+      storageKey: "held.a",
+      initial: {
+        model_name: "smart",
+        mode: "ultra",
+        subagent_model_name: "plain",
+      },
+    });
+    expect(first.handle.runContext().subagent_model_name).toBe("plain");
+    act(() => first.handle.dispose());
+
+    const second = mountControls({
+      storageKey: "held.a",
+      initial: { model_name: "smart", mode: "ultra" },
+    });
+    expect(second.handle.runContext()).toMatchObject({
+      model_name: "smart",
+      mode: "ultra",
+    });
+    expect(second.handle.runContext()).not.toHaveProperty(
+      "subagent_model_name",
+    );
+    await waitFor(() => controlsIn(second.slot));
+    await act(async () => undefined);
+    expect(storedSelection("held.a")).toBeNull();
+  });
+
+  test("a held selection the model repairs stays unstored", async () => {
+    install();
+    renderPage();
+    await waitFor(() => expect(mounts).toHaveLength(1));
+    // What a run on a model without an effort setting records: its mode's effort.
+    const held = mountControls({
+      storageKey: "repair.a",
+      initial: { model_name: "plain", mode: "ultra", reasoning_effort: "high" },
+    });
+    await waitFor(() => controlsIn(held.slot));
+    await waitFor(() =>
+      expect(
+        within(controlsIn(held.slot)).getByText("Plain Model"),
+      ).toBeTruthy(),
+    );
+    await act(async () => undefined);
+    expect(held.handle.runContext()).toMatchObject({
+      model_name: "plain",
+      mode: "ultra",
+    });
+    expect(storedSelection("repair.a")).toBeNull();
+  });
+
+  test("a hold sits on what this browser stores, replaces the earlier hold and never sets a key to undefined", () => {
+    const scope = "plugin:alice:cad-design/designs/store.a";
+    const monitor = { enabled: true, cadence: { mode: "steps", every: 5 } };
+    window.localStorage.setItem(
+      `${THREAD_CONTEXT_KEY_PREFIX}${scope}`,
+      JSON.stringify({ deviation_monitor: monitor }),
+    );
+    holdThreadContext(scope, {
+      model_name: "smart",
+      subagent_model_name: "plain",
+    });
+    // An undefined value would spread over the account default.
+    holdThreadContext(scope, { model_name: undefined, mode: "pro" });
+    // Strict: an own key set to undefined must fail, which `toEqual` ignores.
+    expect(getThreadContextSnapshot(scope)).toStrictEqual({
+      deviation_monitor: monitor,
+      mode: "pro",
+    });
+    expect(
+      JSON.parse(
+        window.localStorage.getItem(`${THREAD_CONTEXT_KEY_PREFIX}${scope}`)!,
+      ),
+    ).toEqual({ deviation_monitor: monitor });
+  });
+
+  test("an initial that is not an object fails the mount and leaves nothing behind", async () => {
+    install();
+    renderPage();
+    await waitFor(() => expect(mounts).toHaveLength(1));
+    const slot = document.createElement("div");
+    mounts[0]!.slot.append(slot);
+    expect(() =>
+      mounts[0]!.context.composerControls!.mount(slot, {
+        storageKey: "bad.a",
+        initial: "ultra" as never,
+      }),
+    ).toThrow(TypeError);
+    expect(slot.childElementCount).toBe(0);
   });
 });
 

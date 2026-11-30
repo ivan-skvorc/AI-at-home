@@ -21,6 +21,11 @@ const ACTIONS = [
   "messages",
   "run_status",
   "cancel",
+  "set_detailed",
+  "library",
+  "trace_runs",
+  "export_run",
+  "clear_trace",
 ];
 
 export const FOLDER = "/mnt/user-data/outputs/design";
@@ -115,9 +120,152 @@ export type Design = {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  /** The mock's own: what get_design returns as `choice` and `detailed`. */
+  choice?: Choice | null;
+  detailed?: boolean;
 };
 
 export type ActionCall = { action: string; payload: Record<string, unknown> };
+
+/** A design's remembered model, mode and effort (actions.py CHOICE_KEYS). */
+export type Choice = {
+  model_name?: string;
+  mode?: string;
+  reasoning_effort?: string;
+  subagent_model_name?: string;
+};
+
+/** One row of the `messages` action: a feed row as actions.py simplifies it. */
+export type Row = {
+  id: string;
+  seq: number;
+  run_id: string;
+  role: "user" | "assistant" | "tool";
+  text: string;
+  truncated: boolean;
+  tool_calls: { id: string; name: string; summary: string }[];
+  tool_name?: string;
+  tool_call_id?: string;
+  model?: string;
+};
+
+/** A logged run as trace_runs lists it, and the record export_run returns. */
+export type LoggedRun = { run_id: string; record: Record<string, unknown> };
+
+const CHOICE_KEYS = [
+  "model_name",
+  "mode",
+  "reasoning_effort",
+  "subagent_model_name",
+] as const;
+
+/** What actions.py design_choice keeps of a run context. */
+function choiceOf(context: unknown): Choice | null {
+  if (!context || typeof context !== "object") return null;
+  const value = context as Record<string, unknown>;
+  const choice: Record<string, string> = {};
+  for (const key of CHOICE_KEYS)
+    if (typeof value[key] === "string") choice[key] = value[key];
+  if (value.subagent_enabled !== true) delete choice.subagent_model_name;
+  return Object.keys(choice).length ? choice : null;
+}
+
+/** A detailed-log record (export.py, cad-design.trace/1) of one run that rendered `version`. */
+export function traceRecord(design: Design, runId: string, version: number) {
+  const tools = [
+    {
+      type: "function",
+      function: {
+        name: "bash",
+        description: "Run a command",
+        parameters: {
+          type: "object",
+          properties: { command: { type: "string" } },
+        },
+      },
+    },
+  ];
+  const result = JSON.stringify({
+    deerflow_tool_meta: { status: "success", source: "tool_return" },
+    content: `v${version}: 2/2 bodies rendered in 2.5 s -> ${FOLDER}/v${version}`,
+  });
+  return {
+    schema: "cad-design.trace/1",
+    exported_at: now(),
+    options: {
+      redact: true,
+      strip_memory: true,
+      strip_detail_note: true,
+      images: false,
+    },
+    design: { id: design.id, title: design.title, thread_id: design.thread_id },
+    run: {
+      run_id: runId,
+      started_at: now(),
+      ended_at: now(),
+      status: "success",
+      fidelity: "detailed",
+      requested: { model_name: "smart-model", mode: "pro" },
+      effective_model: "smart-model",
+      parameters: {},
+      provider_models: ["gpt-oss:120b"],
+      calls: 2,
+      attempts: 2,
+      tool_calls: 1,
+      tokens: { input: 900, output: 120 },
+      reasoning_chars: 30,
+      model_seconds: 3.2,
+      tool_seconds: 2.5,
+      truncated: false,
+      detail_note: true,
+    },
+    tools,
+    segments: [
+      {
+        system: "You are DeerFlow.",
+        trainable_from: 1,
+        calls: [1, 2],
+        messages: [
+          { role: "user", content: `Render ${design.title}` },
+          {
+            role: "assistant",
+            content: "Rendering.",
+            reasoning_content: "One body per part.",
+            tool_calls: [
+              {
+                id: `call-${runId}`,
+                type: "function",
+                function: {
+                  name: "bash",
+                  arguments: JSON.stringify({ command: RENDER_COMMAND }),
+                },
+              },
+            ],
+          },
+          {
+            role: "tool",
+            tool_call_id: `call-${runId}`,
+            name: "bash",
+            content: result,
+          },
+          {
+            role: "assistant",
+            content: `v${version} is ready.`,
+            reasoning_content: "Both bodies rendered.",
+          },
+        ],
+      },
+    ],
+    calls: [],
+  };
+}
+
+/** An injected failure of the `messages` action: the Gateway answers 500. */
+class MessagesUnavailable extends Error {
+  constructor() {
+    super("messages unavailable");
+  }
+}
 
 let counter = 0;
 /** The store's ids: 32 lowercase hex. */
@@ -167,8 +315,13 @@ export class DesignBackend {
   calls: ActionCall[] = [];
   fileRequests: string[] = [];
   streams = new Map<string, string>();
-  /** The design thread's history as the `messages` action simplifies it. */
-  history: Record<string, unknown>[] = [];
+  /** Each design's durable feed as the `messages` action pages it, by design id. */
+  histories = new Map<string, Row[]>();
+  /** Each design's detailed log, by design id. */
+  logs = new Map<string, LoggedRun[]>();
+  /** The next `messages` answers that fail with a 500. */
+  failMessages = 0;
+  private seq = 0;
   /** Whether the host runs sandbox containers (HostPolicySnapshot.sandbox_container). */
   container = true;
   /** False: the next prompt answers in text and makes no version. */
@@ -188,6 +341,67 @@ export class DesignBackend {
 
   calledWith(action: string) {
     return this.calls.filter((call) => call.action === action);
+  }
+
+  /** The design's feed rows, created empty. */
+  rows(design: Design) {
+    let rows = this.histories.get(design.id);
+    if (!rows) {
+      rows = [];
+      this.histories.set(design.id, rows);
+    }
+    return rows;
+  }
+
+  /** Append a row to the design's feed with the next thread-global seq. */
+  push(
+    design: Design,
+    runId: string,
+    fields: Partial<Row> & Pick<Row, "id" | "role">,
+  ) {
+    this.seq += 3; // the feed's seq has gaps: trace rows share the sequence
+    const row: Row = {
+      seq: this.seq,
+      run_id: runId,
+      text: "",
+      truncated: false,
+      tool_calls: [],
+      ...fields,
+    };
+    this.rows(design).push(row);
+    return row;
+  }
+
+  /** `turns` earlier prompts and answers in the design's feed: "Turn 1" is the oldest. */
+  seedHistory(design: Design, turns: number) {
+    for (let n = 1; n <= turns; n++) {
+      const runId = `run-old-${n}`;
+      this.push(design, runId, {
+        id: `old-human-${n}`,
+        role: "user",
+        text: `Turn ${n} prompt`,
+      });
+      this.push(design, runId, {
+        id: `old-ai-${n}`,
+        role: "assistant",
+        text: `Turn ${n} answer`,
+        model: "gpt-oss:120b",
+      });
+    }
+  }
+
+  /** A detailed log of `runs` runs, each rendering the next version number. */
+  seedLog(design: Design, runs: number) {
+    design.detailed = true;
+    const logged = this.logs.get(design.id) ?? [];
+    for (let i = 0; i < runs; i++) {
+      const runId = `run-log-${logged.length + 1}`;
+      logged.push({
+        run_id: runId,
+        record: traceRecord(design, runId, logged.length + 1),
+      });
+    }
+    this.logs.set(design.id, logged);
   }
 
   private newDesign(title: string) {
@@ -301,26 +515,40 @@ export class DesignBackend {
             })),
           container: this.container,
         };
-      case "create_design":
-        return { design: this.newDesign("Untitled design") };
-      case "get_design":
+      case "create_design": {
+        const design = this.newDesign("Untitled design");
+        // The page's choice, else the most recent one any design recorded.
+        const recent = [...this.designs.values()]
+          .reverse()
+          .find((d) => d !== design && d.choice)?.choice;
+        design.choice = choiceOf(payload.choice) ?? recent ?? null;
+        return { design, choice: design.choice };
+      }
+      case "get_design": {
+        const design = this.design(payload);
         return {
-          design: this.design(payload),
+          design,
           folder: FOLDER,
           container: this.container,
+          choice: design.choice ?? null,
+          detailed: design.detailed === true,
         };
+      }
       case "prompt": {
         const design = this.design(payload);
         const runId = `run-${hexId().slice(-8)}`;
         design.run_id = runId;
-        this.history.push({
+        // Recorded once the run is admitted, and only when the page sent a context.
+        if (payload.context !== undefined)
+          design.choice = choiceOf(payload.context);
+        this.push(design, runId, {
           id: `human-${runId}`,
           role: "user",
-          text: payload.text,
+          text: String(payload.text),
         });
         if (!this.render) {
           this.streams.set(runId, answerStream(runId));
-          this.history.push({
+          this.push(design, runId, {
             id: `ai-${runId}`,
             role: "assistant",
             text: TEXT_ANSWER,
@@ -330,25 +558,31 @@ export class DesignBackend {
         // The model's part: render the next version in the container.
         const n = await this.writeVersion(design);
         this.streams.set(runId, renderStream(runId, n));
-        this.history.push(
-          {
-            id: `ai-${runId}`,
-            role: "assistant",
-            text: "Rendering the plate and the peg.",
-            tool_calls: [{ name: "bash", summary: RENDER_COMMAND }],
-          },
-          {
-            id: `tool-${runId}`,
-            role: "tool",
-            tool_name: "bash",
-            text: `v${n}: 2/2 bodies rendered in 2.5 s`,
-          },
-          {
-            id: `ai-${runId}-end`,
-            role: "assistant",
-            text: `v${n} is ready.`,
-          },
-        );
+        this.push(design, runId, {
+          id: `ai-${runId}`,
+          role: "assistant",
+          text: "Rendering the plate and the peg.",
+          tool_calls: [
+            { id: "call-render", name: "bash", summary: RENDER_COMMAND },
+          ],
+        });
+        this.push(design, runId, {
+          id: `tool-${runId}`,
+          role: "tool",
+          tool_name: "bash",
+          tool_call_id: "call-render",
+          text: `v${n}: 2/2 bodies rendered in 2.5 s`,
+        });
+        this.push(design, runId, {
+          id: `ai-${runId}-end`,
+          role: "assistant",
+          text: `v${n} is ready.`,
+        });
+        if (design.detailed) {
+          const logged = this.logs.get(design.id) ?? [];
+          logged.push({ run_id: runId, record: traceRecord(design, runId, n) });
+          this.logs.set(design.id, logged);
+        }
         return { run_id: runId, thread_id: design.thread_id };
       }
       case "run_status": {
@@ -357,8 +591,78 @@ export class DesignBackend {
         if (design.run_id === payload.run_id) design.run_id = null;
         return { status: "success" };
       }
-      case "messages":
-        return { messages: this.history };
+      case "messages": {
+        const design = this.design(payload);
+        if (this.failMessages > 0) {
+          this.failMessages -= 1;
+          throw new MessagesUnavailable();
+        }
+        // The host's page: the newest `limit` rows before `before_seq`, oldest first.
+        const before =
+          typeof payload.before_seq === "number"
+            ? payload.before_seq
+            : Number.MAX_SAFE_INTEGER;
+        const limit = typeof payload.limit === "number" ? payload.limit : 100;
+        const older = this.rows(design).filter((row) => row.seq < before);
+        const page = older.slice(-limit);
+        const more = older.length > page.length;
+        if (!page.length && typeof payload.before_seq !== "number")
+          return {
+            messages: [],
+            has_more: false,
+            next_before_seq: null,
+            source: "checkpoint",
+          };
+        return {
+          messages: page,
+          has_more: more,
+          next_before_seq: more ? page[0]!.seq : null,
+          source: "feed",
+        };
+      }
+      case "set_detailed": {
+        const design = this.design(payload);
+        design.detailed = payload.on === true;
+        return { detailed: design.detailed };
+      }
+      case "library":
+        return {
+          designs: [...this.designs.values()]
+            .filter((d) => !d.deleted_at)
+            .map((design) => {
+              const logged = this.logs.get(design.id) ?? [];
+              return {
+                id: design.id,
+                title: design.title,
+                thread_id: design.thread_id,
+                updated_at: design.updated_at,
+                detailed: design.detailed === true,
+                runs: logged.length,
+                calls: logged.length * 2,
+                bytes: logged.length * 40_000,
+                first_at: logged.length ? design.created_at : null,
+                last_at: logged.length ? design.updated_at : null,
+                provider_models: logged.length ? ["gpt-oss:120b"] : [],
+              };
+            }),
+        };
+      case "trace_runs": {
+        const design = this.design(payload);
+        return {
+          runs: (this.logs.get(design.id) ?? []).map(({ run_id }) => ({
+            run_id,
+            thread_id: design.thread_id,
+          })),
+        };
+      }
+      case "export_run": {
+        const design = this.design(payload);
+        const logged = (this.logs.get(design.id) ?? []).find(
+          (run) => run.run_id === payload.run_id,
+        );
+        if (!logged) throw new Error("no detailed log for this run");
+        return { record: logged.record };
+      }
       case "rename_design": {
         const design = this.design(payload);
         design.title = String(payload.title);
@@ -546,7 +850,7 @@ export async function mockCadDesign(page: Page, backend: DesignBackend) {
         await route.fulfill({ json: await backend.handle(action, payload) });
       } catch (error) {
         await route.fulfill({
-          status: 404,
+          status: error instanceof MessagesUnavailable ? 500 : 404,
           json: { detail: String((error as Error).message) },
         });
       }

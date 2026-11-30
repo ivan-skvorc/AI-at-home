@@ -14,8 +14,9 @@ from langchain.agents.middleware.types import ModelRequest
 from langchain_core.messages import SystemMessage
 
 from deerflow_extension_cad_design.middleware import Contributor, DesignMode
-from deerflow_extension_cad_design.notes import DESIGN_BRIEF, NO_CONTAINER
+from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER
 from deerflow_extension_cad_design.store import Store
+from deerflow_extension_cad_design.trace_middleware import DesignTrace
 
 DESIGN = "a" * 32
 OTHER_TOOL = {"type": "function", "function": {"name": "web_search", "description": "", "parameters": {}}}
@@ -33,8 +34,9 @@ def request(context, tools=(OTHER_TOOL, BASH)):
     return ModelRequest(model=None, messages=[], system_message=SystemMessage(content="BASE", id="sys"), tools=list(tools), state={}, runtime=SimpleNamespace(context=context))
 
 
-def flagged(thread="thread-1", design=DESIGN):
-    return {"thread_id": thread, "plugin_options": {"cad-design": {"design_id": design}}}
+def flagged(thread="thread-1", design=DESIGN, detail=False, **others):
+    option = {"design_id": design, "detail": True} if detail else {"design_id": design}
+    return {"thread_id": thread, "plugin_options": {"cad-design": option, **others}}
 
 
 def run(middleware, req):
@@ -59,10 +61,16 @@ def lead(container):
     return AgentBuildContext(scope=AgentScope.LEAD, policy=HostPolicySnapshot(sandbox_container=container))
 
 
+def brief(store, context):
+    """The contribution that carries the brief: the one at MODEL_LOGICAL."""
+    (placed,) = [placed for placed in Contributor(store).contribute_middlewares(None, context) if placed.placement == Placement.MODEL_LOGICAL]
+    return placed
+
+
 def wrapped(store, container=True):
     """DesignMode as the host injects it."""
     injection = pytest.importorskip("deerflow.extensions.injection")
-    (placed,) = Contributor(store).contribute_middlewares(None, lead(container))
+    placed = brief(store, lead(container))
     diagnostics = []
     return injection.isolate(placed, "cad-design", diagnostics.append), diagnostics
 
@@ -155,16 +163,17 @@ def test_a_trashed_design_gets_no_brief(store):
 
 def test_the_contributor_is_lead_only(store):
     placed = Contributor(store).contribute_middlewares(None, lead(True))
-    assert len(placed) == 1 and placed[0].placement == Placement.MODEL_LOGICAL
-    assert placed[0].scope == AgentScope.LEAD and isinstance(placed[0].middleware, DesignMode)
+    # The brief outer of retries and the guard; the detailed log's recorder inner of every transform.
+    assert [(p.placement, type(p.middleware)) for p in placed] == [(Placement.MODEL_LOGICAL, DesignMode), (Placement.MODEL_PHYSICAL, DesignTrace)]
+    assert {p.scope for p in placed} == {AgentScope.LEAD}
+    assert placed[1].middleware.store is store and placed[1].middleware.traces.path == store.path.with_name("traces.sqlite")
     # The brief is the lead's: a delegated subagent works from the task the lead writes it.
     assert Contributor(store).contribute_middlewares(None, SimpleNamespace(scope=AgentScope.SUBAGENT)) == ()
 
 
 def test_the_contributor_reads_container_mode_from_the_build_policy(store):
     def container(context):
-        (placed,) = Contributor(store).contribute_middlewares(None, context)
-        return placed.middleware.container
+        return brief(store, context).middleware.container
 
     assert container(lead(True)) is True
     assert container(lead(False)) is False
@@ -172,3 +181,46 @@ def test_the_contributor_reads_container_mode_from_the_build_policy(store):
     assert container(AgentBuildContext(scope=AgentScope.LEAD)) is False
     assert container(SimpleNamespace(scope=AgentScope.LEAD, policy=SimpleNamespace())) is False
     assert container(SimpleNamespace(scope=AgentScope.LEAD)) is False
+
+
+# -- the detailed log's note ----------------------------------------------------------
+
+
+async def test_a_logged_design_run_gets_the_detail_note_after_the_brief(store):
+    middleware = DesignMode(store, container=True)
+    for sent in (run(middleware, request(flagged(detail=True))), await arun(middleware, request(flagged(detail=True)))):
+        assert sent.system_message.content == "BASE\n\n" + DESIGN_BRIEF + "\n\n" + DETAIL_NOTE
+    assert DETAIL_NOTE not in run(middleware, request(flagged())).system_message.content
+
+
+def test_the_detail_note_stays_out_beside_the_ultracode_brief(store):
+    # The workflows options bring the Ultracode brief; with it a 32K model has no room for the note.
+    workflows = {"community.workflows": {"mode": "ultracode"}}
+    sent = run(DesignMode(store, container=True), request(flagged(detail=True, **workflows)))
+    assert sent.system_message.content == "BASE\n\n" + DESIGN_BRIEF
+
+
+def test_a_run_that_cannot_render_gets_the_setup_line_not_the_note(store):
+    for middleware, tools in ((DesignMode(store, container=False), (OTHER_TOOL, BASH)), (DesignMode(store, container=True), (OTHER_TOOL,))):
+        sent = run(middleware, request(flagged(detail=True), tools=tools))
+        assert sent.system_message.content == "BASE\n\n" + DESIGN_BRIEF + "\n\n" + NO_CONTAINER
+
+
+@pytest.mark.parametrize("context", ORDINARY)
+def test_a_detail_flag_without_a_design_run_adds_nothing(store, context):
+    options = context.get("plugin_options", {}).get("cad-design")
+    if isinstance(options, dict):
+        context = {**context, "plugin_options": {"cad-design": {**options, "detail": True}}}
+    assert run(DesignMode(store, container=True), request(context)).system_message.content == "BASE"
+
+
+def test_through_the_host_wrapper_the_detail_note_reaches_the_model(store):
+    middleware, diagnostics = wrapped(store, container=True)
+    sent = run(middleware, request(flagged(detail=True)))
+    assert sent.system_message.content == "BASE\n\n" + DESIGN_BRIEF + "\n\n" + DETAIL_NOTE and sent.tools == [OTHER_TOOL, BASH]
+    assert not diagnostics
+
+
+def test_the_detail_note_stays_short():
+    # About 60 tokens; backend/tests/test_context_fit_critical.py measures the whole request.
+    assert len(DETAIL_NOTE) <= 400

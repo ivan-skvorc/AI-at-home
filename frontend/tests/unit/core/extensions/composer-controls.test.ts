@@ -3,6 +3,7 @@ import { describe, expect, it } from "@rstest/core";
 import {
   composerControlsScope,
   type ComposerContext,
+  composerSeed,
   pluginRunContext,
   resolveComposerSelection,
 } from "@/core/extensions/composer-controls";
@@ -50,6 +51,75 @@ describe("the page's storage scope", () => {
       expect(() =>
         composerControlsScope("alice", "cad-design", "designs", key),
       ).toThrow(TypeError);
+    },
+  );
+});
+
+describe("a page's initial selection", () => {
+  it("keeps the four keys a run checks, each as the Gateway checks it", () => {
+    expect(
+      composerSeed({
+        model_name: "lab/gpt-oss:120b@q4+mxfp4_v1.0",
+        mode: "ultra",
+        reasoning_effort: "xhigh",
+        subagent_model_name: "plain",
+        // A newer server's key, and keys a page cannot choose for the user.
+        temperature: 0.2,
+        internet_enabled: false,
+        deviation_monitor: { enabled: true },
+      }),
+    ).toEqual({
+      model_name: "lab/gpt-oss:120b@q4+mxfp4_v1.0",
+      mode: "ultra",
+      reasoning_effort: "xhigh",
+      subagent_model_name: "plain",
+    });
+  });
+
+  it.each([
+    "flash",
+    "thinking",
+    "pro",
+    "ultra",
+    "democracy",
+    "ultracode",
+    "double_ultracode",
+  ])("takes the mode %s", (mode) => {
+    expect(composerSeed({ mode })).toEqual({ mode });
+  });
+
+  it.each([
+    ["an unknown mode", { mode: "turbo" }],
+    ["a prototype name as the mode", { mode: "constructor" }],
+    ["a model name too long", { model_name: "m".repeat(129) }],
+    ["a model name with a space", { model_name: "two words" }],
+    ["an empty model name", { model_name: "" }],
+    ["an effort too long", { reasoning_effort: "e".repeat(33) }],
+    ["an effort with a slash", { reasoning_effort: "a/b" }],
+    ["a subagent model that is not a string", { subagent_model_name: 7 }],
+    ["a model that is not a string", { model_name: { name: "smart" } }],
+    ["an inherited key", Object.create({ model_name: "smart" }) as object],
+    ["nothing", {}],
+  ])("is no seed for %s", (_label, value) => {
+    expect(composerSeed(value)).toBeUndefined();
+  });
+
+  it("drops a bad value and keeps the good ones", () => {
+    expect(composerSeed({ model_name: "smart", mode: "turbo" })).toEqual({
+      model_name: "smart",
+    });
+  });
+
+  it("is no seed when absent", () => {
+    expect(composerSeed(undefined)).toBeUndefined();
+    expect(composerSeed(null)).toBeUndefined();
+  });
+
+  // Each value in a tuple: `each` would spread an array as the arguments.
+  it.each([["ultra"], [3], [true], [[]], [() => undefined]])(
+    "refuses %p, which is not an object",
+    (value: unknown) => {
+      expect(() => composerSeed(value)).toThrow(TypeError);
     },
   );
 });

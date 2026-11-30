@@ -29,7 +29,7 @@
 > - 📒 **Shared folders remember which chats wrote to them** — a folder a conversation creates or edits inside a writable custom `sandbox.mounts` directory is recorded, with an edit log, and listed under **Shared folders** in that chat's **Files** tab. Such folders outlive the chat, so when you delete the last conversation that used one, DeerFlow **offers** to delete it: never on its own, with nothing pre-ticked, and only for a folder a conversation was seen creating. Needs the default SQL database and a writable mount; nothing else to switch on.
 > - 🧩 **Extensions whose tools produce files** — an installed extension's tool can write a file into the conversation that called it, and the file opens in the artifact panel and the Files view like one from a built-in tool. It works on the default sandbox with no shell, because the Gateway does the writing. **The tool only names a file:** it cannot choose a conversation or a folder, and an existing file is never replaced. Nothing to switch on; `plugin_outputs` in `config.yaml` caps a file at 8 MiB and one tool call at 32 MiB.
 > - 🧊 **CAD models you can turn in the file preview** — a `.glb` or `.stl` file, the bodies of a CAD design among them, opens in the artifact panel, the reader and the Files view as a model you can rotate, zoom and view from the top, the front or an angle, with its size in millimetres, on a phone too. **It never moves on its own** and draws only when you touch it, and each file is checked against fixed caps in a background worker before anything is drawn, so a file that is too large or malformed falls back to a download. The original always downloads unchanged. Bundled and on; nothing to configure, and `make extension-disable NAME=cad-preview` turns it off.
-> - 🏗️ **A design page for CAD parts** — **Designs**, right under *New chat* in the sidebar, opens a page with the conversation on the left and the design's versions on the right; the list of designs shows each one's newest render. The prompt row has the chat's own model picker, mode and reasoning effort. The assistant writes the part as parametric multi-body OpenSCAD and runs the whole loop itself: it renders every body, **checks the bodies for clashes and gaps in every pose and through every swing**, looks at cross-sections and a shaded render, checks the print (overhangs, bridges, thin walls, a slicer run without supports) and works out the loads by hand, then fixes what failed and renders again. Each render is a version you can open: the bodies in 3D with one colour each, the view images, the check results, the code and the files. On delivery it writes a print and assembly guide (PDF) and a zip of the files with a manifest, after reading every STEP, 3MF and STL back against the body it came from; it can also try several values of one dimension side by side, cut one joint out as a short test print, and prove a body rebuilt in CadQuery as an editable STEP against the original. **The model's code runs only in the design's own sandbox container, never in the Gateway**, so the page needs Docker and per-thread container mode (`make sandbox-enable MODE=container`, which `make config` and `make setup` offer); **the CAD image it runs on sets itself up**: every start builds it in the background when it is missing or an update changed it (a local build on the pinned AIO sandbox, which is over 13 GB), and an existing container-mode install is moved to it on update. Until container mode is on, the page shows that command. Every figure is a check on the model, not on a print. Ordinary chats pay nothing for it. Bundled and on; `make extension-disable NAME=cad-design` turns it off.
+> - 🏗️ **A design page for CAD parts** — **Designs**, right under *New chat* in the sidebar, opens a page with the conversation on the left and the design's versions on the right; the list of designs shows each one's newest render. The prompt row has the chat's own model picker, mode and reasoning effort, **remembered by each design**: two designs can run side by side on different models, each reopens on its own model (in another browser too), and **the whole conversation stays**, with *Show earlier messages* paging back past what context compaction trimmed from the model's view. The assistant writes the part as parametric multi-body OpenSCAD and runs the whole loop itself: it renders every body, **checks the bodies for clashes and gaps in every pose and through every swing**, looks at cross-sections and a shaded render, checks the print (overhangs, bridges, thin walls, a slicer run without supports) and works out the loads by hand, then fixes what failed and renders again. Each render is a version you can open: the bodies in 3D with one colour each, the view images, the check results, the code and the files. On delivery it writes a print and assembly guide (PDF) and a zip of the files with a manifest, after reading every STEP, 3MF and STL back against the body it came from; it can also try several values of one dimension side by side, cut one joint out as a short test print, and prove a body rebuilt in CadQuery as an editable STEP against the original. **The model's code runs only in the design's own sandbox container, never in the Gateway**, so the page needs Docker and per-thread container mode (`make sandbox-enable MODE=container`, which `make config` and `make setup` offer); **the CAD image it runs on sets itself up**: every start builds it in the background when it is missing or an update changed it (a local build on the pinned AIO sandbox, which is over 13 GB), and an existing container-mode install is moved to it on update. Until container mode is on, the page shows that command. **A detailed log and a Library for knowledge distillation:** switch a design's *Detailed log* on (off by default) and every call of the main model on its runs is recorded as the model received it, with its answer, reasoning, tool calls, tokens and timings, on your server only; the *Library* shows your designs as thumbnails with a tick box each and *Select all*, and exports the ticked designs' logs as Markdown, OpenAI chat JSONL or ShareGPT JSONL (LLaMA-Factory), secrets redacted, for example to fine-tune a small local model on a large model's CAD runs. **DeerFlow trains nothing**: the file is built in your browser. Every figure is a check on the model, not on a print. Ordinary chats pay nothing for it. Bundled and on; `make extension-disable NAME=cad-design` turns it off.
 > - 🕯️ **Gaslight mode** — edit **either half of a turn**. Edit your own message and it replays from there; edit the assistant's answer and your text simply *becomes* what it said. Both versions are kept behind a `‹ 2/2 ›` switcher, and one conversation stays **one** sidebar entry however many times you edit it.
 > - 🌐 **An internet switch on the composer** — a globe takes *this* conversation offline: search, fetching, browser control, MCP and external agents are left out of the run, and subagents inherit it. Per chat, not a global setting.
 > - 📄 **PDF / Office uploads that just work** — `pymupdf4llm` is bundled, so PDF / DOCX / PPTX / XLSX uploads are reliably readable by the agent (`uploads.auto_convert_documents: true`).
@@ -180,6 +180,7 @@ DeerFlow has newly integrated the intelligent search and crawling toolset indepe
   - [Shared Folders and Their Edit Log](#shared-folders-and-their-edit-log)
   - [CAD Models in the File Preview](#cad-models-in-the-file-preview)
   - [CAD Design Page](#cad-design-page)
+    - [Detailed Logs and the Library](#detailed-logs-and-the-library)
   - [System Prompt](#system-prompt)
   - [Internet Access Switch](#internet-access-switch)
   - [Concurrent Chats](#concurrent-chats)
@@ -586,7 +587,7 @@ version; the [Table of Contents](#table-of-contents) lists them.
 | Scheduled tasks | [Scheduled Tasks](docs/guide/scheduled-tasks.md) |
 | Feishu, Slack, Telegram, Discord, DingTalk and other IM channels | [IM Channels](docs/guide/im-channels.md) |
 | File attachments, downloads, Office previews and the CAD model preview | [File Previews](docs/guide/file-previews.md) |
-| The CAD design page: the CAD container and image, version folders, what the checks mean, limits | [CAD Design Page](docs/guide/cad-design.md) |
+| The CAD design page: the CAD container and image, version folders, what the checks mean, the model per design, the detailed log and the Library export for fine-tuning, limits | [CAD Design Page](docs/guide/cad-design.md) |
 | Token usage dashboard, workspace, chat archive | [Workspace UI](docs/guide/workspace.md) |
 | Terminal workbench | [Terminal Workbench (TUI)](docs/guide/tui.md) |
 | Personal access tokens, stream actions, embedded Python client | [API Access and Python Client](docs/guide/api-and-client.md) |
@@ -1385,6 +1386,13 @@ every pose and through every swing, looks at sections and a shaded render,
 checks the print with a slicer and the loads by hand, fixes what failed and
 renders again. The conversation follows the run live.
 
+**The model, mode and effort belong to the design.** Each design reopens on the
+model its last message ran with, in this browser or another, so two designs can
+run side by side on different models; a new design starts from your last
+choice. **The conversation keeps every message**: the page shows the newest 100,
+and **Show earlier messages** pages back through the rest, including what
+context compaction removed from the model's view.
+
 **The model's code runs only in the design's own sandbox container, never in the
 Gateway.** Every render writes the next version folder,
 `/mnt/user-data/outputs/design/v<N>/`, and the page reads those folders through
@@ -1447,6 +1455,32 @@ plugins:
 Turn it off with `make extension-disable NAME=cad-design` and a restart. Details:
 [CAD design page](docs/guide/cad-design.md) and the package's
 [README](examples/deerflow-extension-cad-design/README.md).
+
+#### Detailed Logs and the Library
+
+**Detailed log**, a switch in a design's top bar, records that design's next
+runs in full, so you can train a smaller model on a larger one's work
+(knowledge distillation), for example fine-tune a small local model that fits
+your GPU on the CAD runs of a large one. Every call of the main model is kept as
+the provider received it (system prompt, tools, messages) with its answer,
+reasoning, tool calls, token counts, timings and the model that answered. **It
+is off by default, per design, and the log stays on your server**, in the
+extension's own `traces.sqlite` next to `designs.sqlite` (at most 128 MiB per
+design and 2 GiB per user). While it is on, the design's instructions gain a
+note of about 60 tokens asking the model to explain each step and each check
+result, so the record explains itself; the answers grow by those sentences.
+Flash produces no reasoning, so the page suggests Reasoning or Pro, and
+subagent calls are not recorded.
+
+**Library**, next to Trash on the Designs list, shows each design's thumbnail
+with a tick box and the size of its log. Tick designs or **Select all**, pick
+Markdown, OpenAI chat JSONL (messages with `reasoning_content` and tool calls)
+or ShareGPT JSONL for LLaMA-Factory, and **Export** one file. API keys, tokens
+and private keys are redacted and your memory facts left out by default; read
+an export before you share it. **DeerFlow trains nothing**: the file is built in
+your browser, and the training runs in your own tooling. Loading each format in
+TRL, LLaMA-Factory or Axolotl:
+[the guide](docs/guide/cad-design.md#the-library-exporting-logs).
 
 ### System Prompt
 

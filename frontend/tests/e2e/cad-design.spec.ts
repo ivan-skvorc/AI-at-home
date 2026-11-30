@@ -1,4 +1,12 @@
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+
+import {
+  expect,
+  test,
+  type Locator,
+  type Page,
+  type Request,
+} from "@playwright/test";
 
 import {
   DesignBackend,
@@ -386,7 +394,7 @@ test("the composer's model picker, mode and effort choose the run, and the promp
     reasoning_effort: "medium",
   });
 
-  // The choice is the page's own and survives a reload.
+  // The choice is the design's own and survives a reload.
   await page.reload();
   await page.getByRole("button", { name: /Bracket/ }).click();
   await expect(
@@ -523,4 +531,333 @@ test("without the CAD container the list and the design show the setup commands"
   await expect(
     page.getByText("then restart the Gateway. The CAD image builds itself"),
   ).toBeVisible();
+});
+
+/** The host's composer controls inside the page's composer. */
+const composerControls = (page: Page) =>
+  page.locator('[data-slot="plugin-composer-controls"]');
+
+async function pickModel(page: Page, search: string, name: RegExp) {
+  await composerControls(page)
+    .getByRole("button", { name: /Main agent/ })
+    .click();
+  await page.getByPlaceholder("Search models...").fill(search);
+  await page.getByRole("option", { name }).click();
+}
+
+async function pickMode(page: Page, current: string, mode: string) {
+  await composerControls(page)
+    .getByRole("button", { name: current, exact: true })
+    .click();
+  await page
+    .getByRole("menuitem")
+    .filter({ has: page.getByText(mode, { exact: true }) })
+    .click();
+  await page.keyboard.press("Escape");
+}
+
+async function openFromList(page: Page, title: string) {
+  await page.getByRole("button", { name: "← Designs" }).click();
+  await page.getByRole("button", { name: new RegExp(title) }).click();
+}
+
+test("each design keeps its own model, a new design starts from the last choice, and another browser reopens each on its own", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  await mockModels(page);
+  const alpha = await backend.seed("Alpha");
+  const beta = await backend.seed("Beta");
+  await page.goto(pageURL);
+  const controls = composerControls(page);
+
+  // Alpha runs on the fast model.
+  await page.getByRole("button", { name: /Alpha/ }).click();
+  await expect(controls.getByText("Main agent")).toBeVisible();
+  await pickModel(page, "fast", /Fast Model/);
+  await expect(controls.getByText("Fast Model")).toBeVisible();
+  await prompt(page).fill("A plate");
+  await send(page);
+  await expect(page.getByText("v2 is ready.")).toBeVisible();
+  await expect(prompt(page)).toBeEnabled();
+
+  // Beta shows the account default, not Alpha's pick, and runs on Ultra.
+  await openFromList(page, "Beta");
+  await expect(controls.getByText("Smart Model")).toBeVisible();
+  await expect(controls.getByText("Fast Model")).toHaveCount(0);
+  await pickMode(page, "Pro", "Ultra");
+  await expect(
+    controls.getByRole("button", { name: "Ultra", exact: true }),
+  ).toBeVisible();
+  await prompt(page).fill("A hinge");
+  await send(page);
+  await expect(page.getByText("v2 is ready.")).toBeVisible();
+  await expect(prompt(page)).toBeEnabled();
+  const [toAlpha, toBeta] = backend.calledWith("prompt");
+  expect(toAlpha!.payload).toMatchObject({
+    design_id: alpha.id,
+    context: { model_name: "fast-model" },
+  });
+  expect(toBeta!.payload).toMatchObject({
+    design_id: beta.id,
+    context: { model_name: "smart-model", mode: "ultra" },
+  });
+
+  // A new design starts from the last choice, Beta's, and the server keeps it.
+  await page.getByRole("button", { name: "← Designs" }).click();
+  await page.getByRole("button", { name: "New design" }).click();
+  await expect(page.getByText(/^No version yet/)).toBeVisible();
+  expect(backend.calledWith("create_design")[0]!.payload).toMatchObject({
+    choice: { model_name: "smart-model", mode: "ultra" },
+  });
+  await expect(controls.getByText("Smart Model")).toBeVisible();
+  await expect(
+    controls.getByRole("button", { name: "Ultra", exact: true }),
+  ).toBeVisible();
+
+  // Alpha still shows its own model, and its next prompt runs on it.
+  await openFromList(page, "Alpha");
+  await expect(controls.getByText("Fast Model")).toBeVisible();
+  await prompt(page).fill("Taller");
+  await send(page);
+  await expect.poll(() => backend.calledWith("prompt").length).toBe(3);
+  expect(backend.calledWith("prompt")[2]!.payload).toMatchObject({
+    design_id: alpha.id,
+    context: { model_name: "fast-model" },
+  });
+  await expect(prompt(page)).toBeEnabled();
+
+  // Another browser: nothing stored here, so each design opens on the choice
+  // its last prompt recorded on the server (get_design.choice).
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("deerflow.thread-context.plugin:"))
+        localStorage.removeItem(key);
+  });
+  await page.reload();
+  await page.getByRole("button", { name: /Alpha/ }).click();
+  await expect(controls.getByText("Fast Model")).toBeVisible();
+  await openFromList(page, "Beta");
+  await expect(controls.getByText("Smart Model")).toBeVisible();
+  await expect(
+    controls.getByRole("button", { name: "Ultra", exact: true }),
+  ).toBeVisible();
+});
+
+test("older messages load with Show earlier messages and survive a failed load and a run's end", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  const design = await backend.seed("Long talk");
+  // 160 rows: the newest page holds 100 of them, turns 31 to 80.
+  backend.seedHistory(design, 80);
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: /Long talk/ }).click();
+
+  await expect(page.getByText("Turn 80 answer")).toBeVisible();
+  await expect(page.getByText("Turn 31 prompt")).toBeAttached();
+  await expect(page.getByText("Turn 30 answer")).toHaveCount(0);
+  // The feed names the model that answered.
+  await expect(
+    page.getByText("Assistant · gpt-oss:120b").first(),
+  ).toBeAttached();
+  const kept = page.getByText("Turn 40 answer", { exact: true });
+  await kept.evaluate((node) => node.setAttribute("data-kept", "1"));
+  const keptNode = page.locator('[data-kept="1"]');
+
+  const earlier = page.getByRole("button", { name: "Show earlier messages" });
+  await earlier.click();
+  await expect(page.getByText("Turn 1 prompt")).toBeAttached();
+  await expect(earlier).toBeHidden();
+  const older = backend.calledWith("messages").at(-1)!.payload;
+  expect(older.before_seq).toEqual(expect.any(Number));
+  // The reader stays where they were: the rows above arrived out of view.
+  await expect(page.getByText("Turn 31 prompt")).toBeInViewport();
+  await expect(page.getByText("Turn 1 prompt")).not.toBeInViewport();
+  // Rows already shown are kept, not drawn again.
+  await expect(keptNode).toHaveText("Turn 40 answer");
+
+  // Every load fails during and after the next run: nothing shown goes, and
+  // the finished turn stays on screen.
+  backend.failMessages = 100;
+  await prompt(page).fill("Make it taller");
+  await send(page);
+  await expect(prompt(page)).toBeEnabled();
+  await expect(
+    page.getByText("Some messages could not be loaded."),
+  ).toBeVisible();
+  await expect(page.getByText("Turn 1 prompt")).toBeAttached();
+  await expect(keptNode).toHaveText("Turn 40 answer");
+  await expect(page.getByText("v2 is ready.")).toBeVisible();
+  await expect(page.getByText("Make it taller")).toBeVisible();
+
+  // Retry merges the run: each of its messages shows once.
+  backend.failMessages = 0;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(
+    page.getByText("Some messages could not be loaded."),
+  ).toBeHidden();
+  await expect(page.getByText("v2 is ready.")).toHaveCount(1);
+  await expect(page.getByText("Make it taller")).toHaveCount(1);
+  await expect(page.getByText(`bash: ${RENDER_COMMAND}`)).toHaveCount(1);
+  await expect(keptNode).toHaveText("Turn 40 answer");
+
+  // Reopened while the Gateway fails: the design shows what it showed.
+  backend.failMessages = 1;
+  await openFromList(page, "Long talk");
+  await expect(
+    page.getByText("Some messages could not be loaded."),
+  ).toBeVisible();
+  await expect(page.getByText("Turn 1 prompt")).toBeAttached();
+  await expect(page.getByText("v2 is ready.")).toHaveCount(1);
+});
+
+test("the Detailed log switch is the design's, and Flash says it records no reasoning", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  await mockModels(page);
+  const design = await backend.seed("Logged");
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: /Logged/ }).click();
+
+  const toggle = page.getByRole("button", { name: "Detailed log" });
+  const hint = page.getByText(
+    "Flash records no reasoning; pick Thinking or Pro",
+  );
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(composerControls(page).getByText("Main agent")).toBeVisible();
+  await pickMode(page, "Pro", "Flash");
+  // Off: Flash is fine.
+  await expect(hint).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  expect(backend.calledWith("set_detailed")[0]!.payload).toEqual({
+    design_id: design.id,
+    on: true,
+  });
+  await expect(hint).toBeVisible();
+  await pickMode(page, "Flash", "Pro");
+  await expect(hint).toBeHidden();
+
+  // The switch is stored with the design.
+  await page.reload();
+  await page.getByRole("button", { name: /Logged/ }).click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  expect(backend.calledWith("set_detailed")[1]!.payload).toEqual({
+    design_id: design.id,
+    on: false,
+  });
+});
+
+async function exportFile(page: Page, format: string) {
+  await page.getByRole("combobox", { name: "Format" }).selectOption(format);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const file = await download;
+  return {
+    name: file.suggestedFilename(),
+    text: await readFile(await file.path(), "utf8"),
+  };
+}
+
+test("the Library shows each design's render, select all ticks every design with a log, and Export downloads the logs", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  const alpha = await backend.seed("Alpha bracket");
+  backend.seedLog(alpha, 2);
+  const beta = await backend.seed("Beta hinge", 2);
+  backend.seedLog(beta, 1);
+  await backend.seed("Gamma plain");
+  await page.goto(pageURL);
+
+  const library = page.getByRole("button", { name: "Library" });
+  await library.click();
+  await expect(library).toHaveAttribute("aria-pressed", "true");
+  await expect(thumbnail(page, "Alpha bracket")).toHaveAttribute(
+    "src",
+    render(1),
+  );
+  await expect(thumbnail(page, "Beta hinge")).toHaveAttribute("src", render(2));
+  await expect(
+    card(page, "Alpha bracket").getByText("2 runs · 78.13 KiB · gpt-oss:120b"),
+  ).toBeVisible();
+  await expect(
+    card(page, "Gamma plain").getByText("No detailed log"),
+  ).toBeVisible();
+  const box = (title: string): Locator =>
+    page.getByRole("checkbox", { name: title, exact: true });
+  await expect(box("Gamma plain")).toBeDisabled();
+
+  const all = page.getByRole("checkbox", { name: "Select all" });
+  await box("Alpha bracket").check();
+  await expect(all).toHaveJSProperty("indeterminate", true);
+  await all.click();
+  await expect(box("Beta hinge")).toBeChecked();
+  await expect(box("Alpha bracket")).toBeChecked();
+  await expect(box("Gamma plain")).not.toBeChecked();
+  await expect(all).toBeChecked();
+  await expect(all).toHaveJSProperty("indeterminate", false);
+  await expect(
+    page.getByText("2 selected · ≈ 117.19 KiB of logs"),
+  ).toBeVisible();
+
+  // OpenAI chat JSONL: one line per run, each a JSON object with the system first.
+  const openai = await exportFile(page, "openai");
+  expect(openai.name).toMatch(
+    /^cad-design-logs-\d{4}-\d{2}-\d{2}\.openai\.jsonl$/,
+  );
+  const lines = openai.text
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(lines).toHaveLength(3);
+  expect(lines.map((line) => line.metadata.design_title)).toEqual([
+    "Alpha bracket",
+    "Alpha bracket",
+    "Beta hinge",
+  ]);
+  for (const line of lines) {
+    expect(line.messages[0].role).toBe("system");
+    expect(line.messages.at(-1)).toMatchObject({
+      role: "assistant",
+      reasoning_content: "Both bodies rendered.",
+    });
+    expect(line.tools[0].function.name).toBe("bash");
+  }
+  expect(backend.calledWith("export_run")).toHaveLength(3);
+  expect(backend.calledWith("export_run")[0]!.payload).toMatchObject({
+    redact: true,
+  });
+  await expect(
+    page.getByText(/^Download started: cad-design-logs-/),
+  ).toBeVisible();
+
+  // ShareGPT for LLaMA-Factory, without reasoning.
+  await page.getByRole("checkbox", { name: "Include reasoning" }).uncheck();
+  const sharegpt = await exportFile(page, "sharegpt");
+  const shared = sharegpt.text
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(shared).toHaveLength(3);
+  expect(
+    shared[0].conversations.map((turn: { from: string }) => turn.from),
+  ).toEqual(["human", "function_call", "observation", "gpt"]);
+  expect(shared[0].conversations[3].value).toBe("v1 is ready.");
+  expect(JSON.parse(shared[0].tools)[0].function.name).toBe("bash");
+
+  // Markdown for one design: one file named after it.
+  await all.click();
+  await expect(box("Alpha bracket")).not.toBeChecked();
+  await box("Beta hinge").check();
+  const markdown = await exportFile(page, "markdown");
+  expect(markdown.name).toBe("beta-hinge-log.md");
+  expect(markdown.text).toContain("## Beta hinge");
+  expect(markdown.text).toContain("### Run 1");
+  expect(markdown.text).toContain("| Versions | v1 |");
+  expect(markdown.text).not.toContain("## Alpha bracket");
 });

@@ -30,6 +30,8 @@ export type HostComposerControls = {
     element: HTMLElement,
     options: {
       storageKey?: unknown;
+      /** Checked by the host (`composerSeed`), as `storageKey` is. */
+      initial?: unknown;
       onChange?: SurfaceComposerControlsOptions["onChange"];
     },
   ) => SurfaceComposerControlsHandle;
@@ -171,8 +173,11 @@ export function mountSurface(
                 throw new TypeError("composerControls needs an HTMLElement");
               let disposed = false;
               const onChange = options?.onChange;
+              // Every option is forwarded by name: one left out here is
+              // dropped without an error.
               const handle = controls.mount(element, {
                 storageKey: options?.storageKey,
+                initial: options?.initial,
                 onChange:
                   typeof onChange === "function"
                     ? (runContext) => {

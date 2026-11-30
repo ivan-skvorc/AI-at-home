@@ -23,17 +23,3 @@ export function pickVersion(numbers, { selected = null, follow = true } = {}) {
   if (follow || selected === null || !numbers.includes(selected)) return newest;
   return selected;
 }
-
-/**
- * The messages to append when `messages` extends what is shown (`shownIds`),
- * else null (rebuild). Appending keeps a live region from re-reading history.
- */
-export function appendOnly(shownIds, messages) {
-  if (messages.length < shownIds.length) return null;
-  for (let i = 0; i < messages.length; i++) {
-    const id = messages[i]?.id;
-    if (typeof id !== "string" || !id) return null;
-    if (i < shownIds.length && shownIds[i] !== id) return null;
-  }
-  return messages.slice(shownIds.length);
-}

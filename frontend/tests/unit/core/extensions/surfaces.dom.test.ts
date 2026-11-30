@@ -255,14 +255,20 @@ test("thread file reads carry the page signal and stop with the page", async () 
 test("composer controls end with the page and contain the page's callback", () => {
   const disposed: string[] = [];
   const forwarded: unknown[] = [];
+  const initials: unknown[] = [];
   const host = {
     mount: rs.fn(
       (
         _element: HTMLElement,
-        options: { storageKey?: unknown; onChange?: (c: never) => void },
+        options: {
+          storageKey?: unknown;
+          initial?: unknown;
+          onChange?: (c: never) => void;
+        },
       ) => {
         const key = String(options.storageKey);
         forwarded.push(options.onChange);
+        initials.push(options.initial);
         return {
           runContext: () => ({
             mode: "pro" as const,
@@ -284,6 +290,7 @@ test("composer controls end with the page and contain the page's callback", () =
     throw new Error("page bug");
   });
   let kept!: { runContext: () => unknown; dispose: () => void };
+  const initial = { model_name: "smart", mode: "ultra" as const, extra: 1 };
   const cleanup = mountSurface(
     document.createElement("div"),
     {
@@ -295,7 +302,7 @@ test("composer controls end with the page and contain the page's callback", () =
         const slot = document.createElement("div");
         root.append(slot);
         kept = controls.mount(slot, { storageKey: "a", onChange });
-        controls.mount(slot, { storageKey: "b" }).dispose();
+        controls.mount(slot, { storageKey: "b", initial }).dispose();
         return { dispose: rs.fn() };
       },
     },
@@ -315,6 +322,9 @@ test("composer controls end with the page and contain the page's callback", () =
   expect(() => wrapped({ mode: "flash" })).not.toThrow();
   expect(onChange).toHaveBeenCalledTimes(1);
   expect(forwarded[1]).toBeUndefined();
+  // `initial` reaches the host as the page gave it: the host checks it.
+  expect(initials).toEqual([undefined, initial]);
+  expect(initials[1]).toBe(initial);
   expect(() => controls.mount({} as HTMLElement, { storageKey: "c" })).toThrow(
     TypeError,
   );

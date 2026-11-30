@@ -22,15 +22,26 @@ cd ../frontend && pnpm exec playwright test cad-design
   such containers: `get_design` hands it to the page, which then shows the setup
   commands, and the middleware gives the model the setup line, because a `bash`
   tool alone may be host bash or the one external container every thread shares.
-- **The version folders are the versions.** The store keeps designs only. Files
-  from the first release also hold a `versions` table and a `head_version_id`
-  column; they must keep opening (`tests/test_store.py`), so never alter or drop
-  that schema.
+- **The version folders are the versions.** The store keeps designs and each
+  design's last run choice, in an added `design_choices` table. Files from the
+  first release also hold a `versions` table and a `head_version_id` column;
+  they must keep opening (`tests/test_store.py`), so never alter or drop the
+  first release's objects, and add tables beside them. The detailed log has its
+  own `traces.sqlite`, created only when a design's log is switched on.
 - **The run's model and mode come from `context.composerControls`**, the host's
   chat controls; never draw a model `<select>` here
-  (`frontend/src/components/workspace/MODEL_PICKER.md`). `prompt`
-  forwards only allowlisted run-context keys and sets the `cad-design` option
-  after merging, so a page can never point a run at another design.
+  (`frontend/src/components/workspace/MODEL_PICKER.md`). The page mounts them in
+  `openDesign` with the design's own `storageKey` and disposes them on close:
+  one page-wide mount shares a selection, and a design then runs on another's
+  model. `prompt` forwards only allowlisted run-context keys and sets the
+  `cad-design` option after merging, so a page can never point a run at
+  another design or switch its log.
+- **The conversation comes from the durable feed**, which `messages` pages
+  through `AgentRuns.list_messages`, never from the checkpoint, which
+  compaction rewrites. The page merges what arrives (`ui/history.js`) and never
+  clears or replaces what it shows; the cursor is the host's, never one
+  computed from the filtered rows. The Library's files are built in the
+  browser from `export_run` records; the backend serves no file.
 - **The page reads files only through `context.threadFiles`**, under
   `/mnt/user-data/outputs/`, and parses meshes only through cad-preview's capped
   parsers: every file in a version folder is model-written, untrusted input.

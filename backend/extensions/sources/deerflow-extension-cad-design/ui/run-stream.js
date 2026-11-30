@@ -61,10 +61,11 @@ function messageEntry(state, id) {
   return entry;
 }
 
-function callEntry(state, key) {
+function callEntry(state, message, index) {
+  const key = `${message}:${index}`;
   let entry = state.calls.get(key);
   if (!entry) {
-    entry = { key, id: null, name: null, args: "", full: null };
+    entry = { key, message, id: null, name: null, args: "", full: null };
     state.calls.set(key, entry);
   }
   return entry;
@@ -91,7 +92,8 @@ function foldChunk(state, message) {
     if (!record(part)) continue;
     const call = callEntry(
       state,
-      `${id}:${Number.isInteger(part.index) ? part.index : 0}`,
+      id,
+      Number.isInteger(part.index) ? part.index : 0,
     );
     if (typeof part.id === "string" && part.id) call.id = part.id;
     if (typeof part.name === "string" && part.name) call.name = part.name;
@@ -106,7 +108,7 @@ function foldComplete(state, message) {
   const id = typeof message.id === "string" ? message.id : "_";
   message.tool_calls.forEach((toolCall, index) => {
     if (!record(toolCall)) return;
-    const call = callEntry(state, `${id}:${index}`);
+    const call = callEntry(state, id, index);
     if (typeof toolCall.id === "string") call.id = toolCall.id;
     if (typeof toolCall.name === "string") call.name = toolCall.name;
     if (record(toolCall.args)) call.full = toolCall.args;
@@ -186,12 +188,16 @@ function argsOf(call) {
   }
 }
 
-/** This run's tool calls in arrival order: name, one line of arguments, and whether it answered. */
+/**
+ * This run's tool calls in arrival order: the assistant message that made
+ * each, its name, one line of its arguments, and whether it answered.
+ */
 export function toolCalls(state) {
   const calls = [];
   for (const call of state.calls.values()) {
     if (!call.name) continue;
     calls.push({
+      message: call.message,
       id: call.id,
       name: call.name,
       summary: summarizeArgs(argsOf(call)),
