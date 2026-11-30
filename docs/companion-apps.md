@@ -268,9 +268,10 @@ program and calls no tools. Four things follow.
   FrontalRobotomy to train one — preset on that page, inside a ceiling the operator sets,
   or answered by an admin on a card in the chat (item 67). No agent decides.
 - **A tool.** The lead cuts the work into chunks; for each, a `coder` subagent gets a
-  specialist's draft through one MCP tool, finishes it, checks it, and builds and tests it
-  (item 68). The draft may be unfinished; that is expected. Each call takes the card's lock
-  for that call only (item 42).
+  specialist's draft through the runtime's MCP server, whose three tools write a segment,
+  check a segment and list the specialists. It finishes the draft, checks it, and builds
+  and tests it (item 68). The draft may be unfinished; that is expected. Each call takes
+  the card's lock for that call only (item 42).
 
 ## Item 42 — one card, one turn
 
