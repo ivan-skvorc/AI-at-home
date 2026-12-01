@@ -19,10 +19,10 @@ keeps the ordered digests of its messages, which refer to their images by digest
 per table. Caps bound a design and an owner; past one, calls are still
 counted but their bodies are not stored, and the run reads as truncated, as
 does a run whose log was switched off before it ended. A design's log reads as
-full while its newest call was stored without its bodies (``stats``, ``full``):
-the page says so, and the brief leaves out the note asking for narration.
-Trashed designs keep their logs, which count toward the owner's cap until they
-are cleared or purged.
+full while its newest call was stored without its bodies and a cap is (nearly)
+reached (``stats``, ``full``): the page says so, and the brief leaves out the
+note asking for narration. Trashed designs keep their logs, which count toward
+the owner's cap until they are cleared (the Library lists them) or purged.
 Parallel designs write at once: WAL, a busy timeout and one short transaction
 per call.
 """
@@ -45,6 +45,9 @@ from .store import NotFound
 #: The most one design's log may hold, and one owner's logs together.
 MAX_DESIGN_BYTES = 128 * 1024 * 1024
 MAX_OWNER_BYTES = 2 * 1024 * 1024 * 1024
+#: A log whose newest call went unstored reads as full while less than this is left under a
+#: cap; with more left, that call alone was too large (its images) and the next may fit.
+FULL_SLACK = 8 * 1024 * 1024
 #: SQLite binds at most 32766 variables; lookups go in chunks well below it.
 _CHUNK = 500
 
@@ -296,10 +299,21 @@ class Traces:
     @staticmethod
     def _full(db: sqlite3.Connection, design_id: str) -> bool:
         row = db.execute("SELECT complete FROM trace_calls WHERE design_id=? ORDER BY started_ms DESC, seq DESC, attempt DESC LIMIT 1", (design_id,)).fetchone()
-        return row is not None and not row["complete"]
+        if row is None or row["complete"]:
+            return False
+        design = db.execute("SELECT owner, bytes FROM trace_designs WHERE design_id=?", (design_id,)).fetchone()
+        if design is None:
+            return False
+        owner_bytes = db.execute("SELECT coalesce(sum(bytes), 0) FROM trace_designs WHERE owner=?", (design["owner"],)).fetchone()[0]
+        return design["bytes"] > MAX_DESIGN_BYTES - FULL_SLACK or owner_bytes > MAX_OWNER_BYTES - FULL_SLACK
 
     def full(self, design_id: str) -> bool:
-        """Whether the design's newest recorded call was stored without its bodies: its or its owner's cap is reached."""
+        """Whether the design's log is full: its newest call went unstored and its or its owner's cap is (nearly) reached.
+
+        Clearing a log, a trashed design's among them, frees the space at
+        once, so a design whose owner cap was the limit reads as not full again
+        before its next call is stored.
+        """
         if not self.exists():
             return False
         with closing(self.connect()) as db:

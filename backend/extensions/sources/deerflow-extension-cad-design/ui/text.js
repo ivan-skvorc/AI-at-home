@@ -16,6 +16,12 @@ const EN = {
     `${runs === 1 ? "1 run" : `${runs} runs`} · ${size}${models ? ` · ${models}` : ""}`,
   noLog: "No detailed log",
   logOnNoRuns: "Detailed log on · no run recorded yet",
+  logFull:
+    "Log full: new calls are counted but not stored. Clear logs, those in the Trash too, to record again.",
+  trashLogs: "Logs of designs in the Trash",
+  trashLogsNote:
+    "These logs still count toward your log space until you clear them or delete the design forever.",
+  clearLog: "Clear log",
   format: "Format",
   formats: {
     markdown: "Markdown (.md)",
@@ -32,9 +38,11 @@ const EN = {
   cancel: "Cancel",
   listingRuns: "Listing the logged runs…",
   exporting: (done, total) => `Exporting run ${done} of ${total}…`,
-  exported: (name, runs) =>
-    `Download started: ${name} (${runs === 1 ? "1 run" : `${runs} runs`}).`,
+  exported: (name, runs, unstored = 0) =>
+    `Download started: ${name} (${runs === 1 ? "1 run" : `${runs} runs`}).${unstored ? ` ${unstored === 1 ? "1 matching run has" : `${unstored} matching runs have`} no call stored in full (the detailed log was full) and adds no line.` : ""}`,
   exportEmpty: "No run matched the options; nothing was exported.",
+  exportUnstored: (runs) =>
+    `Nothing was exported: ${runs === 1 ? "the 1 matching run has" : `the ${runs} matching runs have`} no call stored in full, because the detailed log was full. Markdown still lists ${runs === 1 ? "it" : "them"}.`,
   exportCancelled: "Export cancelled.",
   clearLogs: "Clear logs",
   confirmClear: (count, title) =>
@@ -46,6 +54,8 @@ const EN = {
   detailedHelp:
     "Record every model call of this design's runs in full (prompts, reasoning, tool calls and results), for export from the Library.",
   flashHint: "Flash records no reasoning; pick Reasoning or Pro",
+  logFullHint:
+    "The detailed log is full: new calls are not recorded. Clear logs in the Library to record again.",
   showEarlier: "Show earlier messages",
   loadingEarlier: "Loading earlier messages…",
   retry: "Retry",
@@ -181,6 +191,11 @@ const ZH = {
     `${runs} 次运行 · ${size}${models ? ` · ${models}` : ""}`,
   noLog: "没有详细日志",
   logOnNoRuns: "详细日志已开启 · 尚无运行记录",
+  logFull:
+    "日志已满：新的调用只计数、不保存。清除日志（包括回收站中的）后可继续记录。",
+  trashLogs: "回收站中设计的日志",
+  trashLogsNote: "在清除日志或永久删除设计之前，这些日志仍占用你的日志空间。",
+  clearLog: "清除日志",
   format: "格式",
   formats: {
     markdown: "Markdown (.md)",
@@ -197,8 +212,11 @@ const ZH = {
   cancel: "取消",
   listingRuns: "正在列出记录的运行…",
   exporting: (done, total) => `正在导出第 ${done} / ${total} 次运行…`,
-  exported: (name, runs) => `已开始下载：${name}（${runs} 次运行）。`,
+  exported: (name, runs, unstored = 0) =>
+    `已开始下载：${name}（${runs} 次运行）。${unstored ? `另有 ${unstored} 次符合条件的运行因详细日志已满、没有完整保存的调用，未生成任何行。` : ""}`,
   exportEmpty: "没有符合选项的运行，未导出任何内容。",
+  exportUnstored: (runs) =>
+    `未导出任何内容：${runs} 次符合条件的运行因详细日志已满，没有完整保存的调用。Markdown 仍会列出它们。`,
   exportCancelled: "导出已取消。",
   clearLogs: "清除日志",
   confirmClear: (count, title) =>
@@ -210,6 +228,8 @@ const ZH = {
   detailedHelp:
     "完整记录此设计运行中的每次模型调用（提示、推理、工具调用和结果），以便在资料库中导出。",
   flashHint: "闪速模式不记录推理过程；请选择思考或 Pro",
+  logFullHint:
+    "详细日志已满：新的调用不会被记录。在资料库中清除日志后可继续记录。",
   showEarlier: "显示更早的消息",
   loadingEarlier: "正在加载更早的消息…",
   retry: "重试",

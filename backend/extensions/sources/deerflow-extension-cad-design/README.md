@@ -84,26 +84,40 @@ each version's bodies in 3D, its view images, its checks and its files.
   design's runs in full, in the extension's own `traces.sqlite` beside
   `designs.sqlite`, never in the design's outputs. With it on, a mode that
   records no reasoning (Flash, or a model without thinking) shows "Flash
-  records no reasoning; pick Reasoning or Pro".
+  records no reasoning; pick Reasoning or Pro". Past a cap (128 MiB a design,
+  2 GiB an owner) calls are counted but not stored: the run reads as
+  truncated, `get_design` and `run_status` report `log_full`, the page says so
+  under the prompt, and the brief leaves out the narration note. Switching
+  the log off during a run also marks that run truncated.
 - **The Library.** The list bar's **Library** shows each live design's
-  thumbnail, a tick box and its log's runs, size and answering models; a
-  design without a logged run is disabled ("No detailed log"). **Select all**
+  thumbnail, a tick box and its log's runs, size and answering models, and
+  "Log full" when its log has reached a cap; a design without a logged run is
+  disabled ("No detailed log"). Trashed designs' logs still count toward the
+  owner cap, so `library` lists them as `trash` and the page shows them with
+  **Clear log** (`clear_trace` takes a trashed design). **Select all**
   ticks every design with a log. **Export** fetches each ticked design's runs
   (`trace_runs`, then `export_run` per run, three at a time, with progress and
   Cancel) and builds one file in the browser (`ui/library.js`): Markdown (one
-  `.md` for all ticked designs), OpenAI chat JSONL (`{messages, tools,
-  metadata}` with `tools` as a JSON string, one line per segment: a stretch
-  of the run whose context grew only by answers and tool results, so its
-  trained turns follow its last user message; earlier turns at `weight: 0`) or
+  `.md` for all ticked designs; a run whose last call failed or was stopped
+  ends with its error and the results it was sent), OpenAI chat JSONL
+  (`{messages, tools, metadata}` with `tools` and `metadata` as JSON strings
+  and `weight` and `reasoning_content` on every assistant message, so a
+  `datasets` loader that types columns from the first 10 MiB loads every
+  line; one line per segment: a stretch of the run whose context grew only by
+  answers and tool results, so its trained turns follow its last user
+  message; earlier turns at `weight: 0`) or
   ShareGPT JSONL for LLaMA-Factory (`conversations` with `human`, `gpt`,
   `function_call` and `observation`, `system`, `tools` as a JSON string and
   `metadata`; one line per run, or per context after a compaction, holding
   only the run's own turns, with earlier ones in `system` as text, so each
   answer is a target once; a message the host adds after a tool result joins
-  that observation). Options: the model that answered (only runs it answered
-  in full), include reasoning (on), redact secrets (on, done by `export_run`),
-  only runs that made a version (a cadkit render line with a body rendered in
-  the run's own tool results) and only finished runs. **Clear logs** deletes the
+  that observation, and the host's durable-context message, rebuilt for every
+  request, rides in `system`). Options: the model that answered (only runs it
+  answered in full), include reasoning (on), redact secrets (on, done by
+  `export_run`), only runs that made a version (a cadkit render line with a
+  body rendered in the run's own tool results) and only finished runs
+  (success with no `stop_reason` from a host cap, a last answer not cut off at
+  the output limit, and a whole log). **Clear logs** deletes the
   ticked designs' logged runs after a confirm (`clear_trace`); their switches
   stay as they are. DeerFlow trains nothing.
 - **The brief reaches only design runs.** A lead middleware at `MODEL_LOGICAL`

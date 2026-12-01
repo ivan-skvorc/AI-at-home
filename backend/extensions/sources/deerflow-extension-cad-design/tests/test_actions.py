@@ -47,7 +47,7 @@ async def test_a_refused_create_deletes_its_thread(designs, runs, monkeypatch):
 async def test_get_design_names_the_fixed_folder_and_the_host_mode(designs, runs, sandbox):
     design = await new_design(designs, runs)
     context = action_context("alice", runs)
-    assert await designs.get_design({"design_id": design["id"]}, context) == {"design": design, "folder": FOLDER, "container": False, "choice": None, "detailed": False}
+    assert await designs.get_design({"design_id": design["id"]}, context) == {"design": design, "folder": FOLDER, "container": False, "choice": None, "detailed": False, "log_full": False}
     # The Gateway hands every service the projected host policy when it starts.
     await sandbox.start(ExtensionRuntimeDeps(policy=HostPolicySnapshot(sandbox_container=True)))
     assert (await designs.get_design({"design_id": design["id"]}, context))["container"] is True
@@ -273,7 +273,8 @@ async def test_run_status_releases_the_design_once_the_run_ends(designs, runs):
     # Another run's end leaves the design's own run alone.
     await designs.run_status({"design_id": design["id"], "run_id": "run-other"}, context)
     assert designs.store.get_design("alice", design["id"])["run_id"] == run["run_id"]
-    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "success"}
+    # A design without a log answers that it has no full log.
+    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "success", "log_full": False}
     assert designs.store.get_design("alice", design["id"])["run_id"] is None
 
 
@@ -613,8 +614,11 @@ async def test_the_library_lists_the_owners_live_designs_with_their_logs(designs
         "first_at": None,
         "last_at": None,
         "provider_models": [],
+        "full": False,
     }
     assert next(entry for entry in library if entry["id"] == plain["id"])["detailed"] is False
+    # A trashed design without a log is not listed among the logs to clear.
+    assert (await designs.library({}, context))["trash"] == []
 
 
 async def test_purge_takes_the_designs_log_with_it(designs, runs):

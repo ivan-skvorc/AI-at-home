@@ -6,14 +6,17 @@ import {
   FORMATS,
   SCHEMA,
   SINCE,
+  addedPassages,
   answeredOnlyBy,
   answeringModels,
   exportable,
   fence,
   fileName,
+  finished,
   jsonLine,
   keepRun,
   mapLimit,
+  markdownRun,
   runOutcome,
   runSummary,
   selectionState,
@@ -824,6 +827,273 @@ test("a later segment's outcome and Markdown start at the previous answer's resu
   );
 });
 
+/** The host's durable-context message: a hidden user message rebuilt for every request. */
+const durable = (...versions) => ({
+  role: "user",
+  content: `<durable_context_data>\nActive skills: cad-modeling${versions.map((n) => `\n- artifact: v${n}`).join("")}\n</durable_context_data>`,
+});
+
+/**
+ * A real design run as export.py cuts it: the brief's first step reads the
+ * skill, so from call 2 on the host's durable-context message heads every
+ * request (`durable_context`), and the system text gains the tool-result note
+ * (C) and the host's authority contract (A) at once; the render adds a handle
+ * to that message. Every later segment continues the one before.
+ */
+function durableRun() {
+  const prompt = { role: "user", content: "A plate" };
+  const a1 = {
+    role: "assistant",
+    content: "Reading the skill first.",
+    reasoning_content: "R1: read the skill.",
+    tool_calls: [
+      {
+        id: "call-1",
+        type: "function",
+        function: {
+          name: "read_file",
+          arguments: JSON.stringify({ path: "SKILL.md" }),
+        },
+      },
+    ],
+  };
+  const t1 = {
+    role: "tool",
+    tool_call_id: "call-1",
+    name: "read_file",
+    content: "# CAD modeling",
+  };
+  const a2 = {
+    role: "assistant",
+    content: "",
+    reasoning_content: "R2: render.",
+    tool_calls: [call("call-2", { command: "cadkit render" })],
+  };
+  const t2 = {
+    role: "tool",
+    tool_call_id: "call-2",
+    name: "bash",
+    content: envelope("v1: 1/1 bodies rendered in 0.1 s -> v1"),
+  };
+  const a3 = {
+    role: "assistant",
+    content: "v1 is done.",
+    reasoning_content: "R3: done.",
+  };
+  const context = (message) => ({ ...message, weight: 0 });
+  return {
+    ...traceRecord(),
+    tools: TOOLS,
+    segments: [
+      {
+        system: "S\n\nD",
+        messages: [prompt, a1],
+        trainable_from: 1,
+        context_from: null,
+        continues: false,
+        durable_context: [],
+      },
+      {
+        system: "S\n\nC\n\nD\n\nA",
+        messages: [durable(), prompt, context(a1), t1, a2],
+        trainable_from: 4,
+        context_from: 3,
+        continues: true,
+        durable_context: [0],
+      },
+      {
+        system: "S\n\nC\n\nD\n\nA",
+        messages: [durable(1), prompt, context(a1), t1, context(a2), t2, a3],
+        trainable_from: 6,
+        context_from: 5,
+        continues: true,
+        durable_context: [0],
+      },
+    ],
+  };
+}
+
+test("the host's durable context is no turn: a run that read the skill and rendered is one structured ShareGPT line", () => {
+  const record = durableRun();
+  const lines = toShareGPT(record);
+  assert.equal(lines.length, 1);
+  const [line] = lines;
+  assert.deepEqual(
+    line.conversations.map((t) => t.from),
+    [
+      "human",
+      "function_call",
+      "observation",
+      "function_call",
+      "observation",
+      "gpt",
+    ],
+  );
+  assert.equal(line.conversations[0].value, "A plate");
+  // The context rides in the system text, as the run's last call had it.
+  assert.equal(line.system, `S\n\nC\n\nD\n\nA\n\n${durable(1).content}`);
+  assert.ok(
+    !line.conversations.some((t) => t.value.includes("durable_context_data")),
+  );
+  // OpenAI keeps it where the model had it, before the prompt, a line per context.
+  const openai = toOpenAI(record);
+  assert.deepEqual(
+    openai.map((l) => l.messages[1].content),
+    ["A plate", durable().content, durable(1).content],
+  );
+  for (const l of openai) {
+    const lastUser = l.messages.findLastIndex((m) => m.role === "user");
+    assert.equal(l.messages[lastUser].content, "A plate");
+  }
+  // Markdown: no change of context, the two added passages, no host message.
+  const markdown = markdownRun(record);
+  assert.ok(!markdown.includes("The context changed here"));
+  assert.ok(!markdown.includes("durable_context_data"));
+  assert.ok(
+    markdown.includes(
+      "<details><summary>System prompt, added</summary>\n\n```text\nC\n\nA\n```",
+    ),
+  );
+  assert.ok(markdown.includes("**User**\n\n```text\nA plate\n```"));
+  assert.deepEqual(runOutcome(record).versions, [1]);
+});
+
+test("a later run's first line keeps the host's context in the system text, not in its earlier transcript", () => {
+  const earlier = durableRun().segments[2].messages.map((m) =>
+    m.role === "assistant" ? { ...m, weight: 0 } : m,
+  );
+  const record = {
+    ...durableRun(),
+    segments: [
+      {
+        system: "S\n\nC\n\nD\n\nA",
+        messages: [
+          ...earlier,
+          { role: "user", content: "Thicker" },
+          { role: "assistant", content: "v2 is thicker." },
+        ],
+        trainable_from: earlier.length + 1,
+        context_from: null,
+        continues: false,
+        durable_context: [0],
+      },
+    ],
+  };
+  const [line] = toShareGPT(record);
+  assert.deepEqual(line.conversations, [
+    { from: "human", value: "Thicker" },
+    { from: "gpt", value: "v2 is thicker." },
+  ]);
+  const [head, tail] = line.system.split(EARLIER);
+  assert.ok(head.includes(durable(1).content));
+  assert.ok(
+    tail.includes("User: A plate") && !tail.includes("durable_context_data"),
+  );
+  const markdown = markdownRun(record);
+  assert.ok(markdown.includes("**User**\n\n```text\nThicker\n```"));
+  assert.ok(!markdown.includes("durable_context_data"));
+});
+
+test("a system text that gained the host's passages shows what was added", () => {
+  assert.equal(addedPassages("S\n\nD", "S\n\nC\n\nD"), "C");
+  assert.equal(addedPassages("S\n\nD", "S\n\nC\n\nD\n\nA"), "C\n\nA");
+  assert.equal(addedPassages("S\n\nD", "S\n\nC\n\nD2"), null);
+  assert.equal(addedPassages("S\n\nD", "S\n\nD"), null);
+});
+
+/**
+ * Arrow's view of a JSONL file whose first block is its first line: each
+ * value's path and type. `datasets` (LLaMA-Factory, TRL) fixes every column
+ * from the first 10 MiB, about 190 lines of a real export, and then refuses a
+ * field the block never had, or a value whose column it typed null.
+ */
+function arrowTypes(value, path = "$", out = new Map()) {
+  const type =
+    value === null
+      ? "null"
+      : Array.isArray(value)
+        ? "list"
+        : typeof value === "object"
+          ? "struct"
+          : typeof value;
+  if (!out.has(path)) out.set(path, new Set());
+  out.get(path).add(type);
+  if (Array.isArray(value))
+    for (const item of value) arrowTypes(item, `${path}[]`, out);
+  else if (type === "struct")
+    for (const [key, item] of Object.entries(value))
+      arrowTypes(item, `${path}.${key}`, out);
+  return out;
+}
+
+function loadsAfterFirstBlock(lines) {
+  const block = arrowTypes(lines[0]);
+  const problems = [];
+  for (const line of lines.slice(1))
+    for (const [path, types] of arrowTypes(line))
+      for (const type of types)
+        if (type !== "null" && !block.get(path)?.has(type))
+          problems.push(`${path}: ${type}`);
+  return problems;
+}
+
+test("every line has the types of the first: a loader that types columns from the first block loads the whole file", () => {
+  // A Flash run first: no reasoning, no effort chosen, no version, an unknown model.
+  const flash = traceRecord();
+  flash.run.requested = { model_name: "gpt-oss-120b", mode: "flash" };
+  flash.run.effective_model = null;
+  flash.run.status = null;
+  for (const segment of flash.segments)
+    segment.messages = segment.messages.map((m) => {
+      const { reasoning_content: _dropped, ...rest } = m;
+      return m.role === "tool" ? { ...rest, content: "no render" } : rest;
+    });
+  for (const convert of [toOpenAI, toShareGPT]) {
+    const lines = [flash, traceRecord(), durableRun()].flatMap((rec) =>
+      convert(rec).map((line) => JSON.parse(jsonLine(line))),
+    );
+    assert.deepEqual(loadsAfterFirstBlock(lines), [], convert.name);
+  }
+});
+
+const RENDERED_V3 = envelope("v3: 1/1 bodies rendered in 0.1 s -> v3");
+
+test("a run whose next call failed or was stopped keeps the version its last render made", () => {
+  const record = durableRun();
+  record.segments = record.segments.slice(0, 2);
+  record.run.status = "error";
+  record.ending = {
+    messages: [
+      {
+        role: "tool",
+        tool_call_id: "call-2",
+        name: "bash",
+        content: RENDERED_V3,
+      },
+    ],
+    error: "RuntimeError: provider down",
+  };
+  assert.deepEqual(runOutcome(record).versions, [3]);
+  assert.equal(runSummary(record).error, "RuntimeError: provider down");
+  const markdown = markdownRun(record);
+  assert.ok(markdown.includes("| Versions | v3 |"));
+  assert.ok(
+    markdown.includes(
+      "> The run's next model call failed (RuntimeError: provider down); it had been sent these results:",
+    ),
+  );
+  assert.ok(markdown.includes("v3: 1/1 bodies rendered"));
+  // Context only: no line trains on it.
+  for (const line of [...toOpenAI(record), ...toShareGPT(record)])
+    assert.ok(!JSON.stringify(line).includes("v3: 1/1"));
+  record.ending.error = "CancelledError";
+  assert.ok(
+    markdownRun(record).includes(
+      "> The run's next model call was stopped; it had been sent these results:",
+    ),
+  );
+});
+
 test("ShareGPT lines carry the run's metadata, and the export's filters pick the teacher's finished runs", () => {
   const [line] = toShareGPT(traceRecord());
   assert.deepEqual(Object.keys(line), [
@@ -859,6 +1129,35 @@ test("ShareGPT lines carry the run's metadata, and the export's filters pick the
     false,
   );
   assert.equal(keepRun(summary, { finished: true }), true);
+  // The host ends a run it capped as success with a reason; such a run is not finished.
+  for (const reason of ["model_length_capped", "loop_capped", "token_capped"]) {
+    const capped = traceRecord();
+    capped.run.stop_reason = reason;
+    const s = runSummary(capped);
+    assert.equal(s.stop_reason, reason);
+    assert.equal(finished(s), false);
+    assert.equal(keepRun(s, { finished: true }), false);
+    assert.equal(keepRun(s), true, "kept without the filter");
+    const [capLine] = toShareGPT(capped);
+    assert.deepEqual(
+      [
+        JSON.parse(capLine.metadata).stop_reason,
+        JSON.parse(capLine.metadata).finished,
+      ],
+      [reason, false],
+    );
+  }
+  // An answer the provider cut off at its output limit is no finished run either.
+  const cut = traceRecord();
+  cut.calls = [
+    { seq: 1, attempt: 0, ok: true, finish_reason: "tool_calls" },
+    { seq: 2, attempt: 0, ok: true, finish_reason: "length" },
+    { seq: 3, attempt: 0, ok: false, finish_reason: null },
+  ];
+  assert.equal(runSummary(cut).cut_off, true);
+  assert.equal(keepRun(runSummary(cut), { finished: true }), false);
+  cut.calls[1].finish_reason = "stop";
+  assert.equal(keepRun(runSummary(cut), { finished: true }), true);
   assert.equal(
     keepRun({ ...summary, versions: [] }, { versions: true }),
     false,

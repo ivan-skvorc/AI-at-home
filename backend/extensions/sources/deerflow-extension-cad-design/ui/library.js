@@ -10,8 +10,11 @@
  * `tool_calls` with JSON-string `arguments`, `weight: 0` on turns from an
  * earlier context), `trainable_from` is the first message the segment itself
  * produced, `context_from` the first after the previous segment's last answer,
- * and `continues` says the segment goes on with the previous one's
- * conversation (export.py).
+ * `continues` says the segment goes on with the previous one's conversation,
+ * and `durable_context` lists the positions of the host's durable-context
+ * message, a hidden user message it rebuilds for every request (export.py).
+ * `ending` holds what a run's failed or stopped last call was sent after the
+ * last answer (its tool results), as context only.
  */
 
 export const SCHEMA = "cad-design.trace/1";
@@ -126,6 +129,14 @@ const contextFrom = (segment) =>
     ? segment.context_from
     : start(segment);
 
+/** The positions of a segment's durable-context messages: host context, not conversation. */
+const durableAt = (segment) =>
+  new Set(list(segment.durable_context).filter(Number.isInteger));
+
+/** The tool results a failed or stopped last call was sent: context, never a target. */
+const endingOf = (rec) =>
+  record(rec?.ending) ? list(rec.ending.messages).filter(record) : [];
+
 /** cadkit render's line for a version: `v3: 2/2 bodies rendered in 2.5 s -> ...`. */
 const RENDERED = /^v([1-9][0-9]{0,5}): (\d+)\/(\d+) bodies rendered/gm;
 
@@ -135,19 +146,31 @@ const RENDERED = /^v([1-9][0-9]{0,5}): (\d+)\/(\d+) bodies rendered/gm;
  * whereas a version folder's time changes whenever a later run adds checks or
  * views to it. A segment's last answer has its results in the next segment,
  * before that one's `trainable_from`, so a later segment is read from its
- * `context_from`.
+ * `context_from`, and the run's last answer has them in `ending` when the
+ * call after it failed.
  */
 export function runOutcome(rec) {
   const versions = new Set();
-  for (const [index, segment] of segmentsOf(rec).entries())
-    for (const message of messagesOf(segment).slice(
-      index ? contextFrom(segment) : start(segment),
-    )) {
-      if (message.role !== "tool") continue;
-      for (const match of unwrapTool(message.content).text.matchAll(RENDERED))
-        if (Number(match[2]) > 0) versions.add(Number(match[1]));
-    }
+  const results = segmentsOf(rec).flatMap((segment, index) =>
+    messagesOf(segment).slice(index ? contextFrom(segment) : start(segment)),
+  );
+  for (const message of [...results, ...endingOf(rec)]) {
+    if (message.role !== "tool") continue;
+    for (const match of unwrapTool(message.content).text.matchAll(RENDERED))
+      if (Number(match[2]) > 0) versions.add(Number(match[1]));
+  }
   return { versions: [...versions].sort((a, b) => a - b) };
+}
+
+/** Finish reasons of an answer the provider cut off at its output limit. */
+const CUT_OFF = new Set(["length", "max_tokens"]);
+
+/** The run's last answer: the finish reason of its last call that answered. */
+function lastFinish(rec) {
+  const answered = list(rec?.calls).filter(
+    (call) => record(call) && call.ok === true,
+  );
+  return str(answered[answered.length - 1]?.finish_reason);
 }
 
 /** A run's numbers for a design's summary and the file's metadata. */
@@ -162,6 +185,10 @@ export function runSummary(rec) {
     started_at: str(run.started_at) || null,
     ended_at: str(run.ended_at) || null,
     status: str(run.status) || null,
+    stop_reason: str(run.stop_reason) || null,
+    // The last answer hit the provider's output limit: it is cut off.
+    cut_off: CUT_OFF.has(lastFinish(rec)),
+    error: str(rec?.ending?.error) || null,
     requested: {
       model_name: str(requested.model_name) || null,
       mode: str(requested.mode) || null,
@@ -183,13 +210,16 @@ export function runSummary(rec) {
 }
 
 /**
- * Each line's metadata, with the same keys on every line of a format so a
- * dataset loader infers one schema: `trainable_from` on OpenAI lines only.
+ * Each line's metadata as a JSON string, like `tools`: a dataset loader that
+ * stores lines in Arrow (`datasets`, so LLaMA-Factory and TRL) fixes each
+ * column's type from the file's first block (10 MiB), and a value that is
+ * null or an empty list there (no effort chosen, no version yet) fails every
+ * later line that has one. `trainable_from` is on OpenAI lines only.
  */
 function metadataOf(rec, index, count, trainableFrom) {
   const summary = runSummary(rec);
   const design = record(rec?.design) ? rec.design : {};
-  return {
+  return JSON.stringify({
     schema: SCHEMA,
     design_id: str(design.id),
     design_title: str(design.title),
@@ -201,27 +231,40 @@ function metadataOf(rec, index, count, trainableFrom) {
     effective_model: summary.effective_model,
     provider_models: summary.provider_models,
     status: summary.status,
+    stop_reason: summary.stop_reason,
+    finished: finished(summary),
     started_at: summary.started_at,
     ended_at: summary.ended_at,
     versions: summary.versions,
     truncated: summary.truncated,
-  };
+  });
 }
 
-const withoutReasoning = (message) => {
-  if (!("reasoning_content" in message)) return message;
-  const { reasoning_content: _dropped, ...rest } = message;
-  return rest;
-};
+/**
+ * An assistant message with the same keys on every line: `weight` (0 for a
+ * turn that is no target, else 1) and, with reasoning, `reasoning_content`
+ * ("" when the model wrote none; Qwen templates render both alike). An Arrow
+ * loader fixes a message's fields from the file's first block, so a key that
+ * first appears later (reasoning after a Flash run) fails the load.
+ */
+function assistantLine(message, reasoning) {
+  const { reasoning_content: thought, weight, ...rest } = message;
+  return {
+    ...rest,
+    ...(reasoning ? { reasoning_content: str(thought) } : {}),
+    weight: weight === 0 ? 0 : 1,
+  };
+}
 
 /**
  * OpenAI chat JSONL: `{messages, tools, metadata}` per segment, the system
  * text first, because each segment is a context the model really saw. Every
  * trainable turn of a line follows its last user message, where Qwen-style
  * templates write reasoning. `metadata.trainable_from` counts the system
- * message. `tools` is a JSON string: an Arrow loader (`datasets`) merges the
- * tools' schemas into one type and fills each tool with the others' parameters
- * as null, so they are parsed only when a line is rendered.
+ * message. `tools` and `metadata` are JSON strings: an Arrow loader
+ * (`datasets`) merges the tools' schemas into one type and fills each tool
+ * with the others' parameters as null, so they are parsed only when a line is
+ * rendered.
  */
 export function toOpenAI(rec, { reasoning = true } = {}) {
   const segments = segmentsOf(rec);
@@ -229,7 +272,11 @@ export function toOpenAI(rec, { reasoning = true } = {}) {
     const system = str(segment.system);
     const messages = system ? [{ role: "system", content: system }] : [];
     for (const message of messagesOf(segment))
-      messages.push(reasoning ? message : withoutReasoning(message));
+      messages.push(
+        message.role === "assistant"
+          ? assistantLine(message, reasoning)
+          : message,
+      );
     return {
       messages,
       tools: JSON.stringify(toolsOf(rec, segment)),
@@ -338,24 +385,38 @@ export function transcript(messages) {
 /**
  * A run's conversations: segments joined while each `continues` the one before
  * (its own part from `context_from` on), so a run whose context only grew is
- * one, its system text the last segment's. A rewritten context (compaction)
- * starts another.
+ * one, its system text the last segment's. The host's durable-context message
+ * is context, not a turn: the conversation keeps the last segment's as
+ * `durable`. A rewritten context (compaction) starts another.
  */
 function conversationsOf(rec, segments) {
   const out = [];
   segments.forEach((segment, index) => {
     const last = out[out.length - 1];
-    const messages = messagesOf(segment);
+    const hidden = durableAt(segment);
+    const own = (begin) =>
+      segment.messages.filter(
+        (message, k) => k >= begin && record(message) && !hidden.has(k),
+      );
+    const durable = [...hidden]
+      .sort((a, b) => a - b)
+      .map((k) => segment.messages[k])
+      .filter(record)
+      .map((message) => textOf(message.content));
     if (last && segment.continues === true) {
-      last.messages.push(...messages.slice(contextFrom(segment)));
+      last.messages.push(...own(contextFrom(segment)));
       last.system = str(segment.system);
+      last.durable = durable;
       return;
     }
+    const messages = own(0);
+    const before = [...hidden].filter((k) => k < start(segment)).length;
     out.push({
       index,
-      messages: [...messages],
-      from: Math.min(start(segment), messages.length),
+      messages,
+      from: Math.min(start(segment) - before, messages.length),
       system: str(segment.system),
+      durable,
       tools: toolsOf(rec, segment),
     });
   });
@@ -373,7 +434,9 @@ function conversationsOf(rec, segments) {
  * any message the host added after them; parallel calls one function_call
  * holding a list. Reasoning rides as `<think>…</think>` before a turn. A
  * function_call value must be JSON after that block, so the text the model
- * wrote beside a call goes into the block, after its reasoning.
+ * wrote beside a call goes into the block, after its reasoning. The host's
+ * durable-context message (the skills read, the files tool output named)
+ * rides in `system` after the system text, as the run's last call had it.
  *
  * LLaMA-Factory trains every gpt and function_call turn, and reads no
  * `weight`, so a line holds only the run's own turns as turns: it starts at
@@ -401,7 +464,7 @@ export function toShareGPT(rec, { reasoning = true } = {}) {
       }
     const head = prompt < 0 ? [] : messages.slice(prompt + 1, from);
     const since = head.some((message) => message.role === "assistant");
-    const system = [conversation.system];
+    const system = [conversation.system, ...conversation.durable];
     for (const message of messages)
       if (message.role === "system") system.push(textOf(message.content));
     const earlier = transcript(
@@ -557,16 +620,26 @@ function markdownMessage(message, reasoning, context) {
 }
 
 /**
- * The passage `after` adds to `before` when that is all that changed (the
- * host's tool-result note, added before the closing date reminder), else null.
+ * What `after` adds to `before` when that is all that changed, else null: one
+ * passage anywhere, or whole paragraphs between `before`'s (the host's
+ * tool-result note before the closing date reminder, and the durable-context
+ * contract at the end, added at once). As export.py's `grew`.
  */
-function addedPassage(before, after) {
+export function addedPassages(before, after) {
   if (after.length <= before.length) return null;
   let head = 0;
   while (head < before.length && before[head] === after[head]) head += 1;
   const rest = before.length - head;
-  if (after.slice(after.length - rest) !== before.slice(head)) return null;
-  return after.slice(head, after.length - rest);
+  if (after.slice(after.length - rest) === before.slice(head))
+    return after.slice(head, after.length - rest).trim();
+  const old = before.split("\n\n");
+  const added = [];
+  let k = 0;
+  for (const paragraph of after.split("\n\n")) {
+    if (k < old.length && paragraph === old[k]) k += 1;
+    else added.push(paragraph);
+  }
+  return k === old.length ? added.join("\n\n").trim() : null;
 }
 
 /** One run: its numbers, then what it did, turn by turn, its prompt first. */
@@ -589,7 +662,10 @@ export function markdownRun(rec, { reasoning = true, index = 1 } = {}) {
       ["Asked for", asked],
       ["Configured model", s.effective_model ?? "unknown"],
       ["Answered by", s.provider_models.join(", ") || "unknown"],
-      ["Status", s.status ?? "unknown"],
+      [
+        "Status",
+        `${s.status ?? "unknown"}${s.stop_reason ? ` (stopped by the host: ${s.stop_reason})` : ""}${s.cut_off ? " (last answer cut off at the output limit)" : ""}`,
+      ],
       [
         "Calls",
         `${count(s.calls, "model call", "model calls")} (${count(s.attempts, "attempt", "attempts")}) · ${count(s.tool_calls, "tool call", "tool calls")}`,
@@ -605,14 +681,16 @@ export function markdownRun(rec, { reasoning = true, index = 1 } = {}) {
   )}`;
   if (s.truncated)
     out +=
-      "> This run's log is incomplete: it reached the detailed log's size limit.\n\n";
+      "> This run's log is incomplete: it reached the detailed log's size limit, or the log was switched off during the run.\n\n";
   let system = null;
   segments.forEach((segment, i) => {
     const messages = messagesOf(segment);
+    const hidden = durableAt(segment);
     let from = start(segment);
     if (i === 0) {
+      // The run's prompt: the last user message before its own turns, never the host's context.
       for (let k = Math.min(from, messages.length) - 1; k >= 0; k--)
-        if (messages[k].role === "user") {
+        if (messages[k].role === "user" && !hidden.has(k)) {
           from = k;
           break;
         }
@@ -625,17 +703,30 @@ export function markdownRun(rec, { reasoning = true, index = 1 } = {}) {
     const text = str(segment.system);
     const passage =
       system && segment.continues === true && text !== system
-        ? addedPassage(system, text)
+        ? addedPassages(system, text)
         : null;
     if (passage !== null)
-      out += `<details><summary>System prompt, added</summary>\n\n${fence(passage.trim(), "text")}\n</details>\n\n`;
+      out += `<details><summary>System prompt, added</summary>\n\n${fence(passage, "text")}\n</details>\n\n`;
     else if (text && text !== system)
       out += `<details><summary>System prompt</summary>\n\n${fence(text, "text")}\n</details>\n\n`;
     system = text;
     messages.slice(from).forEach((message, k) => {
+      if (hidden.has(from + k)) return;
       out += markdownMessage(message, reasoning, from + k < start(segment));
     });
   });
+  // The last answer's results, which no segment holds when the call after it failed or was stopped.
+  const ending = endingOf(rec);
+  if (ending.length || s.error) {
+    const what = /^CancelledError\b/.test(s.error ?? "")
+      ? "was stopped"
+      : s.error
+        ? `failed (${cell(s.error)})`
+        : "did not answer";
+    out += `> The run's next model call ${what}${ending.length ? "; it had been sent these results:" : "."}\n\n`;
+    for (const message of ending)
+      out += markdownMessage(message, reasoning, true);
+  }
   return out;
 }
 
@@ -691,6 +782,18 @@ export function answeringModels(designs) {
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
+/**
+ * Whether a run finished on its own with its whole log: it ended in success,
+ * the host did not stop it at a cap (`stop_reason`: model length, loop,
+ * tokens, safety), its last answer was not cut off at the output limit, and
+ * its log was neither capped nor switched off part-way.
+ */
+export const finished = (summary) =>
+  summary.status === "success" &&
+  !summary.stop_reason &&
+  !summary.cut_off &&
+  !summary.truncated;
+
 /** Whether every call of a run was answered by `model`: a fallback's answer or an unknown model fails. */
 export const answeredOnlyBy = (providerModels, model) => {
   const names = list(providerModels);
@@ -699,16 +802,15 @@ export const answeredOnlyBy = (providerModels, model) => {
 
 /**
  * Whether a run passes the export's filters: answered only by `model` when
- * one is chosen (the teacher, not a fallback), `finished` (it ended in
- * success and its log is whole), with a version when `versions` is set.
+ * one is chosen (the teacher, not a fallback), `finished` (`finished`), with
+ * a version when `versions` is set.
  */
 export function keepRun(
   summary,
-  { model = "", finished = false, versions = false } = {},
+  { model = "", finished: whole = false, versions = false } = {},
 ) {
   if (model && !answeredOnlyBy(summary.provider_models, model)) return false;
-  if (finished && (summary.status !== "success" || summary.truncated))
-    return false;
+  if (whole && !finished(summary)) return false;
   return !versions || summary.versions.length > 0;
 }
 

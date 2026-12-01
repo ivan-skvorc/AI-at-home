@@ -828,7 +828,8 @@ test("the Library shows each design's render, select all ticks every design with
     .split("\n")
     .map((line) => JSON.parse(line));
   expect(lines).toHaveLength(3);
-  expect(lines.map((line) => line.metadata.design_title)).toEqual([
+  // Metadata is a JSON string, like tools: an Arrow loader cannot type it from a null.
+  expect(lines.map((line) => JSON.parse(line.metadata).design_title)).toEqual([
     "Alpha bracket",
     "Alpha bracket",
     "Beta hinge",
@@ -841,7 +842,7 @@ test("the Library shows each design's render, select all ticks every design with
     });
     // A JSON string, so an Arrow loader cannot merge the tools' schemas.
     expect(JSON.parse(line.tools)[0].function.name).toBe("bash");
-    expect(line.metadata.provider_models).toEqual(["gpt-oss:120b"]);
+    expect(JSON.parse(line.metadata).provider_models).toEqual(["gpt-oss:120b"]);
   }
   // The student's run was never fetched.
   expect(backend.calledWith("export_run")).toHaveLength(3);
@@ -869,9 +870,11 @@ test("the Library shows each design's render, select all ticks every design with
   ).toEqual(["human", "function_call", "observation", "gpt"]);
   expect(shared[0].conversations[3].value).toBe("v1 is ready.");
   expect(JSON.parse(shared[0].tools)[0].function.name).toBe("bash");
-  expect(shared[0].metadata).toMatchObject({
+  expect(JSON.parse(shared[0].metadata)).toMatchObject({
     provider_models: ["gpt-oss:120b"],
     status: "success",
+    stop_reason: null,
+    finished: true,
     truncated: false,
   });
 
@@ -933,4 +936,87 @@ test("Clear logs deletes the ticked designs' logs after a confirm and keeps thei
   await expect(box("Alpha bracket")).not.toBeChecked();
   await expect(card(page, "Beta hinge").getByText(/^1 run ·/)).toBeVisible();
   await expect(clear).toBeDisabled();
+});
+
+test("a full log says so beside the switch and in the Library, an export of runs it could not store says why, and a trashed design's log is cleared there", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  await mockModels(page);
+  const full = await backend.seed("Full log");
+  // Logged while the log was full: no call stored whole, so no line to export.
+  backend.seedLog(full, 1, { stored: false });
+  // Ended by the host at its loop cap, answered by another model.
+  backend.seedLog(full, 1, { model: "qwen3.5:9b", stopReason: "loop_capped" });
+  full.logFull = true;
+  const old = await backend.seed("Old bracket");
+  backend.seedLog(old, 2);
+  old.deleted_at = new Date().toISOString();
+  await page.goto(pageURL);
+
+  // Beside the design's switch: new calls are not recorded.
+  await page.getByRole("button", { name: /Full log/ }).click();
+  await expect(
+    page.getByRole("button", { name: "Detailed log" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByText(/^The detailed log is full: new calls are not recorded\./),
+  ).toBeVisible();
+
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "Library" }).click();
+  await expect(
+    card(page, "Full log").getByText(/^Log full: new calls are counted/),
+  ).toBeVisible();
+  await page.getByRole("checkbox", { name: "Full log", exact: true }).check();
+
+  // The teacher's only run here was not stored: a JSONL export says why, not "no match".
+  await page.getByRole("combobox", { name: "Format" }).selectOption("openai");
+  const answeredBy = page.getByRole("combobox", { name: "Answered by" });
+  await answeredBy.selectOption("gpt-oss:120b");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(
+    page.getByText(
+      /^Nothing was exported: the 1 matching run has no call stored in full, because the detailed log was full\./,
+    ),
+  ).toBeVisible();
+
+  // A run the host capped is not a finished one.
+  await answeredBy.selectOption("");
+  const finished = page.getByRole("checkbox", { name: "Only finished runs" });
+  await finished.check();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(
+    page.getByText("No run matched the options; nothing was exported."),
+  ).toBeVisible();
+  await finished.uncheck();
+  const openai = await exportFile(page, "openai");
+  const [line, ...rest] = openai.text.trimEnd().split("\n");
+  expect(rest).toHaveLength(0);
+  expect(JSON.parse(JSON.parse(line!).metadata)).toMatchObject({
+    stop_reason: "loop_capped",
+    finished: false,
+  });
+  await expect(
+    page.getByText(
+      /^Download started: full-log-log\.openai\.jsonl \(1 run\)\. 1 matching run has no call stored in full/,
+    ),
+  ).toBeVisible();
+
+  // A trashed design's log still takes space: the Library lists it and clears it.
+  const trashLogs = page.getByRole("heading", {
+    name: "Logs of designs in the Trash",
+  });
+  await expect(trashLogs).toBeVisible();
+  const trashed = card(page, "Old bracket");
+  await expect(trashed.getByText("2 runs · 78.13 KiB")).toBeVisible();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await trashed.getByRole("button", { name: "Clear log" }).click();
+  await expect(page.getByText("Log cleared.")).toBeVisible();
+  expect(backend.calledWith("clear_trace").map((c) => c.payload)).toEqual([
+    { design_id: old.id },
+  ]);
+  await expect(trashLogs).toHaveCount(0);
+  // The space it freed lets the full log record again.
+  await expect(card(page, "Full log").getByText(/^Log full/)).toHaveCount(0);
 });

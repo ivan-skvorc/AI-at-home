@@ -27,7 +27,8 @@ pattern), so a custom SYSTEM_PROMPT.md still receives it.
 A run of a design whose detailed log is on carries ``detail`` in the same
 option (``prompt`` sets it from the store), and the brief then adds the
 detailed-log note, unless the workflows extension's Ultracode options ride the
-run: its brief leaves no room on a 32K model. The contributor also places the
+run (its brief leaves no room on a 32K model) or the design's log is full (it
+stores no more calls, so there is nothing to narrate for). The contributor also places the
 log's recorder (trace_middleware.py) at ``Placement.MODEL_PHYSICAL``.
 """
 
@@ -61,11 +62,13 @@ def _context(runtime: Any) -> Mapping[str, Any]:
 
 
 class DesignMode(AgentMiddleware):
-    def __init__(self, store: Store, *, container: bool = False):
+    def __init__(self, store: Store, *, container: bool = False, traces: Traces | None = None):
         super().__init__()
         self.store = store
         #: Whether the host runs per-thread containers; read from the build's host policy.
         self.container = container
+        #: The detailed log, read on a logged run only: a full log stores no more calls to narrate.
+        self.traces = traces
 
     def design_run(self, runtime: Any) -> dict[str, Any] | None:
         """The design on a design run, else None. Touches the store only when flagged."""
@@ -77,10 +80,12 @@ class DesignMode(AgentMiddleware):
         return self.store.design_for_thread(design_id, thread_id)
 
     def notes(self, request: Any) -> list[str]:
-        if self.design_run(request.runtime) is None:
+        design = self.design_run(request.runtime)
+        if design is None:
             return []
         if self.container and any(tool_name(tool) == BASH_TOOL for tool in request.tools):
-            return [DESIGN_BRIEF, DETAIL_NOTE] if self.detailed(request.runtime) else [DESIGN_BRIEF]
+            narrate = self.detailed(request.runtime) and not (self.traces is not None and self.traces.full(design["id"]))
+            return [DESIGN_BRIEF, DETAIL_NOTE] if narrate else [DESIGN_BRIEF]
         # A run that cannot render is told to stop; there is nothing to narrate for the log.
         return [DESIGN_BRIEF, NO_CONTAINER]
 
@@ -132,7 +137,7 @@ class Contributor:
         # older than API 0.2.15 has no such field and reads as having no container.
         container = getattr(getattr(context, "policy", None), "sandbox_container", False) is True
         return (
-            MiddlewarePlacement(DesignMode(self.store, container=container), Placement.MODEL_LOGICAL, AgentScope.LEAD),
+            MiddlewarePlacement(DesignMode(self.store, container=container, traces=self.traces), Placement.MODEL_LOGICAL, AgentScope.LEAD),
             # Lead only, like the brief: a delegated subagent's calls are not logged.
             MiddlewarePlacement(DesignTrace(self.store, self.traces), Placement.MODEL_PHYSICAL, AgentScope.LEAD),
         )

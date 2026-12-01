@@ -179,7 +179,10 @@ export function mountPage(root, context) {
     // The run that just ended, shown until the history holds what it streamed.
     finished: null,
     detailed: false,
-    library: { designs: [], selected: new Set(), job: null },
+    // The open design's log is full: its calls are counted but no longer stored.
+    logFull: false,
+    // The Library's designs, and the trashed designs whose logs still take space.
+    library: { designs: [], trash: [], selected: new Set(), job: null },
     tab: "preview",
     phone: "preview",
     narrow: false,
@@ -312,6 +315,8 @@ export function mountPage(root, context) {
   );
   // The Library's checkboxes by design id, so select-all can tick them.
   const libraryBoxes = new Map();
+  // The Clear log buttons of trashed designs' logs, disabled while a job runs.
+  const trashButtons = new Set();
   selectAll.input.addEventListener("change", () => {
     const { all } = selectionState(S.library.designs, S.library.selected);
     S.library.selected = new Set(
@@ -409,6 +414,9 @@ export function mountPage(root, context) {
   viewingNote.hidden = true;
   const detailHint = element("div", "muted viewing");
   detailHint.hidden = true;
+  // Said while the design's log is on and full, so a run is not taken as recorded.
+  const fullHint = element("div", "viewing error");
+  fullHint.hidden = true;
   const promptBox = element("textarea");
   promptBox.placeholder = text.promptPlaceholder;
   promptBox.setAttribute("aria-label", text.promptPlaceholder);
@@ -432,7 +440,7 @@ export function mountPage(root, context) {
     stopButton,
     sendButton,
   );
-  composer.append(viewingNote, detailHint, promptBox, composerRow);
+  composer.append(viewingNote, detailHint, fullHint, promptBox, composerRow);
   chat.append(historyNotice, messages, composer);
 
   const divider = element("button", "divider");
@@ -713,7 +721,7 @@ export function mountPage(root, context) {
     }
     if (work !== thumbWork) return;
     if (shown === "library") {
-      renderLibrary(work, loaded?.designs);
+      renderLibrary(work, loaded?.designs, loaded?.trash);
       return;
     }
     S.container = loaded?.container !== false;
@@ -790,9 +798,16 @@ export function mountPage(root, context) {
 
   // -- the Library ----------------------------------------------------------------------
 
-  /** The Library's cards: a tick box per design with a log, its thumbnail and its log's size. */
-  function renderLibrary(work, designs) {
+  /**
+   * The Library's cards: a tick box per design with a log, its thumbnail and
+   * its log's size, and whether the log is full. Then the trashed designs
+   * whose logs still count toward the owner's space, each with Clear log.
+   */
+  function renderLibrary(work, designs, trash = []) {
     S.library.designs = (Array.isArray(designs) ? designs : []).filter(
+      (design) => isRecord(design) && ID.test(design.id ?? ""),
+    );
+    S.library.trash = (Array.isArray(trash) ? trash : []).filter(
       (design) => isRecord(design) && ID.test(design.id ?? ""),
     );
     const kept = new Set(
@@ -810,6 +825,7 @@ export function mountPage(root, context) {
     );
     modelSelect.value = names.includes(chosen) ? chosen : "";
     libraryBoxes.clear();
+    trashButtons.clear();
     list.replaceChildren();
     if (!S.library.designs.length)
       list.append(element("li", "empty", text.emptyLibrary));
@@ -855,10 +871,61 @@ export function mountPage(root, context) {
             : text.noLog,
       );
       card.append(pick, meta, stats);
+      // Its calls are counted but no longer stored: the export would miss them.
+      if (design.full === true)
+        card.append(element("span", "meta stats error", text.logFull));
       list.append(card);
       if (thumb) watchThumb(work, thumb, meta, time, design);
     }
+    if (S.library.trash.length) {
+      const head = element("li", "section");
+      head.append(
+        element("h2", "", text.trashLogs),
+        element("p", "muted", text.trashLogsNote),
+      );
+      list.append(head);
+    }
+    for (const design of S.library.trash) {
+      const card = element("li", "card off trashed");
+      const clear = button(text.clearLog, () => clearTrashedLog(design));
+      trashButtons.add(clear);
+      const actions = element("div", "actions");
+      actions.append(clear);
+      card.append(
+        element("span", "name", design.title || text.untitled),
+        element(
+          "span",
+          "meta stats",
+          text.logStats(design.runs, bytes(design.bytes) || "0 B", ""),
+        ),
+        actions,
+      );
+      list.append(card);
+    }
     renderSelection();
+  }
+
+  /** Clear a trashed design's log after a confirm; it frees the owner's log space. */
+  async function clearTrashedLog(design) {
+    if (S.library.job) return;
+    if (!window.confirm(text.confirmClear(1, design.title || text.untitled)))
+      return;
+    const job = { cancelled: false, clearing: true };
+    S.library.job = job;
+    renderSelection();
+    setExportStatus(text.clearing);
+    let failed = false;
+    try {
+      await call("clear_trace", { design_id: design.id });
+    } catch {
+      failed = true;
+    } finally {
+      if (S.library.job === job) S.library.job = null;
+    }
+    if (signal.aborted) return;
+    setExportStatus(failed ? text.errors.clear : text.cleared(1), failed);
+    if (S.view === "library") loadList();
+    else renderSelection();
   }
 
   /** The select-all box, the count and size line, and what the export bar allows now. */
@@ -876,6 +943,7 @@ export function mountPage(root, context) {
     }
     exportButton.disabled = busy || !state.count;
     clearButton.disabled = busy || !state.count;
+    for (const clear of trashButtons) clear.disabled = busy;
     // Clearing is a few short requests; only an export can be cancelled.
     cancelExport.hidden = !busy || S.library.job.clearing === true;
     for (const input of [
@@ -962,6 +1030,8 @@ export function mountPage(root, context) {
         logged[d].map((run, index) => ({ design, run, index: index + 1 })),
       );
       let done = 0;
+      // Matching runs that add no line: their log hit the size limit before any call was stored whole.
+      let unstored = 0;
       setExportStatus(text.exporting(0, tasks.length));
       const converted = await mapLimit(
         tasks,
@@ -992,6 +1062,7 @@ export function mountPage(root, context) {
                   : toShareGPT(rec, { reasoning })
                 ).map(jsonLine);
           // A run with no usable segment (its log hit the cap) adds no line.
+          if (!parts.length) unstored += 1;
           return parts.length ? { summary, parts } : null;
         },
         stopped,
@@ -1017,7 +1088,9 @@ export function mountPage(root, context) {
         for (const entry of own) body.push(...entry.parts);
       }
       if (!runs) {
-        setExportStatus(text.exportEmpty);
+        setExportStatus(
+          unstored ? text.exportUnstored(unstored) : text.exportEmpty,
+        );
         return;
       }
       const parts =
@@ -1034,7 +1107,7 @@ export function mountPage(root, context) {
       const name = fileName(format, used, new Date());
       download(new Blob(parts, { type: FORMATS[format].type }), name);
       // Handed to the browser, which may still ask where to save it.
-      setExportStatus(text.exported(name, runs));
+      setExportStatus(text.exported(name, runs, unstored));
     } catch {
       if (!signal.aborted) setExportStatus(text.errors.export, true);
     } finally {
@@ -1332,6 +1405,9 @@ export function mountPage(root, context) {
     const hint = S.detailed && recordsNoReasoning(runContext);
     detailHint.hidden = !hint;
     detailHint.textContent = hint ? text.flashHint : "";
+    const full = S.detailed && S.logFull;
+    fullHint.hidden = !full;
+    fullHint.textContent = full ? text.logFullHint : "";
   }
 
   // -- design view ---------------------------------------------------------------------
@@ -1363,6 +1439,7 @@ export function mountPage(root, context) {
     S.design = loaded.design;
     mountControls(S.design, loaded.choice);
     S.detailed = loaded.detailed === true;
+    S.logFull = loaded.log_full === true;
     detailButton.disabled = false;
     S.folder = designFolder(loaded.folder);
     S.container = loaded.container !== false;
@@ -2385,11 +2462,16 @@ export function mountPage(root, context) {
   async function poll(run) {
     while (!run.controller.signal.aborted) {
       try {
-        const { status } = await call("run_status", {
+        const { status, log_full: full } = await call("run_status", {
           design_id: run.designId,
           run_id: run.id,
         });
         if (!ACTIVE.has(status)) {
+          // The run may have filled the design's log: say so beside the switch.
+          if (typeof full === "boolean" && S.design?.id === run.designId) {
+            S.logFull = full;
+            renderDetailed();
+          }
           if (status === "error") run.state.error = text.runEnded.error;
           if (status === "interrupted")
             run.state.error = text.runEnded.interrupted;

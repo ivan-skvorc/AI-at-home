@@ -200,6 +200,15 @@ def test_the_detail_note_stays_out_beside_the_ultracode_brief(store):
     assert sent.system_message.content == "BASE\n\n" + DESIGN_BRIEF
 
 
+def test_a_full_log_gets_no_detail_note(store):
+    # A full log stores no more calls, so there is nothing to narrate for.
+    full = SimpleNamespace(full=lambda design_id: design_id == DESIGN)
+    assert run(DesignMode(store, container=True, traces=full), request(flagged(detail=True))).system_message.content == "BASE\n\n" + DESIGN_BRIEF
+    # A run that is not logged never reads the log.
+    unread = SimpleNamespace(full=lambda design_id: pytest.fail("the log was read"))
+    assert run(DesignMode(store, container=True, traces=unread), request(flagged())).system_message.content == "BASE\n\n" + DESIGN_BRIEF
+
+
 def test_a_run_that_cannot_render_gets_the_setup_line_not_the_note(store):
     for middleware, tools in ((DesignMode(store, container=False), (OTHER_TOOL, BASH)), (DesignMode(store, container=True), (OTHER_TOOL,))):
         sent = run(middleware, request(flagged(detail=True), tools=tools))

@@ -25,6 +25,8 @@ class FakeRuns:
         self.started = []
         self.cancelled = []
         self.status = "running"
+        #: Why the host ended a run it capped (AgentRun.stop_reason), else None.
+        self.stop_reason = None
         self.state = {"values": {"messages": []}}
         #: The durable message feed, oldest first: rows as GET /messages/page returns them.
         self.rows = []
@@ -57,7 +59,7 @@ class FakeRuns:
         return AgentRun(thread_id=thread_id, run_id=run_id, status="pending")
 
     async def get(self, *, thread_id, run_id):
-        return AgentRun(thread_id=thread_id, run_id=run_id, status=self.status)
+        return AgentRun(thread_id=thread_id, run_id=run_id, status=self.status, stop_reason=self.stop_reason)
 
     async def get_state(self, *, thread_id):
         return self.state

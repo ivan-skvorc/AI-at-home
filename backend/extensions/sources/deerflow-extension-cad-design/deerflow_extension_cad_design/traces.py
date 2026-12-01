@@ -17,7 +17,12 @@ Bodies are content-addressed per design: a system text, a tool list, each
 message and each image is stored once however many calls resend it, and a call
 keeps the ordered digests of its messages, which refer to their images by digest. Everything is keyed by design, so purging one is one DELETE
 per table. Caps bound a design and an owner; past one, calls are still
-counted but their bodies are not stored, and the run reads as truncated.
+counted but their bodies are not stored, and the run reads as truncated, as
+does a run whose log was switched off before it ended. A design's log reads as
+full while its newest call was stored without its bodies and a cap is (nearly)
+reached (``stats``, ``full``): the page says so, and the brief leaves out the
+note asking for narration. Trashed designs keep their logs, which count toward
+the owner's cap until they are cleared (the Library lists them) or purged.
 Parallel designs write at once: WAL, a busy timeout and one short transaction
 per call.
 """
@@ -40,6 +45,9 @@ from .store import NotFound
 #: The most one design's log may hold, and one owner's logs together.
 MAX_DESIGN_BYTES = 128 * 1024 * 1024
 MAX_OWNER_BYTES = 2 * 1024 * 1024 * 1024
+#: A log whose newest call went unstored reads as full while less than this is left under a
+#: cap; with more left, that call alone was too large (its images) and the next may fit.
+FULL_SLACK = 8 * 1024 * 1024
 #: SQLite binds at most 32766 variables; lookups go in chunks well below it.
 _CHUNK = 500
 
@@ -194,6 +202,8 @@ class Traces:
             db.execute("BEGIN IMMEDIATE")
             design = db.execute("SELECT owner, detailed, bytes FROM trace_designs WHERE design_id=?", (call.design_id,)).fetchone()
             if design is None or not design["detailed"]:
+                # Switched off during the run: what it recorded is not the whole run.
+                db.execute("UPDATE trace_runs SET truncated=1 WHERE design_id=? AND run_id=? AND truncated=0", (call.design_id, call.run_id))
                 return False
             missing = self._missing(db, call.design_id, list(bodies))
             new = sum(len(bodies[sha].text.encode()) for sha in missing)
@@ -277,7 +287,37 @@ class Traces:
             db.execute("UPDATE trace_designs SET bytes=bytes+?, updated_at=? WHERE design_id=?", (row_bytes, stamp(), call.design_id))
         return True
 
+    def cut(self, design_id: str, run_id: str) -> None:
+        """Mark a run whose log was switched off before it ended: its log is not whole. Never creates the file."""
+        if not self.exists():
+            return
+        with closing(self.connect()) as db, db:
+            db.execute("UPDATE trace_runs SET truncated=1 WHERE design_id=? AND run_id=? AND truncated=0", (design_id, run_id))
+
     # -- reading ---------------------------------------------------------------
+
+    @staticmethod
+    def _full(db: sqlite3.Connection, design_id: str) -> bool:
+        row = db.execute("SELECT complete FROM trace_calls WHERE design_id=? ORDER BY started_ms DESC, seq DESC, attempt DESC LIMIT 1", (design_id,)).fetchone()
+        if row is None or row["complete"]:
+            return False
+        design = db.execute("SELECT owner, bytes FROM trace_designs WHERE design_id=?", (design_id,)).fetchone()
+        if design is None:
+            return False
+        owner_bytes = db.execute("SELECT coalesce(sum(bytes), 0) FROM trace_designs WHERE owner=?", (design["owner"],)).fetchone()[0]
+        return design["bytes"] > MAX_DESIGN_BYTES - FULL_SLACK or owner_bytes > MAX_OWNER_BYTES - FULL_SLACK
+
+    def full(self, design_id: str) -> bool:
+        """Whether the design's log is full: its newest call went unstored and its or its owner's cap is (nearly) reached.
+
+        Clearing a log, a trashed design's among them, frees the space at
+        once, so a design whose owner cap was the limit reads as not full again
+        before its next call is stored.
+        """
+        if not self.exists():
+            return False
+        with closing(self.connect()) as db:
+            return self._full(db, design_id)
 
     @staticmethod
     def _run(row: sqlite3.Row) -> dict[str, Any]:
@@ -289,8 +329,8 @@ class Traces:
         return run
 
     def stats(self, design_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
-        """Each design's switch and log size, for the Library. Never creates the file."""
-        empty = {design_id: {"detailed": False, "runs": 0, "calls": 0, "bytes": 0, "first_at": None, "last_at": None, "provider_models": []} for design_id in design_ids}
+        """Each design's switch, log size and whether its log is full, for the Library. Never creates the file."""
+        empty = {design_id: {"detailed": False, "runs": 0, "calls": 0, "bytes": 0, "first_at": None, "last_at": None, "provider_models": [], "full": False} for design_id in design_ids}
         if not design_ids or not self.exists():
             return empty
         with closing(self.connect()) as db:
@@ -305,6 +345,9 @@ class Traces:
                     entry["first_at"] = entry["first_at"] or row["started_at"]
                     entry["last_at"] = max(entry["last_at"] or "", row["ended_at"])
                     entry["provider_models"].extend(name for name in _json(row["provider_models"], []) if name not in entry["provider_models"])
+            for design_id, entry in empty.items():
+                if entry["runs"]:
+                    entry["full"] = self._full(db, design_id)
         return empty
 
     def runs(self, design_id: str) -> list[dict[str, Any]]:

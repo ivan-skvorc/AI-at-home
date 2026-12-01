@@ -422,7 +422,7 @@ class Designs:
         choice = await self._call(self.store.choice, owner, design_id)
         detailed = await self._call(self.traces.detailed, design_id)
         full = await self._call(self.traces.full, design_id) if detailed else False
-        return {"design": design, "folder": FOLDER, "container": self.sandbox.container, "choice": choice, "detailed": detailed, "log_full": full}
+        return {"design": design, "folder": FOLDER, "container": self.sandbox.container, "choice": choice, "detailed": detailed, "log_full": bool(full)}
 
     async def rename_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         if not isinstance(payload.get("title"), str):
@@ -540,9 +540,16 @@ class Designs:
         run_id = _run_id(payload)
         design = await self._call(self.store.get_design, owner, design_id)
         run = await self._runs(context).get(thread_id=design["thread_id"], run_id=run_id)
-        if run.status not in ACTIVE and design.get("run_id") == run_id:
+        if run.status in ACTIVE:
+            return {"status": run.status}
+        if design.get("run_id") == run_id:
             await self._call(self.store.set_run, owner, design_id, None)
-        return {"status": run.status}
+        # A finished run may have filled the design's log; the page shows it beside the switch.
+        return {"status": run.status, "log_full": await self._call(self._log_full, design_id)}
+
+    def _log_full(self, design_id: str) -> bool:
+        """Whether the design's log is on and full: its calls are counted but no longer stored."""
+        return self.traces.detailed(design_id) and self.traces.full(design_id)
 
     async def cancel(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         design = await self._call(self.store.get_design, self._owner(context), _id(payload, "design_id"))

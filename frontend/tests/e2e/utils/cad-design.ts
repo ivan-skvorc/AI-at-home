@@ -120,9 +120,11 @@ export type Design = {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
-  /** The mock's own: what get_design returns as `choice` and `detailed`. */
+  /** The mock's own: what get_design returns as `choice`, `detailed` and `log_full`. */
   choice?: Choice | null;
   detailed?: boolean;
+  /** Its log reached the size limit: calls are counted but not stored. */
+  logFull?: boolean;
 };
 
 export type ActionCall = { action: string; payload: Record<string, unknown> };
@@ -170,15 +172,29 @@ function choiceOf(context: unknown): Choice | null {
   return Object.keys(choice).length ? choice : null;
 }
 
-/** Who answered a logged run and how it ended: the export's filters read both. */
-export type LogRun = { model?: string; status?: string };
+/**
+ * Who answered a logged run and how it ended: the export's filters read both.
+ * `stored: false` is a run logged while the log was full: no call has its
+ * bodies, so the record has no segment and reads as truncated.
+ */
+export type LogRun = {
+  model?: string;
+  status?: string;
+  stopReason?: string;
+  stored?: boolean;
+};
 
 /** A detailed-log record (export.py, cad-design.trace/1) of one run that rendered `version`. */
 export function traceRecord(
   design: Design,
   runId: string,
   version: number,
-  { model = "gpt-oss:120b", status = "success" }: LogRun = {},
+  {
+    model = "gpt-oss:120b",
+    status = "success",
+    stopReason,
+    stored = true,
+  }: LogRun = {},
 ) {
   const tools = [
     {
@@ -212,6 +228,7 @@ export function traceRecord(
       started_at: now(),
       ended_at: now(),
       status,
+      stop_reason: stopReason ?? null,
       fidelity: "detailed",
       requested: { model_name: "smart-model", mode: "pro" },
       effective_model: "smart-model",
@@ -224,46 +241,45 @@ export function traceRecord(
       reasoning_chars: 30,
       model_seconds: 3.2,
       tool_seconds: 2.5,
-      truncated: false,
+      truncated: !stored,
       detail_note: true,
     },
     tools,
-    segments: [
-      {
-        system: "You are DeerFlow.",
-        trainable_from: 1,
-        calls: [1, 2],
-        messages: [
-          { role: "user", content: `Render ${design.title}` },
-          {
-            role: "assistant",
-            content: "Rendering.",
-            reasoning_content: "One body per part.",
-            tool_calls: [
-              {
-                id: `call-${runId}`,
-                type: "function",
-                function: {
-                  name: "bash",
-                  arguments: JSON.stringify({ command: RENDER_COMMAND }),
-                },
+    // A run logged while the log was full has no call stored whole: no segment.
+    segments: (stored ? [true] : []).map(() => ({
+      system: "You are DeerFlow.",
+      trainable_from: 1,
+      calls: [1, 2],
+      messages: [
+        { role: "user", content: `Render ${design.title}` },
+        {
+          role: "assistant",
+          content: "Rendering.",
+          reasoning_content: "One body per part.",
+          tool_calls: [
+            {
+              id: `call-${runId}`,
+              type: "function",
+              function: {
+                name: "bash",
+                arguments: JSON.stringify({ command: RENDER_COMMAND }),
               },
-            ],
-          },
-          {
-            role: "tool",
-            tool_call_id: `call-${runId}`,
-            name: "bash",
-            content: result,
-          },
-          {
-            role: "assistant",
-            content: `v${version} is ready.`,
-            reasoning_content: "Both bodies rendered.",
-          },
-        ],
-      },
-    ],
+            },
+          ],
+        },
+        {
+          role: "tool",
+          tool_call_id: `call-${runId}`,
+          name: "bash",
+          content: result,
+        },
+        {
+          role: "assistant",
+          content: `v${version} is ready.`,
+          reasoning_content: "Both bodies rendered.",
+        },
+      ],
+    })),
     calls: [],
   };
 }
@@ -544,6 +560,7 @@ export class DesignBackend {
           container: this.container,
           choice: design.choice ?? null,
           detailed: design.detailed === true,
+          log_full: design.detailed === true && design.logFull === true,
         };
       }
       case "prompt": {
@@ -601,7 +618,10 @@ export class DesignBackend {
         const design = this.design(payload);
         if (this.holdRun) return { status: "running" };
         if (design.run_id === payload.run_id) design.run_id = null;
-        return { status: "success" };
+        return {
+          status: "success",
+          log_full: design.detailed === true && design.logFull === true,
+        };
       }
       case "messages": {
         const design = this.design(payload);
@@ -639,6 +659,15 @@ export class DesignBackend {
       }
       case "library":
         return {
+          // Trashed designs whose logs still count toward the owner's space.
+          trash: [...this.designs.values()]
+            .filter((d) => d.deleted_at && this.logs.get(d.id)?.length)
+            .map((design) => ({
+              id: design.id,
+              title: design.title,
+              runs: this.logs.get(design.id)!.length,
+              bytes: this.logs.get(design.id)!.length * 40_000,
+            })),
           designs: [...this.designs.values()]
             .filter((d) => !d.deleted_at)
             .map((design) => {
@@ -659,6 +688,7 @@ export class DesignBackend {
                     logged.map(({ record }) => modelsOf(record)).flat(),
                   ),
                 ],
+                full: logged.length > 0 && design.logFull === true,
               };
             }),
         };
@@ -681,8 +711,10 @@ export class DesignBackend {
         return { record: logged.record };
       }
       case "clear_trace": {
+        // A trashed design's log too: it counts toward the owner's space.
         const design = this.design(payload);
         this.logs.delete(design.id);
+        for (const other of this.designs.values()) other.logFull = false;
         return { cleared: true };
       }
       case "rename_design": {

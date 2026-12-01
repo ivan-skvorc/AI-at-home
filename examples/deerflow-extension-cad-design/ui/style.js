@@ -48,6 +48,10 @@ a{color:var(--primary)}
 .card .pick{display:flex;align-items:center;gap:6px;min-width:0}
 .card .pick input{flex:none;width:16px;height:16px;margin:0}
 .card .stats{overflow-wrap:anywhere}
+.card .meta.error{color:var(--destructive)}
+.list>.section{grid-column:1/-1;margin-top:8px}
+.list>.section h2{margin:0;font-size:14px}
+.list>.section p{margin:2px 0 0;font-size:12px}
 .library-bar{display:flex;flex-direction:column;gap:6px;padding:8px 16px;border-bottom:1px solid var(--border)}
 .library-bar p{margin:0;font-size:12px}
 .library-bar .row{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}

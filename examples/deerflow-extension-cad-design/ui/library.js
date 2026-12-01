@@ -685,10 +685,12 @@ export function markdownRun(rec, { reasoning = true, index = 1 } = {}) {
   let system = null;
   segments.forEach((segment, i) => {
     const messages = messagesOf(segment);
+    const hidden = durableAt(segment);
     let from = start(segment);
     if (i === 0) {
+      // The run's prompt: the last user message before its own turns, never the host's context.
       for (let k = Math.min(from, messages.length) - 1; k >= 0; k--)
-        if (messages[k].role === "user") {
+        if (messages[k].role === "user" && !hidden.has(k)) {
           from = k;
           break;
         }
@@ -708,16 +710,22 @@ export function markdownRun(rec, { reasoning = true, index = 1 } = {}) {
     else if (text && text !== system)
       out += `<details><summary>System prompt</summary>\n\n${fence(text, "text")}\n</details>\n\n`;
     system = text;
-    const hidden = durableAt(segment);
     messages.slice(from).forEach((message, k) => {
       if (hidden.has(from + k)) return;
       out += markdownMessage(message, reasoning, from + k < start(segment));
     });
   });
+  // The last answer's results, which no segment holds when the call after it failed or was stopped.
   const ending = endingOf(rec);
   if (ending.length || s.error) {
-    out += `> The run's next model call ${s.error ? `failed (${cell(s.error)})` : "did not answer"}${ending.length ? "; it had been sent these results:" : "."}\n\n`;
-    for (const message of ending) out += markdownMessage(message, reasoning, true);
+    const what = /^CancelledError\b/.test(s.error ?? "")
+      ? "was stopped"
+      : s.error
+        ? `failed (${cell(s.error)})`
+        : "did not answer";
+    out += `> The run's next model call ${what}${ending.length ? "; it had been sent these results:" : "."}\n\n`;
+    for (const message of ending)
+      out += markdownMessage(message, reasoning, true);
   }
   return out;
 }

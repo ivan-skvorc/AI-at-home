@@ -11,8 +11,10 @@ It records only when the run's ``cad-design`` option carries ``detail``, which
 ``prompt`` sets from the design's stored switch, never from the page. That
 flag is checked first, so an ordinary run touches no store at all. A flagged
 run must then be a live design's own conversation (the same thread binding as
-the brief) whose switch is still on. Recording fails open: an error is logged
-and the run goes on. Store work runs in a worker thread, never on the event loop.
+the brief) whose switch is still on; a run whose switch went off part-way is
+marked truncated. Recording fails open: an error is logged and the run goes on.
+Store work runs in a worker thread, never on the event loop; a call the run's
+stop cancels is recorded from one without being awaited.
 """
 
 from __future__ import annotations
@@ -171,7 +173,11 @@ class DesignTrace(AgentMiddleware):
     def capture(self, request: Any, target: tuple[str, str, str, Mapping[str, Any]]) -> Call | None:
         """The request as sent, if this run's design is bound to its thread and still logged."""
         design_id, thread_id, run_id, context = target
-        if self.store.design_for_thread(design_id, thread_id) is None or not self.traces.detailed(design_id):
+        if self.store.design_for_thread(design_id, thread_id) is None:
+            return None
+        if not self.traces.detailed(design_id):
+            # Switched off during this run: what it recorded is not the whole run.
+            self.traces.cut(design_id, run_id)
             return None
         system = system_text(request.system_message)
         system_body = body("system", system)
@@ -202,7 +208,8 @@ class DesignTrace(AgentMiddleware):
         call.latency_ms = latency_ms
         message = answer_message(response) if error is None else None
         if message is None:
-            call.error = f"{type(error).__name__}: {str(error)[:MAX_ERROR_CHARS]}" if error is not None else "no assistant message"
+            detail = str(error)[:MAX_ERROR_CHARS] if error is not None else ""
+            call.error = (f"{type(error).__name__}: {detail}" if detail else type(error).__name__) if error is not None else "no assistant message"
         else:
             call.ok = True
             call.response = body("response", dump_message(message))
@@ -250,6 +257,14 @@ class DesignTrace(AgentMiddleware):
         call.started_ms, started = int(time.time() * 1000), time.monotonic()
         try:
             response = await handler(request)
+        except asyncio.CancelledError as exc:
+            # A stopped run: its last request holds the results it never answered. The
+            # write is handed to a worker thread and not awaited, so the stop goes on at once.
+            try:
+                asyncio.get_running_loop().run_in_executor(None, self._safely, self.finish, call, None, exc, int((time.monotonic() - started) * 1000))
+            except RuntimeError:
+                pass
+            raise
         except Exception as exc:
             await asyncio.to_thread(self._safely, self.finish, call, None, exc, int((time.monotonic() - started) * 1000))
             raise
