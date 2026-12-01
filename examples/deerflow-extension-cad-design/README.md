@@ -87,7 +87,10 @@ each version's bodies in 3D, its view images, its checks and its files.
   records no reasoning; pick Reasoning or Pro". Past a cap (128 MiB a design,
   2 GiB an owner) calls are counted but not stored: the run reads as
   truncated, `get_design` and `run_status` report `log_full`, the page says so
-  under the prompt, and the brief leaves out the narration note. Switching
+  under the prompt, and a run that starts on a full log gets no narration
+  note; the note is settled at a run's first call, so the system text holds
+  for the run. At the owner cap every logged design of the owner reads as
+  full, so one that has not run since says so before its run. Switching
   the log off during a run also marks that run truncated.
 - **The Library.** The list bar's **Library** shows each live design's
   thumbnail, a tick box and its log's runs, size and answering models, and

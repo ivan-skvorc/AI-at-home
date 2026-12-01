@@ -35,12 +35,14 @@ converts it to a file format. Its parts:
   segment goes on with the previous one's conversation: the same tools, a
   system text equal or grown by passages the host added (``grew``), and the
   messages before that answer the previous segment's, less those it had for
-  one request only and the durable-context message on either side. A rewritten
-  context (compaction) does not continue.
+  one request only (user or system messages) and the durable-context message
+  on either side. A rewritten context (compaction) does not continue, even
+  when it kept only the prompt and that answer.
 - ``ending``: when the run's last model call failed or was stopped, what it
   had been sent after the last answer (the results the run never answered),
   as context only, and its error; else None.
-- ``calls``: every attempt, retries and failures included, for filtering.
+- ``calls``: every attempt, retries and failures included, for filtering;
+  ``complete`` is false for one the log was too full to store.
 
 ``run.stop_reason`` is the host's reason for ending a run it capped (a
 model-length, loop, token or safety cap ends it as ``success`` with a
@@ -332,10 +334,14 @@ def _link(first: Mapping[str, Any], previous: Mapping[str, Any], bodies: Mapping
     None when the request no longer holds it) and whether the segment goes on
     with the same conversation: same tools, a system text that only grew
     (``grew``), and the messages before the copy the previous request's own.
-    Messages the previous request had after them rode that request only. The
-    host's durable-context message is left out on both sides: it is rebuilt
-    for every request, appears once a skill is read and changes whenever tool
-    output names a new file.
+    Messages the previous request had after them rode that request only, so
+    they are user or system messages the host adds for one request (the images
+    a view_image call loaded, a warning); an answer or a tool result among
+    them is history a compaction summarized away, as when the kept tail starts
+    at that very answer behind the rescued prompt. The host's durable-context
+    message is left out on both sides: it is rebuilt for every request,
+    appears once a skill is read and changes whenever tool output names a new
+    file (and holds the compaction's summary).
     """
     answer = bodies[previous["response_sha"]]
     answer_id = answer.get("id") if isinstance(answer, Mapping) else None
@@ -349,7 +355,9 @@ def _link(first: Mapping[str, Any], previous: Mapping[str, Any], bodies: Mapping
     grown = isinstance(system, str) and isinstance(before, str) and grew(before, system)
     mine = [sha for sha in shas[:at] if not durable(bodies[sha])]
     theirs = [sha for sha in previous["message_shas"] if not durable(bodies[sha])]
-    return at + 1, grown and first["tools_sha"] == previous["tools_sha"] and mine == theirs[: len(mine)]
+    dropped = theirs[len(mine) :]
+    kept = mine == theirs[: len(mine)] and not any(role_of(bodies[sha]) in ("assistant", "tool") for sha in dropped)
+    return at + 1, grown and first["tools_sha"] == previous["tools_sha"] and kept
 
 
 def _ending(calls: Sequence[Mapping[str, Any]], groups: Sequence[Sequence[Mapping[str, Any]]], bodies: Mapping[str, Any]) -> tuple[list[Any], str | None] | None:
@@ -482,6 +490,7 @@ def build_record(
                 "seq": call["seq"],
                 "attempt": call["attempt"],
                 "ok": call["ok"],
+                "complete": call["complete"],
                 "started_at": stamp(call["started_ms"]),
                 "latency_ms": call["latency_ms"],
                 "model": call["model"],

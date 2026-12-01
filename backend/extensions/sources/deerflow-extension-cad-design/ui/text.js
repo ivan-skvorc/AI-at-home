@@ -1,5 +1,9 @@
 const SETUP = ["make sandbox-enable MODE=container"];
 
+/** "1 matching run has" or "2 matching runs have", for why a run adds no line. */
+const matching = (n) =>
+  n === 1 ? "1 matching run has" : `${n} matching runs have`;
+
 const EN = {
   designs: "Designs",
   newDesign: "New design",
@@ -38,11 +42,19 @@ const EN = {
   cancel: "Cancel",
   listingRuns: "Listing the logged runs…",
   exporting: (done, total) => `Exporting run ${done} of ${total}…`,
-  exported: (name, runs, unstored = 0) =>
-    `Download started: ${name} (${runs === 1 ? "1 run" : `${runs} runs`}).${unstored ? ` ${unstored === 1 ? "1 matching run has" : `${unstored} matching runs have`} no call stored in full (the detailed log was full) and adds no line.` : ""}`,
+  exported: (name, runs, unstored = 0, unanswered = 0) =>
+    `Download started: ${name} (${runs === 1 ? "1 run" : `${runs} runs`}).${unstored ? ` ${matching(unstored)} no call stored in full (the detailed log was full) and ${unstored === 1 ? "adds" : "add"} no line.` : ""}${unanswered ? ` ${matching(unanswered)} no model answer to train on and ${unanswered === 1 ? "adds" : "add"} no line.` : ""}`,
   exportEmpty: "No run matched the options; nothing was exported.",
-  exportUnstored: (runs) =>
-    `Nothing was exported: ${runs === 1 ? "the 1 matching run has" : `the ${runs} matching runs have`} no call stored in full, because the detailed log was full. Markdown still lists ${runs === 1 ? "it" : "them"}.`,
+  // Why every matching run adds no line: the log was full during it, or it holds no answer.
+  exportUnstored: (unstored, unanswered = 0) => {
+    const why = [
+      unstored &&
+        `${matching(unstored)} no call stored in full, because the detailed log was full`,
+      unanswered && `${matching(unanswered)} no model answer to train on`,
+    ].filter(Boolean);
+    const total = unstored + unanswered;
+    return `Nothing was exported: ${why.length === 1 ? "the " : ""}${why.join("; ")}. Markdown still lists ${total === 1 ? "it" : "them"}.`;
+  },
   exportCancelled: "Export cancelled.",
   clearLogs: "Clear logs",
   confirmClear: (count, title) =>
@@ -212,11 +224,17 @@ const ZH = {
   cancel: "取消",
   listingRuns: "正在列出记录的运行…",
   exporting: (done, total) => `正在导出第 ${done} / ${total} 次运行…`,
-  exported: (name, runs, unstored = 0) =>
-    `已开始下载：${name}（${runs} 次运行）。${unstored ? `另有 ${unstored} 次符合条件的运行因详细日志已满、没有完整保存的调用，未生成任何行。` : ""}`,
+  exported: (name, runs, unstored = 0, unanswered = 0) =>
+    `已开始下载：${name}（${runs} 次运行）。${unstored ? `另有 ${unstored} 次符合条件的运行因详细日志已满、没有完整保存的调用，未生成任何行。` : ""}${unanswered ? `另有 ${unanswered} 次符合条件的运行没有可用于训练的模型回答，未生成任何行。` : ""}`,
   exportEmpty: "没有符合选项的运行，未导出任何内容。",
-  exportUnstored: (runs) =>
-    `未导出任何内容：${runs} 次符合条件的运行因详细日志已满，没有完整保存的调用。Markdown 仍会列出它们。`,
+  exportUnstored: (unstored, unanswered = 0) =>
+    `未导出任何内容：${[
+      unstored &&
+        `${unstored} 次符合条件的运行因详细日志已满，没有完整保存的调用`,
+      unanswered && `${unanswered} 次符合条件的运行没有可用于训练的模型回答`,
+    ]
+      .filter(Boolean)
+      .join("；")}。Markdown 仍会列出它们。`,
   exportCancelled: "导出已取消。",
   clearLogs: "清除日志",
   confirmClear: (count, title) =>

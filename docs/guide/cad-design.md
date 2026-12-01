@@ -224,8 +224,12 @@ server, so it holds in every browser, and only the design's owner can turn it on
   includes it. A design's log holds at most 128 MiB and one user's logs 2 GiB;
   past that, calls are still counted but no longer stored, and the run is
   marked truncated. The page then says the log is full, beside the switch and
-  on the design's Library card, and the note asking for narration is left out
-  until there is room again. A design in the Trash keeps its log, and that log
+  on the design's Library card; at the 2 GiB limit it says so for every design
+  whose log is on, before any of them runs again. A run that starts on a full
+  log is not asked to narrate. Whether a run narrates is settled at its first
+  model call and holds for the whole run, so its instructions never change
+  part-way (near a limit a call with new images may not fit while the next,
+  smaller one does). A design in the Trash keeps its log, and that log
   still counts toward your 2 GiB: the Library lists it under **Logs of designs
   in the Trash** with **Clear log**, so you can free the space without
   restoring the design.
@@ -281,8 +285,10 @@ designs that still hold a log, each with its size and **Clear log**.
    `<design-title>-log.<ext>` for one design, else
    `cad-design-logs-<date>.<ext>`, with `md`, `openai.jsonl` or
    `sharegpt.jsonl` as the extension. A run logged while the log was full has
-   no call stored whole, so it gives no JSONL line; the page counts such runs,
-   and when they are all that matched it says so instead of "No run matched".
+   no call stored whole, and a run stopped or failed before the model answered
+   has no answer to train on, so neither gives a JSONL line; the page counts
+   each kind and says why, and when they are all that matched it says so
+   instead of "No run matched".
 
 **Clear logs** deletes every logged run of the ticked designs for good, after
 a confirm. Their Detailed log switches stay as they were, so a design whose log

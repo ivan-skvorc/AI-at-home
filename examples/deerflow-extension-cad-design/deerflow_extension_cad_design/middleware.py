@@ -28,13 +28,21 @@ A run of a design whose detailed log is on carries ``detail`` in the same
 option (``prompt`` sets it from the store), and the brief then adds the
 detailed-log note, unless the workflows extension's Ultracode options ride the
 run (its brief leaves no room on a 32K model) or the design's log is full (it
-stores no more calls, so there is nothing to narrate for). The contributor also places the
+stores no more calls, so there is nothing to narrate for). Whether to narrate
+is decided at the run's first model call and kept for the run: near a cap the
+log reads full after a call with new images that did not fit and not full
+after a smaller one that did, and a note that came and went would change the
+system text ahead of the whole conversation on every other call (a local
+provider then prefills it all again, the model is told to narrate and then
+not, and the log's segments break there). The contributor also places the
 log's recorder (trace_middleware.py) at ``Placement.MODEL_PHYSICAL``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import threading
+from collections import OrderedDict
 from collections.abc import Mapping
 from typing import Any
 
@@ -47,6 +55,9 @@ from .notes import DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER
 from .store import Store
 from .trace_middleware import DesignTrace
 from .traces import Traces
+
+#: The runs whose narration is remembered, newest last; an older run's next call decides again.
+RUNS_REMEMBERED = 256
 
 
 def tool_name(tool: Any) -> str | None:
@@ -69,6 +80,9 @@ class DesignMode(AgentMiddleware):
         self.container = container
         #: The detailed log, read on a logged run only: a full log stores no more calls to narrate.
         self.traces = traces
+        #: Whether each logged run narrates, by design and run, as decided at its first call.
+        self._narrate: OrderedDict[tuple[str, str], bool] = OrderedDict()
+        self._lock = threading.Lock()
 
     def design_run(self, runtime: Any) -> dict[str, Any] | None:
         """The design on a design run, else None. Touches the store only when flagged."""
@@ -84,10 +98,28 @@ class DesignMode(AgentMiddleware):
         if design is None:
             return []
         if self.container and any(tool_name(tool) == BASH_TOOL for tool in request.tools):
-            narrate = self.detailed(request.runtime) and not (self.traces is not None and self.traces.full(design["id"]))
-            return [DESIGN_BRIEF, DETAIL_NOTE] if narrate else [DESIGN_BRIEF]
+            return [DESIGN_BRIEF, DETAIL_NOTE] if self.narrates(design["id"], request.runtime) else [DESIGN_BRIEF]
         # A run that cannot render is told to stop; there is nothing to narrate for the log.
         return [DESIGN_BRIEF, NO_CONTAINER]
+
+    def narrates(self, design_id: str, runtime: Any) -> bool:
+        """Whether a logged run gets the note: decided at its first model call, while its log is not full, and kept."""
+        if not self.detailed(runtime):
+            return False
+        run_id = _context(runtime).get("run_id")
+        key = (design_id, run_id) if isinstance(run_id, str) and run_id else None
+        if key is not None:
+            with self._lock:
+                if key in self._narrate:
+                    self._narrate.move_to_end(key)
+                    return self._narrate[key]
+        decided = not (self.traces is not None and self.traces.full(design_id))
+        if key is not None:
+            with self._lock:
+                decided = self._narrate.setdefault(key, decided)
+                while len(self._narrate) > RUNS_REMEMBERED:
+                    self._narrate.popitem(last=False)
+        return decided
 
     @staticmethod
     def detailed(runtime: Any) -> bool:

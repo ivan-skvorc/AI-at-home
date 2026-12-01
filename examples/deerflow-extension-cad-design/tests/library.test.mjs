@@ -17,6 +17,7 @@ import {
   keepRun,
   mapLimit,
   markdownRun,
+  noLineReason,
   runOutcome,
   runSummary,
   selectionState,
@@ -26,6 +27,7 @@ import {
   toShareGPT,
   unwrapTool,
 } from "../ui/library.js";
+import { strings } from "../ui/text.js";
 
 const envelope = (content, status = "success") =>
   JSON.stringify({
@@ -1092,6 +1094,58 @@ test("a run whose next call failed or was stopped keeps the version its last ren
       "> The run's next model call was stopped; it had been sent these results:",
     ),
   );
+});
+
+test("a matching run that gives no JSONL line says why: a full log, or no answer to train on", () => {
+  // Stopped in its first call (a slow first prefill): recorded, whole, and with nothing to train on.
+  const stopped = {
+    schema: SCHEMA,
+    design: { id: "d".repeat(32), title: "Bracket" },
+    run: {
+      run_id: "run-1",
+      status: "interrupted",
+      provider_models: [],
+      truncated: false,
+    },
+    tools: TOOLS,
+    segments: [],
+    ending: { messages: [], error: "CancelledError" },
+    calls: [{ seq: 1, attempt: 0, ok: false, complete: true }],
+  };
+  assert.equal(keepRun(runSummary(stopped)), true);
+  assert.deepEqual([toOpenAI(stopped), toShareGPT(stopped)], [[], []]);
+  assert.equal(noLineReason(stopped), "unanswered");
+  // Logged while the log was full: its calls are counted, their bodies not stored.
+  const capped = {
+    ...stopped,
+    run: { ...stopped.run, status: "success", truncated: true },
+    calls: [{ seq: 1, attempt: 0, ok: true, complete: false }],
+  };
+  assert.equal(noLineReason(capped), "capped");
+  // Switched off part-way: not whole, but its log was not full.
+  const cut = { ...stopped, run: { ...stopped.run, truncated: true } };
+  assert.equal(noLineReason(cut), "unanswered");
+
+  const text = strings("en");
+  assert.equal(
+    text.exportUnstored(0, 1),
+    "Nothing was exported: the 1 matching run has no model answer to train on. Markdown still lists it.",
+  );
+  assert.equal(
+    text.exportUnstored(1),
+    "Nothing was exported: the 1 matching run has no call stored in full, because the detailed log was full. Markdown still lists it.",
+  );
+  assert.equal(
+    text.exportUnstored(2, 1),
+    "Nothing was exported: 2 matching runs have no call stored in full, because the detailed log was full; 1 matching run has no model answer to train on. Markdown still lists them.",
+  );
+  assert.equal(
+    text.exported("bracket-log.openai.jsonl", 3, 0, 2),
+    "Download started: bracket-log.openai.jsonl (3 runs). 2 matching runs have no model answer to train on and add no line.",
+  );
+  const zh = strings("zh-CN");
+  assert.ok(zh.exportUnstored(0, 1).includes("没有可用于训练的模型回答"));
+  assert.ok(!zh.exportUnstored(0, 1).includes("日志已满"));
 });
 
 test("ShareGPT lines carry the run's metadata, and the export's filters pick the teacher's finished runs", () => {

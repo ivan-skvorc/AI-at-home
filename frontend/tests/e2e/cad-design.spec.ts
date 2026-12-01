@@ -1020,3 +1020,28 @@ test("a full log says so beside the switch and in the Library, an export of runs
   // The space it freed lets the full log record again.
   await expect(card(page, "Full log").getByText(/^Log full/)).toHaveCount(0);
 });
+
+test("an export of a run stopped before the model answered says it has no answer, not that the log is full", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  const stopped = await backend.seed("Stopped early");
+  backend.seedLog(stopped, 1, { answered: false, status: "interrupted" });
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "Library" }).click();
+  await expect(card(page, "Stopped early").getByText(/^1 run ·/)).toBeVisible();
+  await expect(card(page, "Stopped early").getByText(/^Log full/)).toHaveCount(
+    0,
+  );
+  await page
+    .getByRole("checkbox", { name: "Stopped early", exact: true })
+    .check();
+  await page.getByRole("combobox", { name: "Format" }).selectOption("openai");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(
+    page.getByText(
+      "Nothing was exported: the 1 matching run has no model answer to train on. Markdown still lists it.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByText(/detailed log was full/)).toHaveCount(0);
+});

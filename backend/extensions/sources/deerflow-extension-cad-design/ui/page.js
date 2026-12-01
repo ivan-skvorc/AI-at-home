@@ -47,6 +47,7 @@ import {
   markdownDesign,
   markdownHead,
   markdownRun,
+  noLineReason,
   runSummary,
   selectionState,
   toOpenAI,
@@ -1030,8 +1031,8 @@ export function mountPage(root, context) {
         logged[d].map((run, index) => ({ design, run, index: index + 1 })),
       );
       let done = 0;
-      // Matching runs that add no line: their log hit the size limit before any call was stored whole.
-      let unstored = 0;
+      // Matching runs that add no line: the log was full during them, or they hold no answer to train on.
+      const lineless = { capped: 0, unanswered: 0 };
       setExportStatus(text.exporting(0, tasks.length));
       const converted = await mapLimit(
         tasks,
@@ -1061,8 +1062,8 @@ export function mountPage(root, context) {
                   ? toOpenAI(rec, { reasoning })
                   : toShareGPT(rec, { reasoning })
                 ).map(jsonLine);
-          // A run with no usable segment (its log hit the cap) adds no line.
-          if (!parts.length) unstored += 1;
+          // A run with no usable segment adds no line; say why (noLineReason).
+          if (!parts.length) lineless[noLineReason(rec)] += 1;
           return parts.length ? { summary, parts } : null;
         },
         stopped,
@@ -1089,7 +1090,9 @@ export function mountPage(root, context) {
       }
       if (!runs) {
         setExportStatus(
-          unstored ? text.exportUnstored(unstored) : text.exportEmpty,
+          lineless.capped || lineless.unanswered
+            ? text.exportUnstored(lineless.capped, lineless.unanswered)
+            : text.exportEmpty,
         );
         return;
       }
@@ -1107,7 +1110,9 @@ export function mountPage(root, context) {
       const name = fileName(format, used, new Date());
       download(new Blob(parts, { type: FORMATS[format].type }), name);
       // Handed to the browser, which may still ask where to save it.
-      setExportStatus(text.exported(name, runs, unstored));
+      setExportStatus(
+        text.exported(name, runs, lineless.capped, lineless.unanswered),
+      );
     } catch {
       if (!signal.aborted) setExportStatus(text.errors.export, true);
     } finally {

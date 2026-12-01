@@ -22,7 +22,7 @@ from langchain_core.tools import tool
 
 import deerflow_extension_cad_design.traces as traces_module
 from deerflow_extension_cad_design.export import SCHEMA, grew, redact, strip_memory
-from deerflow_extension_cad_design.middleware import Contributor
+from deerflow_extension_cad_design.middleware import Contributor, DesignMode
 from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE
 from deerflow_extension_cad_design.store import Store
 from deerflow_extension_cad_design.trace_middleware import DesignTrace
@@ -230,6 +230,8 @@ async def test_a_full_log_stops_storing_bodies_and_says_so(designs, runs, logged
     assert designs.traces.runs(design["id"])[0]["truncated"] is True
     record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, action_context("alice", runs)))["record"]
     assert record["run"]["truncated"] is True and [s["calls"] for s in record["segments"]] == [[1]]
+    # The page tells a run the log was too full to store from one that has no answer to train on.
+    assert [c["complete"] for c in record["calls"]] == [True, False]
 
 
 async def test_an_owner_cap_counts_every_design_of_the_owner(designs, logged, monkeypatch):
@@ -282,6 +284,68 @@ async def test_a_call_too_large_for_what_is_left_does_not_make_the_log_full(desi
     assert designs.traces.full(design["id"]) is False, "500 bytes are left: the next, smaller call may fit"
     monkeypatch.setattr(traces_module, "FULL_SLACK", 1000)
     assert designs.traces.full(design["id"]) is True
+
+
+async def test_at_the_owner_cap_every_logged_design_reads_full_before_it_runs(designs, runs, logged, monkeypatch):
+    """The owner cap is the owner's: a design that has not run since cannot store its next run either."""
+    ran, waiting = await logged(), await logged()
+    unlogged = (await designs.create_design({"title": "Plate"}, action_context("alice", runs)))["design"]
+    wrapper, _ = recorder(designs)
+    filler = HumanMessage(content="x" * 30_000, id="h-fill")
+    await wrapper.awrap_model_call(model_request([filler], run_context(ran)), answer(AIMessage(content="ok", id="ai-1")))
+    monkeypatch.setattr(traces_module, "MAX_OWNER_BYTES", designs.traces.stats([ran["id"]])[ran["id"]]["bytes"] + 10_000)
+    monkeypatch.setattr(traces_module, "FULL_SLACK", 15_000)
+    # A design whose own newest call fit is not full while the owner has room.
+    assert not designs.traces.full(ran["id"]) and not designs.traces.full(waiting["id"])
+    more = HumanMessage(content="y" * 12_000, id="h-more")
+    await wrapper.awrap_model_call(model_request([filler, more], run_context(ran, run="run-2")), answer(AIMessage(content="ok", id="ai-2")))
+    assert designs.traces.calls(ran["id"], "run-2")[0]["complete"] is False
+    context = action_context("alice", runs)
+    library = {entry["id"]: entry for entry in (await designs.library({}, context))["designs"]}
+    assert (library[ran["id"]]["full"], library[waiting["id"]]["full"], library[unlogged["id"]]["full"]) == (True, True, False)
+    assert (await designs.get_design({"design_id": waiting["id"]}, context))["log_full"] is True
+    assert (await designs.get_design({"design_id": unlogged["id"]}, context))["log_full"] is False
+    # So its run is told not to narrate from its first call, and indeed nothing of it is stored.
+    mode = DesignMode(designs.store, container=True, traces=designs.traces)
+    first = model_request([HumanMessage(content="z" * 12_000, id="h-z")], run_context(waiting, run="run-w"), system="BASE")
+    assert mode.notes(first) == [DESIGN_BRIEF]
+    await wrapper.awrap_model_call(first, answer(AIMessage(content="ok", id="ai-w")))
+    assert [call["complete"] for call in designs.traces.calls(waiting["id"], "run-w")] == [False]
+    # The design cap stays the design's own.
+    monkeypatch.setattr(traces_module, "MAX_OWNER_BYTES", 2 * 1024 * 1024 * 1024)
+    assert designs.traces.full(waiting["id"]) is False
+    monkeypatch.setattr(traces_module, "MAX_DESIGN_BYTES", designs.traces.stats([ran["id"]])[ran["id"]]["bytes"] + 10)
+    assert (designs.traces.full(ran["id"]), designs.traces.full(waiting["id"])) == (True, False)
+
+
+async def test_near_a_cap_the_narration_note_holds_for_the_whole_run(designs, logged, monkeypatch):
+    """Within the slack a call with new images goes unstored and the next small one fits, so the log
+    reads full and not full by turns; the note is decided at a run's first call, so its system text holds."""
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    contributor = Contributor(designs.store, designs.traces)
+    (logical,) = [p for p in contributor.contribute_middlewares(None, AgentBuildContext(scope=AgentScope.LEAD, policy=HostPolicySnapshot(sandbox_container=True))) if p.placement == Placement.MODEL_LOGICAL]
+    injection = pytest.importorskip("deerflow.extensions.injection")
+    mode = injection.isolate(logical, "cad-design", [].append)
+    sent, full = {}, []
+
+    async def call(run, messages, reply):
+        provider = answer(AIMessage(content="ok", id=reply))
+        await mode.awrap_model_call(model_request(messages, run_context(design, run=run), system="BASE"), lambda request: wrapper.awrap_model_call(request, provider))
+        sent.setdefault(run, []).append(DETAIL_NOTE in provider.seen[0].system_message.content)
+        full.append(designs.traces.full(design["id"]))
+
+    history = [HumanMessage(content="a" * 50_000, id="h-0")]
+    await call("run-1", history, "ai-0")
+    monkeypatch.setattr(traces_module, "MAX_DESIGN_BYTES", designs.traces.stats([design["id"]])[design["id"]]["bytes"] + 12_000)
+    monkeypatch.setattr(traces_module, "FULL_SLACK", 60_000)
+    for index, run in enumerate(["run-1"] * 3 + ["run-2"] * 3):
+        history = [*history, AIMessage(content="ok", id=f"ai-{index}"), HumanMessage(content=f"step {index}", id=f"h-{index + 1}")]
+        # The host's view-image message rides one request only (ViewImageMiddleware).
+        viewed = index % 2 == 0
+        await call(run, [*history, view_context(f"{'iso-view-' * 3}{index}")] if viewed else history, f"ai-{index + 1}")
+    assert full == [False, True, False, True, False, True, False], "the log reads full by turns"
+    assert sent == {"run-1": [True] * 4, "run-2": [False] * 3}
 
 
 async def test_switching_off_stops_recording_at_the_next_call(designs, runs, logged):
@@ -539,6 +603,45 @@ async def test_the_hosts_durable_context_does_not_end_the_conversation(designs, 
         last_user = max(i for i, m in enumerate(messages) if m["role"] == "user")
         trained = [i for i, m in enumerate(messages) if m["role"] == "assistant" and "weight" not in m]
         assert trained and all(i > last_user for i in trained)
+
+
+def summarized_context(summary, *versions):
+    """The durable-context message after a compaction: it carries the summary of what was removed."""
+    handles = "".join(f"\n- artifact: /mnt/user-data/outputs/design/v{n}" for n in versions)
+    return HumanMessage(
+        content=f"<durable_context_data>\n## Conversation summary so far\n{summary}\n\nActive skills: cad-modeling{handles}\n</durable_context_data>",
+        additional_kwargs={"hide_from_ui": True, "durable_context_data": True},
+    )
+
+
+async def test_a_compaction_that_keeps_only_the_prompt_and_the_last_answer_does_not_continue(designs, runs, logged):
+    """A token-sized keep cuts at the last answer when its result alone fills the budget.
+
+    The host rescues the run's prompt and puts the summary into its
+    durable-context message, which the export leaves out of the comparison;
+    the answer and result the compaction removed are what shows the rewrite.
+    """
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    context = run_context(design)
+    grown = SYSTEM + "\n\n" + CONTRACT + "\n\n" + DATE
+    render = bash_call("call-1", "cadkit render", message_id="ai-1", reasoning="R1")
+    v1 = ToolMessage(content="v1: 1/1 bodies rendered in 0.1 s -> /mnt/user-data/outputs/design/v1", tool_call_id="call-1", name="bash", id="t-1")
+    read = bash_call("call-2", "cat model.scad", message_id="ai-2", reasoning="R2")
+    source = ToolMessage(content=PAYLOAD * 7, tool_call_id="call-2", name="bash", id="t-2")
+    again = bash_call("call-3", "cadkit render", message_id="ai-3", reasoning="R3")
+    v2 = ToolMessage(content="v2: 1/1 bodies rendered in 0.1 s -> /mnt/user-data/outputs/design/v2", tool_call_id="call-3", name="bash", id="t-3")
+    done = AIMessage(content="v2 is done.", id="ai-4", additional_kwargs={"reasoning_content": "R4"})
+    summary = "Rendered v1, then read model.scad."
+    await wrapper.awrap_model_call(model_request([durable_context(), PROMPT], context, system=grown), answer(render))
+    await wrapper.awrap_model_call(model_request([durable_context(1), PROMPT, render, v1], context, system=grown), answer(read))
+    # Compacted before the third call: the render and its result went into the summary.
+    await wrapper.awrap_model_call(model_request([summarized_context(summary, 1), PROMPT, read, source], context, system=grown), answer(again))
+    await wrapper.awrap_model_call(model_request([summarized_context(summary, 1, 2), PROMPT, read, source, again, v2], context, system=grown), answer(done))
+    record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, action_context("alice", runs)))["record"]
+    segments = record["segments"]
+    assert [s["calls"] for s in segments] == [[1], [2], [3], [4]]
+    assert [(s["context_from"], s["continues"]) for s in segments] == [(None, False), (3, True), (3, False), (5, True)]
 
 
 PAYLOAD = "cube(40);\n" * 300  # a model.scad over the elision threshold

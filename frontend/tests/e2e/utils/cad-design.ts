@@ -176,12 +176,15 @@ function choiceOf(context: unknown): Choice | null {
  * Who answered a logged run and how it ended: the export's filters read both.
  * `stored: false` is a run logged while the log was full: no call has its
  * bodies, so the record has no segment and reads as truncated.
+ * `answered: false` is a run stopped in its first model call: recorded whole,
+ * with no answer, so it has no segment either.
  */
 export type LogRun = {
   model?: string;
   status?: string;
   stopReason?: string;
   stored?: boolean;
+  answered?: boolean;
 };
 
 /** A detailed-log record (export.py, cad-design.trace/1) of one run that rendered `version`. */
@@ -194,6 +197,7 @@ export function traceRecord(
     status = "success",
     stopReason,
     stored = true,
+    answered = true,
   }: LogRun = {},
 ) {
   const tools = [
@@ -246,7 +250,7 @@ export function traceRecord(
     },
     tools,
     // A run logged while the log was full has no call stored whole: no segment.
-    segments: (stored ? [true] : []).map(() => ({
+    segments: (stored && answered ? [true] : []).map(() => ({
       system: "You are DeerFlow.",
       trainable_from: 1,
       calls: [1, 2],
@@ -280,7 +284,15 @@ export function traceRecord(
         },
       ],
     })),
-    calls: [],
+    ending: answered ? null : { messages: [], error: "CancelledError" },
+    // Whether each call's bodies were stored: the page tells a full log from a run with no answer.
+    calls: (answered ? [1, 2] : [1]).map((seq) => ({
+      seq,
+      attempt: 0,
+      ok: answered,
+      complete: stored,
+      error: answered ? null : "CancelledError",
+    })),
   };
 }
 

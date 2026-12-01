@@ -18,11 +18,15 @@ message and each image is stored once however many calls resend it, and a call
 keeps the ordered digests of its messages, which refer to their images by digest. Everything is keyed by design, so purging one is one DELETE
 per table. Caps bound a design and an owner; past one, calls are still
 counted but their bodies are not stored, and the run reads as truncated, as
-does a run whose log was switched off before it ended. A design's log reads as
-full while its newest call was stored without its bodies and a cap is (nearly)
-reached (``stats``, ``full``): the page says so, and the brief leaves out the
-note asking for narration. Trashed designs keep their logs, which count toward
-the owner's cap until they are cleared (the Library lists them) or purged.
+does a run whose log was switched off before it ended. A log reads as full
+(``stats``, ``full``) while its design is (nearly) at the design cap and its
+newest call was stored without its bodies, or while the owner is (nearly) at
+the owner cap and the owner's newest call, of any design, was: then every
+design of the owner whose log is on, or holds runs, reads as full, because none
+of them can store its next run. The page says so, and a run that starts on a
+full log is not asked to narrate. Trashed designs keep their logs, which count
+toward the owner's cap until they are cleared (the Library lists them) or
+purged.
 Parallel designs write at once: WAL, a busy timeout and one short transaction
 per call.
 """
@@ -165,6 +169,8 @@ class Traces:
                 "request_sha TEXT NOT NULL, system_sha TEXT NOT NULL, tools_sha TEXT NOT NULL, message_shas TEXT NOT NULL, response_sha TEXT, "
                 "tool_calls INTEGER NOT NULL DEFAULT 0, reasoning_chars INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (design_id, run_id, seq, attempt))"
             )
+            # A design's newest call without reading its other calls: whether the log is full.
+            db.execute("CREATE INDEX IF NOT EXISTS trace_calls_newest ON trace_calls(design_id, started_ms, seq, attempt)")
 
     # -- the switch ------------------------------------------------------------
 
@@ -297,22 +303,51 @@ class Traces:
     # -- reading ---------------------------------------------------------------
 
     @staticmethod
-    def _full(db: sqlite3.Connection, design_id: str) -> bool:
-        row = db.execute("SELECT complete FROM trace_calls WHERE design_id=? ORDER BY started_ms DESC, seq DESC, attempt DESC LIMIT 1", (design_id,)).fetchone()
-        if row is None or row["complete"]:
+    def _newest_unstored(db: sqlite3.Connection, design_ids: Iterable[str]) -> bool:
+        """Whether the newest call of these designs, together, was stored without its bodies."""
+        newest = None
+        for design_id in design_ids:
+            row = db.execute("SELECT started_ms, seq, attempt, complete FROM trace_calls WHERE design_id=? ORDER BY started_ms DESC, seq DESC, attempt DESC LIMIT 1", (design_id,)).fetchone()
+            if row is not None and (newest is None or tuple(row)[:3] > tuple(newest)[:3]):
+                newest = row
+        return newest is not None and not newest["complete"]
+
+    @classmethod
+    def _owner_full(cls, db: sqlite3.Connection, owner: str) -> bool:
+        """Whether the owner's logs are full: (nearly) at the owner cap, and the owner's newest call went unstored."""
+        owner_bytes = db.execute("SELECT coalesce(sum(bytes), 0) FROM trace_designs WHERE owner=?", (owner,)).fetchone()[0]
+        if owner_bytes <= MAX_OWNER_BYTES - FULL_SLACK:
             return False
-        design = db.execute("SELECT owner, bytes FROM trace_designs WHERE design_id=?", (design_id,)).fetchone()
+        return cls._newest_unstored(db, [row[0] for row in db.execute("SELECT design_id FROM trace_designs WHERE owner=?", (owner,))])
+
+    @classmethod
+    def _full(cls, db: sqlite3.Connection, design_id: str, owners: dict[str, bool] | None = None) -> bool:
+        """See ``full``; ``owners`` keeps each owner's fullness across the designs of one read."""
+        design = db.execute("SELECT owner, detailed, bytes FROM trace_designs WHERE design_id=?", (design_id,)).fetchone()
         if design is None:
             return False
-        owner_bytes = db.execute("SELECT coalesce(sum(bytes), 0) FROM trace_designs WHERE owner=?", (design["owner"],)).fetchone()[0]
-        return design["bytes"] > MAX_DESIGN_BYTES - FULL_SLACK or owner_bytes > MAX_OWNER_BYTES - FULL_SLACK
+        if design["bytes"] > MAX_DESIGN_BYTES - FULL_SLACK and cls._newest_unstored(db, [design_id]):
+            return True
+        if not (design["detailed"] or design["bytes"] > 0):
+            return False
+        owners = {} if owners is None else owners
+        if design["owner"] not in owners:
+            owners[design["owner"]] = cls._owner_full(db, design["owner"])
+        return owners[design["owner"]]
 
     def full(self, design_id: str) -> bool:
-        """Whether the design's log is full: its newest call went unstored and its or its owner's cap is (nearly) reached.
+        """Whether the design's log is full: it stores no more calls, so its next run is not recorded.
 
-        Clearing a log, a trashed design's among them, frees the space at
-        once, so a design whose owner cap was the limit reads as not full again
-        before its next call is stored.
+        At the design cap, its own newest call went unstored. At the owner cap,
+        the owner's newest call, of any design, went unstored, and every
+        design of the owner whose log is on or holds runs reads as full: a
+        design that has not run since still cannot store its next run, and
+        its page should say so before the run, not after. Within ``FULL_SLACK``
+        of a cap a call that did not fit (its images) and a later smaller one
+        that did make the log read full and not full by turns, so the brief
+        decides once per run (middleware.py). Clearing a log, a trashed
+        design's among them, frees the space at once, so a design whose owner
+        cap was the limit reads as not full again before its next call is stored.
         """
         if not self.exists():
             return False
@@ -345,9 +380,9 @@ class Traces:
                     entry["first_at"] = entry["first_at"] or row["started_at"]
                     entry["last_at"] = max(entry["last_at"] or "", row["ended_at"])
                     entry["provider_models"].extend(name for name in _json(row["provider_models"], []) if name not in entry["provider_models"])
+            owners: dict[str, bool] = {}
             for design_id, entry in empty.items():
-                if entry["runs"]:
-                    entry["full"] = self._full(db, design_id)
+                entry["full"] = self._full(db, design_id, owners)
         return empty
 
     def runs(self, design_id: str) -> list[dict[str, Any]]:

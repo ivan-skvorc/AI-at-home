@@ -801,6 +801,18 @@ export const answeredOnlyBy = (providerModels, model) => {
 };
 
 /**
+ * Why a run that passed the filters gives no JSONL line: `capped` when the
+ * detailed log was full during it (a call was counted but its bodies not
+ * stored), else `unanswered`: it holds no answer to train on, as when it was
+ * stopped or failed in its first call. The page says which, so a run stopped
+ * early does not send the user to clear logs that are not full.
+ */
+export const noLineReason = (rec) =>
+  list(rec?.calls).some((call) => record(call) && call.complete === false)
+    ? "capped"
+    : "unanswered";
+
+/**
  * Whether a run passes the export's filters: answered only by `model` when
  * one is chosen (the teacher, not a fallback), `finished` (`finished`), with
  * a version when `versions` is set.
