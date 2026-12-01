@@ -6,6 +6,7 @@ isolation wrapper when the host is installed (backend/.venv); the bare calls
 cover the middleware's own logic on a checkout without it.
 """
 
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -207,6 +208,15 @@ def test_a_full_log_gets_no_detail_note(store):
     # A run that is not logged never reads the log.
     unread = SimpleNamespace(full=lambda design_id: pytest.fail("the log was read"))
     assert run(DesignMode(store, container=True, traces=unread), request(flagged())).system_message.content == "BASE\n\n" + DESIGN_BRIEF
+
+
+def test_an_unreadable_log_never_fails_the_run(store):
+    # A corrupt or locked traces.sqlite: the call goes on with the brief, unnarrated, as the recorder skips its write.
+    def broken(design_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    middleware = DesignMode(store, container=True, traces=SimpleNamespace(full=broken))
+    assert run(middleware, request(flagged(detail=True))).system_message.content == "BASE\n\n" + DESIGN_BRIEF
 
 
 def test_a_run_that_cannot_render_gets_the_setup_line_not_the_note(store):

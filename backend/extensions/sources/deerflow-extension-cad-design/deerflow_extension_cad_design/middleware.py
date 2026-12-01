@@ -41,6 +41,7 @@ log's recorder (trace_middleware.py) at ``Placement.MODEL_PHYSICAL``.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping
@@ -55,6 +56,8 @@ from .notes import DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER
 from .store import Store
 from .trace_middleware import DesignTrace
 from .traces import Traces
+
+logger = logging.getLogger(__name__)
 
 #: The runs whose narration is remembered, newest last; an older run's next call decides again.
 RUNS_REMEMBERED = 256
@@ -113,13 +116,22 @@ class DesignMode(AgentMiddleware):
                 if key in self._narrate:
                     self._narrate.move_to_end(key)
                     return self._narrate[key]
-        decided = not (self.traces is not None and self.traces.full(design_id))
+        decided = not (self.traces is not None and self._log_full(design_id))
         if key is not None:
             with self._lock:
                 decided = self._narrate.setdefault(key, decided)
                 while len(self._narrate) > RUNS_REMEMBERED:
                     self._narrate.popitem(last=False)
         return decided
+
+    def _log_full(self, design_id: str) -> bool:
+        """Whether the log stores no more calls; an unreadable log counts as full, so the run goes on unnarrated."""
+        try:
+            return bool(self.traces.full(design_id))
+        except Exception:
+            # The log never fails a run (the recorder skips its write the same way).
+            logger.warning("cad-design: the detailed log could not be read; this run is not narrated", exc_info=True)
+            return True
 
     @staticmethod
     def detailed(runtime: Any) -> bool:
