@@ -5,10 +5,13 @@
  * here touches the DOM or the network.
  *
  * A record's `segments` are its training examples: a stretch of model calls
- * whose requests only grew. Each segment's `messages` are OpenAI chat messages
- * (assistant `reasoning_content`, `tool_calls` with JSON-string `arguments`,
- * `weight: 0` on turns from an earlier context), and `trainable_from` is the
- * first message the run itself produced.
+ * whose requests only grew by answers and tool results. Each segment's
+ * `messages` are OpenAI chat messages (assistant `reasoning_content`,
+ * `tool_calls` with JSON-string `arguments`, `weight: 0` on turns from an
+ * earlier context), `trainable_from` is the first message the segment itself
+ * produced, `context_from` the first after the previous segment's last answer,
+ * and `continues` says the segment goes on with the previous one's
+ * conversation (export.py).
  */
 
 export const SCHEMA = "cad-design.trace/1";
@@ -115,6 +118,13 @@ const start = (segment) =>
     : 0;
 const toolsOf = (rec, segment) =>
   Array.isArray(segment?.tools) ? segment.tools : list(rec?.tools);
+/** Where a segment's own part starts after the first: the results of the previous segment's last answer. */
+const contextFrom = (segment) =>
+  Number.isInteger(segment.context_from) &&
+  segment.context_from >= 0 &&
+  segment.context_from <= start(segment)
+    ? segment.context_from
+    : start(segment);
 
 /** cadkit render's line for a version: `v3: 2/2 bodies rendered in 2.5 s -> ...`. */
 const RENDERED = /^v([1-9][0-9]{0,5}): (\d+)\/(\d+) bodies rendered/gm;
@@ -123,12 +133,16 @@ const RENDERED = /^v([1-9][0-9]{0,5}): (\d+)\/(\d+) bodies rendered/gm;
  * The versions a run rendered, from its own tool results: each cadkit render
  * line with at least one body rendered. The record is the run's own evidence,
  * whereas a version folder's time changes whenever a later run adds checks or
- * views to it.
+ * views to it. A segment's last answer has its results in the next segment,
+ * before that one's `trainable_from`, so a later segment is read from its
+ * `context_from`.
  */
 export function runOutcome(rec) {
   const versions = new Set();
-  for (const segment of segmentsOf(rec))
-    for (const message of messagesOf(segment).slice(start(segment))) {
+  for (const [index, segment] of segmentsOf(rec).entries())
+    for (const message of messagesOf(segment).slice(
+      index ? contextFrom(segment) : start(segment),
+    )) {
       if (message.role !== "tool") continue;
       for (const match of unwrapTool(message.content).text.matchAll(RENDERED))
         if (Number(match[2]) > 0) versions.add(Number(match[1]));
@@ -168,7 +182,10 @@ export function runSummary(rec) {
   };
 }
 
-/** Each line's metadata, with the same keys on every line so a dataset loader infers one schema. */
+/**
+ * Each line's metadata, with the same keys on every line of a format so a
+ * dataset loader infers one schema: `trainable_from` on OpenAI lines only.
+ */
 function metadataOf(rec, index, count, trainableFrom) {
   const summary = runSummary(rec);
   const design = record(rec?.design) ? rec.design : {};
@@ -179,7 +196,7 @@ function metadataOf(rec, index, count, trainableFrom) {
     run_id: summary.run_id,
     segment: index,
     segments: count,
-    trainable_from: trainableFrom,
+    ...(trainableFrom === undefined ? {} : { trainable_from: trainableFrom }),
     requested: summary.requested,
     effective_model: summary.effective_model,
     provider_models: summary.provider_models,
@@ -198,10 +215,13 @@ const withoutReasoning = (message) => {
 };
 
 /**
- * OpenAI chat JSONL: one line per run, `{messages, tools, metadata}`, the
- * system text first. A run whose context changed under it (compaction) is one
- * line per segment, because each is a context the model really saw.
- * `metadata.trainable_from` counts the system message.
+ * OpenAI chat JSONL: `{messages, tools, metadata}` per segment, the system
+ * text first, because each segment is a context the model really saw. Every
+ * trainable turn of a line follows its last user message, where Qwen-style
+ * templates write reasoning. `metadata.trainable_from` counts the system
+ * message. `tools` is a JSON string: an Arrow loader (`datasets`) merges the
+ * tools' schemas into one type and fills each tool with the others' parameters
+ * as null, so they are parsed only when a line is rendered.
  */
 export function toOpenAI(rec, { reasoning = true } = {}) {
   const segments = segmentsOf(rec);
@@ -212,7 +232,7 @@ export function toOpenAI(rec, { reasoning = true } = {}) {
       messages.push(reasoning ? message : withoutReasoning(message));
     return {
       messages,
-      tools: toolsOf(rec, segment),
+      tools: JSON.stringify(toolsOf(rec, segment)),
       metadata: metadataOf(
         rec,
         index,
@@ -243,9 +263,12 @@ const side = (turn) =>
 /**
  * Add a turn so the conversation keeps LLaMA-Factory's order: human or
  * observation, then gpt or function_call, alternating, starting with human.
- * Two user-side turns in a row are joined, or a tool result no call asked for
- * is dropped; a call whose result never came (a stopped run) loses its call
- * and keeps its text; two model turns in a row are joined.
+ * Two user-side turns in a row are one: a message after a tool result (the
+ * images a view_image call loaded, a loop or budget warning the host added)
+ * joins that observation, so the call it answered stays a target; a tool
+ * result right after a human turn answers no call and is dropped. A call
+ * whose result never came (a stopped run) loses its call and keeps its text;
+ * two model turns in a row are joined.
  */
 function pushTurn(out, turn) {
   const last = out[out.length - 1];
@@ -258,20 +281,8 @@ function pushTurn(out, turn) {
     return;
   }
   if (side(turn) === "user") {
-    if (turn.from === last.from) {
-      last.value = join(last.value, turn.value);
-      return;
-    }
-    if (last.from === "human") return;
-    out.pop();
-    const call = out.pop();
-    if (call && (call.text || call.reasoning))
-      pushTurn(out, {
-        from: "gpt",
-        text: call.text,
-        reasoning: call.reasoning,
-      });
-    pushTurn(out, turn);
+    if (turn.from === "observation" && last.from === "human") return;
+    last.value = join(last.value, turn.value);
     return;
   }
   out.pop();
@@ -325,32 +336,63 @@ export function transcript(messages) {
 }
 
 /**
+ * A run's conversations: segments joined while each `continues` the one before
+ * (its own part from `context_from` on), so a run whose context only grew is
+ * one, its system text the last segment's. A rewritten context (compaction)
+ * starts another.
+ */
+function conversationsOf(rec, segments) {
+  const out = [];
+  segments.forEach((segment, index) => {
+    const last = out[out.length - 1];
+    const messages = messagesOf(segment);
+    if (last && segment.continues === true) {
+      last.messages.push(...messages.slice(contextFrom(segment)));
+      last.system = str(segment.system);
+      return;
+    }
+    out.push({
+      index,
+      messages: [...messages],
+      from: Math.min(start(segment), messages.length),
+      system: str(segment.system),
+      tools: toolsOf(rec, segment),
+    });
+  });
+  return out;
+}
+
+/**
  * ShareGPT JSONL for LLaMA-Factory (`formatting: sharegpt`; columns
- * `conversations`, `system`, `tools`): one line per run, or per segment as in
- * `toOpenAI`. Tool results in a row become one observation; parallel calls one
- * function_call holding a list. Reasoning rides as `<think>…</think>` before a
- * turn. A function_call value must be JSON after that block, so the text the
- * model wrote beside a call goes into the block, after its reasoning.
+ * `conversations`, `system`, `tools`, and `metadata` as in `toOpenAI`, which
+ * LLaMA-Factory leaves alone): one line per run, or one per context when the
+ * run's context was rewritten (compaction). Segments that continue one
+ * another are one line: a step that only added a message for one request (a
+ * view_image call's images, a warning) or grew the system text keeps the
+ * run's turns structured. Tool results in a row become one observation, with
+ * any message the host added after them; parallel calls one function_call
+ * holding a list. Reasoning rides as `<think>…</think>` before a turn. A
+ * function_call value must be JSON after that block, so the text the model
+ * wrote beside a call goes into the block, after its reasoning.
  *
  * LLaMA-Factory trains every gpt and function_call turn, and reads no
- * `weight`, so a line holds only the segment's own turns as turns: it starts
- * at the user message before `trainable_from` (the run's prompt). What came
+ * `weight`, so a line holds only the run's own turns as turns: it starts at
+ * the user message before `trainable_from` (the run's prompt). What came
  * before it (earlier runs, a compacted summary) rides in `system` as text
- * after `EARLIER`; when an earlier line already holds turns between that user
- * message and `trainable_from` (a context rewritten mid-run), they follow the
- * prompt in the human turn as text after `SINCE`. So each answer is a target
- * in one line only. An assistant turn the export marks `weight: 0` after
- * `trainable_from` (a call the provider could not parse) is left out with its
- * results.
+ * after `EARLIER`; after a compaction, turns the previous line already holds
+ * follow the prompt in the human turn as text after `SINCE`. So each answer is
+ * a target in one line only. An assistant turn the export marks `weight: 0`
+ * after `trainable_from` (a call the provider could not parse) is left out
+ * with its results, and so is a tool result no call of the turn before asked
+ * for.
  */
 export function toShareGPT(rec, { reasoning = true } = {}) {
   const segments = segmentsOf(rec);
   const runId = str(rec?.run?.run_id);
   const designId = str(rec?.design?.id);
   const lines = [];
-  segments.forEach((segment, index) => {
-    const messages = messagesOf(segment);
-    const from = Math.min(start(segment), messages.length);
+  for (const conversation of conversationsOf(rec, segments)) {
+    const { index, messages, from } = conversation;
     let prompt = -1;
     for (let k = from - 1; k >= 0; k--)
       if (messages[k].role === "user") {
@@ -359,7 +401,7 @@ export function toShareGPT(rec, { reasoning = true } = {}) {
       }
     const head = prompt < 0 ? [] : messages.slice(prompt + 1, from);
     const since = head.some((message) => message.role === "assistant");
-    const system = [str(segment.system)];
+    const system = [conversation.system];
     for (const message of messages)
       if (message.role === "system") system.push(textOf(message.content));
     const earlier = transcript(
@@ -380,25 +422,27 @@ export function toShareGPT(rec, { reasoning = true } = {}) {
       });
       rest = messages.slice(from);
     }
-    const skipped = new Set();
+    // The ids of the calls the last assistant turn made: their results are its observation.
+    let asked = new Set();
     rest.forEach((message, k) => {
       const own = since || Math.max(prompt, 0) + k >= from;
       if (message.role === "system") return;
       if (message.role === "assistant" && own && message.weight === 0) {
-        for (const call of list(message.tool_calls).filter(record))
-          skipped.add(str(call.id));
+        asked = new Set();
         return;
       }
       if (message.role === "user")
         pushTurn(turns, { from: "human", value: textOf(message.content) });
       else if (message.role === "tool") {
-        if (skipped.has(str(message.tool_call_id))) return;
+        if (!asked.has(str(message.tool_call_id))) return;
         pushTurn(turns, {
           from: "observation",
           value: textOf(message.content),
         });
       } else if (message.role === "assistant") {
-        const calls = list(message.tool_calls).filter(record).map(callOf);
+        const made = list(message.tool_calls).filter(record);
+        asked = new Set(made.map((call) => str(call.id)));
+        const calls = made.map(callOf);
         pushTurn(turns, {
           from: calls.length ? "function_call" : "gpt",
           text: textOf(message.content),
@@ -409,7 +453,7 @@ export function toShareGPT(rec, { reasoning = true } = {}) {
     });
     while (turns.length && side(turns[turns.length - 1]) === "user")
       turns.pop();
-    if (turns.length < 2) return;
+    if (turns.length < 2) continue;
     lines.push({
       id: `${designId}/${runId}/${index}`,
       conversations: turns.map((turn) =>
@@ -427,9 +471,10 @@ export function toShareGPT(rec, { reasoning = true } = {}) {
             : { from: turn.from, value: turn.value },
       ),
       system: join(...system),
-      tools: JSON.stringify(toolsOf(rec, segment)),
+      tools: JSON.stringify(conversation.tools),
+      metadata: metadataOf(rec, index, segments.length),
     });
-  });
+  }
   return lines;
 }
 
@@ -511,6 +556,19 @@ function markdownMessage(message, reasoning, context) {
   return out;
 }
 
+/**
+ * The passage `after` adds to `before` when that is all that changed (the
+ * host's tool-result note, added before the closing date reminder), else null.
+ */
+function addedPassage(before, after) {
+  if (after.length <= before.length) return null;
+  let head = 0;
+  while (head < before.length && before[head] === after[head]) head += 1;
+  const rest = before.length - head;
+  if (after.slice(after.length - rest) !== before.slice(head)) return null;
+  return after.slice(head, after.length - rest);
+}
+
 /** One run: its numbers, then what it did, turn by turn, its prompt first. */
 export function markdownRun(rec, { reasoning = true, index = 1 } = {}) {
   const s = runSummary(rec);
@@ -558,10 +616,20 @@ export function markdownRun(rec, { reasoning = true, index = 1 } = {}) {
           from = k;
           break;
         }
-    } else
-      out += `> The context changed here (compaction or a new reminder); the model went on from ${count(from, "earlier message", "earlier messages")} of context.\n\n`;
+    } else {
+      // The previous answer's tool results open this segment, before its own turns.
+      from = contextFrom(segment);
+      if (segment.continues !== true)
+        out += `> The context changed here (compaction or a new reminder); the model went on from ${count(start(segment), "earlier message", "earlier messages")} of context.\n\n`;
+    }
     const text = str(segment.system);
-    if (text && text !== system)
+    const passage =
+      system && segment.continues === true && text !== system
+        ? addedPassage(system, text)
+        : null;
+    if (passage !== null)
+      out += `<details><summary>System prompt, added</summary>\n\n${fence(passage.trim(), "text")}\n</details>\n\n`;
+    else if (text && text !== system)
       out += `<details><summary>System prompt</summary>\n\n${fence(text, "text")}\n</details>\n\n`;
     system = text;
     messages.slice(from).forEach((message, k) => {
@@ -612,6 +680,36 @@ export function selectionState(designs, selected) {
       0,
     ),
   };
+}
+
+/** The models that answered the Library's logged runs, for the export's model filter: each name once, sorted. */
+export function answeringModels(designs) {
+  const names = new Set();
+  for (const design of list(designs).filter(exportable))
+    for (const name of list(design.provider_models))
+      if (typeof name === "string" && name) names.add(name);
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+/** Whether every call of a run was answered by `model`: a fallback's answer or an unknown model fails. */
+export const answeredOnlyBy = (providerModels, model) => {
+  const names = list(providerModels);
+  return names.length > 0 && names.every((name) => name === model);
+};
+
+/**
+ * Whether a run passes the export's filters: answered only by `model` when
+ * one is chosen (the teacher, not a fallback), `finished` (it ended in
+ * success and its log is whole), with a version when `versions` is set.
+ */
+export function keepRun(
+  summary,
+  { model = "", finished = false, versions = false } = {},
+) {
+  if (model && !answeredOnlyBy(summary.provider_models, model)) return false;
+  if (finished && (summary.status !== "success" || summary.truncated))
+    return false;
+  return !versions || summary.versions.length > 0;
 }
 
 /**

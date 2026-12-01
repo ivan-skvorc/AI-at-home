@@ -37,9 +37,12 @@ import {
 import {
   FORMATS,
   SCHEMA,
+  answeredOnlyBy,
+  answeringModels,
   exportable,
   fileName,
   jsonLine,
+  keepRun,
   mapLimit,
   markdownDesign,
   markdownHead,
@@ -265,6 +268,15 @@ export function mountPage(root, context) {
   const reasoningOption = checkbox(text.includeReasoning, true);
   const redactOption = checkbox(text.redactSecrets, true);
   const versionsOption = checkbox(text.onlyVersions, false);
+  const finishedOption = checkbox(text.onlyFinished, false);
+  // A filter on the models that answered logged runs (renderLibrary fills it),
+  // not a model picker (MODEL_PICKER.md): a run passes when that model answered
+  // every one of its calls, so a fallback's answers stay out.
+  const modelLabel = element("label", "field");
+  const modelSelect = element("select");
+  modelSelect.setAttribute("aria-label", text.answeredBy);
+  modelSelect.append(new Option(text.anyModel, ""));
+  modelLabel.append(element("span", "muted", text.answeredBy), modelSelect);
   const exportButton = button(text.exportLogs, () => exportLogs(), "primary");
   const cancelExport = button(text.cancel, () => {
     if (S.library.job) S.library.job.cancelled = true;
@@ -286,9 +298,11 @@ export function mountPage(root, context) {
   );
   const optionsRow = element("div", "row");
   optionsRow.append(
+    modelLabel,
     reasoningOption.node,
     redactOption.node,
     versionsOption.node,
+    finishedOption.node,
     exportStatus,
   );
   libraryBar.append(
@@ -787,6 +801,14 @@ export function mountPage(root, context) {
     S.library.selected = new Set(
       [...S.library.selected].filter((id) => kept.has(id)),
     );
+    // The model filter offers the models that answered; a choice still offered stays.
+    const chosen = modelSelect.value;
+    const names = answeringModels(S.library.designs);
+    modelSelect.replaceChildren(
+      new Option(text.anyModel, ""),
+      ...names.map((name) => new Option(name, name)),
+    );
+    modelSelect.value = names.includes(chosen) ? chosen : "";
     libraryBoxes.clear();
     list.replaceChildren();
     if (!S.library.designs.length)
@@ -858,9 +880,11 @@ export function mountPage(root, context) {
     cancelExport.hidden = !busy || S.library.job.clearing === true;
     for (const input of [
       formatSelect,
+      modelSelect,
       reasoningOption.input,
       redactOption.input,
       versionsOption.input,
+      finishedOption.input,
     ])
       input.disabled = busy;
   }
@@ -906,7 +930,11 @@ export function mountPage(root, context) {
       : "markdown";
     const reasoning = reasoningOption.input.checked;
     const redact = redactOption.input.checked;
-    const onlyVersions = versionsOption.input.checked;
+    const filters = {
+      model: modelSelect.value,
+      finished: finishedOption.input.checked,
+      versions: versionsOption.input.checked,
+    };
     const job = { cancelled: false };
     S.library.job = job;
     const stopped = () => job.cancelled || signal.aborted;
@@ -918,8 +946,13 @@ export function mountPage(root, context) {
         EXPORT_CONCURRENCY,
         async (design) => {
           const answer = await call("trace_runs", { design_id: design.id });
+          // A run another model answered is not fetched at all.
           return (Array.isArray(answer?.runs) ? answer.runs : []).filter(
-            (run) => isRecord(run) && ID.test(run.run_id ?? ""),
+            (run) =>
+              isRecord(run) &&
+              ID.test(run.run_id ?? "") &&
+              (!filters.model ||
+                answeredOnlyBy(run.provider_models, filters.model)),
           );
         },
         stopped,
@@ -950,7 +983,7 @@ export function mountPage(root, context) {
           const rec = answer?.record;
           if (!isRecord(rec) || rec.schema !== SCHEMA) return null;
           const summary = runSummary(rec);
-          if (onlyVersions && !summary.versions.length) return null;
+          if (!keepRun(summary, filters)) return null;
           const parts =
             format === "markdown"
               ? [markdownRun(rec, { reasoning, index })]

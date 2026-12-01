@@ -170,8 +170,16 @@ function choiceOf(context: unknown): Choice | null {
   return Object.keys(choice).length ? choice : null;
 }
 
+/** Who answered a logged run and how it ended: the export's filters read both. */
+export type LogRun = { model?: string; status?: string };
+
 /** A detailed-log record (export.py, cad-design.trace/1) of one run that rendered `version`. */
-export function traceRecord(design: Design, runId: string, version: number) {
+export function traceRecord(
+  design: Design,
+  runId: string,
+  version: number,
+  { model = "gpt-oss:120b", status = "success" }: LogRun = {},
+) {
   const tools = [
     {
       type: "function",
@@ -203,12 +211,12 @@ export function traceRecord(design: Design, runId: string, version: number) {
       run_id: runId,
       started_at: now(),
       ended_at: now(),
-      status: "success",
+      status,
       fidelity: "detailed",
       requested: { model_name: "smart-model", mode: "pro" },
       effective_model: "smart-model",
       parameters: {},
-      provider_models: ["gpt-oss:120b"],
+      provider_models: [model],
       calls: 2,
       attempts: 2,
       tool_calls: 1,
@@ -259,6 +267,10 @@ export function traceRecord(design: Design, runId: string, version: number) {
     calls: [],
   };
 }
+
+/** The models that answered a logged run, as trace_runs and library report them. */
+const modelsOf = (record: Record<string, unknown>): string[] =>
+  (record.run as { provider_models: string[] }).provider_models;
 
 /** An injected failure of the `messages` action: the Gateway answers 500. */
 class MessagesUnavailable extends Error {
@@ -391,14 +403,14 @@ export class DesignBackend {
   }
 
   /** A detailed log of `runs` runs, each rendering the next version number. */
-  seedLog(design: Design, runs: number) {
+  seedLog(design: Design, runs: number, run: LogRun = {}) {
     design.detailed = true;
     const logged = this.logs.get(design.id) ?? [];
     for (let i = 0; i < runs; i++) {
       const runId = `run-log-${logged.length + 1}`;
       logged.push({
         run_id: runId,
-        record: traceRecord(design, runId, logged.length + 1),
+        record: traceRecord(design, runId, logged.length + 1, run),
       });
     }
     this.logs.set(design.id, logged);
@@ -642,16 +654,21 @@ export class DesignBackend {
                 bytes: logged.length * 40_000,
                 first_at: logged.length ? design.created_at : null,
                 last_at: logged.length ? design.updated_at : null,
-                provider_models: logged.length ? ["gpt-oss:120b"] : [],
+                provider_models: [
+                  ...new Set(
+                    logged.map(({ record }) => modelsOf(record)).flat(),
+                  ),
+                ],
               };
             }),
         };
       case "trace_runs": {
         const design = this.design(payload);
         return {
-          runs: (this.logs.get(design.id) ?? []).map(({ run_id }) => ({
+          runs: (this.logs.get(design.id) ?? []).map(({ run_id, record }) => ({
             run_id,
             thread_id: design.thread_id,
+            provider_models: modelsOf(record),
           })),
         };
       }

@@ -769,6 +769,8 @@ test("the Library shows each design's render, select all ticks every design with
   const backend = await setup(page, 1440);
   const alpha = await backend.seed("Alpha bracket");
   backend.seedLog(alpha, 2);
+  // A third Alpha run, stopped, answered by the student after a first fine-tune.
+  backend.seedLog(alpha, 1, { model: "qwen3.5:9b", status: "interrupted" });
   const beta = await backend.seed("Beta hinge", 2);
   backend.seedLog(beta, 1);
   await backend.seed("Gamma plain");
@@ -783,7 +785,9 @@ test("the Library shows each design's render, select all ticks every design with
   );
   await expect(thumbnail(page, "Beta hinge")).toHaveAttribute("src", render(2));
   await expect(
-    card(page, "Alpha bracket").getByText("2 runs · 78.13 KiB · gpt-oss:120b"),
+    card(page, "Alpha bracket").getByText(
+      "3 runs · 117.19 KiB · gpt-oss:120b, qwen3.5:9b",
+    ),
   ).toBeVisible();
   await expect(
     card(page, "Gamma plain").getByText("No detailed log"),
@@ -802,8 +806,17 @@ test("the Library shows each design's render, select all ticks every design with
   await expect(all).toBeChecked();
   await expect(all).toHaveJSProperty("indeterminate", false);
   await expect(
-    page.getByText("2 selected · ≈ 117.19 KiB of logs"),
+    page.getByText("2 selected · ≈ 156.25 KiB of logs"),
   ).toBeVisible();
+
+  // The model filter offers the models that answered; the teacher's runs only.
+  const answeredBy = page.getByRole("combobox", { name: "Answered by" });
+  await expect(answeredBy.getByRole("option")).toHaveText([
+    "Any model",
+    "gpt-oss:120b",
+    "qwen3.5:9b",
+  ]);
+  await answeredBy.selectOption("gpt-oss:120b");
 
   // OpenAI chat JSONL: one line per run, each a JSON object with the system first.
   const openai = await exportFile(page, "openai");
@@ -826,8 +839,11 @@ test("the Library shows each design's render, select all ticks every design with
       role: "assistant",
       reasoning_content: "Both bodies rendered.",
     });
-    expect(line.tools[0].function.name).toBe("bash");
+    // A JSON string, so an Arrow loader cannot merge the tools' schemas.
+    expect(JSON.parse(line.tools)[0].function.name).toBe("bash");
+    expect(line.metadata.provider_models).toEqual(["gpt-oss:120b"]);
   }
+  // The student's run was never fetched.
   expect(backend.calledWith("export_run")).toHaveLength(3);
   expect(backend.calledWith("export_run")[0]!.payload).toMatchObject({
     redact: true,
@@ -836,7 +852,10 @@ test("the Library shows each design's render, select all ticks every design with
     page.getByText(/^Download started: cad-design-logs-/),
   ).toBeVisible();
 
-  // ShareGPT for LLaMA-Factory, without reasoning.
+  // ShareGPT for LLaMA-Factory, without reasoning, finished runs of any model:
+  // the stopped run stays out, and each line names its model and status.
+  await answeredBy.selectOption("");
+  await page.getByRole("checkbox", { name: "Only finished runs" }).check();
   await page.getByRole("checkbox", { name: "Include reasoning" }).uncheck();
   const sharegpt = await exportFile(page, "sharegpt");
   const shared = sharegpt.text
@@ -844,11 +863,17 @@ test("the Library shows each design's render, select all ticks every design with
     .split("\n")
     .map((line) => JSON.parse(line));
   expect(shared).toHaveLength(3);
+  expect(backend.calledWith("export_run")).toHaveLength(7);
   expect(
     shared[0].conversations.map((turn: { from: string }) => turn.from),
   ).toEqual(["human", "function_call", "observation", "gpt"]);
   expect(shared[0].conversations[3].value).toBe("v1 is ready.");
   expect(JSON.parse(shared[0].tools)[0].function.name).toBe("bash");
+  expect(shared[0].metadata).toMatchObject({
+    provider_models: ["gpt-oss:120b"],
+    status: "success",
+    truncated: false,
+  });
 
   // Markdown for one design: one file named after it.
   await all.click();

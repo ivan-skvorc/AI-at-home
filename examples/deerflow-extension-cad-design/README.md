@@ -91,15 +91,19 @@ each version's bodies in 3D, its view images, its checks and its files.
   ticks every design with a log. **Export** fetches each ticked design's runs
   (`trace_runs`, then `export_run` per run, three at a time, with progress and
   Cancel) and builds one file in the browser (`ui/library.js`): Markdown (one
-  `.md` for all ticked designs), OpenAI chat JSONL (one line per run,
-  `{messages, tools, metadata}`; a run whose context was compacted gives one
-  line per segment; earlier turns at `weight: 0`) or ShareGPT JSONL for
-  LLaMA-Factory (`conversations` with `human`, `gpt`, `function_call` and
-  `observation`, `system`, and `tools` as a JSON string; a line holds only the
-  run's own turns, and earlier ones ride in `system` as text, so each answer
-  is a target once). Options: include reasoning (on), redact secrets (on, done by
-  `export_run`) and only runs that made a version (a cadkit render line with a
-  body rendered in the run's own tool results). **Clear logs** deletes the
+  `.md` for all ticked designs), OpenAI chat JSONL (`{messages, tools,
+  metadata}` with `tools` as a JSON string, one line per segment: a stretch
+  of the run whose context grew only by answers and tool results, so its
+  trained turns follow its last user message; earlier turns at `weight: 0`) or
+  ShareGPT JSONL for LLaMA-Factory (`conversations` with `human`, `gpt`,
+  `function_call` and `observation`, `system`, `tools` as a JSON string and
+  `metadata`; one line per run, or per context after a compaction, holding
+  only the run's own turns, with earlier ones in `system` as text, so each
+  answer is a target once; a message the host adds after a tool result joins
+  that observation). Options: the model that answered (only runs it answered
+  in full), include reasoning (on), redact secrets (on, done by `export_run`),
+  only runs that made a version (a cadkit render line with a body rendered in
+  the run's own tool results) and only finished runs. **Clear logs** deletes the
   ticked designs' logged runs after a confirm (`clear_trace`); their switches
   stay as they are. DeerFlow trains nothing.
 - **The brief reaches only design runs.** A lead middleware at `MODEL_LOGICAL`

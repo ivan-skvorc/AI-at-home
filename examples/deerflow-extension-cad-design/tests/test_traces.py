@@ -20,7 +20,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langchain_core.tools import tool
 
 import deerflow_extension_cad_design.traces as traces_module
-from deerflow_extension_cad_design.export import SCHEMA, redact, strip_memory
+from deerflow_extension_cad_design.export import SCHEMA, grew, redact, strip_memory
 from deerflow_extension_cad_design.middleware import Contributor
 from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE
 from deerflow_extension_cad_design.store import Store
@@ -275,15 +275,19 @@ async def test_the_record_is_the_run_as_training_segments(designs, runs, logged)
     reminder, prompt, call, result, final = first["messages"]
     assert reminder == {"role": "system", "content": "<system-reminder>\n<current_date>2026-11-30, Monday</current_date>\n</system-reminder>"}
     assert prompt == {"role": "user", "content": "A 30 mm cube with a hole. My key is [REDACTED]"}
-    assert call["role"] == "assistant" and call["content"] is None and "weight" not in call
+    # Content stays a string beside a call: Qwen templates concatenate it.
+    assert call["role"] == "assistant" and call["content"] == "" and "weight" not in call
     # The request's copy had lost the reasoning; the recorded answer supplies it, redacted.
     assert call["reasoning_content"] == "A cube first. [REDACTED]"
     assert call["tool_calls"] == [{"id": "call-1", "type": "function", "function": {"name": "bash", "arguments": json.dumps({"command": "cadkit.py render model.scad", "env": "Authorization: Bearer [REDACTED]"})}}]
     assert result == {"role": "tool", "tool_call_id": "call-1", "name": "bash", "content": "rendered v1\n[REDACTED]"}
     assert final == {"role": "assistant", "content": "v1 is a 30 mm cube; the hole check passes.", "reasoning_content": "Checks pass."}
 
-    # Compaction started a new segment: its earlier answer is context, not a target.
+    assert (first["context_from"], first["continues"]) == (None, False)
+    # Compaction started a new segment: its earlier answer is context, not a target,
+    # and the conversation does not go on from the previous segment's.
     assert second["calls"] == [3] and second["trainable_from"] == 3
+    assert (second["context_from"], second["continues"]) == (None, False)
     assert [t["function"]["name"] for t in second["tools"]] == ["bash"]
     summary, earlier, image, last = second["messages"]
     assert earlier == {"role": "assistant", "content": "Earlier: v1 rendered.", "weight": 0}
@@ -352,6 +356,62 @@ async def test_an_image_is_stored_once_and_a_retry_after_a_view_is_the_next_atte
     assert [part["image_url"]["url"][:22] for part in parts if part["type"] == "image_url"] == ["data:image/png;base64,"] * 4
 
 
+CONTRACT = "Tool results arrive in an envelope."
+DATE = "<system-reminder>\n<current_date>2026-12-01, Tuesday</current_date>\n</system-reminder>"
+
+
+def bash_call(call_id, command, *, message_id, reasoning):
+    return AIMessage(content="", id=message_id, tool_calls=[{"id": call_id, "name": "bash", "args": {"command": command}}], additional_kwargs={"reasoning_content": reasoning}, response_metadata={"model_name": "gpt-oss:120b"})
+
+
+def test_a_system_text_grew_when_it_keeps_all_of_the_old_one_around_one_added_passage():
+    assert grew("A\n\nZ", "A\n\nNOTE\n\nZ") and grew("A", "A\n\nNOTE") and grew("A", "NOTE A") and grew("A", "A")
+    assert not grew("A\n\nZ", "A\n\nNOTE") and not grew("A B C", "A x B y C") and not grew("ABC", "AC")
+
+
+async def test_a_message_the_host_adds_for_one_request_ends_a_segment_and_the_next_one_continues(designs, runs, logged):
+    """Render, view the render, render again: each trainable turn follows its line's last user message.
+
+    The host adds its tool-result note to the system text once a request
+    holds a tool result, before the date reminder that closes it, and its
+    view-image message rides one request only.
+    """
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    context = run_context(design)
+    render = bash_call("call-1", "cadkit.py render", message_id="ai-1", reasoning="R1")
+    rendered = ToolMessage(content="v1: 1/1 bodies rendered", tool_call_id="call-1", name="bash", id="t-1")
+    view = AIMessage(content="", id="ai-2", tool_calls=[{"id": "call-2", "name": "view_image", "args": {"image_path": "iso.png"}}], additional_kwargs={"reasoning_content": "R2"})
+    viewed = ToolMessage(content="Viewed.", tool_call_id="call-2", name="view_image", id="t-2")
+    again = bash_call("call-3", "cadkit.py render", message_id="ai-3", reasoning="R3")
+    rendered_again = ToolMessage(content="v2: 1/1 bodies rendered", tool_call_id="call-3", name="bash", id="t-3")
+    done = AIMessage(content="v2 is done.", id="ai-4", additional_kwargs={"reasoning_content": "R4"})
+    grown = SYSTEM + "\n\n" + CONTRACT + "\n\n" + DATE
+    await wrapper.awrap_model_call(model_request([PROMPT], context, system=SYSTEM + "\n\n" + DATE), answer(render))
+    await wrapper.awrap_model_call(model_request([PROMPT, render, rendered], context, system=grown), answer(view))
+    await wrapper.awrap_model_call(model_request([PROMPT, render, rendered, view, viewed, view_context("iso")], context, system=grown), answer(again))
+    await wrapper.awrap_model_call(model_request([PROMPT, render, rendered, view, viewed, again, rendered_again], context, system=grown), answer(done))
+    record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, action_context("alice", runs)))["record"]
+    segments = record["segments"]
+    assert [s["calls"] for s in segments] == [[1], [2], [3], [4]]
+    assert [(s["trainable_from"], s["context_from"], s["continues"]) for s in segments] == [(1, None, False), (3, 2, True), (6, 4, True), (7, 6, True)]
+    assert CONTRACT not in segments[0]["system"] and segments[1]["system"].endswith(CONTRACT + "\n\n" + DATE)
+    for segment in segments:
+        messages = segment["messages"]
+        last_user = max(i for i, m in enumerate(messages) if m["role"] == "user")
+        trained = [i for i, m in enumerate(messages) if m["role"] == "assistant" and "weight" not in m]
+        assert trained and all(i > last_user and i >= segment["trainable_from"] for i in trained)
+    # From context_from on: the previous answer's results, what the host added, then the segment's own turns.
+    assert [m.get("tool_call_id") or m["role"] for m in segments[2]["messages"][4:]] == ["call-2", "user", "assistant"]
+    assert segments[2]["messages"][5]["content"].startswith("Here are the images you've viewed:")
+    assert [m.get("tool_call_id") or m["role"] for m in segments[3]["messages"][6:]] == ["call-3", "assistant"]
+
+    # A rewritten context (compaction) does not continue, though it still holds the previous answer.
+    await wrapper.awrap_model_call(model_request([HumanMessage(content="Summary.", id="s-1"), done, HumanMessage(content="Thicker.", id="h-2")], context, system=grown), answer(AIMessage(content="v3.", id="ai-5")))
+    record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, action_context("alice", runs)))["record"]
+    assert (record["segments"][-1]["context_from"], record["segments"][-1]["continues"]) == (2, False)
+
+
 PAYLOAD = "cube(40);\n" * 300  # a model.scad over the elision threshold
 ELIDED = "[payload elided: 3000 chars; this write_file call was blocked]"
 
@@ -393,7 +453,7 @@ async def test_a_call_the_provider_could_not_parse_keeps_its_result_paired_and_i
     record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, action_context("alice", runs)))["record"]
     (segment,) = record["segments"]
     prompt, call, result, final = segment["messages"]
-    assert call == {"role": "assistant", "content": None, "tool_calls": [{"id": "call-bad", "type": "function", "function": {"name": "bash", "arguments": raw}}], "weight": 0}
+    assert call == {"role": "assistant", "content": "", "tool_calls": [{"id": "call-bad", "type": "function", "function": {"name": "bash", "arguments": raw}}], "weight": 0}
     assert result["tool_call_id"] == "call-bad" and "weight" not in final
 
 

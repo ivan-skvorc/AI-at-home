@@ -6,10 +6,13 @@ import {
   FORMATS,
   SCHEMA,
   SINCE,
+  answeredOnlyBy,
+  answeringModels,
   exportable,
   fence,
   fileName,
   jsonLine,
+  keepRun,
   mapLimit,
   runOutcome,
   runSummary,
@@ -248,7 +251,9 @@ test("OpenAI JSONL: one line per run, a compacted run one per segment, system fi
     content: "You are DeerFlow.",
   });
   assert.deepEqual(first.messages.slice(1), record.segments[0].messages);
-  assert.deepEqual(first.tools, TOOLS);
+  // Tools are a JSON string, so an Arrow loader cannot merge their schemas.
+  assert.equal(typeof first.tools, "string");
+  assert.deepEqual(JSON.parse(first.tools), TOOLS);
   assert.equal(first.metadata.trainable_from, 6);
   assert.equal(first.messages[6].content, "Rendering the plate.");
   assert.equal(first.metadata.segment, 0);
@@ -257,7 +262,7 @@ test("OpenAI JSONL: one line per run, a compacted run one per segment, system fi
   assert.equal(first.metadata.schema, SCHEMA);
   // Every line carries the same metadata keys, so a dataset loader infers one schema.
   assert.deepEqual(Object.keys(first.metadata), Object.keys(second.metadata));
-  assert.deepEqual(second.tools, SHORT_TOOLS);
+  assert.deepEqual(JSON.parse(second.tools), SHORT_TOOLS);
   assert.equal(second.metadata.segment, 1);
   // The context's turns keep weight 0; arguments stay JSON strings.
   assert.equal(first.messages[2].weight, 0);
@@ -472,7 +477,7 @@ test("ShareGPT without reasoning keeps a call's text in the block and drops the 
   );
 });
 
-test("ShareGPT repairs a conversation a stopped run or a queued message left uneven", () => {
+test("ShareGPT repairs a conversation a stopped run or a queued message left uneven, and keeps every answered call", () => {
   const record = {
     ...traceRecord(),
     segments: [
@@ -490,7 +495,7 @@ test("ShareGPT repairs a conversation a stopped run or a queued message left une
             tool_calls: [call("c1", { command: "x" })],
           },
           { role: "tool", tool_call_id: "c1", name: "bash", content: "r1" },
-          // The run was stopped before the model read r1.
+          // A message after a result joins it; a result no call asked for goes.
           { role: "user", content: "Three" },
           { role: "tool", tool_call_id: "zz", name: "bash", content: "stray" },
           { role: "assistant", content: "A" },
@@ -510,10 +515,337 @@ test("ShareGPT repairs a conversation a stopped run or a queued message left une
   assert.equal(lines[0].system, "S\n\nDate: today");
   assert.deepEqual(lines[0].conversations, [
     { from: "human", value: "One\n\nTwo" },
-    { from: "gpt", value: "Trying" },
-    { from: "human", value: "Three" },
+    {
+      from: "function_call",
+      value:
+        '<think>\nTrying\n</think>\n\n{"name":"bash","arguments":{"command":"x"}}',
+    },
+    { from: "observation", value: "r1\n\nThree" },
     { from: "gpt", value: "A\n\nB" },
   ]);
+});
+
+const IMAGES =
+  "Here are the images you've viewed:\n- **iso.png** (image/png)\n[image]";
+const viewCall = (id) => ({
+  id,
+  type: "function",
+  function: {
+    name: "view_image",
+    arguments: JSON.stringify({ image_path: "v1/views/iso.png" }),
+  },
+});
+
+/**
+ * A run that renders, looks at its render and renders again, as export.py
+ * cuts it: call 2's system grew by the host's tool-result note (C, before the
+ * closing date reminder D), the images
+ * ride call 3's request only, so each call is a segment of its own, and each
+ * later segment continues the one before from its `context_from`.
+ */
+function viewRun({ text = true } = {}) {
+  const prompt = { role: "user", content: "A plate" };
+  const a1 = {
+    role: "assistant",
+    content: text ? "I'll render the plate first." : "",
+    reasoning_content: "R1: plan the plate.",
+    tool_calls: [call("call-1", { command: "cadkit render" })],
+  };
+  const t1 = {
+    role: "tool",
+    tool_call_id: "call-1",
+    name: "bash",
+    content: envelope("v1: 1/1 bodies rendered in 0.1 s -> v1"),
+  };
+  const a2 = {
+    role: "assistant",
+    content: text ? "Looking at the views." : "",
+    reasoning_content: "R2: look at the iso view.",
+    tool_calls: [viewCall("call-2")],
+  };
+  const t2 = {
+    role: "tool",
+    tool_call_id: "call-2",
+    name: "view_image",
+    content: "Viewed 1 image.",
+  };
+  const shown = { role: "user", content: IMAGES };
+  const a3 = {
+    role: "assistant",
+    content: "",
+    reasoning_content: "R3: the hole is off; fix it.",
+    tool_calls: [call("call-3", { command: "cadkit render" })],
+  };
+  const t3 = {
+    role: "tool",
+    tool_call_id: "call-3",
+    name: "bash",
+    content: envelope("v2: 1/1 bodies rendered in 0.1 s -> v2"),
+  };
+  const a4 = {
+    role: "assistant",
+    content: "v2 is done.",
+    reasoning_content: "R4: done.",
+  };
+  const context = (message) => ({ ...message, weight: 0 });
+  return {
+    ...traceRecord(),
+    tools: TOOLS,
+    segments: [
+      {
+        system: "S\n\nD",
+        messages: [prompt, a1],
+        trainable_from: 1,
+        context_from: null,
+        continues: false,
+      },
+      {
+        system: "S\n\nC\n\nD",
+        messages: [prompt, context(a1), t1, a2],
+        trainable_from: 3,
+        context_from: 2,
+        continues: true,
+      },
+      {
+        system: "S\n\nC\n\nD",
+        messages: [prompt, context(a1), t1, context(a2), t2, shown, a3],
+        trainable_from: 6,
+        context_from: 4,
+        continues: true,
+      },
+      {
+        system: "S\n\nC\n\nD",
+        messages: [
+          prompt,
+          context(a1),
+          t1,
+          context(a2),
+          t2,
+          context(a3),
+          t3,
+          a4,
+        ],
+        trainable_from: 7,
+        context_from: 6,
+        continues: true,
+      },
+    ],
+  };
+}
+
+test("ShareGPT keeps a view_image call and its result when the host's images follow them, with or without reasoning", () => {
+  // A single context: the images message follows the view_image result in the same request.
+  const record = {
+    ...traceRecord(),
+    segments: [
+      {
+        system: "S",
+        trainable_from: 1,
+        messages: [
+          { role: "user", content: "A plate" },
+          {
+            role: "assistant",
+            content: "",
+            reasoning_content: "Render first.",
+            tool_calls: [call("call-1", { command: "cadkit render" })],
+          },
+          { role: "tool", tool_call_id: "call-1", name: "bash", content: "v1" },
+          {
+            role: "assistant",
+            content: "",
+            reasoning_content: "Look at it.",
+            tool_calls: [viewCall("call-2")],
+          },
+          {
+            role: "tool",
+            tool_call_id: "call-2",
+            name: "view_image",
+            content: "Viewed 1 image.",
+          },
+          { role: "user", content: IMAGES },
+          {
+            role: "assistant",
+            content: "",
+            tool_calls: [call("call-3", { command: "cadkit check" })],
+          },
+          { role: "tool", tool_call_id: "call-3", name: "bash", content: "ok" },
+          { role: "assistant", content: "Done." },
+        ],
+      },
+    ],
+  };
+  for (const reasoning of [true, false]) {
+    const [line] = toShareGPT(record, { reasoning });
+    const turns = line.conversations;
+    assert.deepEqual(
+      turns.map((t) => t.from),
+      [
+        "human",
+        "function_call",
+        "observation",
+        "function_call",
+        "observation",
+        "function_call",
+        "observation",
+        "gpt",
+      ],
+      `reasoning ${reasoning}`,
+    );
+    const called = turns
+      .filter((t) => t.from === "function_call")
+      .map((t) => JSON.parse(t.value.split("</think>\n\n").at(-1)).name);
+    assert.deepEqual(called, ["bash", "view_image", "bash"]);
+    // The images the host added are part of what the view_image call brought back.
+    assert.equal(turns[4].value, `Viewed 1 image.\n\n${IMAGES}`);
+    assert.equal(turns[0].value, "A plate");
+  }
+  // A warning the host adds after a result joins it the same way.
+  const warned = {
+    ...traceRecord(),
+    segments: [
+      {
+        system: "S",
+        trainable_from: 1,
+        messages: [
+          { role: "user", content: "A bracket" },
+          {
+            role: "assistant",
+            content: "",
+            tool_calls: [call("call-1", { command: "cadkit render" })],
+          },
+          { role: "tool", tool_call_id: "call-1", name: "bash", content: "v1" },
+          { role: "user", content: "[LOOP DETECTED] Stop repeating." },
+          { role: "assistant", content: "Done." },
+        ],
+      },
+    ],
+  };
+  const [line] = toShareGPT(warned, { reasoning: false });
+  assert.deepEqual(line.conversations, [
+    { from: "human", value: "A bracket" },
+    {
+      from: "function_call",
+      value: '{"name":"bash","arguments":{"command":"cadkit render"}}',
+    },
+    { from: "observation", value: "v1\n\n[LOOP DETECTED] Stop repeating." },
+    { from: "gpt", value: "Done." },
+  ]);
+});
+
+test("ShareGPT makes a run whose context only grew one structured line, each answer a target once", () => {
+  for (const options of [{ text: true }, { text: false }]) {
+    const record = viewRun(options);
+    const lines = toShareGPT(record);
+    assert.equal(lines.length, 1);
+    const [line] = lines;
+    assert.equal(line.id, `${"a".repeat(32)}/run-2/0`);
+    // The last segment's system, with the host's note the run worked under.
+    assert.equal(line.system, "S\n\nC\n\nD");
+    const turns = line.conversations;
+    assert.deepEqual(
+      turns.map((t) => t.from),
+      [
+        "human",
+        "function_call",
+        "observation",
+        "function_call",
+        "observation",
+        "function_call",
+        "observation",
+        "gpt",
+      ],
+    );
+    assert.equal(turns[0].value, "A plate");
+    assert.ok(!turns[0].value.includes(SINCE));
+    assert.ok(turns[2].value.includes("v1: 1/1 bodies rendered"));
+    assert.equal(turns[4].value, `Viewed 1 image.\n\n${IMAGES}`);
+    assert.ok(turns[6].value.includes("v2: 1/1 bodies rendered"));
+    const thoughts = turns
+      .filter((t) => t.from !== "human" && t.from !== "observation")
+      .map((t) => t.value.match(/^<think>\nR(\d)/)?.[1]);
+    assert.deepEqual(thoughts, ["1", "2", "3", "4"]);
+    assert.equal(turns[7].value, "<think>\nR4: done.\n</think>\n\nv2 is done.");
+  }
+  // OpenAI keeps a line per segment: every trainable turn follows the line's last user message.
+  for (const line of toOpenAI(viewRun())) {
+    const lastUser = line.messages.findLastIndex((m) => m.role === "user");
+    const trained = line.messages
+      .map((m, i) => (m.role === "assistant" && !("weight" in m) ? i : -1))
+      .filter((i) => i >= 0);
+    assert.ok(trained.length > 0);
+    assert.ok(
+      trained.every((i) => i > lastUser && i >= line.metadata.trainable_from),
+    );
+  }
+});
+
+test("a later segment's outcome and Markdown start at the previous answer's results", () => {
+  const record = viewRun();
+  // v1 was rendered by call 1, whose result only the next segment holds.
+  assert.deepEqual(runOutcome(record).versions, [1, 2]);
+  assert.deepEqual(runSummary(record).versions, [1, 2]);
+  const markdown = toMarkdown([
+    { design: record.design, records: [record] },
+  ]).join("");
+  assert.ok(markdown.includes("| Versions | v1, v2 |"));
+  for (const result of ["v1: 1/1 bodies rendered", "v2: 1/1 bodies rendered"])
+    assert.equal(markdown.split(result).length - 1, 1, result);
+  // Each answer once; the images the host added are shown where the model had them.
+  assert.equal(markdown.split("R2: look at the iso view.").length - 1, 1);
+  assert.ok(markdown.includes(`**User**\n\n\`\`\`text\n${IMAGES}`));
+  // A context that only grew is no change of context; the grown system text shows its addition.
+  assert.ok(!markdown.includes("The context changed here"));
+  assert.ok(
+    markdown.includes(
+      "<details><summary>System prompt, added</summary>\n\n```text\nC\n```",
+    ),
+  );
+});
+
+test("ShareGPT lines carry the run's metadata, and the export's filters pick the teacher's finished runs", () => {
+  const [line] = toShareGPT(traceRecord());
+  assert.deepEqual(Object.keys(line), [
+    "id",
+    "conversations",
+    "system",
+    "tools",
+    "metadata",
+  ]);
+  assert.deepEqual(line.metadata.provider_models, ["gpt-oss:120b"]);
+  assert.equal(line.metadata.status, "success");
+  assert.equal(line.metadata.truncated, false);
+  assert.equal(line.metadata.run_id, "run-2");
+  assert.ok(!("trainable_from" in line.metadata));
+
+  const summary = runSummary(traceRecord());
+  assert.equal(keepRun(summary), true);
+  assert.equal(keepRun(summary, { model: "gpt-oss:120b" }), true);
+  assert.equal(keepRun(summary, { model: "qwen3.5:9b" }), false);
+  // A fallback answered one call: the run is not the teacher's alone.
+  const mixed = { ...summary, provider_models: ["gpt-oss:120b", "qwen3.5:9b"] };
+  assert.equal(keepRun(mixed, { model: "gpt-oss:120b" }), false);
+  assert.equal(answeredOnlyBy([], "gpt-oss:120b"), false);
+  assert.equal(
+    keepRun({ ...summary, status: "interrupted" }, { finished: true }),
+    false,
+  );
+  assert.equal(
+    keepRun({ ...summary, truncated: true }, { finished: true }),
+    false,
+  );
+  assert.equal(keepRun(summary, { finished: true }), true);
+  assert.equal(
+    keepRun({ ...summary, versions: [] }, { versions: true }),
+    false,
+  );
+  assert.deepEqual(
+    answeringModels([
+      { runs: 2, provider_models: ["qwen3.5:9b", "gpt-oss:120b"] },
+      { runs: 1, provider_models: ["gpt-oss:120b", 3] },
+      { runs: 0, provider_models: ["never-logged"] },
+    ]),
+    ["gpt-oss:120b", "qwen3.5:9b"],
+  );
 });
 
 test("Markdown: one file with a section per design and per run, prompt first, content fenced", () => {

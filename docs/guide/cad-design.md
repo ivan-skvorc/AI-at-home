@@ -250,13 +250,16 @@ says "No detailed log", or "Detailed log on · no run recorded yet".
      models, status, calls, tokens, model and tool time, versions, tools), the
      system prompt, and each turn from the run's prompt on, with reasoning
      folded in `<details>` and all text in code fences.
-   - **OpenAI chat JSONL**: one line per run, for fine-tuning with tool calls
-     and reasoning.
+   - **OpenAI chat JSONL**: a line per stretch of a run the model saw as one
+     growing conversation, for fine-tuning with tool calls and reasoning.
    - **ShareGPT JSONL (LLaMA-Factory)**: one line per run, in LLaMA-Factory's
      ShareGPT layout, holding only that run's own turns as turns.
-   - **Include reasoning** (on), **Redact secrets** (on) and **Only runs that
+   - **Answered by** (any model): only runs whose every call that model
+     answered, so a fallback model's answers stay out.
+   - **Include reasoning** (on), **Redact secrets** (on), **Only runs that
      made a version** (off): a run counts when its own `cadkit` render output
-     reports a version with at least one body rendered.
+     reports a version with at least one body rendered, and **Only finished
+     runs** (off): runs that ended in success with their whole log.
 3. **Export.** The page fetches each ticked design's runs three at a time, shows
    its progress and stops on **Cancel** or when you leave the Library. It then
    hands one file to the browser and says "Download started", because the
@@ -283,74 +286,117 @@ will run without it), and shows an image as `[image]`.
 
 **The JSONL lines.**
 
-- **OpenAI chat JSONL**: `{"messages": [...], "tools": [...], "metadata": {...}}`.
+- **OpenAI chat JSONL**: `{"messages": [...], "tools": "...", "metadata": {...}}`.
   The system prompt is the first message, then the conversation as the model
-  had it on the run's last call, then its last answer. Assistant messages carry
-  `content`, `reasoning_content` (when the model reasoned and Include reasoning
-  is on) and `tool_calls`, whose `function.arguments` is a JSON string; a tool
-  result is `{"role": "tool", "tool_call_id", "name", "content"}`. Assistant
-  turns from before the run (earlier messages of the design the model had as
-  context) carry `"weight": 0`, and `metadata.trainable_from` is the index of
-  the first message the run produced. From there on, an assistant message is
-  the answer as the model gave it, even where DeerFlow later sent the model a
+  had it on the stretch's last call, then its last answer. Assistant messages
+  carry `content` (`""` beside tool calls when the model wrote no text),
+  `reasoning_content` (when the model reasoned and Include reasoning is on) and
+  `tool_calls`, whose `function.arguments` is a JSON string; a tool result is
+  `{"role": "tool", "tool_call_id", "name", "content"}`. `tools` is the tool
+  list as a JSON string, because a dataset loader that stores lines in Arrow
+  (`datasets`) merges the tools' schemas into one type and gives every tool
+  the others' parameters as `null`. Assistant turns from before the stretch
+  (earlier runs of the design, the run's own earlier steps) carry
+  `"weight": 0`, and `metadata.trainable_from` is the index of the first
+  message the stretch produced. From there on, an assistant message is the
+  answer as the model gave it, even where DeerFlow later sent the model a
   shortened copy (the payload of a blocked file write is elided in later
   requests). A turn whose tool call the provider could not parse keeps that
   call with its raw `arguments`, so its error result still has its call, and
-  carries `"weight": 0` too. A run whose context was compacted or otherwise
-  rewritten while it ran gives one line per stretch the model really saw
-  (`metadata.segment` of `metadata.segments`); so does each step where the
-  model looked at images, because the images ride only that one request. `metadata` has the same keys
-  on every line: the design, the run, the requested model, mode and effort,
+  carries `"weight": 0` too. A new stretch, so a new line
+  (`metadata.segment` of `metadata.segments`), starts wherever the model's
+  context changed other than by its answers and their results: DeerFlow adds
+  a note on tool results to the system prompt once a request holds a tool
+  result (from a design's first run's second call on), adds the images a
+  `view_image` call loaded or a loop or budget warning for one request only,
+  and compaction rewrites the context. So every trained
+  turn of a line comes after the line's last user message, where Qwen-style
+  chat templates write the reasoning. `metadata` has the same keys on every
+  line: the design, the run, the requested model, mode and effort,
   `effective_model` (the configured model), `provider_models` (the names the
   provider answered with), `status`, the times, the versions and `truncated`.
 - **ShareGPT JSONL**: `{"id", "conversations": [{"from", "value"}], "system",
-  "tools"}`, with `from` one of `human`, `gpt`, `function_call` and
-  `observation`, alternating as LLaMA-Factory requires, and `tools` as a JSON
-  string. Reasoning comes first in a turn as `<think>…</think>`. A
-  `function_call` value must be JSON after that block, so the text the model
-  wrote beside a call goes inside the block, after the reasoning; parallel
-  calls are one `function_call` holding a list, and their results one
-  `observation`. LLaMA-Factory trains every `gpt` and `function_call` turn and
-  reads no weight, so a line starts at the run's prompt and holds only the
-  run's own turns: what came before (earlier runs, a compacted summary) is
-  text in `system` after "Earlier in this conversation:", and turns an earlier
-  line of the same run already holds follow the prompt as text after "Since
-  then:". Each answer is a training target in one line only. A turn whose
-  tool call the provider could not parse is left out with its result.
+  "tools", "metadata"}`, with `from` one of `human`, `gpt`, `function_call`
+  and `observation`, alternating as LLaMA-Factory requires, `tools` as a JSON
+  string, and `metadata` as in the OpenAI lines without `trainable_from`.
+  Reasoning comes first in a turn as `<think>…</think>`. A `function_call`
+  value must be JSON after that block, so the text the model wrote beside a
+  call goes inside the block, after the reasoning; parallel calls are one
+  `function_call` holding a list, and their results one `observation`, which
+  also holds what DeerFlow added after them (the images a `view_image` call
+  loaded, a warning). LLaMA-Factory trains every `gpt` and `function_call`
+  turn and reads no weight, so a line is one whole run from its prompt on,
+  each step a structured turn: what came before (earlier runs) is text in
+  `system` after "Earlier in this conversation:". A run whose context was
+  compacted gives one line per context; after the compaction the prompt is
+  followed, as text after "Since then:", by the turns the previous line
+  already holds. Each answer is a training target in one line only. A turn
+  whose tool call the provider could not parse is left out with its result.
 
 Prefer the OpenAI format when the student model should learn tool calls with
-their reasoning. Filter lines on `metadata` before training: drop runs a
-fallback model answered (`provider_models`), runs that did not finish
-(`status`) and runs marked `truncated`.
+their reasoning. Keep only the teacher's whole runs: pick it under **Answered
+by** and tick **Only finished runs**, or filter the lines of either format on
+`metadata` (`provider_models`, `status`, `truncated`) before training.
 
 ### Loading an export for training
 
-These are facts about outside tools that DeerFlow does not test; check them
-against the version you install before a long training run.
+These are facts about outside tools that DeerFlow does not test. The TRL and
+LLaMA-Factory lines were checked once by hand, with transformers 5.6, datasets
+4.0, TRL 0.24, LLaMA-Factory 0.9.5 and the Qwen3 and Qwen3.5 templates; the
+Axolotl line comes from Axolotl 0.21's source. Check them against the version
+you install before a long training run.
 
-- **First, render one line with your model's template.** In Python with
-  `transformers`, `tokenizer.apply_chat_template(line["messages"],
-  tools=line["tools"], tokenize=False)` on the model you will train shows
-  whether the template takes `reasoning_content` (Qwen3-style templates write it
-  as `<think>`, some only for turns after the last user message), tool calls
-  with `arguments` as a string (parse them to objects if it wants a mapping)
-  and the tool list.
-- **TRL** (`SFTTrainer`): load the OpenAI file with
-  `datasets.load_dataset("json", data_files=...)`; it reads the `messages`
-  column as a conversation and, in recent versions, `tools` as the tool list.
-  It does not read `weight`, so it trains the `weight: 0` turns as well: with
-  several runs of one design, the earlier runs' answers are trained again in
-  every later run's line. Drop those turns before training, or train on the
-  ShareGPT file, whose lines hold each answer once. `assistant_only_loss=True`
-  needs a chat template with generation markers.
+- **Parse `tools` and `arguments` when you render, never before you load.**
+  Qwen3.5 templates iterate `arguments` as a mapping and fail on a string, so
+  render-time code parses both; parsed objects stored back into an Arrow
+  dataset come out with the other tools' and calls' keys as `null`, which the
+  template then writes into the prompt. `datasets` also gives every message
+  the keys of all others, as `null`, which is why the code below drops them.
+- **TRL** (`SFTTrainer`) cannot take the file as it is: `tools` is a string,
+  and TRL reads no `weight`, so it would train the earlier runs' answers again
+  in every later line. Turn each OpenAI line into a prompt and a completion,
+  split at `metadata.trainable_from`, and TRL trains the completion only. The
+  completion holds the stretch's tool results too; for a loss on the model's
+  turns alone use LLaMA-Factory. The ShareGPT file is for LLaMA-Factory only:
+  TRL keeps its `human` and `gpt` roles, which chat templates do not know.
+
+  ```python
+  import json
+  from datasets import load_dataset
+
+  def to_text(line, tokenizer):
+      tools = json.loads(line["tools"])
+      messages = []
+      for message in line["messages"]:
+          message = {k: v for k, v in message.items() if v is not None and k != "weight"}
+          for call in message.get("tool_calls", []):
+              try:
+                  call["function"]["arguments"] = json.loads(call["function"]["arguments"])
+              except ValueError:  # a call the provider could not parse
+                  call["function"]["arguments"] = {}
+          messages.append(message)
+      k = line["metadata"]["trainable_from"]
+      prompt = tokenizer.apply_chat_template(messages[:k], tools=tools, tokenize=False)
+      full = tokenizer.apply_chat_template(messages, tools=tools, tokenize=False)
+      return {"prompt": prompt, "completion": full[len(prompt):]}
+
+  dataset = load_dataset("json", data_files="cad-design-logs.openai.jsonl", split="train")
+  dataset = dataset.map(to_text, fn_kwargs={"tokenizer": tokenizer}, remove_columns=dataset.column_names)
+  ```
+
+  Check that `full` starts with `prompt` for your model's template before a
+  long run; it does for the Qwen3 and Qwen3.5 templates.
 - **LLaMA-Factory**: list the ShareGPT file in `dataset_info.json` with
   `"formatting": "sharegpt"` and `"columns": {"messages": "conversations",
   "system": "system", "tools": "tools"}`; the `from` values are its default
-  tags. Pick the template that matches the model you train.
+  tags, and it ignores the `metadata` column. Pick the template that matches
+  the model you train (`qwen3_5` for Qwen3.5).
 - **Axolotl**: the OpenAI file with `type: chat_template` and
-  `field_messages: messages`. Its per-message training flag is named by
-  `message_field_training`; point it at `weight`, or convert the field, if you
-  want context turns left out of the loss.
+  `field_messages: messages`; it parses the `tools` and `arguments` strings
+  itself, and refuses a line whose call the provider could not parse, so drop
+  those lines (an assistant turn with `weight: 0` after `trainable_from`)
+  first. Its per-message training flag is named by `message_field_training`;
+  point it at `weight` to leave context turns out of the loss.
 
 ## What a version holds
 

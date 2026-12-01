@@ -7,11 +7,17 @@ converts it to a file format. Its parts:
   effective config model from the host's assembly evidence and the provider
   models the calls reported, with counts, tokens and times.
 - ``segments``: the run as training examples. A segment is a stretch of calls
-  whose requests only grew: same system text, same tools, each call's messages
-  starting with the previous call's. Compaction or a new date reminder start
-  the next one. Its ``messages`` are the last call's request plus that call's
-  answer, in OpenAI chat form (assistant ``reasoning_content`` and
-  ``tool_calls`` with JSON-string ``arguments``); assistant turns before
+  whose requests only grew by answers and tool results: same system text, same
+  tools, each call's messages starting with the previous call's, and no user
+  message added. Compaction, a new date reminder, a system text that grew (the
+  host adds its tool-result note once a request holds a tool result) or a
+  message the host adds for one request (the images a view_image call loaded,
+  a loop or budget warning) start the next one. So every trainable turn of a
+  segment comes after its last user message, where Qwen-style chat templates
+  write reasoning. Its ``messages`` are the last call's request plus that
+  call's answer, in OpenAI chat form (assistant ``reasoning_content``, and
+  ``tool_calls`` with JSON-string ``arguments`` beside ``content`` that is
+  ``""`` when the model wrote no text); assistant turns before
   ``trainable_from`` came from an earlier context and carry ``"weight": 0``.
   From ``trainable_from`` on, an assistant turn is the answer as recorded, not
   a later request's copy of it, which the host may have rewritten (a blocked
@@ -19,6 +25,13 @@ converts it to a file format. Its parts:
   call the provider could not parse keeps it, with its raw arguments, so its
   tool result still has its call, and carries ``"weight": 0``.
   A segment lists ``tools`` only when they differ from the record's.
+  ``context_from`` is the first message after the previous segment's last
+  answer (its tool results, and what the host added, come from there), or
+  None. ``continues`` says the segment goes on with the previous one's
+  conversation: the same tools, a system text equal or grown by one added
+  passage, and the messages before that answer the previous segment's, less
+  those it had for one request only. A rewritten context (compaction) does not
+  continue.
 - ``calls``: every attempt, retries and failures included, for filtering.
 
 What the student model will not see is removed by default: secrets in the
@@ -32,6 +45,7 @@ and read only when ``images`` is set (``image_refs``).
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
@@ -161,13 +175,20 @@ def _content(content: Any, clean: _Clean, *, context: bool, images: Mapping[str,
     return joiner.join(part["text"] for part in parts)
 
 
+def role_of(dump: Any) -> str | None:
+    """A stored message's OpenAI role, or None for a kind it has none for."""
+    if not isinstance(dump, Mapping):
+        return None
+    kind = dump.get("type")
+    return _ROLES.get(dump.get("role") if kind == "chat" else kind)
+
+
 def openai_message(dump: Mapping[str, Any], clean: _Clean, *, images: Mapping[str, Any] | None, reasoning: Mapping[str, str]) -> dict[str, Any] | None:
     """One stored LangChain message dump in OpenAI chat form, or None for a kind it has no form for.
 
     ``images`` holds the image bodies when images are exported, else None.
     """
-    kind = dump.get("type")
-    role = _ROLES.get(dump.get("role") if kind == "chat" else kind)
+    role = role_of(dump)
     if role is None:
         return None
     if role in ("system", "user"):
@@ -189,7 +210,8 @@ def openai_message(dump: Mapping[str, Any], clean: _Clean, *, images: Mapping[st
         if isinstance(call, Mapping)
     ]
     calls += invalid
-    message: dict[str, Any] = {"role": "assistant", "content": text if text or not calls else None}
+    # Content stays a string beside tool calls: Qwen templates concatenate it, and null breaks them.
+    message: dict[str, Any] = {"role": "assistant", "content": text}
     # The request's copy of an earlier answer may have lost its reasoning; the recorded answer has it.
     thought = reasoning_of(dump) or reasoning.get(str(dump.get("id") or ""), "")
     if thought:
@@ -234,6 +256,14 @@ def _usable(call: Mapping[str, Any], bodies: Mapping[str, Any]) -> bool:
     return call["ok"] and call["complete"] and all(isinstance(sha, str) and sha in bodies for sha in shas)
 
 
+def _grows(call: Mapping[str, Any], previous: Mapping[str, Any], bodies: Mapping[str, Any]) -> bool:
+    """Whether ``call``'s request is ``previous``'s plus answers and tool results, no user message among them."""
+    before = previous["message_shas"]
+    if (call["system_sha"], call["tools_sha"]) != (previous["system_sha"], previous["tools_sha"]) or call["message_shas"][: len(before)] != before:
+        return False
+    return not any(role_of(bodies[sha]) == "user" for sha in call["message_shas"][len(before) :])
+
+
 def _groups(calls: Sequence[Mapping[str, Any]], bodies: Mapping[str, Any]) -> list[list[Mapping[str, Any]]]:
     """The final good attempt of each call, grouped into segments whose requests only grew."""
     final: dict[int, Mapping[str, Any]] = {}
@@ -242,12 +272,45 @@ def _groups(calls: Sequence[Mapping[str, Any]], bodies: Mapping[str, Any]) -> li
             final[call["seq"]] = call
     groups: list[list[Mapping[str, Any]]] = []
     for seq in sorted(final):
-        call, previous = final[seq], groups[-1][-1] if groups else None
-        if previous is not None and (call["system_sha"], call["tools_sha"]) == (previous["system_sha"], previous["tools_sha"]) and call["message_shas"][: len(previous["message_shas"])] == previous["message_shas"]:
+        call = final[seq]
+        if groups and _grows(call, groups[-1][-1], bodies):
             groups[-1].append(call)
         else:
             groups.append([call])
     return groups
+
+
+def grew(before: str, after: str) -> bool:
+    """Whether ``after`` is ``before`` with one passage added anywhere.
+
+    The host adds its tool-result note once a request holds a tool result,
+    before the date reminder that closes the system text.
+    """
+    head = len(os.path.commonprefix([before, after]))
+    tail = len(os.path.commonprefix([before[::-1], after[::-1]]))
+    return len(after) >= len(before) and head + tail >= len(before)
+
+
+def _link(first: Mapping[str, Any], previous: Mapping[str, Any], bodies: Mapping[str, Any]) -> tuple[int | None, bool]:
+    """Where a segment's first request holds the previous segment's last answer, and whether it continues it.
+
+    Returns the position just after that answer's copy (found by message id;
+    None when the request no longer holds it) and whether the segment goes on
+    with the same conversation: same tools, a system text that only grew
+    (``grew``), and the messages before the copy the previous request's own.
+    Messages the previous request had after them rode that request only.
+    """
+    answer = bodies[previous["response_sha"]]
+    answer_id = answer.get("id") if isinstance(answer, Mapping) else None
+    shas = first["message_shas"]
+    at = None
+    if isinstance(answer_id, str) and answer_id:
+        at = next((i for i in range(len(shas) - 1, -1, -1) if isinstance(bodies[shas[i]], Mapping) and bodies[shas[i]].get("id") == answer_id), None)
+    if at is None:
+        return None, False
+    system, before = bodies[first["system_sha"]], bodies[previous["system_sha"]]
+    grown = isinstance(system, str) and isinstance(before, str) and grew(before, system)
+    return at + 1, grown and first["tools_sha"] == previous["tools_sha"] and shas[:at] == previous["message_shas"][:at]
 
 
 def needed_bodies(calls: Sequence[Mapping[str, Any]]) -> set[str]:
@@ -281,15 +344,18 @@ def build_record(
     segments, segment_of = [], {}
     for index, group in enumerate(groups):
         first, last = group[0], group[-1]
+        after, continues = _link(first, groups[index - 1][-1], bodies) if index else (None, False)
         dumps = [bodies[sha] for sha in last["message_shas"]] + [bodies[last["response_sha"]]]
-        messages, trainable_from = [], None
+        messages, trainable_from, context_from = [], None, None
         for position, dump in enumerate(dumps):
             if position == len(first["message_shas"]):
                 trainable_from = len(messages)
+            if position == after:
+                context_from = len(messages)
             if not isinstance(dump, Mapping):
                 continue
             answer = answers.get(str(dump.get("id") or "")) if position >= len(first["message_shas"]) else None
-            if answer is not None and _ROLES.get(dump.get("type")) == "assistant":
+            if answer is not None and role_of(dump) == "assistant":
                 dump = as_answered(dump, answer)
             message = openai_message(dump, clean, images=images, reasoning=reasoning)
             if message is None:
@@ -297,7 +363,14 @@ def build_record(
             if message["role"] == "assistant" and position < len(first["message_shas"]):
                 message["weight"] = 0
             messages.append(message)
-        segment: dict[str, Any] = {"system": clean.text(note(str(bodies[last["system_sha"]])), context=True), "messages": messages, "trainable_from": trainable_from, "calls": [call["seq"] for call in group]}
+        segment: dict[str, Any] = {
+            "system": clean.text(note(str(bodies[last["system_sha"]])), context=True),
+            "messages": messages,
+            "trainable_from": trainable_from,
+            "context_from": context_from,
+            "continues": continues,
+            "calls": [call["seq"] for call in group],
+        }
         if last["tools_sha"] != tools_sha:
             segment["tools"] = clean.data(bodies[last["tools_sha"]])
         segments.append(segment)
