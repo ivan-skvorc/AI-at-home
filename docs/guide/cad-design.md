@@ -433,15 +433,18 @@ you install before a long training run.
   long run; it does for the Qwen3 and Qwen3.5 templates.
 - **Sequence length.** Every line opens with DeerFlow's whole system prompt
   and tool list, about 50 KB of text or roughly 12,000 tokens, before the
-  first user turn, and a long run adds tens of thousands more. The tools'
-  defaults are far shorter: LLaMA-Factory's `cutoff_len` is 2048 and TRL's
-  `SFTConfig.max_length` is 1024. Neither stops with an error. LLaMA-Factory
-  keeps each answer and cuts what came before it down to the start of the
-  system prompt, so the answer is trained without the user's request and the
-  line's later turns are dropped; TRL cuts from the end, so the completion
-  goes and nothing is trained. Set `cutoff_len` or `max_length` above your
-  longest line (`longest` above, measured with the model's own tokenizer):
-  at least about 16,000 for short runs, more for long ones.
+  first user turn. The skill the model reads first adds about 10 KB, so even
+  a short run (the skill read and two renders) comes to about 16,000 tokens,
+  and a long run to tens of thousands. The tools' defaults are far shorter:
+  LLaMA-Factory's `cutoff_len` is 2048 and TRL's `SFTConfig.max_length` is
+  1024. Neither stops with an error. LLaMA-Factory keeps each answer and cuts
+  what came before it down to the start of the system prompt, so the answer
+  is trained without the user's request and the line's later turns are
+  dropped; TRL cuts from the end, so the completion goes and nothing is
+  trained. Set `cutoff_len` or `max_length` above your longest line, measured
+  with the model's own tokenizer (`longest` above). A ShareGPT line holds
+  about what its run's last OpenAI line holds, so the OpenAI export of the
+  same runs measures both.
 - **LLaMA-Factory**: list the ShareGPT file in `dataset_info.json` with
   `"formatting": "sharegpt"` and `"columns": {"messages": "conversations",
   "system": "system", "tools": "tools"}`; the `from` values are its default
