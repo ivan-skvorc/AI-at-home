@@ -130,6 +130,14 @@ half is in its [ROADMAP.md](https://github.com/ivan-skvorc/FrontalRobotomy/blob/
 training into this fork: item 67's level 3 asks FrontalRobotomy to queue a run, and the
 run stays there. That decision stays under *Deliberately not*.
 
+Item **69** came from the owner's question on 2026-12-01, once the CAD design page recorded
+detailed logs for distillation: can the skills a run uses follow the model that runs it?
+It answers for CAD design runs first, from a research pass over published CAD skills made
+the same day. The texts that pass collected are kept, unused, in
+[docs/skill-library/cad/](docs/skill-library/cad/README.md) with the research report; the
+design every phase of the item shares is
+[docs/model-aware-skills.md](docs/model-aware-skills.md).
+
 ---
 
 ## At a glance
@@ -191,6 +199,10 @@ Open items, one line each. The full orchestrator prompts follow.
 - **68. A coding agent built from specialists** — the lead cuts the work into chunks, a
   specialist drafts each, a `coder` on a bigger model cleans it up, and the lead finishes
   the whole.
+- **69. Skills chosen by model** — a CAD design run gets the skill text its model can use,
+  chosen from what the host already knows about the model: a compact path and a loop card
+  for every local model (the class decides, not the window), today's brief for the cloud
+  models until a bench shows better, after a shared pass rewrites the skill for every model.
 
 **Suggested order for 19–25.** Voice first (19), since it is the one missing modality and it
 closes a live privacy leak. Then the injection boundary (23), *before* anything widens the
@@ -220,6 +232,11 @@ in the Ollama this fork lists. 66 any time; it needs nothing from FrontalRobotom
 useful without it. 67 once FrontalRobotomy's runtime exists (its items 21, 22, 28, 35 and 37).
 68 last, and only if FrontalRobotomy's item 34 shows that a small model drafting and a big
 one cleaning up saves anything.
+
+**69** can start any time, in its own order: the shared skill pass first, and before any
+teacher run is recorded for distillation; then the model signal, the selector and the
+bench, each its own pull request. Item 37 should take the same model signal rather than
+add a second one.
 
 ---
 
@@ -1746,6 +1763,148 @@ named as such.
 
 ---
 
+## 69. Skills chosen by model
+
+**Goal** — A run gets the skill text its model can use, chosen automatically from what the
+host already knows about that model, with CAD design runs as the first user. A shared
+skill pass first rewrites `cad-modeling` and its references for every model, cloud
+included. Then every local model gets a compact path through the skill and a short loop
+card that survives compaction: the class decides, not the window, so the teacher and the
+student see the same text even when VRAM sizing gives them large windows. A cloud model
+keeps today's brief (`standard`) until a bench shows that a longer one does better; the
+owner can pin any model and switch the routing off. Every run
+records which text it had, so the Library can tell one teacher trace's system text from
+another's.
+
+**Why it fits** — The owner's words (2026-12-01): "Is there a way to automate which skills
+get used depending on which model is used? … Of the cloud models, I'll primarily use Claude
+Opus, GPT Astra and Grok 4.7 for CAD and locally Qwen 27B (until the smaller one is tuned)
+or GPT OSS 120." The design page (FORK.md §58) sends one brief and one skill to all five.
+On a synced 32K Ollama entry compaction starts at 10,118 message tokens, and reading the
+skill with its four references costs 7,039 of them (measured 2026-12-01); the cloud entries
+compact at 32,000, and their models hold 500K–1M tokens. After compaction the brief stays in
+the system message and the skill body does not. A research pass over published CAD skills
+the same day ([docs/skill-library/cad/](docs/skill-library/cad/README.md)) found none
+written for, or shown to work on, small local models; the only measured gains came from
+short idiom and worked-example prompts, on the stock Qwen3.5 9B the student starts from
+(Prompt to Bench, single-body tasks). Distillation needs the teacher (gpt-oss-120b) and the
+student (a small Qwen) to see the same system text, so a per-model choice has to guarantee
+that rather than break it.
+
+**Depends on** — nothing shipped. FORK.md §58 (the design page, its trace recorder and the
+Library export), §47 (the small-window switch it reuses) and §55 (skill learning, through
+which repair patterns already reach the skill). Item 37 should take its `prompt_profile`
+from the same model signal. Item 65's `fr-` rule: a tuned student that must chat and call
+tools is named without that prefix.
+
+**Scope**
+
+- **One skill, several briefs.** `skills/public/cad-modeling` stays one package read
+  through one path. What varies is the design brief `DesignMode` appends at
+  `MODEL_LOGICAL`: `standard` (today's `DESIGN_BRIEF`, byte for byte, and the fallback for
+  anything unknown); `compact` (standard, a loop card and a short reading line: `SKILL.md`,
+  the "not Python" card and a worked example before the first write, the other references
+  only at their step, `SKILL.md` again after a summary); and `extended` (standard, the card
+  and an eager reading line, for large windows). A model without tools is told it cannot do
+  design work. Each variant is a static string, so the system message stays cacheable.
+- **A shared skill pass first.** The research report's recommendations 1, 2, 5–9, 11 and
+  the text of 13 land in `SKILL.md` and its references for every model: a parse pass before
+  each render, sizes compared with the requirements, fix rules a small model can count, a
+  trimmed core with absolute paths, asserts and echoed pose values, a new worked example and
+  a CadQuery page checked against 2.7.0. It adds no fixed token, and it lands before any
+  teacher run is recorded.
+- **The model signal is data the host already has.** A new `AgentBuildContext.model:
+  ModelTraits` (extension API 0.2.17, every field defaulted) carries the resolved,
+  authorized model's name and id, whether it is local (`use` is `ChatOllama`), tools,
+  vision, thinking, its window class and compaction trigger after the clamp, and its size on
+  disk. It is a narrow projection like `HostPolicySnapshot`, never `AppConfig`. Item 69 adds
+  no field to model entries: the Ollama sync rewrites a synced entry's block, and an
+  undeclared key is forwarded to the provider. Item 37's `prompt_profile:` stays item 37's
+  design.
+- **The extension chooses, with a pure function.** A new `variants.py` in the CAD extension
+  picks, in order: routing off gives `standard`; no tools gives the no-tools note; Ultracode
+  options on the run give `standard`; then a config pin by exact name or family key, a
+  measured verdict, and the class default (local `compact`; cloud and unknown `standard`);
+  and last a clamp that steps down until the reading path fits the compaction room. Teacher
+  and student share one local verdict, so their system text matches. The family key (the
+  model id lower-cased, vendor prefix dropped, `:` `.` `_` folded to `-`, compared whole)
+  only pools evidence and matches pins: `gpt-oss-120b` never matches `gpt-oss-20b`, and
+  `grok-4.7` never matches `grok-4.20`.
+- **The owner's five models at the start.** Claude Opus 5.5, GPT-6.2 Astra and Grok 4.7,
+  each on its direct and its OpenRouter entry, start on `standard`, with `extended` as the
+  challenger, benched Grok first (cheapest) and Astra last. Qwen 27B (assumed
+  `qwen3.6:27b`) and gpt-oss-120b start on `compact`, and the tuned student gets it by
+  being local. The tags and capabilities are re-checked with `ollama show` before the
+  selector ships.
+- **The choice holds for the run.** It is made at the run's first model call and cached per
+  design and run, like the narration decision. A run that is not a design run never reads
+  the store.
+- **Pins and a switch.** `variants: {routing, pins, local_class}` in the cad-design block
+  under `plugins:`, defaults in code and a commented example in `config.example.yaml`, so
+  there is no `config_version` bump. `routing: off` restores today's brief for every model.
+  PyYAML reads an unquoted `off` as `False`, so the config check reads `False` as `"off"`,
+  as `config/memory_config.py` does for `mode: off`; a plain string check would fail
+  `install()` and take the whole design page down with the switch meant to make it safe.
+- **Recorded.** Each run stores its variant, the reason, the window class and the family
+  key, in the trace and the `cad-design.trace/1` export; the Library shows them beside
+  "Answered by" and filters on them. The export keeps the loop card and still strips only
+  `DETAIL_NOTE`.
+- **A bench decides, never a guess.** Owner-started only: 6–8 single-body and 4 multi-body
+  tasks, each graded by cadkit's numbers against an `expect.json` (bodies, bounds within
+  0.5 mm, closed solids, checks, print problems, a call budget), one run at a time, grouped
+  by model, cancellable. `extended` replaces `standard` only on superiority (a one-sided
+  sign test at p ≤ 0.1 and no more hard failures); `compact` stays for the local class on
+  non-inferiority. A verdict goes stale when the variant text or the model changes.
+  Ordinary runs are shown as advisory evidence and never change routing. Prompt to Bench's
+  `run_bench.py` stays an outside probe, run from its own clone.
+- **Phases, each its own pull request.** The shared skill pass; the model signal; the
+  variants, selector and record; the bench; then extras measured one at a time (tool
+  parity, a numeric eye check for text-only models, a design-state line, a design-run tool
+  subset). The collection, this item and the design doc are done.
+- **What it costs every request.** A request that is not a design run: 0 tokens, as the CAD
+  rule above requires. `standard` adds 0. `compact` and `extended` add an estimated 110–310
+  fixed tokens to a design run, with the card under 600 characters, which leaves Ultra at
+  least 1,135 tokens under `FIXED_REQUEST_ALLOWANCE_TOKENS` on a 32K window (estimates of
+  2026-12-01; the change re-measures and dates them). Ultracode design runs, already over,
+  get `standard`. `ModelTraits` costs no prompt token.
+- **The collected texts are inputs, not skills.** `docs/skill-library/cad/` informs the
+  wording; nothing there is loaded, and wording that stays close to a source carries its
+  credit (Prompt to Bench's text is CC BY 4.0).
+
+**Key files** — `skills/public/cad-modeling/`, `tests/skills/test_cad_modeling.py`,
+`docker/sandbox-cad/smoke.sh`,
+`backend/packages/extension-api/deerflow_extension_api/` (`contracts.py`, `placement.py`,
+`__init__.py`), `backend/packages/harness/deerflow/extensions/policy.py`,
+`backend/packages/harness/deerflow/agents/lead_agent/agent.py`,
+`backend/packages/harness/deerflow/agents/middlewares/tool_error_handling_middleware.py`,
+`examples/deerflow-extension-cad-design/deerflow_extension_cad_design/` (`notes.py`,
+`middleware.py`, `__init__.py`, a new `variants.py`, `traces.py` and `trace_middleware.py`
+for the run record in `trace_runs`, `export.py`, `store.py` for page pins and unlogged
+runs), `examples/deerflow-extension-cad-design/ui/` with `build.mjs`, which builds it into
+the package's `static/dist`, the extension's snapshot under `backend/extensions/sources/`, `backend/tests/test_context_fit_critical.py`,
+`config.example.yaml`, `docs/guide/cad-design.md`, FORK.md §58, and
+[docs/model-aware-skills.md](docs/model-aware-skills.md), which holds the full design, the
+phases with their tests, the risks and the owner's open decisions.
+
+**Done when** — the shared skill pass lands with its tests and smoke render, and
+`test_context_fit_critical.py` passes unchanged; an extension built without the new field
+still loads, and `ModelTraits` reports locality, window class and compaction room correctly
+for the six cloud entries, a synced `gpt-oss:120b` and `qwen3.6:27b`, a hand entry on
+`ChatOllama` and a model without tools; `standard` is byte-identical to today's brief and
+`routing: off` restores it everywhere, including written unquoted in `config.yaml`, loaded
+through `safe_load_guarded` and handed to `install()`; the selector's table test covers the five models at
+their default and VRAM-sized windows, pins, the clamp, Ultracode options and unknown
+traits; a design run on `gpt-oss:120b` reaches the model with `compact` through the real
+lead-agent assembly; every mode fits the 32K allowance with every variant except the two
+Ultracode modes, which send exactly `standard`; non-design runs read nothing from the store;
+the Library shows and exports each run's variant and reason; the bench grades fixture runs,
+applies the sign test and marks stale verdicts; and on the owner's RTX 3090 rig, a bench
+round of `compact` against `standard` on gpt-oss-120b and Qwen 27B, then `extended` against
+`standard` on Grok 4.7, has dated results in FORK.md §58 — the acceptance check, named as
+such.
+
+---
+
 ## Deliberately not on this roadmap
 
 **GPU passthrough into the sandbox container.** The shipped media work (FORK.md §23)
@@ -1881,3 +2040,18 @@ sampling, FEA (the loop works the loads out by hand), DXF export, parameter slid
 left the design page with the browser renderer, and a slider that re-renders would start a
 container render on every drag), and remixing uploaded STEP files have low measured value
 for this user now, and each needs new UI.
+
+**A collected CAD skill loaded as a live skill.** The published CAD skills in
+`docs/skill-library/cad/` were written for other tools (an MCP server, the `cad` CLI,
+agentcad, FreeCAD), and some tell the agent to install them. None was shown to work on a
+small local model. Loaded beside `cad-modeling`, each would add an index line to every
+small-window request and a second procedure that contradicts the first. They stay text
+that item 69 reads; what it adopts is written into `cad-modeling` in this repository's own
+words, with credit where the wording stays close.
+
+**A separate public skill per model or family.** A `cad-modeling-local` beside
+`cad-modeling` would put a second name into every small-window request, where the tightest
+mode has about 190 tokens to spare (measured 2026-12-01: 188 under the 12,000 allowance,
+Double Plus Ultracode with `shared_workspace: read`, through `test_context_fit_critical.py`'s
+own helpers). It would also split `cadkit.py`'s documentation in two, and drift. Item 69 keeps one skill and varies the brief that points into it. A generic
+`SKILL.<profile>.md` sibling waits until a second skill needs text per model.
