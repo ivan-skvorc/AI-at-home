@@ -413,14 +413,16 @@ class Designs:
 
         ``choice`` is the model, mode and effort of the design's last prompt (or
         what it was created with), for the page's controls; ``detailed`` is
-        whether its detailed log is on.
+        whether its detailed log is on, and ``log_full`` whether that log has
+        reached its size limit, so new calls are no longer stored.
         """
         owner = self._owner(context)
         design_id = _id(payload, "design_id")
         design = await self._call(self.store.get_design, owner, design_id)
         choice = await self._call(self.store.choice, owner, design_id)
         detailed = await self._call(self.traces.detailed, design_id)
-        return {"design": design, "folder": FOLDER, "container": self.sandbox.container, "choice": choice, "detailed": detailed}
+        full = await self._call(self.traces.full, design_id) if detailed else False
+        return {"design": design, "folder": FOLDER, "container": self.sandbox.container, "choice": choice, "detailed": detailed, "log_full": full}
 
     async def rename_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         if not isinstance(payload.get("title"), str):
@@ -560,10 +562,19 @@ class Designs:
         return {"detailed": await self._call(self.traces.set_detailed, owner, design_id, on)}
 
     async def library(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
-        """The owner's live designs, each with its log's switch and size (the trash is left out)."""
-        designs = await self._call(self.store.list_designs, self._owner(context))
-        stats = await self._call(self.traces.stats, [design["id"] for design in designs])
-        return {"designs": [{**{key: design[key] for key in ("id", "title", "thread_id", "updated_at")}, **stats[design["id"]]} for design in designs]}
+        """The owner's live designs, each with its log's switch, size and whether it is full.
+
+        ``trash`` lists the trashed designs that still hold a log: their logs
+        count toward the owner's cap, so the page offers to clear them.
+        """
+        owner = self._owner(context)
+        designs = await self._call(self.store.list_designs, owner)
+        trashed = await self._call(self.store.list_designs, owner, trash=True)
+        stats = await self._call(self.traces.stats, [design["id"] for design in [*designs, *trashed]])
+        return {
+            "designs": [{**{key: design[key] for key in ("id", "title", "thread_id", "updated_at")}, **stats[design["id"]]} for design in designs],
+            "trash": [{"id": design["id"], "title": design["title"], "runs": stats[design["id"]]["runs"], "bytes": stats[design["id"]]["bytes"]} for design in trashed if stats[design["id"]]["bytes"] > 0],
+        }
 
     async def trace_runs(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         """The design's logged runs, oldest first, with their counts and sizes."""
@@ -581,6 +592,8 @@ class Designs:
         evidence = await self._host_read(getattr(runs, "configuration_evidence", None), thread_id=design["thread_id"], run_id=run_id)
         current = await self._host_read(runs.get, thread_id=design["thread_id"], run_id=run_id)
         status = getattr(current, "status", None)
+        # A run the host capped (model length, loop, tokens, safety) ends as success with a reason.
+        stop_reason = getattr(current, "stop_reason", None)
 
         def build() -> dict[str, Any]:
             calls = self.traces.calls(design["id"], run_id)
@@ -588,13 +601,15 @@ class Designs:
             # Images are bodies of their own, read only when they are exported.
             if options["images"]:
                 bodies.update(self.traces.bodies(design["id"], image_refs(bodies.values())))
-            return build_record(design=design, run=run, calls=calls, bodies=bodies, evidence=evidence, status=status if isinstance(status, str) else None, options=options)
+            return build_record(
+                design=design, run=run, calls=calls, bodies=bodies, evidence=evidence, status=status if isinstance(status, str) else None, options=options, stop_reason=stop_reason if isinstance(stop_reason, str) and stop_reason else None
+            )
 
         return {"record": await self._call(build)}
 
     async def clear_trace(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
-        """Remove the design's logged runs; its switch stays as it is."""
-        design = await self._call(self.store.get_design, self._owner(context), _id(payload, "design_id"))
+        """Remove the design's logged runs, in the Trash too (its log counts toward the cap); its switch stays as it is."""
+        design = await self._call(self.store.get_design, self._owner(context), _id(payload, "design_id"), deleted=None)
         await self._call(self.traces.clear, design["id"])
         return {"cleared": True}
 

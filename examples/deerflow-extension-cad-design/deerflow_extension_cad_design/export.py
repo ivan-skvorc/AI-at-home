@@ -10,29 +10,41 @@ converts it to a file format. Its parts:
   whose requests only grew by answers and tool results: same system text, same
   tools, each call's messages starting with the previous call's, and no user
   message added. Compaction, a new date reminder, a system text that grew (the
-  host adds its tool-result note once a request holds a tool result) or a
-  message the host adds for one request (the images a view_image call loaded,
-  a loop or budget warning) start the next one. So every trainable turn of a
-  segment comes after its last user message, where Qwen-style chat templates
-  write reasoning. Its ``messages`` are the last call's request plus that
-  call's answer, in OpenAI chat form (assistant ``reasoning_content``, and
-  ``tool_calls`` with JSON-string ``arguments`` beside ``content`` that is
-  ``""`` when the model wrote no text); assistant turns before
-  ``trainable_from`` came from an earlier context and carry ``"weight": 0``.
-  From ``trainable_from`` on, an assistant turn is the answer as recorded, not
-  a later request's copy of it, which the host may have rewritten (a blocked
-  write's payload is elided in every later request). A turn holding a tool
-  call the provider could not parse keeps it, with its raw arguments, so its
-  tool result still has its call, and carries ``"weight": 0``.
+  host adds its tool-result note once a request holds a tool result), the
+  host's durable-context message changing (it lists the skills the model read
+  and the files tool output named, so it appears after the skill read and
+  changes after each render) or a message the host adds for one request (the
+  images a view_image call loaded, a loop or budget warning) start the next
+  one. So every trainable turn of a segment comes after its last user message,
+  where Qwen-style chat templates write reasoning. Its ``messages`` are the
+  last call's request plus that call's answer, in OpenAI chat form (assistant
+  ``reasoning_content``, and ``tool_calls`` with JSON-string ``arguments``
+  beside ``content`` that is ``""`` when the model wrote no text); assistant
+  turns before ``trainable_from`` came from an earlier context and carry
+  ``"weight": 0``. From ``trainable_from`` on, an assistant turn is the answer
+  as recorded, not a later request's copy of it, which the host may have
+  rewritten (a blocked write's payload is elided in every later request). A
+  turn holding a tool call the provider could not parse keeps it, with its raw
+  arguments, so its tool result still has its call, and carries ``"weight": 0``.
   A segment lists ``tools`` only when they differ from the record's.
-  ``context_from`` is the first message after the previous segment's last
-  answer (its tool results, and what the host added, come from there), or
-  None. ``continues`` says the segment goes on with the previous one's
-  conversation: the same tools, a system text equal or grown by one added
-  passage, and the messages before that answer the previous segment's, less
-  those it had for one request only. A rewritten context (compaction) does not
-  continue.
+  ``durable_context`` lists the positions in ``messages`` of the host's
+  durable-context message (``additional_kwargs.durable_context_data``), a user
+  message the host builds anew for every request. ``context_from`` is the
+  first message after the previous segment's last answer (its tool results,
+  and what the host added, come from there), or None. ``continues`` says the
+  segment goes on with the previous one's conversation: the same tools, a
+  system text equal or grown by passages the host added (``grew``), and the
+  messages before that answer the previous segment's, less those it had for
+  one request only and the durable-context message on either side. A rewritten
+  context (compaction) does not continue.
+- ``ending``: when the run's last model call failed or was stopped, what it
+  had been sent after the last answer (the results the run never answered),
+  as context only, and its error; else None.
 - ``calls``: every attempt, retries and failures included, for filtering.
+
+``run.stop_reason`` is the host's reason for ending a run it capped (a
+model-length, loop, token or safety cap ends it as ``success`` with a
+reason), so a filter on finished runs can leave such runs out.
 
 What the student model will not see is removed by default: secrets in the
 shapes of API keys, tokens and PEM private keys (``redact``), the user's
@@ -183,6 +195,17 @@ def role_of(dump: Any) -> str | None:
     return _ROLES.get(dump.get("role") if kind == "chat" else kind)
 
 
+#: The host's durable-context message (DurableContextMiddleware): a hidden user message
+#: built anew for every request, at its head, from the run's state.
+DURABLE_CONTEXT = "durable_context_data"
+
+
+def durable(dump: Any) -> bool:
+    """Whether a stored message is the host's durable-context message, which is context, not conversation."""
+    extra = dump.get("additional_kwargs") if isinstance(dump, Mapping) else None
+    return isinstance(extra, Mapping) and extra.get(DURABLE_CONTEXT) is True
+
+
 def openai_message(dump: Mapping[str, Any], clean: _Clean, *, images: Mapping[str, Any] | None, reasoning: Mapping[str, str]) -> dict[str, Any] | None:
     """One stored LangChain message dump in OpenAI chat form, or None for a kind it has no form for.
 
@@ -280,15 +303,26 @@ def _groups(calls: Sequence[Mapping[str, Any]], bodies: Mapping[str, Any]) -> li
     return groups
 
 
-def grew(before: str, after: str) -> bool:
-    """Whether ``after`` is ``before`` with one passage added anywhere.
+def _paragraphs_kept(before: str, after: str) -> bool:
+    """Whether ``before``'s paragraphs appear in ``after`` in order, with others between them."""
+    remaining = iter(after.split("\n\n"))
+    return all(any(paragraph == candidate for candidate in remaining) for paragraph in before.split("\n\n"))
 
-    The host adds its tool-result note once a request holds a tool result,
-    before the date reminder that closes the system text.
+
+def grew(before: str, after: str) -> bool:
+    """Whether ``after`` is ``before`` with passages added.
+
+    One passage added anywhere, or whole paragraphs added between ``before``'s
+    paragraphs. The host adds its tool-result note once a request holds a
+    tool result, before the date reminder that closes the system text, and the
+    durable-context authority contract at its end at the same call, once the
+    model has read a skill.
     """
+    if len(after) < len(before):
+        return False
     head = len(os.path.commonprefix([before, after]))
     tail = len(os.path.commonprefix([before[::-1], after[::-1]]))
-    return len(after) >= len(before) and head + tail >= len(before)
+    return head + tail >= len(before) or _paragraphs_kept(before, after)
 
 
 def _link(first: Mapping[str, Any], previous: Mapping[str, Any], bodies: Mapping[str, Any]) -> tuple[int | None, bool]:
@@ -298,7 +332,10 @@ def _link(first: Mapping[str, Any], previous: Mapping[str, Any], bodies: Mapping
     None when the request no longer holds it) and whether the segment goes on
     with the same conversation: same tools, a system text that only grew
     (``grew``), and the messages before the copy the previous request's own.
-    Messages the previous request had after them rode that request only.
+    Messages the previous request had after them rode that request only. The
+    host's durable-context message is left out on both sides: it is rebuilt
+    for every request, appears once a skill is read and changes whenever tool
+    output names a new file.
     """
     answer = bodies[previous["response_sha"]]
     answer_id = answer.get("id") if isinstance(answer, Mapping) else None
@@ -310,7 +347,32 @@ def _link(first: Mapping[str, Any], previous: Mapping[str, Any], bodies: Mapping
         return None, False
     system, before = bodies[first["system_sha"]], bodies[previous["system_sha"]]
     grown = isinstance(system, str) and isinstance(before, str) and grew(before, system)
-    return at + 1, grown and first["tools_sha"] == previous["tools_sha"] and shas[:at] == previous["message_shas"][:at]
+    mine = [sha for sha in shas[:at] if not durable(bodies[sha])]
+    theirs = [sha for sha in previous["message_shas"] if not durable(bodies[sha])]
+    return at + 1, grown and first["tools_sha"] == previous["tools_sha"] and mine == theirs[: len(mine)]
+
+
+def _ending(calls: Sequence[Mapping[str, Any]], groups: Sequence[Sequence[Mapping[str, Any]]], bodies: Mapping[str, Any]) -> tuple[list[Any], str | None] | None:
+    """The run's last call when it failed after the last usable one: what it was sent after that answer, and its error.
+
+    The failed request holds the tool results of the last answer, which no
+    segment has (a segment ends at an answer). They are the run's evidence of
+    what that answer did, a render's version among them.
+    """
+    last = calls[-1] if calls else None
+    if last is None or last["ok"] or (groups and last["seq"] <= groups[-1][-1]["seq"]):
+        return None
+    error = last["error"]
+    sent = next((call for call in reversed(calls) if call["seq"] == last["seq"] and call["complete"] and all(sha in bodies for sha in call["message_shas"])), None)
+    if sent is None or not groups:
+        return [], error
+    answer = bodies.get(groups[-1][-1]["response_sha"])
+    answer_id = answer.get("id") if isinstance(answer, Mapping) else None
+    shas = sent["message_shas"]
+    at = next((i for i in range(len(shas) - 1, -1, -1) if isinstance(answer_id, str) and answer_id and isinstance(bodies[shas[i]], Mapping) and bodies[shas[i]].get("id") == answer_id), None)
+    if at is None:
+        return [], error
+    return [bodies[sha] for sha in shas[at + 1 :] if not durable(bodies[sha])], error
 
 
 def needed_bodies(calls: Sequence[Mapping[str, Any]]) -> set[str]:
@@ -330,6 +392,7 @@ def build_record(
     evidence: Mapping[str, Any] | None,
     status: str | None,
     options: Mapping[str, bool],
+    stop_reason: str | None = None,
 ) -> dict[str, Any]:
     clean = _Clean(options)
     note: Callable[[str], str] = strip_detail_note if options["strip_detail_note"] else (lambda text: text)
@@ -346,7 +409,7 @@ def build_record(
         first, last = group[0], group[-1]
         after, continues = _link(first, groups[index - 1][-1], bodies) if index else (None, False)
         dumps = [bodies[sha] for sha in last["message_shas"]] + [bodies[last["response_sha"]]]
-        messages, trainable_from, context_from = [], None, None
+        messages, trainable_from, context_from, host = [], None, None, []
         for position, dump in enumerate(dumps):
             if position == len(first["message_shas"]):
                 trainable_from = len(messages)
@@ -362,6 +425,8 @@ def build_record(
                 continue
             if message["role"] == "assistant" and position < len(first["message_shas"]):
                 message["weight"] = 0
+            if durable(dump):
+                host.append(len(messages))
             messages.append(message)
         segment: dict[str, Any] = {
             "system": clean.text(note(str(bodies[last["system_sha"]])), context=True),
@@ -369,6 +434,7 @@ def build_record(
             "trainable_from": trainable_from,
             "context_from": context_from,
             "continues": continues,
+            "durable_context": host,
             "calls": [call["seq"] for call in group],
         }
         if last["tools_sha"] != tools_sha:
@@ -376,6 +442,11 @@ def build_record(
         segments.append(segment)
         segment_of.update({id(call): index for call in group})
     final = [call for group in groups for call in group]
+    ending: dict[str, Any] | None = None
+    if (unanswered := _ending(calls, groups, bodies)) is not None:
+        sent, error = unanswered
+        converted = (openai_message(dump, clean, images=images, reasoning=reasoning) for dump in sent if isinstance(dump, Mapping))
+        ending = {"messages": [message for message in converted if message is not None], "error": clean.text(error) if error else None}
     tool_ms = sum(max(0, after["started_ms"] - before["started_ms"] - before["latency_ms"]) for before, after in zip(final, final[1:], strict=False) if before["tool_calls"])
     return {
         "schema": SCHEMA,
@@ -387,6 +458,7 @@ def build_record(
             "started_at": run["started_at"],
             "ended_at": run["ended_at"],
             "status": status,
+            "stop_reason": stop_reason,
             "fidelity": "detailed",
             "requested": run["requested"],
             "effective_model": evidence.get("model") if isinstance(evidence, Mapping) and isinstance(evidence.get("model"), str) else None,
@@ -404,6 +476,7 @@ def build_record(
         },
         "tools": clean.data(bodies[tools_sha]) if tools_sha else [],
         "segments": segments,
+        "ending": ending,
         "calls": [
             {
                 "seq": call["seq"],

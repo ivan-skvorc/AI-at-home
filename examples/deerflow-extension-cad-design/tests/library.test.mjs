@@ -250,22 +250,44 @@ test("OpenAI JSONL: one line per run, a compacted run one per segment, system fi
     role: "system",
     content: "You are DeerFlow.",
   });
-  assert.deepEqual(first.messages.slice(1), record.segments[0].messages);
-  // Tools are a JSON string, so an Arrow loader cannot merge their schemas.
+  // Every assistant message has weight and reasoning_content: an Arrow loader
+  // fixes the fields from the file's first block, so none may first appear later.
+  assert.deepEqual(
+    first.messages.slice(1),
+    record.segments[0].messages.map((m) =>
+      m.role === "assistant"
+        ? {
+            ...m,
+            reasoning_content: m.reasoning_content ?? "",
+            weight: m.weight ?? 1,
+          }
+        : m,
+    ),
+  );
+  for (const line of lines)
+    for (const m of line.messages.filter((m) => m.role === "assistant")) {
+      assert.equal(typeof m.reasoning_content, "string");
+      assert.ok(m.weight === 0 || m.weight === 1);
+    }
+  // Tools and metadata are JSON strings, so an Arrow loader cannot merge their
+  // schemas or type a column from a null or an empty list.
   assert.equal(typeof first.tools, "string");
+  assert.equal(typeof first.metadata, "string");
   assert.deepEqual(JSON.parse(first.tools), TOOLS);
-  assert.equal(first.metadata.trainable_from, 6);
+  const meta = JSON.parse(first.metadata);
+  assert.equal(meta.trainable_from, 6);
   assert.equal(first.messages[6].content, "Rendering the plate.");
-  assert.equal(first.metadata.segment, 0);
-  assert.equal(first.metadata.segments, 2);
-  assert.deepEqual(first.metadata.versions, [2]);
-  assert.equal(first.metadata.schema, SCHEMA);
-  // Every line carries the same metadata keys, so a dataset loader infers one schema.
-  assert.deepEqual(Object.keys(first.metadata), Object.keys(second.metadata));
+  assert.equal(meta.segment, 0);
+  assert.equal(meta.segments, 2);
+  assert.deepEqual(meta.versions, [2]);
+  assert.equal(meta.schema, SCHEMA);
+  // Every line carries the same metadata keys.
+  assert.deepEqual(Object.keys(meta), Object.keys(JSON.parse(second.metadata)));
   assert.deepEqual(JSON.parse(second.tools), SHORT_TOOLS);
-  assert.equal(second.metadata.segment, 1);
-  // The context's turns keep weight 0; arguments stay JSON strings.
+  assert.equal(JSON.parse(second.metadata).segment, 1);
+  // The context's turns keep weight 0, the line's own 1; arguments stay JSON strings.
   assert.equal(first.messages[2].weight, 0);
+  assert.equal(first.messages[6].weight, 1);
   assert.equal(
     first.messages[6].tool_calls[0].function.arguments,
     '{"command":"cadkit render"}',
@@ -281,6 +303,7 @@ test("OpenAI JSONL without reasoning drops reasoning_content only", () => {
   assert.ok(first.messages.every((m) => !("reasoning_content" in m)));
   assert.equal(first.messages[6].tool_calls.length, 1);
   assert.equal(first.messages[2].weight, 0);
+  assert.equal(first.messages[6].weight, 1);
 });
 
 test("ShareGPT JSONL alternates human and model turns the way LLaMA-Factory checks them", () => {
@@ -770,12 +793,11 @@ test("ShareGPT makes a run whose context only grew one structured line, each ans
   for (const line of toOpenAI(viewRun())) {
     const lastUser = line.messages.findLastIndex((m) => m.role === "user");
     const trained = line.messages
-      .map((m, i) => (m.role === "assistant" && !("weight" in m) ? i : -1))
+      .map((m, i) => (m.role === "assistant" && m.weight === 1 ? i : -1))
       .filter((i) => i >= 0);
     assert.ok(trained.length > 0);
-    assert.ok(
-      trained.every((i) => i > lastUser && i >= line.metadata.trainable_from),
-    );
+    const from = JSON.parse(line.metadata).trainable_from;
+    assert.ok(trained.every((i) => i > lastUser && i >= from));
   }
 });
 
@@ -811,11 +833,14 @@ test("ShareGPT lines carry the run's metadata, and the export's filters pick the
     "tools",
     "metadata",
   ]);
-  assert.deepEqual(line.metadata.provider_models, ["gpt-oss:120b"]);
-  assert.equal(line.metadata.status, "success");
-  assert.equal(line.metadata.truncated, false);
-  assert.equal(line.metadata.run_id, "run-2");
-  assert.ok(!("trainable_from" in line.metadata));
+  const meta = JSON.parse(line.metadata);
+  assert.deepEqual(meta.provider_models, ["gpt-oss:120b"]);
+  assert.equal(meta.status, "success");
+  assert.equal(meta.stop_reason, null);
+  assert.equal(meta.finished, true);
+  assert.equal(meta.truncated, false);
+  assert.equal(meta.run_id, "run-2");
+  assert.ok(!("trainable_from" in meta));
 
   const summary = runSummary(traceRecord());
   assert.equal(keepRun(summary), true);
