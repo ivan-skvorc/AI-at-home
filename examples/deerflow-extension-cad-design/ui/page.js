@@ -17,7 +17,43 @@ import {
   versionNumbers,
   viewImages,
 } from "./files.js";
-import { appendOnly, endedWithoutVersion, pickVersion } from "./outcomes.js";
+import {
+  choiceOf,
+  designKey,
+  initialOf,
+  recordsNoReasoning,
+} from "./choice.js";
+import {
+  emptyHistory,
+  endedTurnStays,
+  liveView,
+  mergeRows,
+  needsOlder,
+  newestSeq,
+  pageOf,
+  rowKey,
+  userRows,
+} from "./history.js";
+import {
+  FORMATS,
+  SCHEMA,
+  answeredOnlyBy,
+  answeringModels,
+  exportable,
+  fileName,
+  jsonLine,
+  keepRun,
+  mapLimit,
+  markdownDesign,
+  markdownHead,
+  markdownRun,
+  noLineReason,
+  runSummary,
+  selectionState,
+  toOpenAI,
+  toShareGPT,
+} from "./library.js";
+import { endedWithoutVersion, pickVersion } from "./outcomes.js";
 import {
   assistantMessages,
   createRunState,
@@ -45,7 +81,22 @@ const TABS = ["preview", "views", "checks", "code", "files"];
 const THUMB_CONCURRENCY = 3;
 /** A card this close below the list's visible part starts its thumbnail. */
 const THUMB_MARGIN = "200px";
+/** Messages per page of the conversation (the action's default and its ceiling is 200). */
+const HISTORY_PAGE = 100;
+/** A reload reads at most this many pages back to meet the rows already shown. */
+const WALK_PAGES = 10;
+/** While a run streams, the newest page is read again this long after a tool answered. */
+const HISTORY_MS = 600;
+/** After a run ends, the feed may still hold back its last answer: look again this often. */
+const SETTLE_TRIES = 3;
+const SETTLE_MS = 1500;
+/** Logged runs fetched at once by an export, like the thumbnails. */
+const EXPORT_CONCURRENCY = 3;
+/** A download's object URL is released this long after the click hands it to the browser. */
+const REVOKE_MS = 60_000;
 
+const isRecord = (value) =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
 const element = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -109,7 +160,8 @@ export function mountPage(root, context) {
           : `${number.format(size / 1024 / 1024)} MiB`;
 
   const S = {
-    trash: false,
+    // "designs", "library" or "trash": what the list view shows.
+    view: "designs",
     container: true,
     design: null,
     folder: designFolder(null),
@@ -119,8 +171,19 @@ export function mountPage(root, context) {
     follow: true,
     loaded: null,
     hidden: new Set(),
-    messages: [],
+    // The open design's conversation: rows shown, the cursor for older ones, where they came from.
+    history: emptyHistory(),
+    loadingOlder: false,
+    // Follow the bottom on the next render (a design opened, a prompt sent).
+    stick: false,
     run: null,
+    // The run that just ended, shown until the history holds what it streamed.
+    finished: null,
+    detailed: false,
+    // The open design's log is full: its calls are counted but no longer stored.
+    logFull: false,
+    // The Library's designs, and the trashed designs whose logs still take space.
+    library: { designs: [], trash: [], selected: new Set(), job: null },
     tab: "preview",
     phone: "preview",
     narrow: false,
@@ -165,20 +228,106 @@ export function mountPage(root, context) {
   const listView = element("div", "design");
   const listBar = element("header", "bar");
   const listTitle = element("h1", "", text.designs);
-  const trashToggle = button(text.trash, () => {
-    S.trash = !S.trash;
-    trashToggle.setAttribute("aria-pressed", String(S.trash));
-    loadList();
-  });
-  trashToggle.setAttribute("aria-pressed", "false");
+  // Library and Trash are views of the list; pressing the pressed one goes back to Designs.
+  const viewToggle = (key, label) => {
+    const node = button(label, () => setView(S.view === key ? "designs" : key));
+    node.setAttribute("aria-pressed", "false");
+    return node;
+  };
+  const libraryToggle = viewToggle("library", text.library);
+  const trashToggle = viewToggle("trash", text.trash);
   const newButton = button(text.newDesign, () => createDesign(), "primary");
-  listBar.append(listTitle, element("span", "grow"), trashToggle, newButton);
+  listBar.append(
+    listTitle,
+    element("span", "grow"),
+    libraryToggle,
+    trashToggle,
+    newButton,
+  );
   const listBanner = element("div");
   const listNotice = element("div", "notice");
   listNotice.hidden = true;
   listNotice.setAttribute("role", "status");
+
+  // The Library's export bar: select all, what is ticked, the format and its options.
+  const checkbox = (label, checked) => {
+    const node = element("label", "tick");
+    const input = element("input");
+    input.type = "checkbox";
+    input.checked = checked;
+    node.append(input, element("span", "", label));
+    return { node, input };
+  };
+  const libraryBar = element("div", "library-bar");
+  libraryBar.hidden = true;
+  const selectAll = checkbox(text.selectAll, false);
+  const selectionLine = element("span", "muted");
+  const formatLabel = element("label", "field");
+  const formatSelect = element("select");
+  // Export formats only: this is not a model picker (MODEL_PICKER.md).
+  formatSelect.setAttribute("aria-label", text.format);
+  for (const key of Object.keys(FORMATS))
+    formatSelect.append(new Option(text.formats[key], key));
+  formatLabel.append(element("span", "muted", text.format), formatSelect);
+  const reasoningOption = checkbox(text.includeReasoning, true);
+  const redactOption = checkbox(text.redactSecrets, true);
+  const versionsOption = checkbox(text.onlyVersions, false);
+  const finishedOption = checkbox(text.onlyFinished, false);
+  // A filter on the models that answered logged runs (renderLibrary fills it),
+  // not a model picker (MODEL_PICKER.md): a run passes when that model answered
+  // every one of its calls, so a fallback's answers stay out.
+  const modelLabel = element("label", "field");
+  const modelSelect = element("select");
+  modelSelect.setAttribute("aria-label", text.answeredBy);
+  modelSelect.append(new Option(text.anyModel, ""));
+  modelLabel.append(element("span", "muted", text.answeredBy), modelSelect);
+  const exportButton = button(text.exportLogs, () => exportLogs(), "primary");
+  const cancelExport = button(text.cancel, () => {
+    if (S.library.job) S.library.job.cancelled = true;
+  });
+  cancelExport.hidden = true;
+  // Deletes the ticked designs' logged runs for good; their switches stay as they are.
+  const clearButton = button(text.clearLogs, () => clearLogs());
+  const exportStatus = element("span", "muted status");
+  exportStatus.setAttribute("role", "status");
+  const libraryRow = element("div", "row");
+  libraryRow.append(
+    selectAll.node,
+    selectionLine,
+    element("span", "grow"),
+    formatLabel,
+    exportButton,
+    cancelExport,
+    clearButton,
+  );
+  const optionsRow = element("div", "row");
+  optionsRow.append(
+    modelLabel,
+    reasoningOption.node,
+    redactOption.node,
+    versionsOption.node,
+    finishedOption.node,
+    exportStatus,
+  );
+  libraryBar.append(
+    element("p", "muted", text.libraryNote),
+    libraryRow,
+    optionsRow,
+  );
+  // The Library's checkboxes by design id, so select-all can tick them.
+  const libraryBoxes = new Map();
+  // The Clear log buttons of trashed designs' logs, disabled while a job runs.
+  const trashButtons = new Set();
+  selectAll.input.addEventListener("change", () => {
+    const { all } = selectionState(S.library.designs, S.library.selected);
+    S.library.selected = new Set(
+      all ? [] : S.library.designs.filter(exportable).map((d) => d.id),
+    );
+    renderSelection();
+  });
+
   const list = element("ul", "list");
-  listView.append(listBar, listBanner, listNotice, list);
+  listView.append(listBar, listBanner, listNotice, libraryBar, list);
 
   const designView = element("div", "design");
   designView.hidden = true;
@@ -186,6 +335,10 @@ export function mountPage(root, context) {
   const back = button(`← ${text.backToDesigns}`, () => closeDesign());
   const title = element("h1");
   const renameButton = button(text.rename, () => renameDesign(S.design, title));
+  // The design's detailed log: every model call of its runs, recorded in full for the Library.
+  const detailButton = button(text.detailed, () => toggleDetailed());
+  detailButton.setAttribute("aria-pressed", "false");
+  detailButton.title = text.detailedHelp;
   const runStatus = element("span", "muted");
   runStatus.setAttribute("role", "status");
   // The chat header's token and cost indicator for this design's conversation,
@@ -203,6 +356,7 @@ export function mountPage(root, context) {
     title,
     renameButton,
     element("span", "grow"),
+    detailButton,
     runStatus,
     usageSlot,
   );
@@ -230,30 +384,52 @@ export function mountPage(root, context) {
   const messages = element("div", "messages");
   messages.setAttribute("role", "log");
   messages.setAttribute("aria-live", "polite");
-  // History is appended to, never rebuilt while it only grows, so assistive
-  // technology announces new turns once; the streaming turn below it is
-  // redrawn per frame under aria-busy and announced when the run ends.
+  // History rows are inserted in place, never rebuilt while the design stays
+  // open, so assistive technology announces new turns once; the streaming
+  // turn below it is redrawn per frame under aria-busy and announced when
+  // the run ends.
+  const earlierButton = button(
+    text.showEarlier,
+    () => loadHistory({ older: true }),
+    "earlier",
+  );
+  earlierButton.hidden = true;
   const historyBox = element("div", "history");
   const liveBox = element("div", "live");
-  messages.append(historyBox, liveBox);
-  let shownIds = [];
+  messages.append(earlierButton, historyBox, liveBox);
+  // A failed load keeps what is shown and offers to try again.
+  const historyNotice = element("div", "notice");
+  historyNotice.hidden = true;
+  historyNotice.setAttribute("role", "status");
+  const historyRetry = button(text.retry, () => {
+    historyNotice.hidden = true;
+    loadHistory({ older: historyRetry.dataset.older === "true" });
+  });
+  historyNotice.append(
+    element("span", "", text.errors.history),
+    " ",
+    historyRetry,
+  );
   const composer = element("form", "composer");
   const viewingNote = element("div", "muted viewing");
   viewingNote.hidden = true;
+  const detailHint = element("div", "muted viewing");
+  detailHint.hidden = true;
+  // Said while the design's log is on and full, so a run is not taken as recorded.
+  const fullHint = element("div", "viewing error");
+  fullHint.hidden = true;
   const promptBox = element("textarea");
   promptBox.placeholder = text.promptPlaceholder;
   promptBox.setAttribute("aria-label", text.promptPlaceholder);
   promptBox.maxLength = 8000;
   // The chat composer's model picker, mode and reasoning effort, drawn by the
-  // host; an older host has none, and the server's default model and mode apply.
+  // host for the open design under its own key (mountControls); an older host
+  // has none, and the server's default model and mode apply.
   const runControls = element("div", "run-controls");
+  runControls.hidden = true;
   let controls = null;
-  try {
-    controls = context.composerControls?.mount(runControls) ?? null;
-  } catch {
-    controls = null;
-  }
-  runControls.hidden = !controls;
+  // The last choice shown or sent, in memory only: a new design starts from it.
+  let lastChoice = null;
   const stopButton = button(text.stop, () => stopRun());
   stopButton.hidden = true;
   const sendButton = element("button", "primary", text.send);
@@ -265,8 +441,8 @@ export function mountPage(root, context) {
     stopButton,
     sendButton,
   );
-  composer.append(viewingNote, promptBox, composerRow);
-  chat.append(messages, composer);
+  composer.append(viewingNote, detailHint, fullHint, promptBox, composerRow);
+  chat.append(historyNotice, messages, composer);
 
   const divider = element("button", "divider");
   divider.type = "button";
@@ -512,30 +688,51 @@ export function mountPage(root, context) {
 
   // -- list view ---------------------------------------------------------------------
 
+  function setView(next) {
+    // Leaving the Library stops its export between two requests.
+    if (S.library.job && next !== "library") S.library.job.cancelled = true;
+    S.view = next;
+    libraryToggle.setAttribute("aria-pressed", String(next === "library"));
+    trashToggle.setAttribute("aria-pressed", String(next === "trash"));
+    listTitle.textContent = next === "library" ? text.library : text.designs;
+    loadList();
+  }
+
   async function loadList() {
     // A newer list (or an opened design) replaces this one's work: a slow
-    // list_designs never draws over a newer answer.
+    // answer never draws over a newer one, whichever view asked.
     const work = startThumbs();
+    const shown = S.view;
     setNotice(listNotice, null);
+    libraryBar.hidden = shown !== "library";
     list.replaceChildren(element("li", "empty", text.loading));
     let loaded;
     try {
-      loaded = await call("list_designs", { trash: S.trash });
+      loaded =
+        shown === "library"
+          ? await call("library", {})
+          : await call("list_designs", { trash: shown === "trash" });
     } catch (error) {
       if (work !== thumbWork) return;
       stopThumbs();
       list.replaceChildren();
       failNotice(listNotice, error);
+      if (shown === "library") renderLibrary(work, []);
       return;
     }
     if (work !== thumbWork) return;
+    if (shown === "library") {
+      renderLibrary(work, loaded?.designs, loaded?.trash);
+      return;
+    }
     S.container = loaded?.container !== false;
     renderBanner();
     const designs = loaded?.designs;
+    const trash = shown === "trash";
     list.replaceChildren();
     if (!Array.isArray(designs) || !designs.length) {
       list.append(
-        element("li", "empty", S.trash ? text.emptyTrash : text.emptyList),
+        element("li", "empty", trash ? text.emptyTrash : text.emptyList),
       );
       return;
     }
@@ -554,7 +751,7 @@ export function mountPage(root, context) {
       thumb?.setAttribute("aria-hidden", "true");
       const shown = [thumb, name, meta].filter(Boolean);
       const actions = element("div", "actions");
-      if (S.trash) {
+      if (trash) {
         card.append(...shown);
         actions.append(
           button(text.restore, () => designAction("restore_design", design)),
@@ -578,22 +775,393 @@ export function mountPage(root, context) {
       }
       card.append(actions);
       list.append(card);
-      if (!thumb) continue;
-      const cached = thumbs.get(design.id);
-      if (cached && cached.stamp === design.updated_at)
-        showThumb(thumb, meta, time, design, cached.value);
-      else
-        work.watch(thumb, async () => {
-          let value;
-          try {
-            value = await thumbOf(design, work.signal);
-          } catch {
-            // Aborted, or the folder could not be listed: a blank box, no notice.
-            return;
-          }
-          if (work === thumbWork) showThumb(thumb, meta, time, design, value);
-        });
+      if (thumb) watchThumb(work, thumb, meta, time, design);
     }
+  }
+
+  /** A card's thumbnail: the cached one for this updated_at, else looked up once in view. */
+  function watchThumb(work, thumb, meta, time, design) {
+    const cached = thumbs.get(design.id);
+    if (cached && cached.stamp === design.updated_at)
+      showThumb(thumb, meta, time, design, cached.value);
+    else
+      work.watch(thumb, async () => {
+        let value;
+        try {
+          value = await thumbOf(design, work.signal);
+        } catch {
+          // Aborted, or the folder could not be listed: a blank box, no notice.
+          return;
+        }
+        if (work === thumbWork) showThumb(thumb, meta, time, design, value);
+      });
+  }
+
+  // -- the Library ----------------------------------------------------------------------
+
+  /**
+   * The Library's cards: a tick box per design with a log, its thumbnail and
+   * its log's size, and whether the log is full. Then the trashed designs
+   * whose logs still count toward the owner's space, each with Clear log.
+   */
+  function renderLibrary(work, designs, trash = []) {
+    S.library.designs = (Array.isArray(designs) ? designs : []).filter(
+      (design) => isRecord(design) && ID.test(design.id ?? ""),
+    );
+    S.library.trash = (Array.isArray(trash) ? trash : []).filter(
+      (design) => isRecord(design) && ID.test(design.id ?? ""),
+    );
+    const kept = new Set(
+      S.library.designs.filter(exportable).map((design) => design.id),
+    );
+    S.library.selected = new Set(
+      [...S.library.selected].filter((id) => kept.has(id)),
+    );
+    // The model filter offers the models that answered; a choice still offered stays.
+    const chosen = modelSelect.value;
+    const names = answeringModels(S.library.designs);
+    modelSelect.replaceChildren(
+      new Option(text.anyModel, ""),
+      ...names.map((name) => new Option(name, name)),
+    );
+    modelSelect.value = names.includes(chosen) ? chosen : "";
+    libraryBoxes.clear();
+    trashButtons.clear();
+    list.replaceChildren();
+    if (!S.library.designs.length)
+      list.append(element("li", "empty", text.emptyLibrary));
+    for (const design of S.library.designs) {
+      const ok = exportable(design);
+      const card = element("li", ok ? "card" : "card off");
+      // The label names the box with the title: the thumbnail is decorative.
+      const pick = element("label", "open");
+      const box = element("input");
+      box.type = "checkbox";
+      box.disabled = !ok;
+      box.checked = S.library.selected.has(design.id);
+      box.addEventListener("change", () => {
+        if (box.checked) S.library.selected.add(design.id);
+        else S.library.selected.delete(design.id);
+        renderSelection();
+      });
+      libraryBoxes.set(design.id, box);
+      const thumb =
+        files && ID.test(design.thread_id ?? "")
+          ? element("span", "thumb")
+          : null;
+      thumb?.setAttribute("aria-hidden", "true");
+      const row = element("span", "pick");
+      row.append(box, element("span", "name", design.title || text.untitled));
+      pick.append(...[thumb, row].filter(Boolean));
+      const time = formatTime(design.last_at ?? design.updated_at);
+      const meta = element("span", "meta", time);
+      const models = Array.isArray(design.provider_models)
+        ? design.provider_models.filter((m) => typeof m === "string")
+        : [];
+      const stats = element(
+        "span",
+        ok ? "meta stats" : "meta stats muted",
+        ok
+          ? text.logStats(
+              design.runs,
+              bytes(design.bytes) || "0 B",
+              models.join(", "),
+            )
+          : design.detailed === true
+            ? text.logOnNoRuns
+            : text.noLog,
+      );
+      card.append(pick, meta, stats);
+      // Its calls are counted but no longer stored: the export would miss them.
+      if (design.full === true)
+        card.append(element("span", "meta stats error", text.logFull));
+      list.append(card);
+      if (thumb) watchThumb(work, thumb, meta, time, design);
+    }
+    if (S.library.trash.length) {
+      const head = element("li", "section");
+      head.append(
+        element("h2", "", text.trashLogs),
+        element("p", "muted", text.trashLogsNote),
+      );
+      list.append(head);
+    }
+    for (const design of S.library.trash) {
+      const card = element("li", "card off trashed");
+      const clear = button(text.clearLog, () => clearTrashedLog(design));
+      trashButtons.add(clear);
+      const actions = element("div", "actions");
+      actions.append(clear);
+      card.append(
+        element("span", "name", design.title || text.untitled),
+        element(
+          "span",
+          "meta stats",
+          text.logStats(design.runs, bytes(design.bytes) || "0 B", ""),
+        ),
+        actions,
+      );
+      list.append(card);
+    }
+    renderSelection();
+  }
+
+  /** Clear a trashed design's log after a confirm; it frees the owner's log space. */
+  async function clearTrashedLog(design) {
+    if (S.library.job) return;
+    if (!window.confirm(text.confirmClear(1, design.title || text.untitled)))
+      return;
+    const job = { cancelled: false, clearing: true };
+    S.library.job = job;
+    renderSelection();
+    setExportStatus(text.clearing);
+    let failed = false;
+    try {
+      await call("clear_trace", { design_id: design.id });
+    } catch {
+      failed = true;
+    } finally {
+      if (S.library.job === job) S.library.job = null;
+    }
+    if (signal.aborted) return;
+    setExportStatus(failed ? text.errors.clear : text.cleared(1), failed);
+    if (S.view === "library") loadList();
+    else renderSelection();
+  }
+
+  /** The select-all box, the count and size line, and what the export bar allows now. */
+  function renderSelection() {
+    const state = selectionState(S.library.designs, S.library.selected);
+    const busy = !!S.library.job;
+    selectAll.input.checked = state.all;
+    selectAll.input.indeterminate = state.some;
+    selectAll.input.disabled = busy || !state.exportable;
+    selectionLine.textContent = text.selection(state.count, bytes(state.bytes));
+    for (const [id, box] of libraryBoxes) {
+      box.checked = S.library.selected.has(id);
+      const design = S.library.designs.find((d) => d.id === id);
+      box.disabled = busy || !exportable(design);
+    }
+    exportButton.disabled = busy || !state.count;
+    clearButton.disabled = busy || !state.count;
+    for (const clear of trashButtons) clear.disabled = busy;
+    // Clearing is a few short requests; only an export can be cancelled.
+    cancelExport.hidden = !busy || S.library.job.clearing === true;
+    for (const input of [
+      formatSelect,
+      modelSelect,
+      reasoningOption.input,
+      redactOption.input,
+      versionsOption.input,
+      finishedOption.input,
+    ])
+      input.disabled = busy;
+  }
+
+  const setExportStatus = (message, isError = false) => {
+    exportStatus.textContent = message ?? "";
+    exportStatus.classList.toggle("error", isError);
+  };
+
+  // Object URLs of downloads still being handed over; released on dispose.
+  const downloads = new Set();
+  /** Hand a file to the browser: a link in the shadow root, clicked once. */
+  function download(blob, name) {
+    const url = URL.createObjectURL(blob);
+    downloads.add(url);
+    const link = element("a");
+    link.href = url;
+    link.download = name;
+    link.hidden = true;
+    app.append(link);
+    link.click();
+    link.remove();
+    later(() => {
+      URL.revokeObjectURL(url);
+      downloads.delete(url);
+    }, REVOKE_MS);
+  }
+
+  /**
+   * Export the ticked designs' logs: list each design's logged runs, fetch
+   * each run's record (EXPORT_CONCURRENCY at a time), turn it into the
+   * format's text at once so no record stays in memory, then hand one file
+   * to the browser. Cancel stops between two requests.
+   */
+  async function exportLogs() {
+    if (S.library.job) return;
+    const designs = S.library.designs.filter(
+      (design) => S.library.selected.has(design.id) && exportable(design),
+    );
+    if (!designs.length) return;
+    const format = Object.hasOwn(FORMATS, formatSelect.value)
+      ? formatSelect.value
+      : "markdown";
+    const reasoning = reasoningOption.input.checked;
+    const redact = redactOption.input.checked;
+    const filters = {
+      model: modelSelect.value,
+      finished: finishedOption.input.checked,
+      versions: versionsOption.input.checked,
+    };
+    const job = { cancelled: false };
+    S.library.job = job;
+    const stopped = () => job.cancelled || signal.aborted;
+    renderSelection();
+    setExportStatus(text.listingRuns);
+    try {
+      const logged = await mapLimit(
+        designs,
+        EXPORT_CONCURRENCY,
+        async (design) => {
+          const answer = await call("trace_runs", { design_id: design.id });
+          // A run another model answered is not fetched at all.
+          return (Array.isArray(answer?.runs) ? answer.runs : []).filter(
+            (run) =>
+              isRecord(run) &&
+              ID.test(run.run_id ?? "") &&
+              (!filters.model ||
+                answeredOnlyBy(run.provider_models, filters.model)),
+          );
+        },
+        stopped,
+      );
+      if (stopped()) return;
+      const tasks = designs.flatMap((design, d) =>
+        logged[d].map((run, index) => ({ design, run, index: index + 1 })),
+      );
+      let done = 0;
+      // Matching runs that add no line: the log was full during them, or they hold no answer to train on.
+      const lineless = { capped: 0, unanswered: 0 };
+      setExportStatus(text.exporting(0, tasks.length));
+      const converted = await mapLimit(
+        tasks,
+        EXPORT_CONCURRENCY,
+        async ({ design, run, index }) => {
+          let answer;
+          try {
+            answer = await call("export_run", {
+              design_id: design.id,
+              run_id: run.run_id,
+              redact,
+            });
+          } catch (error) {
+            // A run cleared since it was listed has no log any more.
+            if (!/\(404\)/.test(String(error?.message ?? ""))) throw error;
+          }
+          done += 1;
+          if (!stopped()) setExportStatus(text.exporting(done, tasks.length));
+          const rec = answer?.record;
+          if (!isRecord(rec) || rec.schema !== SCHEMA) return null;
+          const summary = runSummary(rec);
+          if (!keepRun(summary, filters)) return null;
+          const parts =
+            format === "markdown"
+              ? [markdownRun(rec, { reasoning, index })]
+              : (format === "openai"
+                  ? toOpenAI(rec, { reasoning })
+                  : toShareGPT(rec, { reasoning })
+                ).map(jsonLine);
+          // A run with no usable segment adds no line; say why (noLineReason).
+          if (!parts.length) lineless[noLineReason(rec)] += 1;
+          return parts.length ? { summary, parts } : null;
+        },
+        stopped,
+      );
+      if (stopped()) return;
+      const used = [];
+      const body = [];
+      let runs = 0;
+      for (const design of designs) {
+        const own = converted.filter(
+          (entry, i) => entry && tasks[i].design === design,
+        );
+        if (!own.length) continue;
+        used.push(design);
+        runs += own.length;
+        if (format === "markdown")
+          body.push(
+            markdownDesign(
+              design,
+              own.map((entry) => entry.summary),
+            ),
+          );
+        for (const entry of own) body.push(...entry.parts);
+      }
+      if (!runs) {
+        setExportStatus(
+          lineless.capped || lineless.unanswered
+            ? text.exportUnstored(lineless.capped, lineless.unanswered)
+            : text.exportEmpty,
+        );
+        return;
+      }
+      const parts =
+        format === "markdown"
+          ? [
+              markdownHead({
+                designs: used.length,
+                runs,
+                exportedAt: new Date().toISOString(),
+              }),
+              ...body,
+            ]
+          : body;
+      const name = fileName(format, used, new Date());
+      download(new Blob(parts, { type: FORMATS[format].type }), name);
+      // Handed to the browser, which may still ask where to save it.
+      setExportStatus(
+        text.exported(name, runs, lineless.capped, lineless.unanswered),
+      );
+    } catch {
+      if (!signal.aborted) setExportStatus(text.errors.export, true);
+    } finally {
+      if (job.cancelled && !signal.aborted)
+        setExportStatus(text.exportCancelled);
+      if (S.library.job === job) S.library.job = null;
+      if (!signal.aborted) renderSelection();
+    }
+  }
+
+  /**
+   * Clear the ticked designs' logs after a confirm: every logged run goes,
+   * each design's Detailed log switch stays as it is. The Library reloads,
+   * so the sizes and tick boxes show what is left.
+   */
+  async function clearLogs() {
+    if (S.library.job) return;
+    const designs = S.library.designs.filter(
+      (design) => S.library.selected.has(design.id) && exportable(design),
+    );
+    if (!designs.length) return;
+    const only =
+      designs.length === 1 ? designs[0].title || text.untitled : null;
+    if (!window.confirm(text.confirmClear(designs.length, only))) return;
+    const job = { cancelled: false, clearing: true };
+    S.library.job = job;
+    renderSelection();
+    setExportStatus(text.clearing);
+    let failed = false;
+    try {
+      await mapLimit(
+        designs,
+        EXPORT_CONCURRENCY,
+        (design) => call("clear_trace", { design_id: design.id }),
+        () => signal.aborted,
+      );
+    } catch {
+      failed = true;
+    } finally {
+      if (S.library.job === job) S.library.job = null;
+    }
+    if (signal.aborted) return;
+    setExportStatus(
+      failed ? text.errors.clear : text.cleared(designs.length),
+      failed,
+    );
+    // Even a partial failure cleared some: show what is left.
+    if (S.view === "library") loadList();
+    else renderSelection();
   }
 
   // -- list thumbnails -----------------------------------------------------------------
@@ -748,7 +1316,11 @@ export function mountPage(root, context) {
   async function createDesign() {
     newButton.disabled = true;
     try {
-      const { design } = await call("create_design", {});
+      // The new design starts from the last choice; the server stores it as the design's.
+      const { design } = await call(
+        "create_design",
+        lastChoice ? { choice: lastChoice } : {},
+      );
       if (design?.id) await openDesign(design.id);
     } catch (error) {
       failNotice(listNotice, error);
@@ -757,7 +1329,96 @@ export function mountPage(root, context) {
     }
   }
 
+  // -- run controls ----------------------------------------------------------------------
+
+  /**
+   * Mount the host's controls for `design` under its own key, showing
+   * `initial` (the design's last prompt's choice from get_design) while this
+   * browser stores nothing for the key. Called with the S.design switch, so
+   * runOptions() never reads another design's selection.
+   */
+  function mountControls(design, initial) {
+    disposeControls();
+    try {
+      controls =
+        context.composerControls?.mount(runControls, {
+          storageKey: designKey(design.id),
+          initial: initialOf(initial),
+          onChange: (runContext) => {
+            if (S.design !== design) return;
+            lastChoice = choiceOf(runContext) ?? lastChoice;
+            renderDetailed();
+          },
+        }) ?? null;
+    } catch {
+      controls = null;
+    }
+    runControls.hidden = !controls;
+  }
+
+  /** Release the controls, keeping what they showed as the last choice. */
+  function disposeControls() {
+    if (controls) {
+      let runContext = null;
+      try {
+        runContext = controls.runContext();
+      } catch {
+        runContext = null;
+      }
+      lastChoice = choiceOf(runContext) ?? lastChoice;
+      try {
+        controls.dispose();
+      } catch {
+        /* Already gone with the host. */
+      }
+    }
+    controls = null;
+    runControls.hidden = true;
+  }
+
+  // -- the detailed log -------------------------------------------------------------------
+
+  async function toggleDetailed() {
+    const design = S.design;
+    if (!design) return;
+    detailButton.disabled = true;
+    try {
+      const answer = await call("set_detailed", {
+        design_id: design.id,
+        on: !S.detailed,
+      });
+      if (S.design === design) S.detailed = answer?.detailed === true;
+    } catch (error) {
+      if (S.design === design) failNotice(designNotice, error);
+    } finally {
+      if (S.design === design) {
+        detailButton.disabled = false;
+        renderDetailed();
+      }
+    }
+  }
+
+  /** The switch's state, and the hint when the chosen mode records no reasoning. */
+  function renderDetailed() {
+    detailButton.setAttribute("aria-pressed", String(S.detailed));
+    let runContext = null;
+    try {
+      runContext = controls?.runContext() ?? null;
+    } catch {
+      runContext = null;
+    }
+    const hint = S.detailed && recordsNoReasoning(runContext);
+    detailHint.hidden = !hint;
+    detailHint.textContent = hint ? text.flashHint : "";
+    const full = S.detailed && S.logFull;
+    fullHint.hidden = !full;
+    fullHint.textContent = full ? text.logFullHint : "";
+  }
+
   // -- design view ---------------------------------------------------------------------
+
+  // Each design's conversation as last shown, so reopening it is instant and loses nothing.
+  const histories = new Map();
 
   async function openDesign(designId) {
     setNotice(listNotice, null);
@@ -781,6 +1442,10 @@ export function mountPage(root, context) {
     view?.abort();
     view = new AbortController();
     S.design = loaded.design;
+    mountControls(S.design, loaded.choice);
+    S.detailed = loaded.detailed === true;
+    S.logFull = loaded.log_full === true;
+    detailButton.disabled = false;
     S.folder = designFolder(loaded.folder);
     S.container = loaded.container !== false;
     S.versions = [];
@@ -789,7 +1454,12 @@ export function mountPage(root, context) {
     S.loaded = null;
     S.hidden = new Set();
     S.note = null;
-    S.messages = [];
+    S.history = histories.get(S.design.id) ?? emptyHistory();
+    S.finished = null;
+    S.loadingOlder = false;
+    S.stick = true;
+    historyNotice.hidden = true;
+    resetHistoryView();
     models.clear();
     reads.clear();
     title.textContent = S.design.title || text.untitled;
@@ -803,20 +1473,29 @@ export function mountPage(root, context) {
     renderViewing();
     renderVersion();
     renderRunState();
+    renderDetailed();
     renderMessages();
-    loadMessages();
+    loadHistory();
     refresh().catch(() => {});
     resumeRun();
   }
 
   function closeDesign() {
     stopFollowing();
+    cancel(historyTimer);
+    disposeControls();
     view?.abort();
     view = null;
     loadToken += 1;
-    // A run may have rendered while the design was open: look again.
-    if (S.design) thumbs.delete(S.design.id);
+    if (S.design) {
+      // A run may have rendered while the design was open: look again.
+      thumbs.delete(S.design.id);
+      remember(histories, S.design.id, S.history);
+    }
     S.design = null;
+    S.history = emptyHistory();
+    S.finished = null;
+    resetHistoryView();
     S.loaded = null;
     usage?.setThread(null);
     models.clear();
@@ -1354,17 +2033,130 @@ export function mountPage(root, context) {
 
   // -- conversation ---------------------------------------------------------------------------
 
-  async function loadMessages() {
-    if (!S.design) return;
-    const id = S.design.id;
-    try {
-      const { messages: loaded } = await call("messages", { design_id: id });
-      if (S.design?.id !== id) return;
-      S.messages = Array.isArray(loaded) ? loaded : [];
-    } catch {
-      S.messages = [];
+  // Per design and kind ("newest", "older"): only the latest request of each may apply.
+  const historyTokens = new Map();
+  let historyTimer = 0;
+
+  /** One page of the design's conversation; `before` is the host's cursor, or null for the newest. */
+  async function fetchPage(design, before) {
+    const payload = { design_id: design.id, limit: HISTORY_PAGE };
+    if (before !== null) payload.before_seq = before;
+    return pageOf(await call("messages", payload));
+  }
+
+  /**
+   * Load the design's conversation and merge it into what is shown. The
+   * newest load reads back until it meets the rows already shown, so a reload
+   * leaves no hole; `older` reads the page before the oldest row shown. A
+   * failure keeps every row and offers Retry, unless `quiet` (a refresh while
+   * a run streams, which the next one repeats). Resolves true when it merged.
+   */
+  async function loadHistory({ older = false, quiet = false } = {}) {
+    const design = S.design;
+    if (!design) return false;
+    if (older && (S.loadingOlder || !S.history.hasMore)) return false;
+    const key = `${design.id}:${older ? "older" : "newest"}`;
+    const token = (historyTokens.get(key) ?? 0) + 1;
+    historyTokens.set(key, token);
+    const current = () =>
+      S.design === design && historyTokens.get(key) === token;
+    if (older) {
+      S.loadingOlder = true;
+      renderMessages();
     }
+    try {
+      const pages = [];
+      if (older) pages.push(await fetchPage(design, S.history.before));
+      else {
+        const shownNewest =
+          S.history.source === "feed" ? newestSeq(S.history.rows) : null;
+        let page = await fetchPage(design, null);
+        pages.push(page);
+        let visible = page.messages.length;
+        while (
+          current() &&
+          pages.length < WALK_PAGES &&
+          needsOlder(page, shownNewest, visible)
+        ) {
+          page = await fetchPage(design, page.next_before_seq);
+          pages.push(page);
+          visible += page.messages.length;
+        }
+      }
+      if (!current()) return false;
+      applyPages(pages, older);
+      historyNotice.hidden = true;
+      return true;
+    } catch {
+      if (!current() || signal.aborted) return false;
+      if (!quiet) {
+        historyRetry.dataset.older = String(older);
+        historyNotice.hidden = false;
+      }
+      return false;
+    } finally {
+      if (older && S.design === design) {
+        S.loadingOlder = false;
+        renderMessages();
+      }
+    }
+  }
+
+  /** Merge pages into the history and take the cursor for older rows where it belongs. */
+  function applyPages(pages, older) {
+    const wasFeed = S.history.source === "feed";
+    let rows = S.history.rows;
+    for (const page of pages) rows = mergeRows(rows, page.messages).rows;
+    const last = pages[pages.length - 1];
+    const feed = newestSeq(rows) !== null;
+    const history = {
+      ...S.history,
+      rows,
+      source: feed ? "feed" : "checkpoint",
+    };
+    // An older page moves the cursor; a newest load only sets it when the feed
+    // is new here: otherwise the cursor below the oldest row shown stays.
+    if (older || (feed && !wasFeed)) {
+      history.hasMore = last.source === "feed" && last.has_more;
+      history.before = history.hasMore ? last.next_before_seq : null;
+    } else if (!feed) {
+      history.hasMore = false;
+      history.before = null;
+    }
+    S.history = history;
+    settleFinished();
     renderMessages();
+  }
+
+  /** While a run streams, read the newest page again once its tool results settle. */
+  function scheduleHistory() {
+    cancel(historyTimer);
+    historyTimer = later(() => loadHistory({ quiet: true }), HISTORY_MS);
+  }
+
+  /** What a followed run streamed that the history does not hold yet. */
+  const liveOf = (run) =>
+    liveView(
+      run,
+      assistantMessages(run.state),
+      toolCalls(run.state),
+      S.history.rows,
+    );
+
+  /** The ended run leaves the screen once the history holds what it streamed (endedTurnStays). */
+  function settleFinished() {
+    const run = S.finished;
+    if (!run) return;
+    if (
+      !endedTurnStays(
+        run,
+        [...run.state.messages.keys()],
+        assistantMessages(run.state),
+        toolCalls(run.state),
+        S.history.rows,
+      )
+    )
+      S.finished = null;
   }
 
   let messagesFrame = 0;
@@ -1379,12 +2171,18 @@ export function mountPage(root, context) {
   const callLabel = (name, summary) =>
     summary ? `${name}: ${summary}` : String(name);
 
-  function messageNode(role, body, calls = []) {
+  function messageNode(
+    role,
+    body,
+    calls = [],
+    { model = "", cut = false } = {},
+  ) {
     const node = element("div", `msg ${role}`);
-    node.append(
-      element("div", "who", role === "user" ? text.you : text.assistant),
-    );
+    const who = role === "user" ? text.you : text.assistant;
+    // The model that answered, as the feed recorded it.
+    node.append(element("div", "who", model ? `${who} · ${model}` : who));
     if (body) node.append(element("div", "text", body));
+    if (cut) node.append(element("div", "muted cut", text.shortened));
     for (const label of calls) node.append(element("span", "chip", label));
     return node;
   }
@@ -1408,41 +2206,76 @@ export function mountPage(root, context) {
       Array.isArray(message.tool_calls) ? message.tool_calls : []
     ).map((c) => callLabel(String(c?.name ?? ""), String(c?.summary ?? "")));
     if (!message.text && !calls.length) return null;
-    return messageNode(message.role, String(message.text ?? ""), calls);
+    return messageNode(message.role, String(message.text ?? ""), calls, {
+      model:
+        message.role === "assistant" && typeof message.model === "string"
+          ? message.model
+          : "",
+      cut: message.truncated === true,
+    });
   }
 
-  let historyOf = null;
+  // The history's nodes by row key (null for a row that shows nothing), in row order.
+  const historyNodes = new Map();
+  let historyKeys = [];
+
+  function resetHistoryView() {
+    historyBox.replaceChildren();
+    historyNodes.clear();
+    historyKeys = [];
+  }
+
+  /**
+   * Bring the history's DOM in line with S.history.rows: new rows are
+   * inserted in place (before the next shown row), so earlier rows appear
+   * above without rebuilding what is shown and a run's rows below it.
+   */
   function renderHistory() {
-    // Only a new message list can change the history.
-    if (historyOf === S.messages) return;
-    historyOf = S.messages;
-    const shown = S.messages.filter(
-      (m) =>
-        m &&
-        (m.role === "user" || m.role === "assistant" || m.role === "tool") &&
-        historyNode(m),
-    );
-    let added = appendOnly(shownIds, shown);
-    if (added === null) {
-      historyBox.replaceChildren();
-      added = shown;
+    const rows = S.history.rows;
+    const keys = rows.map(rowKey);
+    if (
+      keys.length === historyKeys.length &&
+      keys.every((key, i) => key === historyKeys[i])
+    )
+      return;
+    const kept = new Set(keys);
+    for (const key of historyKeys)
+      if (!kept.has(key)) {
+        historyNodes.get(key)?.remove();
+        historyNodes.delete(key);
+      }
+    let next = null;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const key = keys[i];
+      if (historyNodes.has(key)) {
+        next = historyNodes.get(key) ?? next;
+        continue;
+      }
+      const node = historyNode(rows[i]);
+      historyNodes.set(key, node);
+      if (!node) continue;
+      historyBox.insertBefore(node, next);
+      next = node;
     }
-    for (const message of added) historyBox.append(historyNode(message));
-    shownIds = shown.map((m) => m.id);
+    historyKeys = keys;
   }
 
-  function renderMessages() {
-    const atBottom =
-      messages.scrollHeight - messages.scrollTop - messages.clientHeight < 40;
-    renderHistory();
+  /** The first history node the reader can see: it stays put when rows arrive above it. */
+  function visibleAnchor() {
+    for (const node of historyBox.children)
+      if (node.offsetTop + node.offsetHeight > messages.scrollTop) return node;
+    return null;
+  }
+
+  function renderLive() {
     const live = [];
-    const run = S.run;
-    messages.setAttribute("aria-busy", String(!!run));
+    const run = S.run ?? S.finished;
     if (run) {
-      if (run.prompt) live.push(messageNode("user", run.prompt));
-      for (const entry of assistantMessages(run.state))
+      const view = liveOf(run);
+      if (view.prompt) live.push(messageNode("user", view.prompt));
+      for (const entry of view.assistant)
         live.push(messageNode("assistant", entry.text));
-      for (const item of toolCalls(run.state))
+      for (const item of view.calls)
         live.push(
           element(
             "span",
@@ -1450,13 +2283,34 @@ export function mountPage(root, context) {
             callLabel(item.name, item.summary),
           ),
         );
-      live.push(element("div", "working", text.working));
+      if (S.run) live.push(element("div", "working", text.working));
     }
     if (S.note) live.push(element("div", "working note", S.note));
     if (!historyBox.childElementCount && !live.length)
       live.push(element("p", "muted", text.noMessages));
     liveBox.replaceChildren(...live);
-    if (atBottom || run) messages.scrollTop = messages.scrollHeight;
+  }
+
+  function renderMessages() {
+    // Follow the bottom only when the reader is there: someone reading
+    // earlier messages while a run streams stays where they are.
+    const atBottom =
+      S.stick ||
+      messages.scrollHeight - messages.scrollTop - messages.clientHeight < 40;
+    S.stick = false;
+    const anchor = atBottom ? null : visibleAnchor();
+    const anchorTop = anchor?.offsetTop ?? 0;
+    earlierButton.hidden = !S.history.hasMore;
+    earlierButton.disabled = S.loadingOlder;
+    earlierButton.textContent = S.loadingOlder
+      ? text.loadingEarlier
+      : text.showEarlier;
+    messages.setAttribute("aria-busy", String(!!S.run || S.loadingOlder));
+    renderHistory();
+    renderLive();
+    if (atBottom) messages.scrollTop = messages.scrollHeight;
+    else if (anchor?.isConnected)
+      messages.scrollTop += anchor.offsetTop - anchorTop;
   }
 
   composer.addEventListener("submit", (event) => {
@@ -1477,11 +2331,16 @@ export function mountPage(root, context) {
     // The version on screen rides along: the model is told when it is not the newest.
     const viewing =
       S.selected !== null ? { viewing: S.selected, newest: newest() } : {};
+    const options = runOptions();
     const started = await startRun(
-      { design_id: S.design.id, text: value, ...viewing, ...runOptions() },
+      { design_id: S.design.id, text: value, ...viewing, ...options },
       value,
     );
-    if (started) promptBox.value = "";
+    if (started) {
+      promptBox.value = "";
+      // The design ran with this choice: a new design starts from it.
+      lastChoice = choiceOf(options.context) ?? lastChoice;
+    }
   }
 
   // -- runs ------------------------------------------------------------------------------------
@@ -1508,6 +2367,7 @@ export function mountPage(root, context) {
       setNotice(designNotice, text.errors.action);
       return false;
     }
+    S.stick = true;
     follow(started.run_id, started.thread_id, "prompt", prompt);
     return true;
   }
@@ -1557,12 +2417,15 @@ export function mountPage(root, context) {
       designId: S.design.id,
       controller,
       state: createRunState(),
+      // The prompt counts as arrived in a checkpoint history once it holds more user rows.
+      usersBefore: userRows(S.history.rows),
       newestBefore: newest(),
       results: 0,
       streamed: false,
       stopped: false,
     };
     S.run = run;
+    S.finished = null;
     renderRunState();
     renderMessages();
     if (context.joinRunStream) {
@@ -1596,17 +2459,24 @@ export function mountPage(root, context) {
     if (answered !== run.results) {
       run.results = answered;
       scheduleRefresh();
+      // Finished steps move from the live turn into the history.
+      scheduleHistory();
     }
   }
 
   async function poll(run) {
     while (!run.controller.signal.aborted) {
       try {
-        const { status } = await call("run_status", {
+        const { status, log_full: full } = await call("run_status", {
           design_id: run.designId,
           run_id: run.id,
         });
         if (!ACTIVE.has(status)) {
+          // The run may have filled the design's log: say so beside the switch.
+          if (typeof full === "boolean" && S.design?.id === run.designId) {
+            S.logFull = full;
+            renderDetailed();
+          }
           if (status === "error") run.state.error = text.runEnded.error;
           if (status === "interrupted")
             run.state.error = text.runEnded.interrupted;
@@ -1624,18 +2494,27 @@ export function mountPage(root, context) {
   async function settle(run) {
     if (S.run !== run) return;
     S.run = null;
+    // The turn stays on screen until the history holds it (settleFinished).
+    S.finished = run;
     run.controller.abort();
     cancel(refreshTimer);
+    cancel(historyTimer);
     renderRunState();
+    renderMessages();
+    // The history does not wait on the folder listing.
+    const history = settleHistory(run, 0);
     settling = run;
     try {
       await refresh();
     } catch {
-      // The history below is reloaded even when the last version could not be shown.
+      // The history is reloaded even when the last version could not be shown.
     } finally {
       settling = null;
     }
-    if (S.design?.id !== run.designId) return;
+    if (S.design?.id !== run.designId) {
+      await history;
+      return;
+    }
     if (run.state.error)
       setNotice(
         designNotice,
@@ -1645,8 +2524,21 @@ export function mountPage(root, context) {
       );
     // A turn that made no version leaves the preview as it was: say so, not nothing.
     if (endedWithoutVersion(run, newest())) S.note = text.noNewVersion;
-    await loadMessages();
     renderMessages();
+    await history;
+  }
+
+  /**
+   * Merge the newest page after a run; the feed may hold the run's last
+   * answer back for its token counts, so look again a few times while the
+   * ended turn still shows something the history lacks.
+   */
+  async function settleHistory(run, tries) {
+    const merged = await loadHistory();
+    if (!merged || S.finished !== run || tries + 1 >= SETTLE_TRIES) return;
+    await new Promise((resolve) => later(resolve, SETTLE_MS));
+    if (S.finished === run && S.design?.id === run.designId)
+      await settleHistory(run, tries + 1);
   }
 
   // -- start --------------------------------------------------------------------------------------
@@ -1658,14 +2550,22 @@ export function mountPage(root, context) {
     stopThumbs();
     thumbs.clear();
     view?.abort();
+    if (S.library.job) S.library.job.cancelled = true;
     for (const id of timers) clearTimeout(id);
     timers.clear();
+    for (const url of downloads) URL.revokeObjectURL(url);
+    downloads.clear();
     if (messagesFrame) cancelAnimationFrame(messagesFrame);
     widthObserver.disconnect();
     viewer?.dispose();
     viewer = null;
-    controls?.dispose();
+    try {
+      controls?.dispose();
+    } catch {
+      /* Already gone with the host. */
+    }
     controls = null;
+    histories.clear();
     usage?.dispose();
     usage = null;
     models.clear();

@@ -24,7 +24,21 @@ for authorization, service-held handle lifetime, and handoff examples. Since
 extension API 0.2.14 `start` takes an optional `stream_mode` (a subset of
 `values`, `messages-tuple`, `updates`, `custom`; anything else is a 422), so a
 plugin page can join the run's stream and show tokens and tool-call arguments
-while they arrive.
+while they arrive. Since extension API 0.2.16
+`list_messages(thread_id=..., before_seq=None, limit=50)` pages a thread's durable
+message feed backwards, the rows the chat's own message page reads, so a plugin
+can show a conversation whole although compaction cut its checkpoint to a short
+tail. It returns `{data, has_more, next_before_seq}` with the rows oldest first;
+ask for the page before with `before_seq=next_before_seq`, never with a `seq`
+taken from the rows, because `seq` counts the whole thread and has gaps. The
+host applies the chat's visibility rules, but `hide_from_ui` rows and subagent
+tool rows still arrive, so filter them. `limit` is an int from 1 to 200 and
+`before_seq` a positive int or `None` (anything else, `bool` included, is a 422
+before any read); it needs `runs:read` and an owned thread. With
+`run_events.backend: memory` the feed is empty after a restart, and a host
+without a SQL database answers 503, as the chat's page route does, so keep a
+fallback to `get_state`. Declare `@extension(api="0.2.16")` to call it, or look
+it up with `getattr` so an older host keeps the old behaviour.
 
 The browser contribution API is experimental. `BrowserModule(code=...)` remains the
 self-contained transport; `BrowserAssets(root=...)` adds manifest-listed resources
@@ -290,7 +304,7 @@ run passes the chosen name as `model_name`; the Gateway still enforces model acc
 
 The optional `composerControls` helper puts the chat composer's run controls on a
 page, so a plugin never draws its own model list. `mount(element, { storageKey?,
-onChange? })` renders, inside the plugin's element, the same React controls the
+initial?, onChange? })` renders, inside the plugin's element, the same React controls the
 main chat uses: the model picker (search, sorting, grouping, prices and local model
 details, sharing the user's picker preference), the mode menu with every mode the
 composer offers for the selected model and the installed extensions, and the
@@ -307,8 +321,25 @@ the Script workflows extension's `plugin_options` entry with the user's Settings
 limits. Pass it as the run's context from a backend action, after checking its keys:
 it is browser input like any payload. The selection persists per account, plugin page
 and `storageKey` (1-64 of `A-Za-z0-9._-`, default `default`) in this browser, never as
-an account preference; a model that is no longer configured falls back as it does in
-the chat. `onChange(runContext)` runs each time the selection changes; an exception
+an account preference, under localStorage
+`deerflow.thread-context.plugin:<userId>:<namespace>/<surfaceId>/<storageKey>`; use
+one key per document the page edits, such as one per design, or every document
+shares one selection. A model that is no longer configured falls back as it does in
+the chat. `initial` is the selection to show while this browser stores none for the
+key: `{ model_name?, mode?, reasoning_effort?, subagent_model_name? }`, for example
+what the document's last run used, which the page's backend recorded. A stored
+deviation-monitor choice alone does not count as a stored selection. The host holds
+`initial` in the tab's memory and stores it only with the user's first explicit pick,
+together with that pick; automatic repairs (a removed model, an effort the model lacks,
+Ultracode without Script workflows) stay in memory too. Mounting the key again with a
+new `initial` replaces the earlier one, so none of its keys lingers. The model and
+subagent model must match `^[A-Za-z0-9._:/@+-]{1,128}$`, the mode must be one of
+`flash`, `thinking`, `pro`, `ultra`, `democracy` (shown as Ultra), `ultracode` or
+`double_ultracode`, and the effort must match `^[A-Za-z0-9_.-]{1,32}$`; only own string
+properties are read, other keys and invalid values are ignored, `null` or `undefined`
+means none, and a value that is not an object (an array included) makes `mount` throw
+`TypeError` before anything mounts. So the order is: a selection stored in this
+browser, then `initial`, then the account default. `onChange(runContext)` runs each time the selection changes; an exception
 it throws stays in the page. `dispose()` unmounts the controls and removes their
 element, and the page's unmount disposes any still mounted. Older hosts omit
 `composerControls`: show no model choice and let the server default apply.
@@ -710,8 +741,16 @@ unmount with the page. A plugin never receives a host component or React. The
 selection is a per-thread settings scope `plugin:<account>:<namespace>/<page>/<key>`,
 written like a conversation's own choice and repaired like it; `core/extensions/
 composer-controls.ts` derives `runContext()` with `deriveModeContext`, the derivation
-the chat's `buildRunContext` uses. Tests: `composer-controls.test.ts`,
-`surfaces.dom.test.ts`, `plugin-composer-controls.dom.test.tsx`.
+the chat's `buildRunContext` uses. `surfaces.ts` forwards each mount option by name, so
+an option it does not forward is dropped silently. `composerSeed` checks `initial`, and
+the mount applies it with `holdThreadContext` before the controls render, so the first
+`runContext()` reflects it; the mount reads the stored override (localStorage), not the
+tab's memory, so a reopened key takes the page's fresher `initial` unless the user
+chose something in this browser. `holdThreadContext` replaces the hold, where
+`seedThreadContext` would merge it, and a held selection is repaired in the hold
+(`repairSelection`), never through `resolveThreadContext`, which would store it. Tests:
+`composer-controls.test.ts`, `surfaces.dom.test.ts`,
+`plugin-composer-controls.dom.test.tsx`.
 
 ## Validation scope
 

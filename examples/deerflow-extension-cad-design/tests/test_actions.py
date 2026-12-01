@@ -4,7 +4,7 @@ import pytest
 from conftest import action_context
 from deerflow_extension_api import AgentRunError, ExtensionRuntimeDeps, HostPolicySnapshot
 
-from deerflow_extension_cad_design.actions import ACTIONS, MAX_SUMMARY_CHARS, MAX_TOOL_CHARS, Designs, HostSandbox, simplify_messages, summarize_args
+from deerflow_extension_cad_design.actions import ACTIONS, MAX_MESSAGE_CHARS, MAX_SUMMARY_CHARS, MAX_TOOL_CHARS, Designs, HostSandbox, simplify_messages, summarize_args
 
 FOLDER = "/mnt/user-data/outputs/design"
 
@@ -47,7 +47,7 @@ async def test_a_refused_create_deletes_its_thread(designs, runs, monkeypatch):
 async def test_get_design_names_the_fixed_folder_and_the_host_mode(designs, runs, sandbox):
     design = await new_design(designs, runs)
     context = action_context("alice", runs)
-    assert await designs.get_design({"design_id": design["id"]}, context) == {"design": design, "folder": FOLDER, "container": False}
+    assert await designs.get_design({"design_id": design["id"]}, context) == {"design": design, "folder": FOLDER, "container": False, "choice": None, "detailed": False, "log_full": False}
     # The Gateway hands every service the projected host policy when it starts.
     await sandbox.start(ExtensionRuntimeDeps(policy=HostPolicySnapshot(sandbox_container=True)))
     assert (await designs.get_design({"design_id": design["id"]}, context))["container"] is True
@@ -273,7 +273,8 @@ async def test_run_status_releases_the_design_once_the_run_ends(designs, runs):
     # Another run's end leaves the design's own run alone.
     await designs.run_status({"design_id": design["id"], "run_id": "run-other"}, context)
     assert designs.store.get_design("alice", design["id"])["run_id"] == run["run_id"]
-    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "success"}
+    # A design without a log answers that it has no full log.
+    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "success", "log_full": False}
     assert designs.store.get_design("alice", design["id"])["run_id"] is None
 
 
@@ -312,15 +313,21 @@ async def test_messages_show_any_tool_by_name_and_one_line(designs, runs):
     assert [m["role"] for m in shown] == ["user", "assistant", "tool"]
     assert shown[1]["text"] == "Here"
     assert shown[1]["tool_calls"] == [
-        {"name": "bash", "summary": render.splitlines()[0]},
-        {"name": "write_file", "summary": "/mnt/user-data/workspace/design/model.scad"},
-        {"name": "present_files", "summary": "/o/0.stl, /o/1.stl, /o/2.stl, /o/3.stl, /o/4.stl (+3 more)"},
-        {"name": "custom", "summary": "second line wins"},
-        {"name": "nothing", "summary": ""},
+        {"id": "a", "name": "bash", "summary": render.splitlines()[0]},
+        {"id": "b", "name": "write_file", "summary": "/mnt/user-data/workspace/design/model.scad"},
+        {"id": "c", "name": "present_files", "summary": "/o/0.stl, /o/1.stl, /o/2.stl, /o/3.stl, /o/4.stl (+3 more)"},
+        {"id": "d", "name": "custom", "summary": "second line wins"},
+        {"id": "e", "name": "nothing", "summary": ""},
     ]
     assert "args" not in shown[1]["tool_calls"][1], "a call's arguments (a whole file) never reach the page"
-    assert shown[2]["tool_name"] == "bash" and len(shown[2]["text"]) == MAX_TOOL_CHARS + 3
-    assert len(simplify_messages([{"type": "human", "content": "x"}] * 500)) == 200
+    assert shown[2]["tool_name"] == "bash" and len(shown[2]["text"]) == MAX_TOOL_CHARS + 3 and shown[2]["truncated"] is True
+    assert shown[1]["truncated"] is False and shown[0]["tool_calls"] == []
+    # The checkpoint path has no feed positions; it is the whole checkpoint, never its last 200.
+    assert {(m["seq"], m["run_id"]) for m in shown} == {(None, None)}
+    assert len(simplify_messages([{"type": "human", "content": "x"}] * 500)) == 500
+    # A long answer is cut visibly, not silently.
+    (long,) = simplify_messages([{"type": "ai", "content": "z" * (MAX_MESSAGE_CHARS + 10)}])
+    assert long["text"].endswith("...") and long["truncated"] is True
 
 
 def test_summaries_ignore_what_is_not_an_argument_map():
@@ -338,3 +345,292 @@ def test_a_non_string_mode_is_a_bad_value_not_a_server_error():
         except ValueError:
             continue
         raise AssertionError(f"mode={bad!r} was accepted")
+
+
+# -- the conversation comes from the durable feed -----------------------------------
+
+
+def feed_row(seq, kind, text, *, run="run-1", hidden=False, caller="lead_agent", model=None, tool_calls=None, name=None, call_id=None):
+    """A row as the host's GET /messages/page returns it: the message dump plus feed fields."""
+    content = {"type": kind, "id": f"m-{seq}", "content": text, "additional_kwargs": {"hide_from_ui": True} if hidden else {}}
+    if tool_calls is not None:
+        content["tool_calls"] = tool_calls
+    if kind == "tool":
+        content.update(name=name or "bash", tool_call_id=call_id or f"call-{seq}")
+    metadata = {"caller": caller, **({"model": model} if model else {})}
+    event = {"human": "llm.human.input", "ai": "llm.ai.response", "tool": "llm.tool.result"}[kind]
+    return {"thread_id": "thread-1", "run_id": run, "event_type": event, "category": "message", "content": content, "metadata": metadata, "seq": seq, "created_at": "2026-11-30T10:00:00Z"}
+
+
+def turns(count, start=1):
+    """``count`` turns of prompt, tool call, tool result and answer; seq has gaps, as the real feed does."""
+    rows, seq = [], start
+    for turn in range(1, count + 1):
+        call = {"id": f"call-{turn}", "name": "bash", "args": {"command": f"cadkit.py render {turn}"}}
+        rows += [
+            feed_row(seq, "human", f"prompt {turn}", run=f"run-{turn}"),
+            feed_row(seq + 2, "ai", "", run=f"run-{turn}", tool_calls=[call], model="gpt-oss:120b"),
+            feed_row(seq + 3, "tool", f"rendered {turn}", run=f"run-{turn}", call_id=f"call-{turn}"),
+            feed_row(seq + 5, "ai", f"answer {turn}", run=f"run-{turn}", model="gpt-oss:120b"),
+        ]
+        seq += 7
+    return rows
+
+
+async def test_messages_page_the_durable_feed_back_to_the_first_prompt(designs, runs):
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    runs.rows = turns(75)  # 300 rows: past the old 200-message cap
+    page = await designs.messages({"design_id": design["id"], "limit": 40}, context)
+    assert page["source"] == "feed" and page["has_more"] is True and len(page["messages"]) == 40
+    assert page["messages"][-1]["text"] == "answer 75" and page["next_before_seq"] == page["messages"][0]["seq"]
+    shown = list(page["messages"])
+    while page["has_more"]:
+        page = await designs.messages({"design_id": design["id"], "limit": 40, "before_seq": page["next_before_seq"]}, context)
+        shown = page["messages"] + shown
+    assert [m["text"] for m in shown if m["role"] == "user"] == [f"prompt {turn}" for turn in range(1, 76)]
+    assert [m["seq"] for m in shown] == [row["seq"] for row in runs.rows]
+    assert runs.pages[0] == {"thread_id": "thread-1", "before_seq": None, "limit": 40}
+    # Without a limit the page asks the host for 100.
+    await designs.messages({"design_id": design["id"]}, context)
+    assert runs.pages[-1]["limit"] == 100
+
+
+async def test_messages_survive_compaction(designs, runs):
+    """Compaction leaves the checkpoint with its preserved tail; the feed still has every turn."""
+    design = await new_design(designs, runs)
+    runs.rows = turns(4)
+    runs.state = {"values": {"messages": [{"type": "human", "id": "m-22", "content": "prompt 4"}, {"type": "ai", "id": "m-27", "content": "answer 4"}]}}
+    page = await designs.messages({"design_id": design["id"]}, action_context("alice", runs))
+    assert page["source"] == "feed"
+    assert [m["text"] for m in page["messages"] if m["role"] == "user"] == ["prompt 1", "prompt 2", "prompt 3", "prompt 4"]
+
+
+async def test_the_cursor_comes_from_the_host_page(designs, runs):
+    """Hidden rows are left out of the page, never out of the cursor: no page repeats or skips."""
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    runs.rows = [feed_row(1, "human", "first"), feed_row(2, "ai", "one"), feed_row(3, "human", "image context", hidden=True), feed_row(4, "ai", "two")]
+    page = await designs.messages({"design_id": design["id"], "limit": 2}, context)
+    assert [m["text"] for m in page["messages"]] == ["two"] and page["next_before_seq"] == 3 and page["has_more"] is True
+    hidden_only = [feed_row(1, "human", "first"), feed_row(2, "ai", "x", hidden=True), feed_row(3, "ai", "y", hidden=True)]
+    runs.rows = hidden_only
+    page = await designs.messages({"design_id": design["id"], "limit": 2}, context)
+    # A page can be empty while older rows remain: the page must still offer "earlier".
+    assert page["messages"] == [] and page["has_more"] is True and page["next_before_seq"] == 2
+    older = await designs.messages({"design_id": design["id"], "limit": 2, "before_seq": 2}, context)
+    assert [m["text"] for m in older["messages"]] == ["first"] and older["has_more"] is False and older["next_before_seq"] is None
+
+
+async def test_messages_fall_back_to_the_checkpoint(designs, runs, monkeypatch):
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    runs.state = {"values": {"messages": [{"type": "human", "id": "1", "content": "a cube"}, {"type": "ai", "id": "2", "content": "Done."}]}}
+    expected = {"messages": simplify_messages(runs.state["values"]["messages"]), "has_more": False, "next_before_seq": None, "source": "checkpoint"}
+    # A thread with no feed rows (an older thread, or a memory feed after a restart).
+    assert await designs.messages({"design_id": design["id"]}, context) == expected
+    # A feed page before a position is the feed's answer, even when empty.
+    assert (await designs.messages({"design_id": design["id"], "before_seq": 5}, context))["source"] == "feed"
+    # A host older than API 0.2.16 has no feed method at all.
+    monkeypatch.delattr(type(runs), "list_messages")
+    assert not hasattr(runs, "list_messages")
+    assert await designs.messages({"design_id": design["id"]}, context) == expected
+    assert await designs.messages({"design_id": design["id"], "before_seq": 5}, context) == {"messages": [], "has_more": False, "next_before_seq": None, "source": "checkpoint"}
+
+
+@pytest.mark.parametrize("status", [404, 501, 503])
+async def test_messages_use_the_checkpoint_when_the_host_cannot_serve_the_feed(designs, runs, monkeypatch, status):
+    """The memory database backend has no feedback store: a feed page holding a run's last answer is a 503."""
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    runs.rows = turns(2)
+    runs.state = {"values": {"messages": [{"type": "human", "id": "1", "content": "a cube"}, {"type": "ai", "id": "2", "content": "Done."}]}}
+
+    async def unavailable(**_):
+        raise AgentRunError(status, "Feedback not available")
+
+    monkeypatch.setattr(runs, "list_messages", unavailable)
+    page = await designs.messages({"design_id": design["id"]}, context)
+    assert page == {"messages": simplify_messages(runs.state["values"]["messages"]), "has_more": False, "next_before_seq": None, "source": "checkpoint"}
+    assert await designs.messages({"design_id": design["id"], "before_seq": 5}, context) == {"messages": [], "has_more": False, "next_before_seq": None, "source": "checkpoint"}
+
+
+@pytest.mark.parametrize("status", [403, 422])
+async def test_a_refused_feed_read_is_not_hidden_behind_the_checkpoint(designs, runs, monkeypatch, status):
+    design = await new_design(designs, runs)
+
+    async def refused(**_):
+        raise AgentRunError(status, "Permission denied: runs:read")
+
+    monkeypatch.setattr(runs, "list_messages", refused)
+    with pytest.raises(AgentRunError) as caught:
+        await designs.messages({"design_id": design["id"]}, action_context("alice", runs))
+    assert caught.value.status_code == status
+
+
+async def test_feed_rows_simplify_like_the_chat_shows_them(designs, runs):
+    design = await new_design(designs, runs)
+    call = {"id": "call-1", "name": "write_file", "args": {"path": "/mnt/user-data/workspace/design/model.scad", "content": "x" * 50000}}
+    runs.rows = [
+        feed_row(1, "human", "a cube"),
+        feed_row(2, "ai", "Writing it.", tool_calls=[call], model="gpt-oss:120b"),
+        feed_row(3, "tool", "y" * 50000, name="write_file", call_id="call-1"),
+        feed_row(4, "tool", "subagent's own step", caller="subagent:general-purpose"),
+        feed_row(5, "ai", "hidden", hidden=True),
+        {"seq": 6, "run_id": "run-1", "content": "not a message", "metadata": {}},
+        feed_row(7, "ai", "z" * (MAX_MESSAGE_CHARS + 1)),
+    ]
+    shown = (await designs.messages({"design_id": design["id"]}, action_context("alice", runs)))["messages"]
+    assert [(m["seq"], m["role"]) for m in shown] == [(1, "user"), (2, "assistant"), (3, "tool"), (7, "assistant")]
+    user, answer, result, long = shown
+    assert user == {"id": "m-1", "seq": 1, "run_id": "run-1", "role": "user", "text": "a cube", "truncated": False, "tool_calls": []}
+    assert answer["model"] == "gpt-oss:120b" and answer["tool_calls"] == [{"id": "call-1", "name": "write_file", "summary": "/mnt/user-data/workspace/design/model.scad"}]
+    assert "x" * 100 not in repr(answer), "a call's arguments never reach the page"
+    assert (result["tool_name"], result["tool_call_id"], result["truncated"], len(result["text"])) == ("write_file", "call-1", True, MAX_TOOL_CHARS + 3)
+    assert long["truncated"] is True and "model" not in long
+
+
+@pytest.mark.parametrize("bad", [{"before_seq": 0}, {"before_seq": True}, {"before_seq": "5"}, {"before_seq": 2**63}, {"limit": 0}, {"limit": 201}, {"limit": True}, {"limit": 1.5}])
+async def test_paging_arguments_are_validated(designs, runs, bad):
+    design = await new_design(designs, runs)
+    with pytest.raises(ValueError):
+        await designs.messages({"design_id": design["id"], **bad}, action_context("alice", runs))
+    assert runs.pages == []
+
+
+# -- each design keeps its own model, mode and effort -------------------------------
+
+
+async def test_a_prompt_records_the_designs_choice_from_the_checked_context(designs, runs):
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    await designs.prompt({"design_id": design["id"], "text": "x", "context": {**ULTRA, "agent_name": "other"}}, context)
+    choice = {"model_name": "qwen3:8b", "mode": "ultra", "reasoning_effort": "high", "subagent_model_name": "gpt-4o-mini"}
+    assert (await designs.get_design({"design_id": design["id"]}, context))["choice"] == choice
+    # A page without composer controls sends no context: the record stays.
+    await designs.prompt({"design_id": design["id"], "text": "x"}, context)
+    assert (await designs.get_design({"design_id": design["id"]}, context))["choice"] == choice
+    # Like the run, the record drops a subagent model on a run that does not delegate.
+    await designs.prompt({"design_id": design["id"], "text": "x", "context": {**ULTRA, "mode": "pro", "subagent_enabled": False}}, context)
+    assert (await designs.get_design({"design_id": design["id"]}, context))["choice"] == {"model_name": "qwen3:8b", "mode": "pro", "reasoning_effort": "high"}
+
+
+async def test_a_refused_start_records_no_choice(designs, runs):
+    """A model the user may not use (a 403 at admission) is not remembered for the design."""
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    runs.refuse = (403, "Model not allowed")
+    with pytest.raises(AgentRunError):
+        await designs.prompt({"design_id": design["id"], "text": "x", "context": ULTRA}, context)
+    assert (await designs.get_design({"design_id": design["id"]}, context))["choice"] is None
+
+
+async def test_a_new_design_takes_the_pages_choice_or_the_most_recent(designs, runs):
+    context = action_context("alice", runs)
+    first = await new_design(designs, runs)
+    await designs.prompt({"design_id": first["id"], "text": "x", "context": {"model_name": "qwen3:8b", "mode": "flash"}}, context)
+    copied = await designs.create_design({"title": "Copy"}, context)
+    assert copied["choice"] == {"model_name": "qwen3:8b", "mode": "flash"}
+    assert (await designs.get_design({"design_id": copied["design"]["id"]}, context))["choice"] == copied["choice"]
+    given = await designs.create_design({"title": "Given", "choice": {"model_name": "gpt-oss:120b", "mode": "pro", "thinking_enabled": True}}, context)
+    assert given["choice"] == {"model_name": "gpt-oss:120b", "mode": "pro"}
+    other = await designs.create_design({"title": "Bob's"}, action_context("bob", runs))
+    assert other["choice"] is None, "another owner's choice never carries over"
+
+
+@pytest.mark.parametrize("choice", ["flash", ["mode"], {"mode": "turbo"}, {"model_name": "a b"}, {"reasoning_effort": "very high"}, {"subagent_model_name": 3}])
+async def test_a_bad_choice_is_refused_before_a_thread_is_made(designs, runs, choice):
+    with pytest.raises(ValueError):
+        await designs.create_design({"title": "x", "choice": choice}, action_context("alice", runs))
+    assert runs.threads == []
+
+
+# -- the detailed log ---------------------------------------------------------------
+
+
+async def test_the_detailed_switch_is_the_stores_never_the_pages(designs, runs, store):
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    forged = {"plugin_options": {"cad-design": {"design_id": design["id"], "detail": True}}}
+    await designs.prompt({"design_id": design["id"], "text": "x", "context": forged}, context)
+    assert runs.started[-1]["context"]["plugin_options"]["cad-design"] == {"design_id": design["id"]}
+    assert not designs.traces.exists(), "an unlogged design never creates the log file"
+    assert await designs.set_detailed({"design_id": design["id"], "on": True}, context) == {"detailed": True}
+    assert (await designs.get_design({"design_id": design["id"]}, context))["detailed"] is True
+    unforged = {"plugin_options": {"cad-design": {"design_id": design["id"], "detail": False}}}
+    await designs.prompt({"design_id": design["id"], "text": "x", "context": unforged}, context)
+    assert runs.started[-1]["context"]["plugin_options"]["cad-design"] == {"design_id": design["id"], "detail": True}
+    assert designs.traces.path == store.path.with_name("traces.sqlite")
+    await designs.set_detailed({"design_id": design["id"], "on": False}, context)
+    await designs.prompt({"design_id": design["id"], "text": "x", "context": {}}, context)
+    assert runs.started[-1]["context"]["plugin_options"]["cad-design"] == {"design_id": design["id"]}
+
+
+async def test_switching_the_log_off_on_a_never_logged_design_creates_nothing(designs, runs):
+    design = await new_design(designs, runs)
+    assert await designs.set_detailed({"design_id": design["id"], "on": False}, action_context("alice", runs)) == {"detailed": False}
+    assert not designs.traces.exists()
+
+
+@pytest.mark.parametrize("on", [None, "yes", 1])
+async def test_the_switch_takes_a_boolean(designs, runs, on):
+    design = await new_design(designs, runs)
+    with pytest.raises(ValueError):
+        await designs.set_detailed({"design_id": design["id"], "on": on}, action_context("alice", runs))
+
+
+async def test_the_log_actions_are_the_owners_only(designs, runs):
+    design = await new_design(designs, runs)
+    for name, payload in (
+        ("set_detailed", {"design_id": design["id"], "on": True}),
+        ("trace_runs", {"design_id": design["id"]}),
+        ("export_run", {"design_id": design["id"], "run_id": "run-1"}),
+        ("clear_trace", {"design_id": design["id"]}),
+    ):
+        with pytest.raises(AgentRunError) as caught:
+            await getattr(designs, name)(payload, action_context("bob", runs))
+        assert caught.value.status_code == 404, name
+    assert (await designs.library({}, action_context("bob", runs)))["designs"] == []
+    assert not designs.traces.exists()
+
+
+async def test_the_library_lists_the_owners_live_designs_with_their_logs(designs, runs):
+    context = action_context("alice", runs)
+    logged, plain, trashed = [await new_design(designs, runs, title=title) for title in ("Logged", "Plain", "Trashed")]
+    await designs.set_detailed({"design_id": logged["id"], "on": True}, context)
+    await designs.delete_design({"design_id": trashed["id"]}, context)
+    library = (await designs.library({}, context))["designs"]
+    assert {entry["id"] for entry in library} == {logged["id"], plain["id"]}
+    entry = next(entry for entry in library if entry["id"] == logged["id"])
+    assert entry == {
+        "id": logged["id"],
+        "title": "Logged",
+        "thread_id": logged["thread_id"],
+        "updated_at": logged["updated_at"],
+        "detailed": True,
+        "runs": 0,
+        "calls": 0,
+        "bytes": 0,
+        "first_at": None,
+        "last_at": None,
+        "provider_models": [],
+        "full": False,
+    }
+    assert next(entry for entry in library if entry["id"] == plain["id"])["detailed"] is False
+    # A trashed design without a log is not listed among the logs to clear.
+    assert (await designs.library({}, context))["trash"] == []
+
+
+async def test_purge_takes_the_designs_log_with_it(designs, runs):
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    await designs.set_detailed({"design_id": design["id"], "on": True}, context)
+    await designs.delete_design({"design_id": design["id"]}, context)
+    runs.delete_refuse = (409, "Thread has work in flight")
+    with pytest.raises(AgentRunError):
+        await designs.purge_design({"design_id": design["id"]}, context)
+    assert designs.traces.detailed(design["id"]), "a refused purge keeps the log with the design"
+    runs.delete_refuse = None
+    await designs.purge_design({"design_id": design["id"]}, context)
+    assert not designs.traces.detailed(design["id"])
+    assert designs.traces.stats([design["id"]])[design["id"]]["detailed"] is False

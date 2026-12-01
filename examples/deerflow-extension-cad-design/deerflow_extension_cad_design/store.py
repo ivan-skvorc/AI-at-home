@@ -9,7 +9,9 @@ Files written by an earlier release also hold a ``versions`` table and a
 ``designs.head_version_id`` column. They keep working as they are: nothing here
 reads them, inserts leave the extra column NULL, and the foreign key's cascade
 removes a purged design's old version rows. The schema is never altered or
-dropped, so a downgrade still opens the file.
+dropped, so a downgrade still opens the file. New data goes in new tables
+only: ``design_choices`` holds the model, mode and effort of each design's last
+prompt, and a downgrade's ``SELECT *`` on ``designs`` never sees it.
 
 The file is created on first use, not at install, so a Gateway that never opens
 the page never touches DEER_FLOW_HOME. Every query that a caller reaches names
@@ -19,13 +21,17 @@ conversation a run executes in instead (the host already checked who owns it).
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 import uuid
+from collections.abc import Mapping
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from .constants import CHOICE_KEYS
 
 #: Bounds that keep one owner's page loadable and the file small.
 MAX_DESIGNS_PER_OWNER = 200
@@ -88,6 +94,8 @@ class Store:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE IF NOT EXISTS designs (id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, thread_id TEXT NOT NULL, run_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)")
             db.execute("CREATE INDEX IF NOT EXISTS designs_owner ON designs(owner)")
+            # Added after the first release, beside designs: never a column on it.
+            db.execute("CREATE TABLE IF NOT EXISTS design_choices (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, choice TEXT NOT NULL, updated_at TEXT NOT NULL)")
 
     # -- reading ---------------------------------------------------------------
 
@@ -113,6 +121,40 @@ class Store:
         with closing(self.connect()) as db:
             return self._design(self._owned(db, owner, design_id, deleted=deleted))
 
+    # -- the run choice: model, mode and effort of a design's last prompt ------
+
+    @staticmethod
+    def _parse_choice(raw: Any) -> dict[str, str] | None:
+        """A stored choice, or None. A malformed row reads as no choice, never as an error."""
+        try:
+            value = json.loads(raw) if isinstance(raw, str) else None
+        except ValueError:
+            return None
+        if not isinstance(value, Mapping):
+            return None
+        choice = {key: value[key] for key in CHOICE_KEYS if isinstance(value.get(key), str) and value[key]}
+        return choice or None
+
+    @staticmethod
+    def _put_choice(db: sqlite3.Connection, design_id: str, choice: Mapping[str, str]) -> None:
+        # REPLACE gives the row a new, highest rowid: the newest write sorts first even within
+        # one second or across a clock step, so "most recent" never reads a wall clock.
+        db.execute("INSERT OR REPLACE INTO design_choices (design_id, choice, updated_at) VALUES (?,?,?)", (design_id, json.dumps(dict(choice), sort_keys=True), now()))
+
+    def _recent_choice(self, db: sqlite3.Connection, owner: str) -> dict[str, str] | None:
+        row = db.execute(
+            "SELECT c.choice FROM design_choices c JOIN designs d ON d.id=c.design_id WHERE d.owner=? ORDER BY c.rowid DESC LIMIT 1",
+            (owner,),
+        ).fetchone()
+        return self._parse_choice(row[0]) if row is not None else None
+
+    def choice(self, owner: str, design_id: str) -> dict[str, str] | None:
+        """The model, mode and effort the design's last prompt ran with, or None."""
+        with closing(self.connect()) as db:
+            self._owned(db, owner, design_id)
+            row = db.execute("SELECT choice FROM design_choices WHERE design_id=?", (design_id,)).fetchone()
+        return self._parse_choice(row[0]) if row is not None else None
+
     # -- for the middleware: bound to the run's conversation, not an owner -------
 
     def design_for_thread(self, design_id: str, thread_id: str) -> dict[str, Any] | None:
@@ -125,16 +167,20 @@ class Store:
 
     # -- writing ---------------------------------------------------------------
 
-    def create_design(self, owner: str, design_id: str, title: str, thread_id: str) -> dict[str, Any]:
+    def create_design(self, owner: str, design_id: str, title: str, thread_id: str, *, choice: Mapping[str, str] | None = None) -> dict[str, Any]:
+        """Create a design. It starts from ``choice``, else from the owner's most recent one."""
         stamp = now()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT count(*) FROM designs WHERE owner=?", (owner,)).fetchone()[0] >= MAX_DESIGNS_PER_OWNER:
                 raise Conflict(f"You have {MAX_DESIGNS_PER_OWNER} designs; purge some from the trash first")
+            start = dict(choice) if choice else self._recent_choice(db, owner)
             db.execute(
                 "INSERT INTO designs (id, owner, title, thread_id, created_at, updated_at) VALUES (?,?,?,?,?,?)",
                 (design_id, owner, title, thread_id, stamp, stamp),
             )
+            if start:
+                self._put_choice(db, design_id, start)
         return self.get_design(owner, design_id)
 
     def rename(self, owner: str, design_id: str, title: str) -> dict[str, Any]:
@@ -160,7 +206,14 @@ class Store:
             self._owned(db, owner, design_id, deleted=True)
             db.execute("DELETE FROM designs WHERE id=?", (design_id,))
 
-    def set_run(self, owner: str, design_id: str, run_id: str | None) -> None:
+    def set_run(self, owner: str, design_id: str, run_id: str | None, *, choice: Mapping[str, str] | None = None) -> None:
+        """Record the design's active run and, with ``choice``, what that run was started with.
+
+        The choice goes to its own table and leaves ``designs.updated_at`` to the
+        run: the list order and the page's thumbnail cache are keyed on it.
+        """
         with closing(self.connect()) as db, db:
             self._owned(db, owner, design_id)
             db.execute("UPDATE designs SET run_id=?, updated_at=? WHERE id=?", (run_id, now(), design_id))
+            if choice:
+                self._put_choice(db, design_id, choice)

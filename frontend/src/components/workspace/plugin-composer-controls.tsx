@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import {
   composerControlsScope,
   type ComposerContext,
+  composerSeed,
   mountComposerControlsShell,
   pluginRunContext,
   resolveComposerSelection,
@@ -33,10 +34,14 @@ import {
   resolveReasoningEffort,
 } from "@/core/models/reasoning";
 import { useThreadSettings } from "@/core/settings/hooks";
+import { getThreadContextOverride } from "@/core/settings/local";
 import {
+  getThreadContextSnapshot,
+  holdThreadContext,
   resolveThreadContext,
   updateThreadSettings,
 } from "@/core/settings/store";
+import { holdsWorkflowSelection } from "@/core/threads/deviation-monitor";
 import {
   isUltracodeAvailable,
   isWorkflowScriptMode,
@@ -56,6 +61,45 @@ type Mounted = {
   container: HTMLElement;
   onChange?: (context: SurfaceRunContext) => void;
 };
+
+/**
+ * Repair a selection where the chat repairs it (`resolveThreadContext`), unless
+ * the scope shows a page's `initial` selection that this browser has not
+ * stored: a repair is not a choice, so its held keys are repaired in the hold
+ * and only the other keys go the chat's way. `resolveThreadContext` would save
+ * the held keys, and the page's selection would then beat every later one it
+ * hands in, as if the user had chosen it here. That is common: a run records
+ * its mode's effort, which a model without an effort setting repairs away.
+ */
+function repairSelection(
+  scope: string,
+  repaired: Partial<ComposerContext>,
+  context: Partial<ComposerContext> = {},
+) {
+  const current = getThreadContextSnapshot(scope);
+  if (
+    !holdsWorkflowSelection(current) ||
+    holdsWorkflowSelection(getThreadContextOverride(scope))
+  ) {
+    resolveThreadContext(scope, { ...context, ...repaired });
+    return;
+  }
+  const hold: Record<string, unknown> = { ...current };
+  const rest: Record<string, unknown> = {};
+  let changed = false;
+  for (const [key, value] of Object.entries(repaired)) {
+    if (Object.prototype.hasOwnProperty.call(current, key)) {
+      changed ||= hold[key] !== value;
+      // An undefined value leaves the hold, and the account default shows.
+      hold[key] = value;
+    } else {
+      rest[key] = value;
+    }
+  }
+  if (changed) holdThreadContext(scope, hold as Partial<ComposerContext>);
+  if (Object.keys(rest).length > 0)
+    resolveThreadContext(scope, rest as Partial<ComposerContext>);
+}
 
 function useUltracodeState(): UltracodeState {
   const { data, isSuccess } = useFrontendExtensions();
@@ -90,13 +134,22 @@ export function usePluginComposerControls({
   const nextId = useRef(0);
   const host = useMemo<HostComposerControls>(
     () => ({
-      mount(element, { storageKey, onChange }) {
+      mount(element, { storageKey, initial, onChange }) {
         const scope = composerControlsScope(
           owner,
           namespace,
           surfaceId,
           storageKey ?? "default",
         );
+        // Checked before anything mounts, and held before the first render
+        // and runContext() read the scope: a later hold would let the repair
+        // effect resolve the account default first. A selection this browser
+        // stored for the key wins; the stored override is read, not the tab's,
+        // so a reopened key takes the page's fresher `initial`.
+        const seed = composerSeed(initial);
+        if (seed && !holdsWorkflowSelection(getThreadContextOverride(scope))) {
+          holdThreadContext(scope, seed);
+        }
         const shell = mountComposerControlsShell(element);
         nextId.current += 1;
         const entry: Mounted = {
@@ -136,7 +189,9 @@ export function usePluginComposerControls({
  * The chat composer's run controls for one plugin selection: the same mode
  * menu, effort menu and model pickers `InputBox` renders, with the composer's
  * selection rules. Explicit choices go to the page's scope as a chat's go to
- * its thread; automatic repairs go where the chat's go (`resolveThreadContext`).
+ * its thread and store a held `initial` selection with them; automatic
+ * repairs go where the chat's go (`resolveThreadContext`), a held selection's
+ * into the hold.
  */
 export function PluginComposerControls({
   scope,
@@ -158,7 +213,8 @@ export function PluginComposerControls({
   const [subagentOpen, setSubagentOpen] = useState(false);
 
   // InputBox's automatic resolution: a model that is gone, a mode or an effort
-  // the model cannot take, repaired the way the chat repairs them.
+  // the model cannot take, repaired the way the chat repairs them (a held
+  // `initial` selection stays unsaved: `repairSelection`).
   useEffect(() => {
     if (models.length === 0) return;
     const fallback =
@@ -172,12 +228,11 @@ export function PluginComposerControls({
     ) {
       return;
     }
-    resolveThreadContext(scope, {
-      ...context,
-      model_name: fallback.name,
-      mode,
-      reasoning_effort: effort,
-    });
+    repairSelection(
+      scope,
+      { model_name: fallback.name, mode, reasoning_effort: effort },
+      context,
+    );
   }, [context, models, scope]);
 
   // Both Ultracodes need Script workflows; without it they move to Ultra, visibly.
@@ -186,7 +241,7 @@ export function PluginComposerControls({
   useEffect(() => {
     if (!workflowMode || !ultracode.loaded || ultracode.available) return;
     toast.message(t.inputBox.ultracodeUnavailable);
-    resolveThreadContext(scope, {
+    repairSelection(scope, {
       mode: "ultra",
       reasoning_effort: reasoningEffortForMode("ultra", fallbackModel),
     });

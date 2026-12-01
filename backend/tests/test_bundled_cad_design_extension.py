@@ -125,7 +125,7 @@ def test_the_shipped_record_loads_with_its_page_middleware_and_sandbox_service(t
     assert len(loaded.middleware_contributors) == 1
     # The service that reads HostPolicySnapshot.sandbox_container when the Gateway starts.
     assert len(loaded.services) == 1
-    # The design store is created on first use, not at startup.
+    # The design store and the detailed log are created on first use, not at startup.
     assert not (tmp_path / "cad-design").exists()
 
 
@@ -168,7 +168,11 @@ async def test_the_sandbox_service_reads_the_host_mode_the_gateway_projects(tmp_
 
 
 def test_the_brief_middleware_rides_the_lead_stack_only(tmp_path, monkeypatch):
-    """The brief is the lead's; the subagent stack carries nothing of this extension."""
+    """The brief and the detailed log's recorder are the lead's; the subagent stack carries nothing of this extension.
+
+    The recorder sits inner of the context guard, so it logs the request the
+    provider receives (short tool schemas and elided results included).
+    """
     from deerflow.agents.lead_agent.agent import build_middlewares
     from deerflow.agents.middlewares.tool_error_handling_middleware import build_subagent_runtime_middlewares
     from deerflow.config.app_config import AppConfig
@@ -180,14 +184,19 @@ def test_the_brief_middleware_rides_the_lead_stack_only(tmp_path, monkeypatch):
     assert not diagnostics, diagnostics
     app_config = AppConfig(sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"))
 
+    def names(stack):
+        return [type(m.inner if isinstance(m, IsolatedMiddleware) else m).__name__ for m in stack]
+
     def ours(stack):
         unwrapped = (m.inner if isinstance(m, IsolatedMiddleware) else m for m in stack)
         return [type(m).__name__ for m in unwrapped if type(m).__module__.startswith("deerflow_extension_cad_design")]
 
     subagent = ours(build_subagent_runtime_middlewares(app_config=app_config, model_name="gpt-4o", extensions=loaded))
-    lead = ours(build_middlewares(config={"configurable": {}}, model_name="gpt-4o", app_config=app_config, extensions=loaded))
-    assert lead == ["DesignMode"]
+    stack = build_middlewares(config={"configurable": {}}, model_name="gpt-4o", app_config=app_config, extensions=loaded)
+    assert ours(stack) == ["DesignMode", "DesignTrace"]
     assert subagent == []
+    order = names(stack)
+    assert order.index("DesignMode") < order.index("LLMErrorHandlingMiddleware") < order.index("ContextWindowGuardMiddleware") < order.index("DesignTrace")
 
 
 def test_the_migration_delivers_the_shipped_record():

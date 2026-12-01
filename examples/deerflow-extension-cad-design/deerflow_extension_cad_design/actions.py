@@ -9,6 +9,15 @@ Nothing here reads or writes the design's files: the model renders them in the
 run's container, and the page lists and reads them through the host's thread
 file routes. ``container`` tells the page whether this host runs those
 containers at all (``HostPolicySnapshot.sandbox_container``, API 0.2.15).
+
+The conversation comes from the thread's durable message feed
+(``AgentRuns.list_messages``, API 0.2.16), page by page, never from the
+checkpoint alone: compaction rewrites the checkpoint's messages. A host without
+the feed, or a thread whose feed is empty, falls back to the checkpoint.
+
+Each design remembers the model, mode and effort of its last prompt
+(``design_choices``), and a design can keep a detailed log of its runs
+(traces.py), which the Library lists and exports (export.py).
 """
 
 from __future__ import annotations
@@ -21,14 +30,23 @@ from typing import Any
 
 from deerflow_extension_api import PLUGIN_OPTIONS_CONTEXT_KEY, AgentRunError
 
-from .constants import FOLDER, ID, NAMESPACE, RUN_ID
+from .constants import CHOICE_KEYS, FOLDER, ID, NAMESPACE, RUN_ID
+from .export import build_record, check_options, image_refs, needed_bodies
 from .notes import VIEWING_SUFFIX
 from .store import Conflict, NotFound, Store, clean_title, new_id
+from .traces import Traces
 
 ACTIVE = frozenset({"pending", "running"})
 STREAM_MODE = ["values", "messages-tuple"]
 MAX_PROMPT_CHARS = 8000
+#: The most messages one page of the conversation asks the host for (its own bound), and
+#: the default. The whole history is never capped: the page asks for older pages.
 MAX_MESSAGES = 200
+DEFAULT_MESSAGES = 100
+#: Feed refusals that mean "no feed here", so the conversation comes from the checkpoint.
+FEED_UNAVAILABLE = frozenset({404, 501, 503})
+#: The host's sequence numbers are SQLite integers.
+MAX_SEQ = 2**63 - 1
 MAX_MESSAGE_CHARS = 20000
 #: A tool result is output the user skims (a cadkit summary, a file read): the page shows its start.
 MAX_TOOL_CHARS = 4000
@@ -144,13 +162,14 @@ RUN_CONTEXT_KEYS: dict[str, Callable[[Any], Any]] = {
 }
 
 
-def design_run_context(raw: Any, design_id: str) -> dict[str, Any]:
+def design_run_context(raw: Any, design_id: str, *, detail: bool = False) -> dict[str, Any]:
     """The run's context: the page's allowed keys, checked, and this design's flag.
 
     A key the page leaves out, or sends as ``null``, is the server's default.
     The ``cad-design`` entry of ``plugin_options`` is always this design's, set
     after the page's entries are merged, so a page cannot point a run at another
-    design. Like the chat, a subagent model rides only on a run that delegates.
+    design or switch its detailed log: ``detail`` comes from the store. Like the
+    chat, a subagent model rides only on a run that delegates.
     """
     if raw is None:
         raw = {}
@@ -160,11 +179,26 @@ def design_run_context(raw: Any, design_id: str) -> dict[str, Any]:
     if context.get("subagent_enabled") is not True:
         context.pop("subagent_model_name", None)
     options = context.pop(PLUGIN_OPTIONS_CONTEXT_KEY, {})
-    options[NAMESPACE] = {"design_id": design_id}
+    options[NAMESPACE] = {"design_id": design_id, "detail": True} if detail else {"design_id": design_id}
     if len(options) > PLUGIN_OPTIONS_MAX_NAMESPACES or len(json.dumps(options, ensure_ascii=False).encode()) > PLUGIN_OPTIONS_MAX_BYTES:
         raise ValueError(f"plugin_options must stay within {PLUGIN_OPTIONS_MAX_NAMESPACES} namespaces and {PLUGIN_OPTIONS_MAX_BYTES} bytes")
     context[PLUGIN_OPTIONS_CONTEXT_KEY] = options
     return context
+
+
+def design_choice(run_context: Mapping[str, Any]) -> dict[str, str]:
+    """What a design remembers of a run it started: the model, mode and effort, from the checked context."""
+    return {key: run_context[key] for key in CHOICE_KEYS if isinstance(run_context.get(key), str)}
+
+
+def checked_choice(raw: Any) -> dict[str, str] | None:
+    """A new design's starting choice from the page, checked like a run context; None for none."""
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ValueError("choice must be an object")
+    choice = {key: RUN_CONTEXT_KEYS[key](raw[key]) for key in CHOICE_KEYS if raw.get(key) is not None}
+    return choice or None
 
 
 class HostSandbox:
@@ -208,6 +242,19 @@ def _version(payload: Mapping[str, Any], key: str) -> int | None:
     return value
 
 
+def _optional_int(payload: Mapping[str, Any], key: str, low: int, high: int, default: int | None) -> int | None:
+    value = payload.get(key)
+    if value is None:
+        return default
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{key} must be a whole number from {low} to {high}")
+    return value
+
+
+def _cursor(value: Any) -> int | None:
+    return value if type(value) is int and 1 <= value <= MAX_SEQ else None
+
+
 def _text(content: Any) -> str:
     if isinstance(content, str):
         return content
@@ -245,31 +292,67 @@ def summarize_args(args: Any) -> str:
     return ""
 
 
+_ROLES = {"human": "user", "user": "user", "ai": "assistant", "assistant": "assistant", "tool": "tool"}
+
+
+def _entry(message: Mapping[str, Any]) -> dict[str, Any] | None:
+    """One message as the page shows it, or None when the chat hides it.
+
+    Text is cut at a bound, and ``truncated`` says so; a tool call is its id,
+    name and one line of its arguments, never the arguments themselves.
+    """
+    role = _ROLES.get(message.get("type", message.get("role")))
+    extra = message.get("additional_kwargs") or {}
+    if role is None or (isinstance(extra, Mapping) and extra.get("hide_from_ui")):
+        return None
+    text = _text(message.get("content"))
+    limit = MAX_TOOL_CHARS if role == "tool" else MAX_MESSAGE_CHARS
+    entry: dict[str, Any] = {"id": str(message.get("id") or ""), "seq": None, "run_id": None, "role": role, "text": _cut(text, limit), "truncated": len(text) > limit, "tool_calls": []}
+    if role == "assistant" and isinstance(message.get("tool_calls"), list):
+        entry["tool_calls"] = [{"id": str(call.get("id") or ""), "name": str(call.get("name") or ""), "summary": summarize_args(call.get("args"))} for call in message["tool_calls"] if isinstance(call, Mapping)]
+    if role == "tool":
+        entry["tool_name"] = str(message.get("name") or "")
+        entry["tool_call_id"] = str(message.get("tool_call_id") or "")
+    return entry
+
+
 def simplify_messages(messages: Any) -> list[dict[str, Any]]:
-    """The conversation as the page shows it: user, assistant and tool turns, bounded."""
-    roles = {"human": "user", "user": "user", "ai": "assistant", "assistant": "assistant", "tool": "tool"}
+    """The checkpoint's messages as the page shows them (the fallback without a feed): all of them."""
+    entries = (_entry(message) for message in messages if isinstance(message, Mapping)) if isinstance(messages, list) else ()
+    return [entry for entry in entries if entry is not None]
+
+
+def simplify_rows(rows: Any) -> list[dict[str, Any]]:
+    """One page of the durable feed as the page shows it, with each row's ``seq`` and ``run_id``.
+
+    The host applies the chat's visibility rules; what the chat hides on the
+    client is dropped here: ``hide_from_ui`` messages and subagent rows, which
+    the chat shows inside the task card.
+    """
     shown = []
-    for message in messages if isinstance(messages, list) else []:
-        if not isinstance(message, Mapping):
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, Mapping) or not isinstance(row.get("content"), Mapping):
             continue
-        role = roles.get(message.get("type", message.get("role")))
-        extra = message.get("additional_kwargs") or {}
-        if role is None or (isinstance(extra, Mapping) and extra.get("hide_from_ui")):
+        metadata = row.get("metadata") if isinstance(row.get("metadata"), Mapping) else {}
+        caller = metadata.get("caller")
+        if isinstance(caller, str) and caller.startswith(("subagent:", "middleware:")):
             continue
-        text = _text(message.get("content"))
-        entry: dict[str, Any] = {"id": str(message.get("id") or ""), "role": role, "text": _cut(text, MAX_TOOL_CHARS) if role == "tool" else text[:MAX_MESSAGE_CHARS]}
-        if role == "assistant" and message.get("tool_calls"):
-            entry["tool_calls"] = [{"name": str(call.get("name") or ""), "summary": summarize_args(call.get("args"))} for call in message["tool_calls"] if isinstance(call, Mapping)]
-        if role == "tool":
-            entry["tool_name"] = str(message.get("name") or "")
+        entry = _entry(row["content"])
+        if entry is None:
+            continue
+        entry["seq"] = _cursor(row.get("seq"))
+        entry["run_id"] = row["run_id"] if isinstance(row.get("run_id"), str) else None
+        if entry["role"] == "assistant" and isinstance(metadata.get("model"), str) and metadata["model"]:
+            entry["model"] = metadata["model"]
         shown.append(entry)
-    return shown[-MAX_MESSAGES:]
+    return shown
 
 
 class Designs:
-    def __init__(self, store: Store, sandbox: HostSandbox):
+    def __init__(self, store: Store, sandbox: HostSandbox, traces: Traces | None = None):
         self.store = store
         self.sandbox = sandbox
+        self.traces = traces if traces is not None else Traces.beside(store.path)
 
     # -- helpers ---------------------------------------------------------------
 
@@ -305,14 +388,16 @@ class Designs:
         return {"designs": [{key: d[key] for key in ("id", "title", "thread_id", "updated_at", "deleted_at")} for d in designs], "container": self.sandbox.container}
 
     async def create_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        """Create a design. It starts from ``choice`` (the page's last pick), else the owner's most recent one."""
         owner = self._owner(context)
         title = clean_title(payload.get("title"))
+        choice = checked_choice(payload.get("choice"))
         runs = self._runs(context)
         design_id = new_id()
         # Hidden from the chat lists (deerflow_listed); still reachable by URL.
         thread_id = await runs.create_thread(metadata={"cad_design_id": design_id, "deerflow_listed": False})
         try:
-            design = await self._call(self.store.create_design, owner, design_id, title, thread_id)
+            design = await self._call(self.store.create_design, owner, design_id, title, thread_id, choice=choice)
         except BaseException:
             # A refused row (the per-owner cap) would orphan the thread: it is unlisted
             # and only purge_design, which needs the row, ever deletes it.
@@ -321,11 +406,23 @@ class Designs:
             except AgentRunError:
                 pass
             raise
-        return {"design": design}
+        return {"design": design, "choice": await self._call(self.store.choice, owner, design_id)}
 
     async def get_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
-        design = await self._call(self.store.get_design, self._owner(context), _id(payload, "design_id"))
-        return {"design": design, "folder": FOLDER, "container": self.sandbox.container}
+        """The design, where its versions are, whether the host can render, and what it runs with.
+
+        ``choice`` is the model, mode and effort of the design's last prompt (or
+        what it was created with), for the page's controls; ``detailed`` is
+        whether its detailed log is on, and ``log_full`` whether that log has
+        reached its size limit, so new calls are no longer stored.
+        """
+        owner = self._owner(context)
+        design_id = _id(payload, "design_id")
+        design = await self._call(self.store.get_design, owner, design_id)
+        choice = await self._call(self.store.choice, owner, design_id)
+        detailed = await self._call(self.traces.detailed, design_id)
+        full = await self._call(self.traces.full, design_id) if detailed else False
+        return {"design": design, "folder": FOLDER, "container": self.sandbox.container, "choice": choice, "detailed": detailed, "log_full": bool(full)}
 
     async def rename_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         if not isinstance(payload.get("title"), str):
@@ -339,10 +436,11 @@ class Designs:
         return {"design": await self._call(self.store.restore, self._owner(context), _id(payload, "design_id"))}
 
     async def purge_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
-        """Delete for good: the row and the design's thread, which holds every prompt and version folder.
+        """Delete for good: the row, the design's thread, which holds every prompt and version folder, and its log.
 
         The thread is unlisted, so the user has no other place to delete it. It goes
         first: a refusal (work in flight) leaves the design in the Trash to try again.
+        The detailed log goes before the row, so no log outlives its design.
         """
         owner = self._owner(context)
         design_id = _id(payload, "design_id")
@@ -352,6 +450,7 @@ class Designs:
         except AgentRunError as exc:
             if exc.status_code != 404:
                 raise
+        await self._call(self.traces.purge, design_id)
         await self._call(self.store.purge, owner, design_id)
         return {"purged": True}
 
@@ -365,6 +464,12 @@ class Designs:
         page sends ``viewing`` alone), the message names it, so "make this one
         taller" reaches the model with the version it means. ``context`` is the
         run context of the model and mode the user chose (``design_run_context``).
+
+        Once the host has admitted the run, the design remembers its model, mode
+        and effort, so it reopens on them. A page that sent no context (an older
+        host without composer controls) leaves the record alone, and a refused
+        start records nothing. A design with its detailed log on gets
+        ``detail`` in its run option; the store says so, never the page.
         """
         owner = self._owner(context)
         design_id = _id(payload, "design_id")
@@ -376,22 +481,58 @@ class Designs:
             raise ValueError("viewing must not be newer than newest")
         if viewing is not None and (newest is None or viewing < newest):
             text += VIEWING_SUFFIX.format(seq=viewing, folder=FOLDER)
-        run_context = design_run_context(payload.get("context"), design_id)
+        raw_context = payload.get("context")
+        design_run_context(raw_context, design_id)  # a bad context is refused before any store read
         design = await self._call(self.store.get_design, owner, design_id)
+        detailed = await self._call(self.traces.detailed, design_id)
+        run_context = design_run_context(raw_context, design_id, detail=detailed)
         run = await self._runs(context).start(
             thread_id=design["thread_id"],
             input={"messages": [{"role": "user", "content": text}]},
             context=run_context,
             stream_mode=list(STREAM_MODE),
         )
-        await self._call(self.store.set_run, owner, design_id, run.run_id)
+        choice = design_choice(run_context) if raw_context is not None else None
+        await self._call(self.store.set_run, owner, design_id, run.run_id, choice=choice)
         return {"run_id": run.run_id, "thread_id": design["thread_id"]}
 
     async def messages(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        """One page of the design's conversation, newest first in pages, oldest first within one.
+
+        ``before_seq`` asks for the page before that feed position (the
+        ``next_before_seq`` of the previous answer) and ``limit`` for its size.
+        The cursor is the host's, never derived from the shown entries: hidden
+        rows are left out, so a page can be short, or empty while ``has_more``.
+        ``source`` says where the page came from: ``feed`` (durable, paged) or
+        ``checkpoint`` (an older host, a thread with no feed rows, or a host
+        that cannot serve the feed): then the whole checkpoint comes back at
+        once and an older page is empty.
+        """
         design = await self._call(self.store.get_design, self._owner(context), _id(payload, "design_id"))
-        state = await self._runs(context).get_state(thread_id=design["thread_id"])
+        before_seq = _optional_int(payload, "before_seq", 1, MAX_SEQ, None)
+        limit = _optional_int(payload, "limit", 1, MAX_MESSAGES, DEFAULT_MESSAGES)
+        runs = self._runs(context)
+        read_feed = getattr(runs, "list_messages", None)
+        if callable(read_feed):
+            try:
+                page = await read_feed(thread_id=design["thread_id"], before_seq=before_seq, limit=limit)
+            except AgentRunError as exc:
+                # No feed to read: the memory database backend has no feedback
+                # store, so a page holding a run's last answer is refused (503),
+                # and a host may not serve the route (404, 501). The checkpoint
+                # still holds the conversation. A refusal (403, 422) is the answer.
+                if exc.status_code not in FEED_UNAVAILABLE:
+                    raise
+                page = None
+            rows = page.get("data") if isinstance(page, Mapping) else None
+            if isinstance(page, Mapping) and (rows or before_seq is not None):
+                more = page.get("has_more") is True
+                return {"messages": simplify_rows(rows), "has_more": more, "next_before_seq": _cursor(page.get("next_before_seq")) if more else None, "source": "feed"}
+        if before_seq is not None:
+            return {"messages": [], "has_more": False, "next_before_seq": None, "source": "checkpoint"}
+        state = await runs.get_state(thread_id=design["thread_id"])
         values = state.get("values") if isinstance(state, Mapping) else None
-        return {"messages": simplify_messages(values.get("messages") if isinstance(values, Mapping) else None)}
+        return {"messages": simplify_messages(values.get("messages") if isinstance(values, Mapping) else None), "has_more": False, "next_before_seq": None, "source": "checkpoint"}
 
     async def run_status(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         owner = self._owner(context)
@@ -399,14 +540,97 @@ class Designs:
         run_id = _run_id(payload)
         design = await self._call(self.store.get_design, owner, design_id)
         run = await self._runs(context).get(thread_id=design["thread_id"], run_id=run_id)
-        if run.status not in ACTIVE and design.get("run_id") == run_id:
+        if run.status in ACTIVE:
+            return {"status": run.status}
+        if design.get("run_id") == run_id:
             await self._call(self.store.set_run, owner, design_id, None)
-        return {"status": run.status}
+        # A finished run may have filled the design's log; the page shows it beside the switch.
+        return {"status": run.status, "log_full": await self._call(self._log_full, design_id)}
+
+    def _log_full(self, design_id: str) -> bool:
+        """Whether the design's log is on and full: its calls are counted but no longer stored."""
+        return self.traces.detailed(design_id) and self.traces.full(design_id)
 
     async def cancel(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         design = await self._call(self.store.get_design, self._owner(context), _id(payload, "design_id"))
         await self._runs(context).cancel(thread_id=design["thread_id"], run_id=_run_id(payload))
         return {"cancelled": True}
+
+    # -- the detailed log and the Library ----------------------------------------
+
+    async def set_detailed(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        """Switch the design's detailed log on or off; it applies from the next model call."""
+        owner = self._owner(context)
+        design_id = _id(payload, "design_id")
+        on = payload.get("on")
+        if type(on) is not bool:
+            raise ValueError("on must be true or false")
+        await self._call(self.store.get_design, owner, design_id)
+        return {"detailed": await self._call(self.traces.set_detailed, owner, design_id, on)}
+
+    async def library(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        """The owner's live designs, each with its log's switch, size and whether it is full.
+
+        ``trash`` lists the trashed designs that still hold a log: their logs
+        count toward the owner's cap, so the page offers to clear them.
+        """
+        owner = self._owner(context)
+        designs = await self._call(self.store.list_designs, owner)
+        trashed = await self._call(self.store.list_designs, owner, trash=True)
+        stats = await self._call(self.traces.stats, [design["id"] for design in [*designs, *trashed]])
+        return {
+            "designs": [{**{key: design[key] for key in ("id", "title", "thread_id", "updated_at")}, **stats[design["id"]]} for design in designs],
+            "trash": [{"id": design["id"], "title": design["title"], "runs": stats[design["id"]]["runs"], "bytes": stats[design["id"]]["bytes"]} for design in trashed if stats[design["id"]]["bytes"] > 0],
+        }
+
+    async def trace_runs(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        """The design's logged runs, oldest first, with their counts and sizes."""
+        design = await self._call(self.store.get_design, self._owner(context), _id(payload, "design_id"))
+        return {"runs": await self._call(self.traces.runs, design["id"])}
+
+    async def export_run(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        """One logged run as the canonical record ``cad-design.trace/1`` (export.py)."""
+        owner = self._owner(context)
+        design = await self._call(self.store.get_design, owner, _id(payload, "design_id"))
+        run_id = _run_id(payload)
+        options = check_options(payload)
+        run = await self._call(self.traces.run, design["id"], run_id)
+        runs = self._runs(context)
+        evidence = await self._host_read(getattr(runs, "configuration_evidence", None), thread_id=design["thread_id"], run_id=run_id)
+        current = await self._host_read(runs.get, thread_id=design["thread_id"], run_id=run_id)
+        status = getattr(current, "status", None)
+        # A run the host capped (model length, loop, tokens, safety) ends as success with a reason.
+        stop_reason = getattr(current, "stop_reason", None)
+
+        def build() -> dict[str, Any]:
+            calls = self.traces.calls(design["id"], run_id)
+            bodies = self.traces.bodies(design["id"], needed_bodies(calls))
+            # Images are bodies of their own, read only when they are exported.
+            if options["images"]:
+                bodies.update(self.traces.bodies(design["id"], image_refs(bodies.values())))
+            return build_record(
+                design=design, run=run, calls=calls, bodies=bodies, evidence=evidence, status=status if isinstance(status, str) else None, options=options, stop_reason=stop_reason if isinstance(stop_reason, str) and stop_reason else None
+            )
+
+        return {"record": await self._call(build)}
+
+    async def clear_trace(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        """Remove the design's logged runs, in the Trash too (its log counts toward the cap); its switch stays as it is."""
+        design = await self._call(self.store.get_design, self._owner(context), _id(payload, "design_id"), deleted=None)
+        await self._call(self.traces.clear, design["id"])
+        return {"cleared": True}
+
+    @staticmethod
+    async def _host_read(method, **kwargs) -> Any:
+        """A host read the export can do without: None when the host lacks it or has no answer (404, 409)."""
+        if not callable(method):
+            return None
+        try:
+            return await method(**kwargs)
+        except AgentRunError as exc:
+            if exc.status_code in (404, 409):
+                return None
+            raise
 
 
 ACTIONS = (
@@ -421,4 +645,9 @@ ACTIONS = (
     "messages",
     "run_status",
     "cancel",
+    "set_detailed",
+    "library",
+    "trace_runs",
+    "export_run",
+    "clear_trace",
 )

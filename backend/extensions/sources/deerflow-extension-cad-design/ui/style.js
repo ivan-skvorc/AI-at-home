@@ -42,16 +42,36 @@ a{color:var(--primary)}
 .card .thumb img{display:block;width:200%;max-width:none;height:auto;background:#fff}
 .card .thumb.none{display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--muted-foreground)}
 .empty{padding:32px 16px;text-align:center;color:var(--muted-foreground)}
+/* the Library: a tick box per card and the export bar above the list */
+.card.off .open{cursor:default}
+.card.off .thumb{opacity:.6}
+.card .pick{display:flex;align-items:center;gap:6px;min-width:0}
+.card .pick input{flex:none;width:16px;height:16px;margin:0}
+.card .stats{overflow-wrap:anywhere}
+.card .meta.error{color:var(--destructive)}
+.list>.section{grid-column:1/-1;margin-top:8px}
+.list>.section h2{margin:0;font-size:14px}
+.list>.section p{margin:2px 0 0;font-size:12px}
+.library-bar{display:flex;flex-direction:column;gap:6px;padding:8px 16px;border-bottom:1px solid var(--border)}
+.library-bar p{margin:0;font-size:12px}
+.library-bar .row{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.library-bar .status{overflow-wrap:anywhere}
+.library-bar .status.error{color:var(--destructive)}
+.tick{display:inline-flex;align-items:center;gap:6px;min-height:32px}
+.tick input{margin:0;width:16px;height:16px}
+.field{display:inline-flex;align-items:center;gap:6px}
 /* design */
 .design{flex:1;min-height:0;display:flex;flex-direction:column}
 .split{flex:1;min-height:0;display:grid;grid-template-columns:minmax(240px,var(--left,38%)) 6px minmax(0,1fr)}
 .chat{min-width:0;min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--border)}
-.messages{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.messages{position:relative;flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.messages>.earlier{align-self:center;font-size:12px}
 .messages>.history,.messages>.live{display:flex;flex-direction:column;gap:10px}
 .messages>.history:empty,.messages>.live:empty{display:none}
 .msg{max-width:100%;overflow-wrap:anywhere}
 .msg .who{font-size:12px;color:var(--muted-foreground);margin-bottom:2px}
 .msg .text{white-space:pre-wrap}
+.msg .cut{font-size:12px}
 .msg.user .text{background:var(--accent);border-radius:10px;padding:6px 10px;display:inline-block}
 .msg.tool summary{font-size:12px;color:var(--muted-foreground);cursor:pointer}
 .msg.tool pre{margin:4px 0 0;padding:6px 8px;border:1px solid var(--border);border-radius:6px;max-height:16rem;overflow:auto;white-space:pre-wrap;font:12px/1.45 ui-monospace,monospace}
@@ -111,5 +131,6 @@ a{color:var(--primary)}
 .app.narrow .stage{flex-direction:column}
 .app.narrow .bodies{width:auto;max-height:30%;border-left:0;border-top:1px solid var(--border)}
 .app.narrow button{min-height:40px}
+.app.narrow .tick{min-height:40px}
 @media (pointer:coarse){button{min-height:44px}}
 `;

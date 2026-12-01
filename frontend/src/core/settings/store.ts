@@ -313,6 +313,35 @@ export function seedThreadContext(
 }
 
 /**
+ * Hold a selection in a scope's override for this tab only: what this browser
+ * stores for the scope, under `value`. It replaces an earlier hold rather than
+ * merging onto it, so a key the earlier hold set and `value` does not (a
+ * subagent model, say) is gone, and it never sets a key to `undefined`, which
+ * `applyThreadContextOverride` would spread over the account default.
+ *
+ * A plugin page's `initial` selection waits here: the first explicit choice
+ * (`updateThreadSettings`) saves it with that choice. `seedThreadContext`
+ * merges onto the tab's override instead, which keeps an earlier seed's keys.
+ */
+export function holdThreadContext(
+  threadId: string,
+  value: Partial<LocalSettings["context"]>,
+) {
+  ensureBaseSettingsLoaded();
+  ensureStorageListenerRegistered();
+  const held = Object.fromEntries(
+    Object.entries(pickThreadScopedContext(value)).filter(
+      ([, entry]) => entry !== undefined,
+    ),
+  ) as ThreadContextOverride;
+  threadContextOverrides.set(threadId, {
+    ...getThreadContextOverride(threadId),
+    ...held,
+  });
+  emitChange();
+}
+
+/**
  * Save a conversation's override under the thread id the backend gave it.
  *
  * Reads this tab's override rather than storage, so a value held by

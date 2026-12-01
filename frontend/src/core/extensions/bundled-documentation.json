@@ -104,8 +104,20 @@
             "description": "可以切换到任一旧版本查看；在查看旧版本时发送的消息会告诉助手你正在看哪个版本。删除的设计会进入回收站，可以恢复或彻底删除；彻底删除也会删除设计对话及其所有版本文件。"
           },
           {
+            "title": "每个设计记住自己的模型，完整保留对话",
+            "description": "输入框下方是聊天使用的模型、模式和推理强度选择器。每个设计会记住上一次发送消息时使用的选择，重新打开时恢复；新建设计沿用你最近一次的选择。两个设计可以同时用不同的模型运行。设计的整段对话都会保留，点击对话顶部的“显示更早的消息”可以加载更早的消息。"
+          },
+          {
             "title": "导出文件",
             "description": "满意后请助手导出：它会写出每个零件体的 STEP 文件和 3MF 文件，并在“文件”页签中提供打印布局的 STL、切片结果和源码。"
+          },
+          {
+            "title": "为训练记录详细日志",
+            "description": "在设计中打开“详细日志”后，之后每次运行都会被完整记录：主模型每次调用收到的确切请求（系统提示、工具和消息），以及它的回答、推理、工具调用、令牌数和耗时。日志保存在此服务器上、扩展自己的存储中，默认关闭，可以随时在“资料库”中用“清除日志”删除，彻底删除设计时也会一并删除。闪速模式不产生推理内容，请选择思考或 Pro 模式；Ultra 模式下子代理的调用不会被记录。"
+          },
+          {
+            "title": "在“资料库”中导出日志",
+            "description": "在“设计”页面打开“资料库”，可以看到带缩略图和日志大小的设计列表。勾选设计或全选，即可把它们的详细日志导出为 Markdown 或用于微调的 JSONL，例如用较大模型的运行记录训练一个较小的本地模型。导出默认去除密钥和你的记忆内容；DeerFlow 本身不进行训练。"
           }
         ],
         "requirements": [
@@ -131,8 +143,20 @@
             "description": "Pick any older version to look at it; a message you send while looking at one tells the assistant which version you mean. Deleted designs go to the trash, where you can restore or purge them; purging also deletes the design's conversation and all its version files."
           },
           {
+            "title": "Each design keeps its own model and its whole conversation",
+            "description": "Below the message box are the chat's own model, mode and reasoning-effort pickers. Each design remembers what its last message was sent with and reopens on it; a new design starts from your most recent choice. Two designs can run side by side on different models. A design's whole conversation is kept: Show earlier messages at the top of the conversation loads older ones."
+          },
+          {
             "title": "Export the files",
             "description": "When you are happy, ask the assistant to export: it writes a STEP file per body and a 3MF, and Files links them with the print-layout STLs, the sliced G-code and the source."
+          },
+          {
+            "title": "Keep a detailed log for training",
+            "description": "Switch on Detailed log in a design to record its next runs in full: the exact request each call of the main model received (system prompt, tools and messages), and its answer with reasoning, tool calls, token counts and timings. The log stays on this server in the extension's own store. It is off by default, Clear logs in the Library deletes it at any time, and Delete forever removes it with the design. Flash produces no reasoning, so pick Reasoning or Pro; subagent calls in Ultra are not recorded."
+          },
+          {
+            "title": "Export logs from the Library",
+            "description": "Open Library on the Designs page to see your designs as thumbnails with the size of their logs. Tick designs, or select all, and export their detailed logs as Markdown or as JSONL for fine-tuning, for example to train a small local model on the runs of a larger one. The export leaves out secrets and your memory by default; DeerFlow itself trains nothing."
           }
         ],
         "requirements": [

@@ -1,10 +1,77 @@
 const SETUP = ["make sandbox-enable MODE=container"];
 
+/** "1 matching run has" or "2 matching runs have", for why a run adds no line. */
+const matching = (n) =>
+  n === 1 ? "1 matching run has" : `${n} matching runs have`;
+
 const EN = {
   designs: "Designs",
   newDesign: "New design",
   untitled: "Untitled design",
   trash: "Trash",
+  library: "Library",
+  libraryNote:
+    "Designs whose Detailed log is on record every model call of their runs in full. Tick designs and export their logs, for example to fine-tune a smaller model on a larger one's runs. The file is built in this browser.",
+  emptyLibrary: "No designs yet.",
+  selectAll: "Select all",
+  selection: (count, size) =>
+    count ? `${count} selected · ≈ ${size} of logs` : "None selected",
+  logStats: (runs, size, models) =>
+    `${runs === 1 ? "1 run" : `${runs} runs`} · ${size}${models ? ` · ${models}` : ""}`,
+  noLog: "No detailed log",
+  logOnNoRuns: "Detailed log on · no run recorded yet",
+  logFull:
+    "Log full: new calls are counted but not stored. Clear logs, those in the Trash too, to record again.",
+  trashLogs: "Logs of designs in the Trash",
+  trashLogsNote:
+    "These logs still count toward your log space until you clear them or delete the design forever.",
+  clearLog: "Clear log",
+  format: "Format",
+  formats: {
+    markdown: "Markdown (.md)",
+    openai: "OpenAI chat JSONL",
+    sharegpt: "ShareGPT JSONL (LLaMA-Factory)",
+  },
+  includeReasoning: "Include reasoning",
+  redactSecrets: "Redact secrets",
+  onlyVersions: "Only runs that made a version",
+  onlyFinished: "Only finished runs",
+  answeredBy: "Answered by",
+  anyModel: "Any model",
+  exportLogs: "Export",
+  cancel: "Cancel",
+  listingRuns: "Listing the logged runs…",
+  exporting: (done, total) => `Exporting run ${done} of ${total}…`,
+  exported: (name, runs, unstored = 0, unanswered = 0) =>
+    `Download started: ${name} (${runs === 1 ? "1 run" : `${runs} runs`}).${unstored ? ` ${matching(unstored)} no call stored in full (the detailed log was full) and ${unstored === 1 ? "adds" : "add"} no line.` : ""}${unanswered ? ` ${matching(unanswered)} no model answer to train on and ${unanswered === 1 ? "adds" : "add"} no line.` : ""}`,
+  exportEmpty: "No run matched the options; nothing was exported.",
+  // Why every matching run adds no line: the log was full during it, or it holds no answer.
+  exportUnstored: (unstored, unanswered = 0) => {
+    const why = [
+      unstored &&
+        `${matching(unstored)} no call stored in full, because the detailed log was full`,
+      unanswered && `${matching(unanswered)} no model answer to train on`,
+    ].filter(Boolean);
+    const total = unstored + unanswered;
+    return `Nothing was exported: ${why.length === 1 ? "the " : ""}${why.join("; ")}. Markdown still lists ${total === 1 ? "it" : "them"}.`;
+  },
+  exportCancelled: "Export cancelled.",
+  clearLogs: "Clear logs",
+  confirmClear: (count, title) =>
+    `Delete the detailed log${title ? ` of “${title}”` : `s of ${count} designs`} for good? Every logged run goes; Detailed log stays on or off as it is.`,
+  clearing: "Clearing the logs…",
+  cleared: (count) =>
+    count === 1 ? "Log cleared." : `Logs of ${count} designs cleared.`,
+  detailed: "Detailed log",
+  detailedHelp:
+    "Record every model call of this design's runs in full (prompts, reasoning, tool calls and results), for export from the Library.",
+  flashHint: "Flash records no reasoning; pick Reasoning or Pro",
+  logFullHint:
+    "The detailed log is full: new calls are not recorded. Clear logs in the Library to record again.",
+  showEarlier: "Show earlier messages",
+  loadingEarlier: "Loading earlier messages…",
+  retry: "Retry",
+  shortened: "Shortened here.",
   backToDesigns: "Designs",
   rename: "Rename",
   renamePrompt: "Design name",
@@ -109,6 +176,9 @@ const EN = {
     action: "The request failed. Try again.",
     webgl: "This browser could not start the 3D preview.",
     stream: "Lost the live stream; the result appears when the run ends.",
+    history: "Some messages could not be loaded. Nothing shown was lost.",
+    export: "The export failed. Try again.",
+    clear: "Some logs could not be cleared. Try again.",
     list: "The design's files could not be listed.",
     noFiles:
       "This DeerFlow version cannot show a design's files. Update DeerFlow to see the versions.",
@@ -122,6 +192,66 @@ const ZH = {
   newDesign: "新建设计",
   untitled: "未命名设计",
   trash: "回收站",
+  library: "资料库",
+  libraryNote:
+    "开启了“详细日志”的设计会完整记录其运行中的每次模型调用。勾选设计并导出日志，例如用较大模型的运行来微调较小的模型。文件在此浏览器中生成。",
+  emptyLibrary: "还没有设计。",
+  selectAll: "全选",
+  selection: (count, size) =>
+    count ? `已选 ${count} 个 · 日志约 ${size}` : "未选择",
+  logStats: (runs, size, models) =>
+    `${runs} 次运行 · ${size}${models ? ` · ${models}` : ""}`,
+  noLog: "没有详细日志",
+  logOnNoRuns: "详细日志已开启 · 尚无运行记录",
+  logFull:
+    "日志已满：新的调用只计数、不保存。清除日志（包括回收站中的）后可继续记录。",
+  trashLogs: "回收站中设计的日志",
+  trashLogsNote: "在清除日志或永久删除设计之前，这些日志仍占用你的日志空间。",
+  clearLog: "清除日志",
+  format: "格式",
+  formats: {
+    markdown: "Markdown (.md)",
+    openai: "OpenAI 对话 JSONL",
+    sharegpt: "ShareGPT JSONL（LLaMA-Factory）",
+  },
+  includeReasoning: "包含推理过程",
+  redactSecrets: "隐去密钥",
+  onlyVersions: "仅生成了版本的运行",
+  onlyFinished: "仅已完成的运行",
+  answeredBy: "回答模型",
+  anyModel: "任意模型",
+  exportLogs: "导出",
+  cancel: "取消",
+  listingRuns: "正在列出记录的运行…",
+  exporting: (done, total) => `正在导出第 ${done} / ${total} 次运行…`,
+  exported: (name, runs, unstored = 0, unanswered = 0) =>
+    `已开始下载：${name}（${runs} 次运行）。${unstored ? `另有 ${unstored} 次符合条件的运行因详细日志已满、没有完整保存的调用，未生成任何行。` : ""}${unanswered ? `另有 ${unanswered} 次符合条件的运行没有可用于训练的模型回答，未生成任何行。` : ""}`,
+  exportEmpty: "没有符合选项的运行，未导出任何内容。",
+  exportUnstored: (unstored, unanswered = 0) =>
+    `未导出任何内容：${[
+      unstored &&
+        `${unstored} 次符合条件的运行因详细日志已满，没有完整保存的调用`,
+      unanswered && `${unanswered} 次符合条件的运行没有可用于训练的模型回答`,
+    ]
+      .filter(Boolean)
+      .join("；")}。Markdown 仍会列出它们。`,
+  exportCancelled: "导出已取消。",
+  clearLogs: "清除日志",
+  confirmClear: (count, title) =>
+    `要彻底删除${title ? `“${title}”` : ` ${count} 个设计`}的详细日志吗？所有记录的运行都会被删除；“详细日志”开关保持原样。`,
+  clearing: "正在清除日志…",
+  cleared: (count) =>
+    count === 1 ? "日志已清除。" : `已清除 ${count} 个设计的日志。`,
+  detailed: "详细日志",
+  detailedHelp:
+    "完整记录此设计运行中的每次模型调用（提示、推理、工具调用和结果），以便在资料库中导出。",
+  flashHint: "闪速模式不记录推理过程；请选择思考或 Pro",
+  logFullHint:
+    "详细日志已满：新的调用不会被记录。在资料库中清除日志后可继续记录。",
+  showEarlier: "显示更早的消息",
+  loadingEarlier: "正在加载更早的消息…",
+  retry: "重试",
+  shortened: "此处已截断。",
   backToDesigns: "设计",
   rename: "重命名",
   renamePrompt: "设计名称",
@@ -214,6 +344,9 @@ const ZH = {
     action: "请求失败，请重试。",
     webgl: "此浏览器无法启动 3D 预览。",
     stream: "实时流已断开；运行结束后会显示结果。",
+    history: "部分消息无法加载。已显示的内容没有丢失。",
+    export: "导出失败，请重试。",
+    clear: "部分日志无法清除，请重试。",
     list: "无法列出此设计的文件。",
     noFiles: "此 DeerFlow 版本无法显示设计的文件。请更新 DeerFlow 以查看版本。",
   },

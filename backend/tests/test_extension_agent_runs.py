@@ -107,6 +107,35 @@ def test_runtime_handle_is_host_owned_redacted_and_released():
     assert key not in config["context"]
 
 
+def _one_node_assembly(node):
+    """The lead-agent assembly the run worker expects, around a one-node graph."""
+    from deerflow_extension_api import AgentAssemblyDescriptor
+    from langgraph.graph import MessagesState, StateGraph
+
+    from deerflow.agents.lead_agent.agent import LeadAgentAssembly
+
+    builder = StateGraph(MessagesState)
+    builder.add_node("answer", node)
+    builder.set_entry_point("answer")
+    builder.set_finish_point("answer")
+    descriptor = AgentAssemblyDescriptor(
+        namespace="fixture",
+        agent_name="lead-agent",
+        requested_model=None,
+        effective_model="fixture-model",
+        model_parameters={"temperature": 0},
+        thinking_enabled=False,
+        reasoning_effort=None,
+        base_prompt_hash="fixture-prompt",
+        tools=(),
+        middlewares=(),
+        deferred_tool_names=(),
+        enabled_skills=(),
+        effective_policies={"skill_catalog_hash": "fixture-skills"},
+    )
+    return LeadAgentAssembly(graph=builder.compile(), descriptor=descriptor, effective_model="fixture-model")
+
+
 @pytest_asyncio.fixture
 async def runtime(host, monkeypatch, tmp_path):
     import asyncio
@@ -114,7 +143,7 @@ async def runtime(host, monkeypatch, tmp_path):
     from deerflow_extension_api.agent_runs import AGENT_RUNS_CONTEXT_KEY
     from langchain_core.messages import AIMessage
     from langgraph.checkpoint.memory import InMemorySaver
-    from langgraph.graph import MessagesState, StateGraph
+    from langgraph.graph import MessagesState
     from langgraph.runtime import Runtime
     from langgraph.store.memory import InMemoryStore
     from langgraph.types import interrupt
@@ -152,30 +181,7 @@ async def runtime(host, monkeypatch, tmp_path):
         return {"messages": [AIMessage(content=f"answer:{prompt}")]}
 
     def factory(*, config):
-        builder = StateGraph(MessagesState)
-        builder.add_node("answer", answer)
-        builder.set_entry_point("answer")
-        builder.set_finish_point("answer")
-        from deerflow_extension_api import AgentAssemblyDescriptor
-
-        from deerflow.agents.lead_agent.agent import LeadAgentAssembly
-
-        descriptor = AgentAssemblyDescriptor(
-            namespace="fixture",
-            agent_name="lead-agent",
-            requested_model=None,
-            effective_model="fixture-model",
-            model_parameters={"temperature": 0},
-            thinking_enabled=False,
-            reasoning_effort=None,
-            base_prompt_hash="fixture-prompt",
-            tools=(),
-            middlewares=(),
-            deferred_tool_names=(),
-            enabled_skills=(),
-            effective_policies={"skill_catalog_hash": "fixture-skills"},
-        )
-        return LeadAgentAssembly(graph=builder.compile(), descriptor=descriptor, effective_model="fixture-model")
+        return _one_node_assembly(answer)
 
     monkeypatch.setattr("app.gateway.services.resolve_agent_factory", lambda _: factory)
     try:
@@ -385,6 +391,7 @@ async def test_foreign_thread_and_forged_privileged_input_are_rejected(runtime):
         runs.start(thread_id="foreign", input={"messages": []}),
         runs.get(thread_id="foreign", run_id="any"),
         runs.get_state(thread_id="foreign"),
+        runs.list_messages(thread_id="foreign"),
         runs.cancel(thread_id="foreign", run_id="any"),
     ):
         with pytest.raises(AgentRunError) as hidden:
@@ -725,3 +732,114 @@ async def test_configuration_revision_canonicalizes_sets_but_preserves_list_orde
     assert before == await runs.configuration_revision(assistant_ids=["lead_agent"], durable=True)
     data["tools"].reverse()
     assert before != await runs.configuration_revision(assistant_ids=["lead_agent"], durable=True)
+
+
+# --- The durable message feed (API 0.2.16) -------------------------------------
+
+
+@pytest_asyncio.fixture
+async def feed(runtime, monkeypatch):
+    """The real runtime, with answers that come from a chat model call.
+
+    The run journal writes the thread's message feed from the model callbacks,
+    as it does in production. The prompt "compact" replaces the checkpoint's
+    messages with the newest turn: the write SummarizationMiddleware makes.
+    """
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.messages import AIMessage, RemoveMessage
+    from langgraph.graph import MessagesState
+    from langgraph.graph.message import REMOVE_ALL_MESSAGES
+
+    runs, state, _, _, _ = runtime
+    # Feedback rows live in SQL only; the page attaches none here.
+    state.feedback_repo = AsyncMock()
+    state.feedback_repo.list_by_run_ids.return_value = {}
+
+    async def answer(state: MessagesState):
+        prompt = state["messages"][-1]
+        reply = await GenericFakeChatModel(messages=iter([AIMessage(content=f"answer:{prompt.content}")])).ainvoke(state["messages"])
+        if prompt.content == "compact":
+            return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), prompt, reply]}
+        return {"messages": [reply]}
+
+    monkeypatch.setattr("app.gateway.services.resolve_agent_factory", lambda _: lambda *, config: _one_node_assembly(answer))
+    return runs
+
+
+async def _turns(runs, thread_id, prompts):
+    for prompt in prompts:
+        run = await runs.start(thread_id=thread_id, input={"messages": [{"role": "user", "content": prompt}]})
+        assert (await runs.wait(thread_id=thread_id, run_id=run.run_id, timeout=5)).status == "success"
+
+
+def _texts(page):
+    return [row["content"]["content"] for row in page["data"]]
+
+
+@pytest.mark.asyncio
+async def test_list_messages_pages_the_durable_feed_backwards(feed):
+    import json
+
+    thread = await feed.create_thread(thread_id="feed-pages")
+    await _turns(feed, thread, ["one", "two", "three"])
+    newest = await feed.list_messages(thread_id=thread, limit=4)
+    assert _texts(newest) == ["two", "answer:two", "three", "answer:three"]
+    assert newest["has_more"] is True and newest["next_before_seq"] == newest["data"][0]["seq"]
+    assert {"seq", "run_id", "event_type", "category", "content", "metadata", "created_at"} <= newest["data"][0].keys()
+    older = await feed.list_messages(thread_id=thread, before_seq=newest["next_before_seq"], limit=4)
+    assert _texts(older) == ["one", "answer:one"]
+    assert older["has_more"] is False and older["next_before_seq"] is None
+    # The two pages tile the feed: no row repeated, none skipped.
+    whole = await feed.list_messages(thread_id=thread)
+    assert [row["seq"] for row in older["data"] + newest["data"]] == [row["seq"] for row in whole["data"]]
+    assert json.loads(json.dumps(whole)) == whole
+
+
+@pytest.mark.asyncio
+async def test_list_messages_keep_what_a_compaction_removed_from_the_checkpoint(feed):
+    thread = await feed.create_thread(thread_id="feed-compacted")
+    await _turns(feed, thread, ["one", "two", "compact"])
+    checkpoint = await feed.get_state(thread_id=thread)
+    assert [message["content"] for message in checkpoint["values"]["messages"]] == ["compact", "answer:compact"]
+    page = await feed.list_messages(thread_id=thread)
+    assert _texts(page) == ["one", "answer:one", "two", "answer:two", "compact", "answer:compact"]
+    assert page["has_more"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "paging",
+    [
+        {"limit": 0},
+        {"limit": 201},
+        {"limit": True},
+        {"limit": 2.0},
+        {"limit": "50"},
+        {"limit": None},
+        {"before_seq": 0},
+        {"before_seq": -1},
+        {"before_seq": True},
+        {"before_seq": 5.0},
+        {"before_seq": "5"},
+        {"before_seq": 2**63},
+    ],
+)
+async def test_list_messages_refuses_bad_paging_before_reading(host, monkeypatch, paging):
+    """Called as a function, the route's Query bounds never run; the handle checks them."""
+    control, request, _ = host
+    route = AsyncMock()
+    monkeypatch.setattr("app.gateway.routers.thread_runs.list_thread_messages_page", route)
+    with pytest.raises(AgentRunError) as rejected:
+        await control.bind(request).list_messages(thread_id="thread-a", **paging)
+    assert rejected.value.status_code == 422
+    route.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_list_messages_needs_runs_read(runtime, monkeypatch):
+    runs, _, _, _, _ = runtime
+    thread = await runs.create_thread(thread_id="feed-denied")
+    monkeypatch.setattr("app.gateway.extension_agent_runs.resolve_route_permissions", AsyncMock(return_value=["threads:read", "threads:write"]))
+    with pytest.raises(AgentRunError) as denied:
+        await runs.list_messages(thread_id=thread)
+    assert denied.value.status_code == 403

@@ -251,6 +251,23 @@ class AgentRuns(Protocol):
         """
         ...
 
+    async def list_messages(self, *, thread_id: str, before_seq: int | None = None, limit: int = 50) -> dict[str, Any]:
+        """Page the thread's durable message feed backwards (API 0.2.16).
+
+        Returns ``{"data": [...], "has_more": bool, "next_before_seq": int | None}``,
+        the rows ``GET /api/threads/{id}/messages/page`` returns, oldest first:
+        each row has ``seq``, ``run_id``, ``event_type``, ``category``,
+        ``content`` (the message as a dict), ``metadata`` and ``created_at``.
+        The feed is append-only, so a compaction that rewrites ``get_state``'s
+        messages leaves it whole. The host applies the chat's visibility rules;
+        rows the chat hides client-side (``hide_from_ui``, subagent tool rows)
+        are still returned. ``seq`` is thread-global and has gaps: pass
+        ``next_before_seq`` back as ``before_seq`` for the next older page.
+        ``limit`` is an int from 1 to 200 and ``before_seq`` a positive int or
+        None; anything else raises AgentRunError(422). Needs ``runs:read``.
+        """
+        ...
+
     async def wait(self, *, thread_id: str, run_id: str, timeout: float = 60) -> AgentRun:
         """Wait for a terminal/interrupt status, or raise TimeoutError.
 

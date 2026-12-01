@@ -386,6 +386,19 @@ class _BoundAgentRuns:
         async with self._request("threads:read", thread_id) as request:
             return (await get_thread_state(thread_id, request)).model_dump(mode="json")
 
+    async def list_messages(self, *, thread_id, before_seq=None, limit=50) -> dict[str, Any]:
+        from app.gateway.routers.thread_runs import list_thread_messages_page
+
+        # Called as a function, the route's Query bounds never run, so the
+        # bounds are checked here. bool is an int subclass and is refused.
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise AgentRunError(422, "limit must be an integer from 1 to 200")
+        if before_seq is not None and (type(before_seq) is not int or not 1 <= before_seq < 2**63):
+            raise AgentRunError(422, "before_seq must be a positive integer")
+        async with self._request("runs:read", thread_id) as request:
+            page = await list_thread_messages_page(thread_id, request, limit=limit, before_seq=before_seq)
+            return page.model_dump(mode="json")
+
     async def send_input(self, *, thread_id, run_id, text, mode, request_id, context=None):
         from app.gateway.routers.thread_runs import create_run_input
         from app.gateway.run_inputs import RunInputRequest

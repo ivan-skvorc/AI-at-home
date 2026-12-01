@@ -15,3 +15,13 @@ WORKING_FILE = "/mnt/user-data/workspace/design/model.scad"
 BASH_TOOL = "bash"
 ID = re.compile(r"[0-9a-f]{32}")
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+#: The run-context keys a design remembers from its last prompt and a new design starts
+#: from: the model, mode and effort the host's composer controls show for it.
+CHOICE_KEYS = ("model_name", "mode", "reasoning_effort", "subagent_model_name")
+#: The workflows extension's run-option namespace. Its Ultracode brief rides any run
+#: that carries these options, which leaves no room for the detailed log's note.
+WORKFLOWS_NAMESPACE = "community.workflows"
+#: The detailed log's own file, beside ``designs.sqlite`` (traces.py).
+TRACES_FILE = "traces.sqlite"
+#: Where a stored message held an image: the image is a log body of its own, by digest.
+IMAGE_REF = "image_ref"

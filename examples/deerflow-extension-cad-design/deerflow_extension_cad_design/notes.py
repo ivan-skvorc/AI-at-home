@@ -27,5 +27,16 @@ NO_CONTAINER = (
     "Tell the user to turn on per-thread container mode: `make sandbox-enable MODE=container`, then restart the Gateway; the CAD image builds itself. Then stop."
 )
 
+#: Added after the brief on a run of a design whose detailed log is on (middleware.py), so
+#: the recorded run explains each step. Left out when the workflows extension's Ultracode
+#: brief rides the run: with it the request has no room to spare on a 32K model
+#: (backend/tests/test_context_fit_critical.py). The export strips this exact text, since
+#: a model trained on the log runs without it.
+DETAIL_NOTE = (
+    "## Detailed log\n"
+    "This run is recorded to train a smaller model. Before each tool call, say in one or two sentences what you will do and why. "
+    "After each cadkit command, say what passed, what failed and what you change next, with the numbers."
+)
+
 #: Appended to the user's message when the page shows an older version than the newest.
 VIEWING_SUFFIX = "\n\n[Designs page: the user is looking at v{seq} ({folder}/v{seq}), not the newest version.]"

@@ -1,6 +1,7 @@
 """Registration through a fake host registry (the asset checks are in test_cad_design_registration.py)."""
 
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -51,7 +52,8 @@ def test_install_registers_actions_page_middleware_and_the_sandbox_service(home)
     assert len(registry.contributors) == 1
     (service,) = registry.services
     assert isinstance(service, HostSandbox) and service.container is False
-    assert not (home / "cad-design").exists(), "the store is created on first use"
+    assert not (home / "cad-design").exists(), "the store and the detailed log are created on first use"
+    assert {"set_detailed", "library", "trace_runs", "export_run", "clear_trace"} <= set(ACTIONS)
 
 
 def test_a_disabled_record_still_scopes_the_brief():
@@ -87,7 +89,10 @@ def test_an_unsupported_host_fails_clearly():
 
 
 def test_the_api_version_is_stamped():
-    assert install.__deerflow_api__ == "0.2.15" and install.__deerflow_name__ == "cad-design"
+    # 0.2.16 brings AgentRuns.list_messages, the durable conversation feed the messages action pages.
+    assert install.__deerflow_api__ == "0.2.16" and install.__deerflow_name__ == "cad-design"
+    project = tomllib.loads((PACKAGE.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    assert "deerflow-extension-api>=0.2.16,<0.3" in project["project"]["dependencies"], "the declared floor follows the stamped API"
 
 
 def test_documentation_has_both_locales():

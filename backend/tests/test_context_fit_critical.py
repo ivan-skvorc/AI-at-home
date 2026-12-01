@@ -264,14 +264,16 @@ def test_the_heaviest_mode_fits_with_every_workflows_option_the_example_document
     assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"double_ultracode with shared_workspace={shared_workspace}: ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
 
 
-def _cad_design_additions():
-    """The CAD design page's lead middleware, taken from the extension itself.
+def _cad_design_additions(container: bool = False):
+    """The CAD design page's brief middleware, taken from the extension itself.
 
     It contributes no model tool. On a design run it appends the design brief to
     the system message, and one more line when the run cannot render in a
-    per-thread CAD container; every other model call passes unchanged (FORK.md §58).
+    per-thread CAD container, or the detailed log's note on a logged run that can;
+    every other model call passes unchanged (FORK.md §58). The extension's other
+    contribution, the detailed log's recorder, only observes (MODEL_PHYSICAL).
     """
-    from deerflow_extension_api import AgentBuildContext, AgentScope
+    from deerflow_extension_api import AgentBuildContext, AgentScope, HostPolicySnapshot, Placement
     from deerflow_extension_cad_design import install
 
     contributed: dict = {}
@@ -289,8 +291,22 @@ def _cad_design_additions():
 
     install(Registry(), {"enabled": True, "storage_path": "cad-design/designs.sqlite"})
     assert contributed["plugin"].tools == ()
-    (placed,) = contributed["contributor"].contribute_middlewares(None, AgentBuildContext(scope=AgentScope.LEAD, agent_name=None, model_name=MODEL_NAME, policy=None))
+    context = AgentBuildContext(scope=AgentScope.LEAD, agent_name=None, model_name=MODEL_NAME, policy=HostPolicySnapshot(sandbox_container=container))
+    (placed,) = [placed for placed in contributed["contributor"].contribute_middlewares(None, context) if placed.placement == Placement.MODEL_LOGICAL]
     return placed
+
+
+def _with_container_bash(request: ModelRequest) -> ModelRequest:
+    """The request as per-thread container mode builds it: the stock config's ``bash`` entry is bound there.
+
+    The host-local provider these tests assemble with binds no ``bash`` (it is
+    not an isolated shell), so its schema is added here, the real tool's, so
+    its tokens count.
+    """
+    from deerflow.sandbox.tools import bash_tool
+
+    names = {getattr(tool, "name", None) for tool in request.tools}
+    return request if "bash" in names else request.override(tools=[*request.tools, bash_tool])
 
 
 def _through(placed, request: ModelRequest, context: dict) -> ModelRequest:
@@ -316,19 +332,25 @@ def test_the_cad_design_page_adds_nothing_outside_a_design_run(stock_config, mod
     for context in ({"thread_id": f"critical-{mode}", **MODES[mode]}, {"thread_id": f"critical-{mode}", "plugin_options": options, **MODES[mode]}):
         sent = _through(placed, request, context)
         assert _fixed_tokens(sent) == _fixed_tokens(request), f"{mode}: the CAD design page costs tokens outside a design run"
-    # A design flag the run's own thread does not back is no design run either, even naming a real design.
+    # A design flag the run's own thread does not back is no design run either, even naming a real
+    # design, and a forged detailed-log flag adds nothing either, in container mode with bash too.
     placed.middleware.store.create_design("critical", "a" * 32, "Bracket", f"design-{mode}")
-    forged = {"thread_id": f"critical-{mode}", "plugin_options": {"cad-design": {"design_id": "a" * 32}}, **MODES[mode]}
-    sent = _through(placed, request, forged)
-    assert _fixed_tokens(sent) == _fixed_tokens(request) and sent.system_message.content == request.system_message.content
+    for option in ({"design_id": "a" * 32}, {"design_id": "a" * 32, "detail": True}):
+        forged = {"thread_id": f"critical-{mode}", "plugin_options": {"cad-design": option}, **MODES[mode]}
+        for contribution, sent_request in ((placed, request), (_cad_design_additions(container=True), _with_container_bash(request))):
+            sent = _through(contribution, sent_request, forged)
+            assert _fixed_tokens(sent) == _fixed_tokens(sent_request) and sent.system_message.content == sent_request.system_message.content
 
 
 @pytest.mark.parametrize("mode", list(MODES))
 def test_a_cad_design_run_fits_in_every_mode(stock_config, mode):
-    # A design run's context comes from the page's prompt action: the mode's flags and the
-    # cad-design options, never the workflows options, so the Ultracode brief is not on it.
-    # The stock config uses the host-local provider, which runs no per-thread container, so
-    # the setup line rides too: the longest form of the brief.
+    # A design run's context comes from the page's prompt action: the mode's flags, the
+    # cad-design option and other plugins' options, the workflows options of an Ultracode mode
+    # among them (the extension's test_actions.py), so the Ultracode brief can ride a design
+    # run. This case leaves it out: it measures the setup line's form on the stock config's
+    # host-local provider, which runs no per-thread container and binds no bash.
+    # test_a_detailed_cad_design_run_fits_in_every_mode measures container mode, with the
+    # workflows brief and tools on for the Ultracode modes.
     from deerflow_extension_cad_design.notes import DESIGN_BRIEF, NO_CONTAINER
 
     placed = _cad_design_additions()
@@ -341,6 +363,52 @@ def test_a_cad_design_run_fits_in_every_mode(stock_config, mode):
     assert sent.tools == request.tools
     fixed = _fixed_tokens(sent)
     assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"{mode}: a CAD design run costs ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
+
+
+#: The workflows options an Ultracode mode's composer sends, as _workflow_additions renders them.
+WORKFLOWS_OPTIONS = {"max_agents": 256, "max_parallel": 16, "max_minutes": 240}
+
+
+@pytest.mark.parametrize("mode", list(MODES))
+def test_a_detailed_cad_design_run_fits_in_every_mode(stock_config, mode):
+    """A design whose detailed log is on, in per-thread container mode, the setup the page renders in.
+
+    The run carries ``detail`` in its cad-design option, so the brief gains the
+    detailed log's note, bash is bound, and in the Ultracode modes the page
+    forwards the workflows options, whose brief and tools ride too. The note
+    stays out of those: with the Ultracode brief there is no room for it, so a
+    logged Ultracode run sends exactly what an unlogged one sends.
+
+    Known gap, measured here and reported: in container mode an Ultracode or
+    Double Plus Ultracode design run with the workflows options is over the
+    allowance already without the note (the design brief plus bash's schema on
+    top of the Ultracode brief). That is the brief's cost, not the log's, so this
+    test pins the log's share there (none) and the fit everywhere the note rides.
+    """
+    from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER
+
+    placed = _cad_design_additions(container=True)
+    thread = f"design-{mode}"
+    placed.middleware.store.create_design("critical", "a" * 32, "Bracket", thread)
+    ultracode = mode in ("ultracode", "double_ultracode")
+    request = _with_container_bash(_fresh_request(mode, workflow_brief=ultracode))
+
+    def design_run(detail: bool) -> ModelRequest:
+        options: dict = {"cad-design": {"design_id": "a" * 32, "detail": True} if detail else {"design_id": "a" * 32}}
+        if ultracode:
+            options["community.workflows"] = {"mode": mode, **WORKFLOWS_OPTIONS}
+        return _through(placed, request, {"thread_id": thread, "plugin_options": options, **MODES[mode]})
+
+    sent = design_run(detail=True)
+    assert sent.tools == request.tools and NO_CONTAINER not in sent.system_message.content
+    if ultracode:
+        plain = design_run(detail=False)
+        assert DETAIL_NOTE not in sent.system_message.content, "the note rode beside the Ultracode brief"
+        assert sent.system_message.content == plain.system_message.content and sent.system_message.content.endswith(DESIGN_BRIEF)
+        return
+    assert sent.system_message.content.endswith(DESIGN_BRIEF + "\n\n" + DETAIL_NOTE), "the detailed log's note did not render"
+    fixed = _fixed_tokens(sent)
+    assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"{mode}: a logged CAD design run costs ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
 
 
 def test_compaction_fires_before_the_guard_would_refuse_a_long_chat(stock_config, monkeypatch):

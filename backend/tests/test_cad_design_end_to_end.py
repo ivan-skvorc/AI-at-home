@@ -64,9 +64,13 @@ LOCAL_SANDBOX = "  use: deerflow.sandbox.local:LocalSandboxProvider\n"
 assert LOCAL_SANDBOX in CONFIG
 #: config.example.yaml's bash entry; the lead agent offers it once host bash is allowed.
 HOST_BASH_TOOL = "tools:\n  - name: bash\n    group: bash\n    use: deerflow.sandbox.tools:bash_tool\n"
+#: config.example.yaml's read_file entry, for a run that reads the cad-modeling skill first.
+READ_FILE_TOOL = "  - name: read_file\n    group: file:read\n    use: deerflow.sandbox.tools:read_file_tool\n"
 
 #: Every model call of the test: the bound tool names and the system message's text.
 CALLS: list[dict[str, Any]] = []
+#: The answers a test scripts, one per model call, oldest first; empty answers "Done.".
+SCRIPT: list[AIMessage] = []
 
 
 def _name(tool: Any) -> str | None:
@@ -91,7 +95,7 @@ class RecordingModel(BaseChatModel):
     def _respond(self, messages: list[BaseMessage]) -> ChatResult:
         system = next((message.content for message in messages if isinstance(message, SystemMessage)), "")
         CALLS.append({"tools": list(self.bound), "system": system if isinstance(system, str) else str(system)})
-        return ChatResult(generations=[ChatGeneration(message=AIMessage(content="Done."))])
+        return ChatResult(generations=[ChatGeneration(message=SCRIPT.pop(0) if SCRIPT else AIMessage(content="Done."))])
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         return self._respond(messages)
@@ -156,7 +160,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixt
     Parametrize it indirectly with "host-bash" to allow host bash, which puts a
     ``bash`` tool on the lead agent the way the container sandbox does, or with
     "container" to also project the host policy of the AIO provider's local
-    container mode (``HostPolicySnapshot.sandbox_container``).
+    container mode (``HostPolicySnapshot.sandbox_container``); "container-files"
+    adds the ``read_file`` tool the brief's first step uses.
     """
     from starlette.testclient import TestClient
 
@@ -171,8 +176,10 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixt
     assert {record["name"] for record in plugins} >= {"workflows", "cad-design"}
     config = tmp_path / "config.yaml"
     mode = getattr(request, "param", None)
-    sandbox = CONFIG.replace(LOCAL_SANDBOX, LOCAL_SANDBOX + "  allow_host_bash: true\n") + HOST_BASH_TOOL if mode in ("host-bash", "container") else CONFIG
-    if mode == "container":
+    sandbox = CONFIG.replace(LOCAL_SANDBOX, LOCAL_SANDBOX + "  allow_host_bash: true\n") + HOST_BASH_TOOL if mode in ("host-bash", "container", "container-files") else CONFIG
+    if mode == "container-files":
+        sandbox += READ_FILE_TOOL
+    if mode in ("container", "container-files"):
         # The lead agent's build and the lifespan's services both read this projection.
         monkeypatch.setattr("deerflow.extensions.policy._sandbox_container", lambda app_config: True)
     config.write_text(sandbox + yaml.safe_dump({"plugins": plugins}, sort_keys=False), encoding="utf-8")
@@ -188,6 +195,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixt
     from app.gateway.app import create_app
 
     CALLS.clear()
+    SCRIPT.clear()
     # The Gateway's startup applies the configured log level to the deerflow and app
     # loggers and may lower root handler levels (apply_logging_level); left in place,
     # that INFO level leaks into later caplog assertions in the same worker.
@@ -329,6 +337,92 @@ def test_the_page_run_context_reaches_the_run_and_a_forged_design_flag_is_replac
     (call,) = CALLS
     assert DESIGN_BRIEF in call["system"], "the forged design flag replaced the design's own"
     assert "task" in call["tools"], "the mode-derived context did not reach the lead agent"
+
+
+def test_the_conversation_pages_the_durable_feed_and_the_design_keeps_its_choice(client):
+    """The messages action reads the host's message feed (API 0.2.16), page by page with the host's cursor."""
+    design = _action(client, "create_design", {"title": "Block"})["design"]
+    runs = []
+    for text in ("First", "Second"):
+        started = _action(client, "prompt", {"design_id": design["id"], "text": text, "context": FLASH})
+        assert _settle(client, design["id"], started["run_id"]) == "success"
+        runs.append(started["run_id"])
+
+    newest = _action(client, "messages", {"design_id": design["id"], "limit": 2})
+    assert newest["source"] == "feed" and newest["has_more"] is True
+    assert [(m["role"], m["text"], m["run_id"]) for m in newest["messages"]] == [("user", "Second", runs[1]), ("assistant", "Done.", runs[1])]
+    assert newest["next_before_seq"] == newest["messages"][0]["seq"]
+    older = _action(client, "messages", {"design_id": design["id"], "limit": 2, "before_seq": newest["next_before_seq"]})
+    assert [(m["text"], m["run_id"]) for m in older["messages"]] == [("First", runs[0]), ("Done.", runs[0])]
+    assert older["has_more"] is False and older["next_before_seq"] is None
+    # The design reopens on what its last prompt ran with, and a new design starts from it.
+    assert _action(client, "get_design", {"design_id": design["id"]})["choice"] == {"model_name": MODEL, "mode": "flash"}
+    assert _action(client, "create_design", {"title": "Next"})["choice"] == {"model_name": MODEL, "mode": "flash"}
+
+
+@pytest.mark.parametrize("client", ["container"], indirect=True)
+def test_a_logged_design_run_records_what_the_model_received(client):
+    """The detailed log keeps the request as the provider got it; an ordinary chat leaves no log."""
+    from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE
+
+    design = _action(client, "create_design", {"title": "Block"})["design"]
+    _chat(client, {"plugin_options": {"cad-design": {"design_id": design["id"], "detail": True}}})
+    assert _action(client, "library", {})["designs"][0]["runs"] == 0
+    assert _action(client, "set_detailed", {"design_id": design["id"], "on": True}) == {"detailed": True}
+    CALLS.clear()
+    started = _action(client, "prompt", {"design_id": design["id"], "text": "A plate", "context": FLASH})
+    assert _settle(client, design["id"], started["run_id"]) == "success"
+
+    (call,) = CALLS
+    assert DESIGN_BRIEF + "\n\n" + DETAIL_NOTE in call["system"]
+    (run,) = _action(client, "trace_runs", {"design_id": design["id"]})["runs"]
+    assert (run["run_id"], run["calls"], run["detail_note"], run["requested"]["mode"]) == (started["run_id"], 1, True, "flash")
+    record = _action(client, "export_run", {"design_id": design["id"], "run_id": started["run_id"], "strip_detail_note": False})["record"]
+    (segment,) = record["segments"]
+    assert segment["system"] == call["system"]
+    # Every tool the model was given, in its order. (RunInputMiddleware drops manage_current_work
+    # inner of the MODEL_PHYSICAL anchor, so the log can list that one tool the model did not get.)
+    traced = [tool["function"]["name"] for tool in record["tools"]]
+    assert [name for name in traced if name in call["tools"]] == call["tools"]
+    assert segment["messages"][-1] == {"role": "assistant", "content": "Done."}
+    assert (record["run"]["status"], record["run"]["effective_model"]) == ("success", MODEL)
+    assert DETAIL_NOTE not in _action(client, "export_run", {"design_id": design["id"], "run_id": started["run_id"]})["record"]["segments"][0]["system"]
+    (entry,) = _action(client, "library", {})["designs"]
+    assert (entry["detailed"], entry["runs"], entry["calls"]) == (True, 1, 1)
+
+
+@pytest.mark.parametrize("client", ["container-files"], indirect=True)
+def test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation(client):
+    """The host's per-request context does not split the exported run.
+
+    Once the model has read the skill, the host puts its durable-context
+    message at the head of every request and adds two passages to the system
+    text at once; each render's output path adds an artifact handle to that
+    message. The record still reads as one conversation that only grew, so the
+    Library writes the run as one structured ShareGPT line.
+    """
+    design = _action(client, "create_design", {"title": "Plate"})["design"]
+    assert _action(client, "set_detailed", {"design_id": design["id"], "on": True}) == {"detailed": True}
+    render = "echo 'v1: 1/1 bodies rendered in 0.1 s -> /mnt/user-data/outputs/design/v1'"
+    SCRIPT.extend(
+        [
+            AIMessage(content="", tool_calls=[{"name": "read_file", "args": {"description": "skill", "path": "/mnt/skills/public/cad-modeling/SKILL.md"}, "id": "call_0", "type": "tool_call"}]),
+            AIMessage(content="Rendering the plate.", tool_calls=[{"name": "bash", "args": {"description": "render", "command": render}, "id": "call_1", "type": "tool_call"}]),
+            AIMessage(content="v1 is a 30 mm plate."),
+        ]
+    )
+    started = _action(client, "prompt", {"design_id": design["id"], "text": "A 30 mm plate", "context": FLASH})
+    assert _settle(client, design["id"], started["run_id"]) == "success"
+    assert len(CALLS) == 3 and not SCRIPT
+
+    segments = _action(client, "export_run", {"design_id": design["id"], "run_id": started["run_id"]})["record"]["segments"]
+    assert [segment["calls"] for segment in segments] == [[1], [2], [3]]
+    assert [segment["continues"] for segment in segments] == [False, True, True], "the host's context split the run"
+    # The durable-context message rides every request after the skill read, and changed after the render.
+    first, second = (segments[1]["messages"][segments[1]["durable_context"][0]], segments[2]["messages"][segments[2]["durable_context"][0]])
+    assert "cad-modeling" in first["content"] and "(from bash)" not in first["content"]
+    assert "file: v1 [available] (from bash)" in second["content"]
+    assert segments[1]["system"] != segments[0]["system"]
 
 
 def test_the_owner_reads_a_version_folder_through_the_host_routes_the_page_uses(client):
