@@ -141,6 +141,7 @@ spaces into `-`, and compare whole keys, never prefixes, as
 | `gpt-oss:120b`, `gpt-oss-120b` | `gpt-oss-120b` | `gpt-oss-20b` |
 | `qwen3.8:27b` | `qwen3-8-27b` | `qwen3-8-mtp2-27b`, `qwen3-6-27b`, `qwen3-8-27b-uncensored-q5-k-s` |
 | `qwen3.6:27b` | `qwen3-6-27b` | `qwen3-6-35b-a3b` |
+| `qwen3.5:4b` | `qwen3-5-4b` | `qwen3-5-9b`, `fr-qwen3-5-4b-flowlang-q1`, `fr-qwen3-5-4b-flowlang-q2` |
 
 **Wiring.** `Contributor` reads `getattr(context, "model", None)`, the graceful pattern it
 already uses for `sandbox_container`, and hands it to `DesignMode`. `notes.py` gains
@@ -182,9 +183,9 @@ falls silently to `standard`.
 | **Claude Opus 5.5**: `claude-opus-5-5` (ChatAnthropic), `openrouter-opus-5-5`; key `claude-opus-5-5` | Cloud, tools, vision, thinking always on; no `context_window`, so compaction at 32,000 | `standard`; `extended` is the challenger | 1M-token window (OpenRouter catalog). A `SKILL.md` read costs about $0.009 at $4/M |
 | **GPT-6.2 Astra**: `openai-gpt-6.2-astra`, `openrouter-gpt-6.2-astra`; key `gpt-6-2-astra` | Cloud, tools, vision (a `subscription-chatgpt-<slug>` copy has vision off); compaction at 32,000 | `standard`; `extended` challenger, benched last (most expensive) | "GPT Astra" is assumed to be GPT-6.2 Astra, the only Astra in the example config (*unverified*) |
 | **Grok 4.7**: `xai-grok-4.7`, `openrouter-grok-4.7`; key `grok-4-7` | Cloud, tools, vision; compaction at 32,000 | `standard`; `extended` challenger, benched first (cheapest, $2/$6) | Grok 4.20 and Grok 4.7 Fast are other families |
-| **Qwen 27B**: most likely the synced `qwen3.8:27b` (17 GB), the newest stock Qwen 27B in the owner's `ollama list` (2026-12-03), which also holds `qwen3.8-mtp2:27b`, `qwen3.6:27b` and `orcarouter/Qwen3.8-27B-Uncensored:q5_K_S` (*owner to confirm*); key `qwen3-8-27b` | Local; synced 32K gives room 10,118 and a small window; the VRAM-sized window is *unverified* (it depends on the attention geometry: `qwen3.6:27b`, also 17 GB, gets 102,400 with an f16 cache or 192,512 with q8_0 on a 24 GB card) | `compact` | Its Ollama vision flag is *unverified*. If it reports vision, `view_image` is bound and its tool set differs from the teacher's |
+| **Qwen 27B**: the synced `qwen3.8:27b` (17 GB), confirmed by the owner (2026-12-03); his `ollama list` also holds `qwen3.8-mtp2:27b`, `qwen3.6:27b` and `orcarouter/Qwen3.8-27B-Uncensored:q5_K_S`, which are not it; key `qwen3-8-27b` | Local; synced 32K gives room 10,118 and a small window; the VRAM-sized window is *unverified* (it depends on the attention geometry: `qwen3.6:27b`, also 17 GB, gets 102,400 with an f16 cache or 192,512 with q8_0 on a 24 GB card) | `compact` | Its Ollama vision flag is *unverified*. If it reports vision, `view_image` is bound and its tool set differs from the teacher's |
 | **gpt-oss-120b**: the synced `gpt-oss:120b`; a hand entry `gpt-oss-120b` must keep `use: ChatOllama` or be pinned | Local, text only, thinking; synced 32K gives room 10,118; sized to 24 GB, 86,016 (f16) or 131,072 (q8_0) | `compact` (the teacher) | Same text as the student through `local_class: shared`. Its level is set by hand as `reasoning: high` (*unverified owner config*) |
-| **The student**: `qwen3.5:9b` per the report, but the owner's `ollama list` (2026-12-03) holds `qwen3.5:4b` and no 9B (*base unconfirmed*); later the tuned Qwen | Local | `compact`, automatically | Its name must not start with `fr-`, or item 65 hides it from every picker; the installed `fr-qwen3.5-4b-flowlang-*` tunes are coding specialists, not the CAD student |
+| **The student**: base `qwen3.5:4b` (owner-confirmed 2026-12-03; the report's figures are 9B figures); key `qwen3-5-4b`; later its tune, trained from `Qwen/Qwen3.5-4B` with LLaMA-Factory template `qwen3_5` | Local, tools, thinking, vision (*re-check with `ollama show`*); synced 32K gives room 10,118 and a small window only with GPU sizing off or `--num-ctx-cap 32768` | `compact`, automatically | Its name must not start with `fr-`, or item 65 hides it from every picker; the installed `fr-qwen3.5-4b-flowlang-*` tunes are coding specialists, not the CAD student. If it reports vision, `view_image` is bound and its tool set differs from the text-only teacher's |
 | Anything else, or an older host | Unknown traits | `standard` | Byte-identical to today |
 
 ## What the report and the collected texts feed
@@ -444,7 +445,7 @@ packages), which is why this waits for a real second user.
     in the same pull request that moves it.
 13. **Model identities are partly confirmed**: the owner's `ollama list` (2026-12-03) holds
     `gpt-oss:120b` (65 GB) and four Qwen 27B tags (`qwen3.8:27b`, `qwen3.8-mtp2:27b`,
-    `qwen3.6:27b`, `orcarouter/Qwen3.8-27B-Uncensored:q5_K_S`); which one is meant, the gpt-oss
+    `qwen3.6:27b`, `orcarouter/Qwen3.8-27B-Uncensored:q5_K_S`); the owner confirmed `qwen3.8:27b` and the student base `qwen3.5:4b` (2026-12-03). The gpt-oss
     naming and reasoning level, vision, the KV cache type and the subscription slugs are not. The selector adapts to
     whatever the sync wrote, but the tables above are re-checked against `ollama list` and
     `ollama show` before Phase 3.
@@ -453,9 +454,9 @@ packages), which is why this waits for a real second user.
 
 ## Open decisions for the owner
 
-1. **The exact local models.** On the daily PC, `ollama show`: which of `qwen3.8:27b`
-   (likely), `qwen3.8-mtp2:27b`, `qwen3.6:27b` and the uncensored Qwen3.8 27B re-quant is "Qwen
-   27B", and does `mtp2` decode faster on the owner's GPU (item 20)? Is gpt-oss the synced `gpt-oss:120b` or a hand entry? Their vision and
+1. **The exact local models.** Settled 2026-12-03: "Qwen 27B" is `qwen3.8:27b` and the student
+   base is `qwen3.5:4b`. Still open, on the daily PC with `ollama show`: does `qwen3.8-mtp2:27b`
+   decode faster on the owner's GPU (item 20)? Is gpt-oss the synced `gpt-oss:120b` or a hand entry? Their vision and
    tools capabilities, the KV cache type, and whether `reasoning: high` is set for gpt-oss.
 2. **Is "GPT Astra" GPT-6.2 Astra?** Are subscription copies of Astra or Grok used?
 3. **One roadmap item or several.** Item 69 holds every phase; Phase 1 and Phase 4 could be
