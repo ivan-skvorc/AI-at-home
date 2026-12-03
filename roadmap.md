@@ -1786,7 +1786,7 @@ compact at 32,000, and their models hold 500K–1M tokens. After compaction the 
 the system message and the skill body does not. A research pass over published CAD skills
 the same day ([docs/skill-library/cad/](docs/skill-library/cad/README.md)) found none
 written for, or shown to work on, small local models; the only measured gains came from
-short idiom and worked-example prompts, on the stock Qwen3.5 9B the student starts from
+short idiom and worked-example prompts, on the stock Qwen3.5 9B (the owner has qwen3.5:4b installed; the student's base is open)
 (Prompt to Bench, single-body tasks). Distillation needs the teacher (gpt-oss-120b) and the
 student (a small Qwen) to see the same system text, so a per-model choice has to guarantee
 that rather than break it.
@@ -1832,10 +1832,11 @@ tools is named without that prefix.
   `grok-4.7` never matches `grok-4.20`.
 - **The owner's five models at the start.** Claude Opus 5.5, GPT-6.2 Astra and Grok 4.7,
   each on its direct and its OpenRouter entry, start on `standard`, with `extended` as the
-  challenger, benched Grok first (cheapest) and Astra last. Qwen 27B (assumed
-  `qwen3.6:27b`) and gpt-oss-120b start on `compact`, and the tuned student gets it by
-  being local. The tags and capabilities are re-checked with `ollama show` before the
-  selector ships.
+  challenger, benched Grok first (cheapest) and Astra last. Qwen 27B (most likely
+  `qwen3.8:27b`; the owner's `ollama list` also holds `qwen3.8-mtp2:27b`, `qwen3.6:27b` and an
+  uncensored Qwen3.8 27B re-quant) and gpt-oss-120b start on `compact`, and the tuned student
+  gets it by being local. The chosen tag, sizes and capabilities are re-checked with
+  `ollama show` before the selector ships.
 - **The choice holds for the run.** It is made at the run's first model call and cached per
   design and run, like the narration decision. A run that is not a design run never reads
   the store.
@@ -1889,7 +1890,7 @@ phases with their tests, the risks and the owner's open decisions.
 **Done when** — the shared skill pass lands with its tests and smoke render, and
 `test_context_fit_critical.py` passes unchanged; an extension built without the new field
 still loads, and `ModelTraits` reports locality, window class and compaction room correctly
-for the six cloud entries, a synced `gpt-oss:120b` and `qwen3.6:27b`, a hand entry on
+for the six cloud entries, a synced `gpt-oss:120b` and `qwen3.8:27b`, a hand entry on
 `ChatOllama` and a model without tools; `standard` is byte-identical to today's brief and
 `routing: off` restores it everywhere, including written unquoted in `config.yaml`, loaded
 through `safe_load_guarded` and handed to `install()`; the selector's table test covers the five models at

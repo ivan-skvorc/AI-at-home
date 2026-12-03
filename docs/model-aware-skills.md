@@ -139,6 +139,7 @@ spaces into `-`, and compare whole keys, never prefixes, as
 | `gpt-6.2-astra`, `openai/gpt-6.2-astra` | `gpt-6-2-astra` | `gpt-6-2-astra-pro` |
 | `grok-4.7`, `x-ai/grok-4.7` | `grok-4-7` | `grok-4-20`, `grok-4-7-fast` |
 | `gpt-oss:120b`, `gpt-oss-120b` | `gpt-oss-120b` | `gpt-oss-20b` |
+| `qwen3.8:27b` | `qwen3-8-27b` | `qwen3-8-mtp2-27b`, `qwen3-6-27b`, `qwen3-8-27b-uncensored-q5-k-s` |
 | `qwen3.6:27b` | `qwen3-6-27b` | `qwen3-6-35b-a3b` |
 
 **Wiring.** `Contributor` reads `getattr(context, "model", None)`, the graceful pattern it
@@ -181,9 +182,9 @@ falls silently to `standard`.
 | **Claude Opus 5.5**: `claude-opus-5-5` (ChatAnthropic), `openrouter-opus-5-5`; key `claude-opus-5-5` | Cloud, tools, vision, thinking always on; no `context_window`, so compaction at 32,000 | `standard`; `extended` is the challenger | 1M-token window (OpenRouter catalog). A `SKILL.md` read costs about $0.009 at $4/M |
 | **GPT-6.2 Astra**: `openai-gpt-6.2-astra`, `openrouter-gpt-6.2-astra`; key `gpt-6-2-astra` | Cloud, tools, vision (a `subscription-chatgpt-<slug>` copy has vision off); compaction at 32,000 | `standard`; `extended` challenger, benched last (most expensive) | "GPT Astra" is assumed to be GPT-6.2 Astra, the only Astra in the example config (*unverified*) |
 | **Grok 4.7**: `xai-grok-4.7`, `openrouter-grok-4.7`; key `grok-4-7` | Cloud, tools, vision; compaction at 32,000 | `standard`; `extended` challenger, benched first (cheapest, $2/$6) | Grok 4.20 and Grok 4.7 Fast are other families |
-| **Qwen 27B**: assumed the synced `qwen3.6:27b`, the only Qwen 27B the repo names (*unverified tag*) | Local; synced 32K gives room 10,118 and a small window; sized to 24 GB VRAM, 102,400 (f16 cache) or 192,512 (q8_0) | `compact` | Its Ollama vision flag is *unverified*. If it reports vision, `view_image` is bound and its tool set differs from the teacher's |
+| **Qwen 27B**: most likely the synced `qwen3.8:27b` (17 GB), the newest stock Qwen 27B in the owner's `ollama list` (2026-12-03), which also holds `qwen3.8-mtp2:27b`, `qwen3.6:27b` and `orcarouter/Qwen3.8-27B-Uncensored:q5_K_S` (*owner to confirm*); key `qwen3-8-27b` | Local; synced 32K gives room 10,118 and a small window; the VRAM-sized window is *unverified* (it depends on the attention geometry: `qwen3.6:27b`, also 17 GB, gets 102,400 with an f16 cache or 192,512 with q8_0 on a 24 GB card) | `compact` | Its Ollama vision flag is *unverified*. If it reports vision, `view_image` is bound and its tool set differs from the teacher's |
 | **gpt-oss-120b**: the synced `gpt-oss:120b`; a hand entry `gpt-oss-120b` must keep `use: ChatOllama` or be pinned | Local, text only, thinking; synced 32K gives room 10,118; sized to 24 GB, 86,016 (f16) or 131,072 (q8_0) | `compact` (the teacher) | Same text as the student through `local_class: shared`. Its level is set by hand as `reasoning: high` (*unverified owner config*) |
-| **The student**: `qwen3.5:9b`, later the tuned Qwen | Local | `compact`, automatically | Its name must not start with `fr-`, or item 65 hides it from every picker |
+| **The student**: `qwen3.5:9b` per the report, but the owner's `ollama list` (2026-12-03) holds `qwen3.5:4b` and no 9B (*base unconfirmed*); later the tuned Qwen | Local | `compact`, automatically | Its name must not start with `fr-`, or item 65 hides it from every picker; the installed `fr-qwen3.5-4b-flowlang-*` tunes are coding specialists, not the CAD student |
 | Anything else, or an older host | Unknown traits | `standard` | Byte-identical to today |
 
 ## What the report and the collected texts feed
@@ -293,14 +294,16 @@ Astra about $0.018.
 
 **Window class.** Sized by the repository's own code for a 24 GB card (the owner's KV cache
 type is *unverified*): gpt-oss:120b gets 86,016 (f16) or 131,072 (q8_0), qwen3.6:27b
-102,400 or 192,512. Any window whose prompt space exceeds 65,536 switches the host prompt to
+102,400 or 192,512; qwen3.8:27b is the same size on disk (17 GB), and its window is *unverified*
+until `ollama show` gives its geometry (with qwen3.6's, it stays above the small class up to
+about 17.9 GiB on disk with an f16 cache). Any window whose prompt space exceeds 65,536 switches the host prompt to
 its full form, with `<available_skills>` and full tool schemas; a 32K student gets
 `<skill_index>` and deferred tools. Same variant, different system text. At exactly
 `--num-ctx-cap 73728` the prompt space is 65,536, still the small form, while compaction
 moves to the configured 32,000. Teacher traces are recorded in the student's window class;
 which window that is stays an open decision below.
 
-**Bench cost.** Qwen 27B (16.2 GiB) fits in VRAM; gpt-oss:120b (60.8 GiB) offloads to RAM,
+**Bench cost.** Qwen 27B (17 GB on disk for `qwen3.8:27b` and `qwen3.6:27b`) fits in VRAM; gpt-oss:120b (60.8 GiB) offloads to RAM,
 plausibly tens of minutes per Tier-2 run (*unverified*). Tier-1 gating and early stop bound
 a round. Cloud loop runs, estimated at about 35 calls of about 25K tokens: Grok about
 $1–2, Opus about $1.5–4, Astra about $3–8 per run (*unverified*). Probes are ordinary runs,
@@ -334,7 +337,7 @@ which is the proof of 0 fixed tokens.
 `ModelTraits` as above. Tests: `ModelTraits` defaults to unknown; an `AgentBuildContext`
 built without `model` still constructs; `API_VERSION` is 0.2.17; `project_model_traits` on
 fixtures for the six cloud entries, a synced `gpt-oss:120b` at 32,768 (local, no vision,
-small, compaction 10,118), `qwen3.6:27b` at 102,400 (not small, compaction 32,000), a
+small, compaction 10,118), `qwen3.8:27b` at a fixture window of 102,400 (not small, compaction 32,000; its real sized window is *unverified*), a
 `subscription-chatgpt-*` copy (no vision), `supports_tools: false`, and a hand entry
 `gpt-oss-120b` with `ChatOllama`; the lead receives the traits of the model left after the
 authorization fallback, and the subagent build its own model's; `test_harness_boundary.py`
@@ -439,8 +442,10 @@ packages), which is why this waits for a real second user.
     commented.
 12. **Pinned tests move**: the file list, caps, fence count and Ultra headroom, each updated
     in the same pull request that moves it.
-13. **Model identities are unconfirmed**: the Qwen tag, the gpt-oss naming and reasoning
-    level, vision, the KV cache type and the subscription slugs. The selector adapts to
+13. **Model identities are partly confirmed**: the owner's `ollama list` (2026-12-03) holds
+    `gpt-oss:120b` (65 GB) and four Qwen 27B tags (`qwen3.8:27b`, `qwen3.8-mtp2:27b`,
+    `qwen3.6:27b`, `orcarouter/Qwen3.8-27B-Uncensored:q5_K_S`); which one is meant, the gpt-oss
+    naming and reasoning level, vision, the KV cache type and the subscription slugs are not. The selector adapts to
     whatever the sync wrote, but the tables above are re-checked against `ollama list` and
     `ollama show` before Phase 3.
 14. **Student naming.** An `fr-` prefix would hide the tuned model from every picker
@@ -448,8 +453,9 @@ packages), which is why this waits for a real second user.
 
 ## Open decisions for the owner
 
-1. **The exact local models.** On the daily PC, `ollama list` and `ollama show`: is it
-   `qwen3.6:27b`? Is gpt-oss the synced `gpt-oss:120b` or a hand entry? Their vision and
+1. **The exact local models.** On the daily PC, `ollama show`: which of `qwen3.8:27b`
+   (likely), `qwen3.8-mtp2:27b`, `qwen3.6:27b` and the uncensored Qwen3.8 27B re-quant is "Qwen
+   27B", and does `mtp2` decode faster on the owner's GPU (item 20)? Is gpt-oss the synced `gpt-oss:120b` or a hand entry? Their vision and
    tools capabilities, the KV cache type, and whether `reasoning: high` is set for gpt-oss.
 2. **Is "GPT Astra" GPT-6.2 Astra?** Are subscription copies of Astra or Grok used?
 3. **One roadmap item or several.** Item 69 holds every phase; Phase 1 and Phase 4 could be
