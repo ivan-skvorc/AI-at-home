@@ -7,11 +7,16 @@ import {
   OUTPUTS,
   WALK_DEPTH,
   WALK_ENTRIES,
+  addedTo,
   endedWithoutVersion,
   filesSince,
+  hostFolder,
   lastRunOutcome,
   olderVersions,
   pickVersion,
+  runSearchSkip,
+  runStatusFailure,
+  statusOf,
   strayRenders,
   timeOf,
   unreportedState,
@@ -41,14 +46,19 @@ const node = (path, kind = "file", modified_at = AFTER) => ({
   modified_at,
 });
 
-/** A thread's outputs as the host lists them: one folder's children, or null. */
-function tree(paths) {
+/**
+ * A thread's outputs as the host lists them: one folder's children, or null.
+ * A folder's own time is AFTER unless `folders` gives it (the time a child
+ * was last added to it).
+ */
+function tree(paths, folders = {}) {
   const nodes = new Map();
   for (const [path, modified] of Object.entries(paths)) {
     nodes.set(path, node(path, "file", modified));
     for (let cut = path.lastIndexOf("/"); cut > OUTPUTS.length; ) {
       const folder = path.slice(0, cut);
-      if (!nodes.has(folder)) nodes.set(folder, node(folder, "directory"));
+      if (!nodes.has(folder))
+        nodes.set(folder, node(folder, "directory", folders[folder] ?? AFTER));
       cut = folder.lastIndexOf("/");
     }
   }
@@ -275,6 +285,152 @@ test("the older-version filter leaves the newest version, other folders and file
     olderVersions(FOLDER, null)(node(`${FOLDER}/v1`, "directory")),
     true,
   );
+});
+
+test("the older-version filter searches the version on screen and versions the run added to", () => {
+  const skip = olderVersions(FOLDER, 3, { keep: 1, since: STARTED });
+  // On screen: searched whatever its time.
+  assert.equal(skip(node(`${FOLDER}/v1`, "directory", BEFORE)), false);
+  // A child added since the run started moved the folder's time.
+  assert.equal(skip(node(`${FOLDER}/v2`, "directory", SAME_SECOND)), false);
+  assert.equal(skip(node(`${FOLDER}/v2`, "directory", AFTER)), false);
+  // Unchanged, or of unknown time: left out, as before.
+  assert.equal(skip(node(`${FOLDER}/v2`, "directory", BEFORE)), true);
+  assert.equal(skip(node(`${FOLDER}/v2`, "directory", null)), true);
+  assert.equal(skip(node(`${FOLDER}/v3`, "directory", BEFORE)), false);
+  // Without a start, every older version is left out but the one on screen.
+  const unknown = olderVersions(FOLDER, 3, { keep: 1 });
+  assert.equal(unknown(node(`${FOLDER}/v2`, "directory", AFTER)), true);
+  assert.equal(unknown(node(`${FOLDER}/v1`, "directory", BEFORE)), false);
+});
+
+test("the search after a run finds an export of the version on screen and a render into its folder", async () => {
+  // v2 is the newest and v1 is on screen. The run exported v1 and rendered
+  // with --design .../design/v1, which nests a render in v1/v1.
+  const { list, listed } = tree(
+    {
+      [`${FOLDER}/v1/model.scad`]: BEFORE,
+      [`${FOLDER}/v1/design.zip`]: AFTER,
+      [`${FOLDER}/v1/v1/model.scad`]: AFTER,
+      [`${FOLDER}/v1/v1/report.json`]: AFTER,
+      [`${FOLDER}/v2/model.scad`]: BEFORE,
+      [`${FOLDER}/v3x/notes.txt`]: BEFORE,
+    },
+    { [`${FOLDER}/v1`]: AFTER, [`${FOLDER}/v2`]: BEFORE },
+  );
+  const walked = await walkOutputs(list, {
+    skip: runSearchSkip({
+      folder: FOLDER,
+      newest: 2,
+      shown: 1,
+      startedAt: STARTED,
+    }),
+  });
+  assert.ok(listed.includes(`${FOLDER}/v1/v1`));
+  const files = filesSince(walked.entries, STARTED);
+  assert.deepEqual(
+    files.map((entry) => entry.path),
+    [
+      `${FOLDER}/v1/design.zip`,
+      `${FOLDER}/v1/v1/model.scad`,
+      `${FOLDER}/v1/v1/report.json`,
+    ],
+  );
+  assert.deepEqual(strayRenders(files, FOLDER), [
+    { folder: "outputs/design/v1", n: 1 },
+  ]);
+  // A nested render is no export: the warning stays.
+  assert.equal(addedTo(files, FOLDER, [1, 2]), null);
+
+  // Reopened later, the newest is on screen: v1's own time still says the run added to it.
+  const again = tree(
+    {
+      [`${FOLDER}/v1/model.scad`]: BEFORE,
+      [`${FOLDER}/v1/design.zip`]: AFTER,
+      [`${FOLDER}/v2/model.scad`]: BEFORE,
+    },
+    { [`${FOLDER}/v1`]: AFTER },
+  );
+  const reopened = await walkOutputs(again.list, {
+    skip: runSearchSkip({ folder: FOLDER, newest: 2, startedAt: STARTED }),
+  });
+  assert.deepEqual(
+    filesSince(reopened.entries, STARTED).map((entry) => entry.path),
+    [`${FOLDER}/v1/design.zip`],
+  );
+});
+
+test("the search leaves out the host's dot folders at the outputs root", async () => {
+  const { list, listed } = tree({
+    [`${OUTPUTS}/.tool-results/bash-3f9a1c.txt`]: AFTER,
+    [`${OUTPUTS}/.browser-frames/frame.png`]: AFTER,
+    [`${OUTPUTS}/stand/.cache/x.stl`]: AFTER,
+  });
+  const walked = await walkOutputs(list, {
+    skip: runSearchSkip({ folder: FOLDER, newest: null, startedAt: STARTED }),
+  });
+  assert.ok(!listed.some((folder) => folder.includes("/.tool-results")));
+  assert.deepEqual(
+    filesSince(walked.entries, STARTED).map((entry) => entry.path),
+    [`${OUTPUTS}/stand/.cache/x.stl`],
+  );
+  assert.equal(hostFolder(node(`${OUTPUTS}/.tool-results`, "directory")), true);
+  assert.equal(hostFolder(node(`${OUTPUTS}/.notes`)), false);
+  assert.equal(
+    hostFolder(node(`${OUTPUTS}/a/.tool-results`, "directory")),
+    false,
+  );
+  assert.equal(hostFolder(node(`${OUTPUTS}/tool-results`, "directory")), false);
+});
+
+test("a run whose files all went into existing versions only added to them", () => {
+  const files = (...paths) => paths.map((path) => node(path));
+  // An export of v1 and a check of v2.
+  assert.deepEqual(
+    addedTo(
+      files(
+        `${FOLDER}/v2/check.json`,
+        `${FOLDER}/v1/design-v1.zip`,
+        `${FOLDER}/v1/print/print.json`,
+        `${FOLDER}/v1/views/shaded.png`,
+      ),
+      FOLDER,
+      [1, 2],
+    ),
+    [1, 2],
+  );
+  // Nothing written, a file beside the versions, elsewhere, or in a version that does not exist.
+  assert.equal(addedTo([], FOLDER, [1]), null);
+  assert.equal(addedTo(files(`${FOLDER}/notes.txt`), FOLDER, [1]), null);
+  assert.equal(addedTo(files(`${OUTPUTS}/design.zip`), FOLDER, [1]), null);
+  assert.equal(addedTo(files(`${FOLDER}/v3/model.scad`), FOLDER, [1]), null);
+  assert.equal(
+    addedTo(
+      files(`${FOLDER}/v1/design.zip`, `${OUTPUTS}/stand.zip`),
+      FOLDER,
+      [1],
+    ),
+    null,
+  );
+  // A render nested in a version's folder.
+  assert.equal(addedTo(files(`${FOLDER}/v1/v2/model.scad`), FOLDER, [1]), null);
+  // A file named like a version is still a file of v1.
+  assert.deepEqual(addedTo(files(`${FOLDER}/v1/v2`), FOLDER, [1]), [1]);
+});
+
+test("a failed run_status is asked again unless the host will never answer it", () => {
+  const failed = (status) => new Error(`Plugin action unavailable (${status})`);
+  assert.equal(statusOf(failed(409)), 409);
+  assert.equal(statusOf(new TypeError("Failed to fetch")), null);
+  for (const status of [500, 502, 503, 504, 408, 429])
+    assert.equal(runStatusFailure(failed(status)), "retry", String(status));
+  assert.equal(runStatusFailure(new TypeError("Failed to fetch")), "retry");
+  assert.equal(runStatusFailure(null), "retry");
+  // The host's fetcher answers a 401 with its sign-in redirect and an error without a status.
+  assert.equal(runStatusFailure(new Error("Unauthorized")), "retry");
+  assert.equal(runStatusFailure(failed(409)), "accountChanged");
+  for (const status of [400, 401, 403, 404, 413, 422])
+    assert.equal(runStatusFailure(failed(status)), "gone", String(status));
 });
 
 test("a version without report.json is rendering during a run and stopped after it", () => {

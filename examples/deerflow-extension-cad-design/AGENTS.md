@@ -43,6 +43,12 @@ cd ../frontend && pnpm exec playwright test cad-design
   clears or replaces what it shows; the cursor is the host's, never one
   computed from the filtered rows. The Library's files are built in the
   browser from `export_run` records; the backend serves no file.
+- **Whether a run made a version is read from the files** (`ui/outcomes.js`):
+  the newest `v<N>/model.scad` written at or after `last_run.started_at`, never
+  the folder's own time, which check, views, print and export move on older
+  versions. The banner comes from `get_design.last_run` and `run_status`, not
+  page memory, so a reload or a reopen shows it; keep it for failed runs, and
+  keep every path in the brief absolute (`tests/test_middleware.py`).
 - **The page reads files only through `context.threadFiles`**, under
   `/mnt/user-data/outputs/`, and parses meshes only through cad-preview's capped
   parsers: every file in a version folder is model-written, untrusted input.

@@ -382,7 +382,7 @@ export class DesignBackend {
   holdRun = false;
   /** Where the next prompt renders: FOLDER, or a folder the page does not show (STAND). */
   renderInto = FOLDER;
-  /** Files the next prompt writes besides its render, such as a zip made by hand. */
+  /** Files the next prompt writes, besides its render if it makes one: a zip made by hand, a saved tool output. */
   extraFiles: string[] = [];
   /** True: the next prompt's render is killed after cadkit copied model.scad (the command's time limit). */
   partial = false;
@@ -557,6 +557,13 @@ export class DesignBackend {
     return n;
   }
 
+  /** Write `extraFiles` into the design's thread, as the run's own. */
+  private writeExtra(design: Design) {
+    const tree = this.trees.get(design.thread_id)!;
+    for (const file of this.extraFiles)
+      tree.set(file, { body: Buffer.from("PK"), modified: now() });
+  }
+
   /** Remove v<N>/views/: the model rendered that version without running views. */
   dropViews(design: Design, n: number) {
     const tree = this.trees.get(design.thread_id)!;
@@ -624,6 +631,7 @@ export class DesignBackend {
           text: String(payload.text),
         });
         if (!this.render) {
+          this.writeExtra(design);
           this.streams.set(runId, answerStream(runId));
           this.push(design, runId, {
             id: `ai-${runId}`,
@@ -638,9 +646,7 @@ export class DesignBackend {
           folder,
           partial: this.partial,
         });
-        const tree = this.trees.get(design.thread_id)!;
-        for (const file of this.extraFiles)
-          tree.set(file, { body: Buffer.from("PK"), modified: now() });
+        this.writeExtra(design);
         const result = this.partial
           ? "Error: the command was stopped after 600 s"
           : `v${n}: 2/2 bodies rendered in 2.5 s${folder === FOLDER ? "" : ` -> ${folder}/v${n}`}`;
@@ -796,6 +802,25 @@ export class DesignBackend {
     }
   }
 
+  /**
+   * A folder's own time as a file system keeps it: when a child was last
+   * added to it. A file was added when it was written; a subfolder when its
+   * first file was.
+   */
+  private folderTime(tree: Tree, folder: string) {
+    const added = new Map<string, string>();
+    for (const [key, file] of tree) {
+      if (!key.startsWith(`${folder}/`)) continue;
+      const [name, ...rest] = key.slice(folder.length + 1).split("/");
+      const seen = added.get(name!);
+      // A file's time, or the earliest file time in a subfolder.
+      if (seen === undefined || (rest.length && file.modified < seen))
+        added.set(name!, file.modified);
+    }
+    const times = [...added.values()].sort();
+    return times.length ? listedTime(times[times.length - 1]!) : null;
+  }
+
   /** GET /api/threads/{tid}/files?path=: one directory of the thread's tree. */
   list(threadId: string, folder: string) {
     const tree = this.trees.get(threadId);
@@ -813,7 +838,7 @@ export class DesignBackend {
               path: child,
               kind: "directory",
               size: null,
-              modified_at: null,
+              modified_at: this.folderTime(tree, child),
             }
           : {
               name,

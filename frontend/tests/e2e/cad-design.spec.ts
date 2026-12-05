@@ -426,6 +426,8 @@ test("a turn that makes no version says so, and the next one shows it", async ({
 }) => {
   const backend = await setup(page, 1440);
   backend.render = false;
+  // A long bash output the host saved for the model to read back: not a file the run made.
+  backend.extraFiles = ["/mnt/user-data/outputs/.tool-results/bash-3f9a1c.txt"];
   await page.goto(pageURL);
   await page.getByRole("button", { name: "New design" }).click();
 
@@ -623,6 +625,146 @@ test("a failed run_status while the run works is asked again, not taken for the 
   await expect(
     page.getByText("v1 · 2 bodies · rendered in 2.5 s"),
   ).toBeVisible();
+  await expect(outcome(page)).toBeHidden();
+});
+
+test("a run on the older version on screen links what it wrote there and names a render into its folder", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  const bracket = await backend.seed("Bracket", 2);
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: /Bracket/ }).click();
+  const version = page.getByRole("combobox", { name: "Version" });
+  await expect(version).toHaveValue("2");
+  await version.selectOption("1");
+  await expect(page.getByText(/^10 × 10 × 21 mm/)).toBeVisible();
+  backend.render = false;
+  backend.holdRun = true;
+  await prompt(page).fill("Export this one as a zip");
+  await send(page);
+  await expect(
+    page.getByRole("button", { name: "Stop", exact: true }),
+  ).toBeVisible();
+  // cadkit export into the version the brief named, and a render whose
+  // --design was that version's folder, which nests it one folder down.
+  const tree = backend.trees.get(bracket.thread_id)!;
+  const fresh = () => ({
+    body: Buffer.from("PK"),
+    modified: new Date().toISOString(),
+  });
+  for (const name of [
+    "v1/design.zip",
+    "v1/v1/model.scad",
+    "v1/v1/plate.stl",
+    "v1/v1/report.json",
+  ])
+    tree.set(`${FOLDER}/${name}`, fresh());
+  backend.holdRun = false;
+  await expect(prompt(page)).toBeEnabled();
+  // The banner names the version on screen, and finds what the run wrote in it.
+  await expect(outcome(page).getByText(STILL_V1)).toBeVisible();
+  await expect(
+    outcome(page).getByText(
+      "It rendered into outputs/design/v1/v1, which this page does not show.",
+    ),
+  ).toBeVisible();
+  for (const name of ["design/v1/design.zip", "design/v1/v1/plate.stl"])
+    await expect(download(page, name)).toHaveAttribute(
+      "href",
+      downloadHref(name),
+    );
+  await expect(outcome(page).getByText(WROTE_NOTHING)).toHaveCount(0);
+
+  // Reopened, the newest is on screen; v1's own time still says the run wrote there.
+  await page.getByRole("button", { name: "← Designs" }).click();
+  await page.getByRole("button", { name: /Bracket/ }).click();
+  await expect(version).toHaveValue("2");
+  await expect(
+    outcome(page).getByText(
+      "The last run made no new version: nothing was rendered into /mnt/user-data/outputs/design, so the preview still shows v2, whatever its answer says.",
+    ),
+  ).toBeVisible();
+  await expect(download(page, "design/v1/design.zip")).toBeVisible();
+});
+
+test("a run that only exported the newest version gets a plain note with its files, and the host's reason in words", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  const bracket = await backend.seed("Bracket");
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: /Bracket/ }).click();
+  await expect(page.getByRole("combobox", { name: "Version" })).toHaveValue(
+    "1",
+  );
+  backend.render = false;
+  backend.holdRun = true;
+  await prompt(page).fill("Export it as a zip, please");
+  await send(page);
+  await expect(
+    page.getByRole("button", { name: "Stop", exact: true }),
+  ).toBeVisible();
+  const tree = backend.trees.get(bracket.thread_id)!;
+  for (const name of ["design-v1.zip", "bodies.3mf"])
+    tree.set(`${FOLDER}/v1/${name}`, {
+      body: Buffer.from("PK"),
+      modified: new Date().toISOString(),
+    });
+  backend.stopReason = "model_length_capped";
+  backend.holdRun = false;
+  await expect(prompt(page)).toBeEnabled();
+  await expect(
+    outcome(page).getByText(
+      "The last run made no new version; it added these files to v1:",
+    ),
+  ).toBeVisible();
+  await expect(outcome(page)).toHaveClass(/\badded\b/);
+  for (const name of ["design/v1/bodies.3mf", "design/v1/design-v1.zip"])
+    await expect(download(page, name)).toHaveAttribute(
+      "href",
+      downloadHref(name),
+    );
+  await expect(
+    outcome(page).getByText(
+      "The host stopped it: the model's answer reached the model's output length limit.",
+    ),
+  ).toBeVisible();
+  await expect(outcome(page).getByText(/whatever its answer says/)).toHaveCount(
+    0,
+  );
+  await expect(outcome(page).getByText(/model_length_capped/)).toHaveCount(0);
+});
+
+test("run_status answering for another account ends following the run and asks for a reload", async ({
+  page,
+}) => {
+  await setup(page, 1440);
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "New design" }).click();
+  // The plugin route's answer once another account signed in on this browser.
+  let asked = 0;
+  await page.route("**/api/plugins/cad-design/actions/run_status", (route) => {
+    asked += 1;
+    return route.fulfill({
+      status: 409,
+      json: { detail: "Account changed; reload this plugin view." },
+    });
+  });
+  await prompt(page).fill("A plate");
+  await send(page);
+  // Not asked again every 2 s for ever: the run settles at the first answer.
+  await expect(
+    page.getByText(
+      "Another account signed in on this browser, so this page no longer follows the run. Reload the page.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Stop", exact: true }),
+  ).toBeHidden();
+  await expect(prompt(page)).toBeEnabled();
+  expect(asked).toBe(1);
+  // Whether the run ended is unknown, so it is not judged.
   await expect(outcome(page)).toBeHidden();
 });
 

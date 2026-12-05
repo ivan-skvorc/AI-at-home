@@ -1,5 +1,46 @@
 const SETUP = ["make sandbox-enable MODE=container"];
 
+/**
+ * Why the host stopped a run (`AgentRun.stop_reason`), by code. A code not
+ * listed reads as the generic line, never as the code itself.
+ */
+export const STOPPED_EN = {
+  loop_capped: "The host stopped it: it kept repeating the same tool calls.",
+  token_capped: "The host stopped it: it used up its token budget.",
+  recursion_capped: "The host stopped it: it reached its step limit.",
+  model_length_capped:
+    "The host stopped it: the model's answer reached the model's output length limit.",
+  spend_capped: "The host stopped it: it reached a spending cap.",
+  safety_capped:
+    "The host stopped it: the model's provider ended the answer for safety reasons.",
+  deviation_stopped:
+    "The host stopped it: the work drifted away from what was asked.",
+  subagent_limit_capped:
+    "The host stopped it: it started more subagents than allowed.",
+  orphan_recovered: "The Gateway restarted during the run, which ended it.",
+};
+const STOPPED_EN_OTHER = "The host stopped it before it finished.";
+
+export const STOPPED_ZH = {
+  loop_capped: "主机停止了它：它一直重复同样的工具调用。",
+  token_capped: "主机停止了它：它用完了 token 预算。",
+  recursion_capped: "主机停止了它：它达到了步数上限。",
+  model_length_capped: "主机停止了它：模型的回答达到了模型的输出长度上限。",
+  spend_capped: "主机停止了它：它达到了花费上限。",
+  safety_capped: "主机停止了它：模型提供方出于安全原因终止了回答。",
+  deviation_stopped: "主机停止了它：工作偏离了请求。",
+  subagent_limit_capped: "主机停止了它：它启动的子代理超过了上限。",
+  orphan_recovered: "运行期间 Gateway 重启，运行因此结束。",
+};
+const STOPPED_ZH_OTHER = "主机在它完成之前停止了它。";
+
+/** The line for a stop reason; an unknown code (or a name of Object's own) gets the generic one. */
+function stopText(lines, reason) {
+  if (typeof reason === "string" && Object.hasOwn(lines, reason))
+    return lines[reason];
+  return lines === STOPPED_ZH ? STOPPED_ZH_OTHER : STOPPED_EN_OTHER;
+}
+
 /** "1 matching run has" or "2 matching runs have", for why a run adds no line. */
 const matching = (n) =>
   n === 1 ? "1 matching run has" : `${n} matching runs have`;
@@ -168,15 +209,12 @@ const EN = {
     "The model answered without making a new version, so the preview did not change.",
   // The preview pane's banner when the last run made no version (outcomes.js lastRunOutcome).
   lastRun: {
-    none: (folder, newest) =>
-      `The last run made no new version: nothing was rendered into ${folder}, so ${newest === null ? "there is nothing to preview" : `the preview still shows v${newest}`}, whatever its answer says.`,
-    stopped: (reason) =>
-      ({
-        loop_capped:
-          "The host stopped it: it kept repeating the same tool calls.",
-        token_capped: "The host stopped it: it used up its token budget.",
-        recursion_capped: "The host stopped it: it reached its step limit.",
-      })[reason] ?? `The host stopped it (${reason}).`,
+    none: (folder, shown) =>
+      `The last run made no new version: nothing was rendered into ${folder}, so ${shown === null ? "there is nothing to preview" : `the preview still shows v${shown}`}, whatever its answer says.`,
+    // Every file the run wrote went into versions it did not make: an export, a check, views or a print layout.
+    added: (versions) =>
+      `The last run made no new version; it added these files to ${versions.map((n) => `v${n}`).join(", ")}:`,
+    stopped: (reason) => stopText(STOPPED_EN, reason),
     stray: (folder, n) =>
       `It rendered into ${folder}/v${n}, which this page does not show.`,
     wrote: "Files it wrote under /mnt/user-data/outputs:",
@@ -204,6 +242,9 @@ const EN = {
     list: "The design's files could not be listed.",
     noFiles:
       "This DeerFlow version cannot show a design's files. Update DeerFlow to see the versions.",
+    // run_status answered 409: no request succeeds until the page is reloaded.
+    accountChanged:
+      "Another account signed in on this browser, so this page no longer follows the run. Reload the page.",
   },
   runEnded: { error: "The run failed.", interrupted: "The run was stopped." },
 };
@@ -358,14 +399,11 @@ const ZH = {
   download: (name) => `下载 ${name}`,
   noNewVersion: "模型这次回答没有生成新版本，所以预览没有变化。",
   lastRun: {
-    none: (folder, newest) =>
-      `上次运行没有生成新版本：没有任何渲染结果写入 ${folder}，所以无论回答怎么说，${newest === null ? "都没有可预览的内容" : `预览仍是 v${newest}`}。`,
-    stopped: (reason) =>
-      ({
-        loop_capped: "主机停止了它：它一直重复同样的工具调用。",
-        token_capped: "主机停止了它：它用完了 token 预算。",
-        recursion_capped: "主机停止了它：它达到了步数上限。",
-      })[reason] ?? `主机停止了它（${reason}）。`,
+    none: (folder, shown) =>
+      `上次运行没有生成新版本：没有任何渲染结果写入 ${folder}，所以无论回答怎么说，${shown === null ? "都没有可预览的内容" : `预览仍是 v${shown}`}。`,
+    added: (versions) =>
+      `上次运行没有生成新版本；它向 ${versions.map((n) => `v${n}`).join("、")} 添加了这些文件：`,
+    stopped: (reason) => stopText(STOPPED_ZH, reason),
     stray: (folder, n) => `它渲染到了 ${folder}/v${n}，此页面不显示该文件夹。`,
     wrote: "它在 /mnt/user-data/outputs 下写入的文件：",
     more: (n) => `… 还有 ${n} 个。`,
@@ -390,6 +428,8 @@ const ZH = {
     clear: "部分日志无法清除，请重试。",
     list: "无法列出此设计的文件。",
     noFiles: "此 DeerFlow 版本无法显示设计的文件。请更新 DeerFlow 以查看版本。",
+    accountChanged:
+      "此浏览器上登录了另一个账号，此页面不再跟踪这次运行。请重新加载页面。",
   },
   runEnded: { error: "运行失败。", interrupted: "运行已停止。" },
 };

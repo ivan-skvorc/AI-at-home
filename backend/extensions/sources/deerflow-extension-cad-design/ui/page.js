@@ -57,11 +57,13 @@ import {
 import {
   MAX_RUN_FILES,
   OUTPUTS,
+  addedTo,
   endedWithoutVersion,
   filesSince,
   lastRunOutcome,
-  olderVersions,
   pickVersion,
+  runSearchSkip,
+  runStatusFailure,
   strayRenders,
   timeOf,
   unreportedState,
@@ -565,8 +567,16 @@ export function mountPage(root, context) {
     node.textContent = message ?? "";
   };
   const busy = (error) => /\(409\)/.test(String(error?.message ?? ""));
-  /** The host refused the run (403) or does not know it (404): no retry will find it. */
-  const gone = (error) => /\((403|404)\)/.test(String(error?.message ?? ""));
+  /**
+   * A failed run_status: null when asking again may succeed (runStatusFailure
+   * "retry"), else `{ notice }`, the page's line asking for a reload (another
+   * account), or null for a run the host refuses or does not know.
+   */
+  const gone = (error) => {
+    const failure = runStatusFailure(error);
+    if (failure === "retry") return null;
+    return { notice: failure === "gone" ? null : text.errors[failure] };
+  };
   const call = async (action, payload) => {
     const result = await context.callBackend(action, payload);
     if (signal.aborted) throw new DOMException("closed", "AbortError");
@@ -1681,6 +1691,8 @@ export function mountPage(root, context) {
     const design = S.design;
     S.selected = n;
     renderPicker(n);
+    // The banner names the version on screen.
+    if (S.outcome) renderOutcome();
     if (n === null) {
       S.loaded = null;
       viewer?.keep([]);
@@ -2452,15 +2464,21 @@ export function mountPage(root, context) {
       if (!last) return;
       // run_status of the last run says why the host stopped it, when it did.
       let ended = null;
+      let lost = null;
       try {
         ended = await call("run_status", {
           design_id: design.id,
           run_id: last.id,
         });
-      } catch {
-        /* Judged without the host's reason. */
+      } catch (error) {
+        // Judged without the host's reason, unless the page must be reloaded first.
+        lost = signal.aborted ? null : gone(error)?.notice;
       }
       if (S.design !== design || S.run) return;
+      if (lost) {
+        setNotice(designNotice, lost);
+        return;
+      }
       if (isRecord(ended) && ACTIVE.has(ended.status)) return;
       judgeRun({
         id: last.id,
@@ -2471,15 +2489,19 @@ export function mountPage(root, context) {
     }
     let answer = null;
     let transient = false;
+    let lost = null;
     try {
       answer = await call("run_status", {
         design_id: design.id,
         run_id: runId,
       });
     } catch (error) {
-      // An unknown run (403, 404) is not followed. Any other failure is
-      // passing: follow the run, whose polling asks again.
-      transient = !gone(error) && !signal.aborted;
+      // A run the host refuses or does not know is not followed, nor one
+      // asked for by another account. Any other failure is passing: follow
+      // the run, whose polling asks again.
+      const failure = signal.aborted ? { notice: null } : gone(error);
+      transient = !failure;
+      lost = failure?.notice ?? null;
     }
     if (S.design !== design) return;
     S.resuming = false;
@@ -2489,6 +2511,7 @@ export function mountPage(root, context) {
       return;
     }
     renderUnreported();
+    if (lost) setNotice(designNotice, lost);
     if (!isRecord(answer)) return;
     judgeRun({
       id: runId,
@@ -2518,6 +2541,9 @@ export function mountPage(root, context) {
       // From run_status: when the run started (the design's last run only) and why the host stopped it.
       startedAt: null,
       stopReason: null,
+      // Set when run_status answered for another account: the page's line
+      // asking for a reload. Whether the run ended is then unknown.
+      lostNotice: null,
     };
     S.run = run;
     S.finished = null;
@@ -2562,8 +2588,10 @@ export function mountPage(root, context) {
 
   /**
    * Ask run_status until the run ends. A failed ask (the network, a Gateway
-   * restarting) is asked again on the next poll; only 403 and 404, a run the
-   * host refuses or does not know, stop following it.
+   * restarting, a timeout) is asked again on the next poll; a 4xx stops
+   * following it: a run the host refuses or does not know, or another
+   * account (409), which says to reload. On a 401 the host itself leaves
+   * the page for its sign-in.
    */
   async function poll(run) {
     while (!run.controller.signal.aborted) {
@@ -2574,7 +2602,12 @@ export function mountPage(root, context) {
           run_id: run.id,
         });
       } catch (error) {
-        if (gone(error) || signal.aborted) return;
+        if (signal.aborted) return;
+        const failure = gone(error);
+        if (failure) {
+          run.lostNotice = failure.notice;
+          return;
+        }
       }
       if (isRecord(answer)) {
         noteStatus(run, answer);
@@ -2629,6 +2662,13 @@ export function mountPage(root, context) {
       settling = null;
     }
     if (S.design?.id !== run.designId) {
+      await history;
+      return;
+    }
+    // A run whose end the page could not learn may still be working: it is not judged.
+    if (run.lostNotice) {
+      setNotice(designNotice, run.lostNotice);
+      renderMessages();
       await history;
       return;
     }
@@ -2695,10 +2735,11 @@ export function mountPage(root, context) {
       S.design === design &&
       !S.run &&
       !signal.aborted;
+    let numbers = [];
     let newestN = null;
     let newestEntries = null;
     try {
-      const numbers = versionNumbers((await listFolder(S.folder)) ?? []);
+      numbers = versionNumbers((await listFolder(S.folder)) ?? []);
       newestN = numbers.length ? numbers[numbers.length - 1] : null;
       if (newestN !== null)
         newestEntries = (await listFolder(`${S.folder}/v${newestN}`)) ?? [];
@@ -2712,16 +2753,27 @@ export function mountPage(root, context) {
       stopReason: line(ended.stopReason) || null,
       files: [],
       strays: [],
+      // The versions every file of the run went into (addedTo), or null.
+      added: null,
       truncated: false,
       failed: false,
     };
     try {
       const walked = await walkOutputs(listFolder, {
-        skip: olderVersions(S.folder, newestN),
+        // The version on screen is searched too: the run was told it is the one the user means.
+        skip: runSearchSkip({
+          folder: S.folder,
+          newest: newestN,
+          shown: S.selected,
+          startedAt,
+        }),
       });
       outcome.files = filesSince(walked.entries, startedAt);
       outcome.strays = strayRenders(outcome.files, S.folder);
       outcome.truncated = walked.truncated;
+      // Only a whole search can say that nothing went anywhere else.
+      if (!outcome.truncated && !outcome.strays.length)
+        outcome.added = addedTo(outcome.files, S.folder, numbers);
     } catch {
       outcome.failed = true;
     }
@@ -2739,7 +2791,19 @@ export function mountPage(root, context) {
     outcomeBox.hidden = !outcome;
     if (!outcome) return;
     const t = text.lastRun;
-    outcomeBox.append(element("strong", "", t.none(S.folder, outcome.newest)));
+    // An export, check, views or print of existing versions is no warning.
+    outcomeBox.className = outcome.added
+      ? "notice outcome added"
+      : "notice outcome";
+    // The version on screen: the one the user picked, else the newest.
+    const shown = S.selected ?? outcome.newest;
+    outcomeBox.append(
+      element(
+        "strong",
+        "",
+        outcome.added ? t.added(outcome.added) : t.none(S.folder, shown),
+      ),
+    );
     if (outcome.stopReason)
       outcomeBox.append(element("p", "", t.stopped(outcome.stopReason)));
     for (const stray of outcome.strays)
@@ -2751,7 +2815,7 @@ export function mountPage(root, context) {
     if (!outcome.files.length)
       outcomeBox.append(element("p", "", t.wroteNothing));
     else {
-      outcomeBox.append(element("p", "", t.wrote));
+      if (!outcome.added) outcomeBox.append(element("p", "", t.wrote));
       const ul = element("ul");
       for (const entry of outcome.files.slice(0, MAX_RUN_FILES)) {
         const name = entry.path.slice(OUTPUTS.length + 1);

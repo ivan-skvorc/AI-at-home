@@ -104,19 +104,107 @@ export function strayRenders(files, folder = FOLDER) {
 }
 
 /**
- * The search's filter: the design folder's versions other than the newest.
- * The page shows those already, and a design with many of them would use up
- * the search before it reached a folder the page does not show.
+ * The search's filter for the design folder's versions: it skips a version
+ * other than the newest, unless the page shows it (`keep`) or the folder's own
+ * time is at or after `since`, the run's start. The page shows those versions
+ * already, and a design with many of them would use up the search before it
+ * reached a folder the page does not show. A run that exported, checked or
+ * rendered into an older version added a file or a folder to it, which moves
+ * the folder's time, so that version is searched.
  */
-export function olderVersions(folder, newest) {
+export function olderVersions(
+  folder,
+  newest,
+  { keep = null, since = null } = {},
+) {
+  const start = timeOf(since);
   return (entry) => {
     if (entry?.kind !== "directory" || typeof entry.path !== "string")
       return false;
     const cut = entry.path.lastIndexOf("/");
     if (entry.path.slice(0, cut) !== folder) return false;
     const match = VERSION.exec(entry.path.slice(cut + 1));
-    return !!match && Number(match[1]) !== newest;
+    if (!match) return false;
+    const n = Number(match[1]);
+    if (n === newest || n === keep) return false;
+    const changed = timeOf(entry.modified_at);
+    return start === null || changed === null || changed < start;
   };
+}
+
+/**
+ * A folder at the outputs root whose name starts with a dot is the host's own
+ * (`.tool-results` holds long tool outputs, `.browser-frames` the browser's
+ * frames): process output the model reads back, never a file the run made.
+ */
+export function hostFolder(entry) {
+  return (
+    entry?.kind === "directory" &&
+    typeof entry.name === "string" &&
+    entry.name.startsWith(".") &&
+    entry.path === `${OUTPUTS}/${entry.name}`
+  );
+}
+
+/**
+ * What the search after a run that made no version leaves out: the host's
+ * folders, and the design's older versions that the run did not change and
+ * the page does not show (olderVersions).
+ */
+export function runSearchSkip({ folder, newest, shown = null, startedAt }) {
+  const older = olderVersions(folder, newest, {
+    keep: shown,
+    since: startedAt,
+  });
+  return (entry) => hostFolder(entry) || older(entry);
+}
+
+/**
+ * The design's versions a run's files all went into, oldest first: a run that
+ * exported, checked, drew views of or laid out versions it did not make, so it
+ * did what was asked without a new version. Null when it wrote nothing, wrote
+ * anything outside an existing version folder of `folder`, or rendered into a
+ * version's folder (`<folder>/v<N>/v<M>/...`, a stray render).
+ */
+export function addedTo(files, folder, versions) {
+  const list = Array.isArray(files) ? files : [];
+  if (!list.length) return null;
+  const known = new Set(Array.isArray(versions) ? versions : []);
+  const found = new Set();
+  for (const entry of list) {
+    const path = typeof entry?.path === "string" ? entry.path : "";
+    if (!path.startsWith(`${folder}/`)) return null;
+    const [top, next, ...rest] = path.slice(folder.length + 1).split("/");
+    const match = VERSION.exec(top);
+    if (!match || !known.has(Number(match[1])) || next === undefined)
+      return null;
+    if (rest.length && VERSION.test(next)) return null;
+    found.add(Number(match[1]));
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+/** The HTTP status in the host's error ("Plugin action unavailable (409)"), or null. */
+export function statusOf(error) {
+  const match = /\((\d{3})\)/.exec(String(error?.message ?? ""));
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * What a failed run_status means for following the run. "retry": a 5xx, a
+ * timeout (408), a rate limit (429) or no status at all (the network, or the
+ * host's own sign-in redirect on a 401, which leaves the page), where asking
+ * again may succeed. "accountChanged" (409, the plugin route's answer once
+ * another account signed in on this browser): no ask succeeds until the page
+ * is reloaded. "gone": any other 4xx, a run the host refuses (403) or does
+ * not know (404), or a request it rejects.
+ */
+export function runStatusFailure(error) {
+  const status = statusOf(error);
+  if (status === 409) return "accountChanged";
+  if (status === null || status === 408 || status === 429 || status >= 500)
+    return "retry";
+  return status >= 400 ? "gone" : "retry";
 }
 
 /**

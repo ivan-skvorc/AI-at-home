@@ -51,16 +51,24 @@ each version's bodies in 3D, its view images, its checks and its files.
   version's `model.scad` was written since the run's `started_at`; cadkit
   copies it into each new folder first. When it was not, a banner above the
   tabs (also in the phone's Preview pane) says that nothing was rendered into
-  `/mnt/user-data/outputs/design`, whatever the answer says, gives the host's
-  `stop_reason`, names a render into another folder (`outputs/<dir>/v<N>`), and
-  links for download the files the run wrote anywhere under
-  `/mnt/user-data/outputs` (a search 4 folders deep and 200 entries wide that
-  skips the design's older versions), or says it wrote none. A failed run
+  `/mnt/user-data/outputs/design` and the preview still shows the version on
+  screen, whatever the answer says, gives the host's `stop_reason` in words,
+  names a render into another folder (`outputs/<dir>/v<N>`, or a version's own
+  folder such as `outputs/design/v1/v1`), and links for download the files the
+  run wrote anywhere under `/mnt/user-data/outputs`, or says it wrote none.
+  The search goes 4 folders deep and 200 entries wide; it leaves out the
+  host's dot folders at the outputs root (`.tool-results` holds long tool
+  outputs, not files the run made) and the design's older versions, except
+  the one on screen and any the run added a file or folder to. A run whose
+  files all went into existing versions (an export, check, views or print)
+  gets a plain note that lists them instead of the warning. A failed run
   gets the banner too. Times come from the Gateway's clock and the files'
   from the host's, which match on one machine. A version without
   `report.json` reads as still rendering while a run is active and as a render
   that stopped once none is. A failed `run_status` is asked again on the next
-  poll; only 403 and 404 stop the page following the run.
+  poll after a 5xx, a timeout, a rate limit or a network failure; any other
+  4xx stops the page following the run, and a 409 (another account signed in
+  on this browser) also says to reload the page.
 - **A message names an older version.** When the user writes while looking at
   an older version, the message tells the model which one
   (`prompt` with `viewing` and `newest`).
@@ -145,12 +153,13 @@ each version's bodies in 3D, its view images, its checks and its files.
   everything else, a forged option included, pays no tokens for it
   (`backend/tests/test_context_fit_critical.py`,
   `backend/tests/test_cad_design_end_to_end.py`). The brief gives the full
-  cadkit command with absolute paths, because the page lists only
-  `/mnt/user-data/outputs/design`; it asks the model to present the new
-  version's `model.scad` (and the zip once exported) with `present_files`,
-  since the host ends a run that presents none of the files it wrote as an
-  error, and to begin its answer with "No new version:" when no render reached
-  that folder.
+  cadkit command with absolute paths and reads the skill's `<design>` and
+  cadkit's `stand` as `design`, because the page lists only
+  `/mnt/user-data/outputs/design`; it asks the model to present the files the
+  turn wrote there with `present_files` (the new version's `model.scad`, the
+  zip once exported), since the host ends a run that presents none of the
+  files it wrote as an error, and to begin its answer with "No new version:"
+  and why when a turn that should have made a version made none.
 - **Designs and the trash.** Designs are stored per user in SQLite under
   `DEER_FLOW_HOME` (`storage_path`, default `cad-design/designs.sqlite`);
   deleted designs go to a trash inside the page. "Delete forever" also deletes

@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { STOPPED_EN, STOPPED_ZH, strings } from "../ui/text.js";
+
+/** Every stop_reason the host stamps on a design run (worker.py, the guard middlewares, manager.py). */
+const HOST_STOP_REASONS = [
+  "loop_capped",
+  "token_capped",
+  "recursion_capped",
+  "model_length_capped",
+  "spend_capped",
+  "safety_capped",
+  "deviation_stopped",
+  "subagent_limit_capped",
+  "orphan_recovered",
+];
+
+test("every host stop reason reads as a sentence in both languages, never as its code", () => {
+  for (const locale of ["en-US", "zh-CN"]) {
+    const { lastRun } = strings(locale);
+    const lines = new Set();
+    for (const reason of HOST_STOP_REASONS) {
+      const said = lastRun.stopped(reason);
+      assert.equal(typeof said, "string", `${locale} ${reason}`);
+      assert.ok(!said.includes(reason), `${locale} ${reason}: ${said}`);
+      lines.add(said);
+    }
+    assert.equal(lines.size, HOST_STOP_REASONS.length, locale);
+  }
+  assert.deepEqual(
+    Object.keys(STOPPED_EN).sort(),
+    [...HOST_STOP_REASONS].sort(),
+  );
+  assert.deepEqual(
+    Object.keys(STOPPED_ZH).sort(),
+    [...HOST_STOP_REASONS].sort(),
+  );
+});
+
+test("an unknown stop reason gets the generic line, not the code", () => {
+  for (const [locale, generic] of [
+    ["en-US", "The host stopped it before it finished."],
+    ["zh-CN", "主机在它完成之前停止了它。"],
+  ]) {
+    const { lastRun } = strings(locale);
+    for (const reason of [
+      "brand_new_capped",
+      "toString",
+      "__proto__",
+      "",
+      null,
+    ])
+      assert.equal(lastRun.stopped(reason), generic, `${locale} ${reason}`);
+  }
+});
+
+test("the reload notice and the added-files line exist in both languages", () => {
+  for (const locale of ["en-US", "zh-CN"]) {
+    const t = strings(locale);
+    assert.equal(typeof t.errors.accountChanged, "string", locale);
+    assert.match(t.lastRun.added([1, 3]), /v1.*v3/);
+    assert.match(t.lastRun.none("/f", 1), /v1/);
+  }
+  assert.notEqual(
+    strings("zh-CN").errors.accountChanged,
+    strings("en").errors.accountChanged,
+  );
+});

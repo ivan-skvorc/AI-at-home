@@ -115,7 +115,9 @@ original. A custom `image:` is never touched.
    cost, the same indicator the chat header shows, and updates after each step. Every time the assistant renders, a new version appears on the
    right; the page lists the versions again after each tool result and when the
    run ends. The conversation keeps every message: **Show earlier messages** at
-   its top loads older ones ([below](#the-whole-conversation)).
+   its top loads older ones ([below](#the-whole-conversation)). A run that ends
+   without a new version gets a banner above the tabs that says so, whatever
+   the answer says ([below](#when-a-run-makes-no-version)).
 3. **Look at a version.** The newest is selected by default. The tabs:
    - **Preview**: every body of the version in 3D, each in its own colour and
      with its own show and hide switch, with Fit, Top, Front and Iso views and
@@ -140,6 +142,88 @@ original. A custom `image:` is never touched.
 
 At 768 px and narrower the page becomes tabs, with the conversation as one of
 them.
+
+## When a run makes no version
+
+The page shows only the version folders under `/mnt/user-data/outputs/design`.
+A run that renders into another folder, or renders nothing, leaves the preview
+as it was, even when the assistant's answer says it is done. The page says so.
+
+- **The banner.** Once a run has ended, the page checks whether the newest
+  version's `model.scad` was written after the run started; cadkit copies it
+  into every new version first. When it was not, a banner above the tabs says
+  "The last run made no new version: nothing was rendered into
+  /mnt/user-data/outputs/design", and that there is nothing to preview or that
+  the preview still shows the version on screen, "whatever its answer says".
+  It shows on every tab, and on a phone in the Preview tab, which gets a dot
+  while you read the conversation. Below that line it says:
+  - why DeerFlow stopped the run, when it did: the run kept repeating the
+    same tool calls, used up its token budget, reached its step limit or a
+    spending cap, the model's answer hit its output length limit, the
+    provider ended it for safety reasons, the work drifted from the request,
+    it started too many subagents, or the Gateway restarted during it;
+  - where it rendered instead, for a render into another folder under the
+    outputs: "It rendered into outputs/stand/v1, which this page does not
+    show." (a render into a version's own folder reads "outputs/design/v1/v1");
+  - which files the run wrote anywhere under `/mnt/user-data/outputs`, each a
+    download link with its size (the first 30, then how many more), or "It
+    wrote no file under /mnt/user-data/outputs", with a pointer to the
+    commands under "bash result" in the conversation.
+- **An export or a check is not a warning.** When every file the run wrote
+  went into versions that already existed (you asked to export, check, draw
+  views of or lay out a version), the banner is a plain note instead: "The
+  last run made no new version; it added these files to v1:", with the
+  files as download links.
+- **When it shows.** After every run, including one that failed or was
+  stopped and one you followed again after reloading the page, and for the
+  design's last run when you open the design later. It goes when the next run
+  starts or you leave the design. A turn that only answered a question made
+  no version either, so it gets the banner too.
+- **What it cannot show.** The page can read only `/mnt/user-data/outputs`, so
+  a file the run wrote under `/mnt/user-data/workspace` is neither linked nor
+  counted. The search goes 4 folders deep and stops after 200 entries, and
+  says when it searched only part of the outputs. It skips DeerFlow's own
+  folders at the top of the outputs (`.tool-results`, where long command
+  outputs are saved for the assistant to read back) and the design's older
+  versions, except the one on screen and any the run wrote into.
+- **A version without `report.json`.** While a run is active it reads as
+  still rendering. Once no run is, it says its render stopped before it
+  finished (an error, or the command's time limit), shows the STL files it
+  holds, and asks you to have the assistant render again.
+
+**Where the files must go.** The design's instructions give the assistant the
+whole render command, with absolute paths:
+
+```bash
+python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render /mnt/user-data/workspace/design/model.scad --design /mnt/user-data/outputs/design --print-layout
+```
+
+Every command the assistant runs starts in `/mnt/user-data/workspace`, so a
+relative path, or the folder names of the skill's and cadkit's own examples
+(`<design>`, `stand`), would render where the page never looks. The
+instructions and the `cad-modeling` skill therefore use absolute paths only,
+and `--design` is always the design folder, never a `v<N>` inside it.
+
+**An honest end of turn.** The design's instructions ask for it; they cannot
+force a model to follow them, which is why the banner above judges from the
+files.
+
+- **The files are handed over.** Before it answers, the assistant is asked to
+  present the files the turn wrote in the design folder (the new version's
+  `model.scad`, and the zip once exported). DeerFlow marks a run that wrote
+  output files and presented none of them as failed, so a good render used to
+  end in "The run failed.".
+- **A failed render is reported as one.** When a turn should have made a
+  version and no render reached the design folder, the assistant is asked to
+  begin its answer with "No new version:" and why, and never to say the work
+  is done. When cadkit could not run (exit 2), the skill tells the assistant
+  to fix the `ERROR` line and render again, and never to report a version,
+  check or file that no command printed.
+- **The to-do list no longer pushes for "done".** In Pro, Ultra and the
+  Ultracode modes, an assistant that answers while its to-do list is still
+  open is reminded, at most twice per run, to continue. The reminder now lets
+  an item blocked by an error it cannot fix stay in progress, reported plainly
+  and never as completed ([context guide](context.md)).
 
 ## Each design keeps its model
 
@@ -465,7 +549,8 @@ you install before a long training run.
 
 ## What a version holds
 
-The design's conversation always works in `/mnt/user-data/outputs/design`. The
+The design's conversation always works in `/mnt/user-data/outputs/design`, the
+only folder the page shows ([above](#when-a-run-makes-no-version)). The
 assistant edits one working file, `/mnt/user-data/workspace/design/model.scad`,
 in place, and every render writes the next folder, `design/v<N>/`:
 
@@ -538,6 +623,11 @@ Every check runs on the model in the container; none of them is a print.
 - **Designs are yours.** They are stored per user and kept out of the chat list.
   **Delete** moves a design to the Trash, where you can restore it; **Delete
   forever** also deletes its conversation, every version folder and its log.
+- **Whether a run made a version compares two clocks.** The run's start time is
+  the Gateway's and a file's time is the machine's that holds the sandbox's
+  files. On one machine they agree; with a remote provisioner or a Kubernetes
+  volume, a few seconds of drift can make the banner judge a run wrongly in
+  either direction.
 - **A reload reads back at most 1,000 messages** to meet what the page shows.
   If more arrived while the design was open somewhere else, reload the page.
 - **A log's tool list can name one tool too many.** The host drops
