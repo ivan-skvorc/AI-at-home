@@ -41,6 +41,7 @@
 > - 🛠️ **A coding agent that checks its own work** — `str_replace` refuses an edit whose text matches more than one place, a write that leaves a Python, JSON, YAML or TOML file unparseable comes back with the line of the error, and before its final answer the agent is reminded once to run something when it edited code and ran nothing afterwards. On by default (`harness_guard.verify_before_finish`); at most one extra model call per run.
 > - 🎓 **Skills the agent learns, uses and retires** — with `skill_evolution.enabled: true`, a long run (8+ tool calls) ends with one reminder to save what it worked out as a skill, or to patch the custom skill it followed; every later load is counted, and agent-written skills nobody loaded for 90 days are switched off (Capability Center → Skills turns them back on, nothing is deleted). Off by default, because each skill write runs a security-scan model call.
 > - 📚 **Coding skills from day one** — test-driven development, systematic debugging, pre-commit code review, simplify-code, spikes and subagent-driven development (adapted from Hermes Agent, MIT), plus `git-pr-workflow`: a script that branches, checkpoints, commits (refusing secrets and the default branch), pushes with a read-back and opens a PR exactly once. Bundled in `skills/public/`: a fresh install has them and every update improves them.
+> - 🧭 **Subagent kinds and skills that do the work in a script** — besides `general-purpose` and `bash`, delegations can go to a read-only `reader` and `planner`, a `reviewer` that runs checks but cannot write files, and a `coder` for one bounded change; all follow the lead's model unless you set one, and an agent of yours with the same name keeps it. Four more skills ship enabled: `repo-map` (a script ranks a repository's classes and functions into one budgeted outline), `verification-before-completion` (a script finds the repo's own check commands and boils long logs down to the failures), `writing-plans` and `receiving-code-review`. Nothing to configure.
 > - 🗺️ **A repo map and a three-level change cycle** — `change_cycle.md` runs every change at level 1 (the tests of the features the changed files map to), 2 (the whole app) or 3 (plus a quality review), against [`docs/repo-map/`](docs/repo-map/index.md), a feature-by-feature map of this repository and its tests. The `repo-change-cycle` skill sets up any repository the agent creates the same way, from the bundled setup brief. Nothing to switch on.
 > - 🐳 **Full clone-and-debug sandbox runs** — one-command per-thread containers, host-reachable ports, native debuggers (`gdb` / `strace`), and a `repo-runner` skill that encodes clone → install → run → debug.
 > - 🖥️ **Hardware-accelerated virtual machines in the sandbox, opt-in** — set `sandbox.devices: [/dev/kvm]` and a QEMU guest the agent starts inside its per-conversation container runs on the host's KVM instead of slow software emulation; the `repo-runner` skill carries the recipe (headless QEMU, a cloud-init seed, SSH on a loopback port). What you would not expect: it is **off by default**, it needs a sandbox image that **already contains QEMU** (none is shipped, and the agent cannot `apt-get` one in), and **it has not been run end to end** — it was written without Docker or KVM at hand. Switching it on costs one config key and a larger attack surface: the host kernel's KVM interface is handed to everything the agent runs.
@@ -172,6 +173,7 @@ DeerFlow has newly integrated the intelligent search and crawling toolset indepe
   - [Deviation Monitor — A Second Model Keeps the Run on Your Request](#deviation-monitor--a-second-model-keeps-the-run-on-your-request)
   - [Generating Agents From Your History](#generating-agents-from-your-history)
   - [Coding Agent: Gates, Learned Skills and Git](#coding-agent-gates-learned-skills-and-git)
+  - [Subagent Kinds and Offload Skills](#subagent-kinds-and-offload-skills)
   - [Sandbox & File System](#sandbox--file-system)
     - [Containerized sandbox as a one-command capability](#containerized-sandbox-as-a-one-command-capability)
     - [Host-run Ollama from inside the sandbox](#host-run-ollama-from-inside-the-sandbox)
@@ -575,7 +577,7 @@ version; the [Table of Contents](#table-of-contents) lists them.
 | Docker, local development, upgrades, production deployment | [Running the Application](docs/guide/deployment.md) |
 | Sandbox modes, file system, uploads and outputs | [Sandbox](docs/guide/sandbox.md) |
 | Skills, built-in tools, script workflows, Claude Code integration | [Skills & Tools](docs/guide/skills-and-tools.md) |
-| Edit gates, verify-before-finish, the skill learning loop, bundled coding skills, git and PRs | [Coding Agent](docs/guide/coding-agent.md) |
+| Edit gates, verify-before-finish, the skill learning loop, bundled coding skills, subagent kinds, git and PRs | [Coding Agent](docs/guide/coding-agent.md) |
 | MCP servers | [MCP Server](docs/guide/mcp.md) |
 | Sub-agents and task delegation | [Sub-Agents](docs/guide/subagents.md), [Tool restrictions](docs/guide/subagents.md#tool-restrictions) |
 | Long-term memory | [Long-Term Memory](docs/guide/memory.md) |
@@ -1243,6 +1245,29 @@ is behind `skill_evolution.enabled`; the bundled coding skills (including
 `git-pr-workflow` and `repo-change-cycle`) are in `skills/public/`. What each
 does, its config keys and what it costs: the
 [Coding Agent guide](docs/guide/coding-agent.md).
+
+### Subagent Kinds and Offload Skills
+
+In Ultra and the Ultracode modes the agent delegates to six kinds instead of
+two. Besides `general-purpose` and `bash` there is `reader` (search code,
+files and the web), `planner` (a step-by-step plan with files, risks and
+checks), `reviewer` (finds bugs and runs the tests and linters) and `coder`
+(one bounded change, tested). **`reader` and `planner` have no write tools
+and no shell, and `reviewer` has no file-write tools**: that is a tool list,
+not a request in a prompt. Every kind runs on the lead's model unless
+`subagents.agents.<kind>.model` names another, and **an agent you already
+defined under one of those four names keeps running** in place of the
+built-in one (Settings → Subagents marks the built-in as the conflict).
+
+Four coding skills ship with them. `repo-map` and
+`verification-before-completion` hand the model a script's result instead of
+a dozen turns of reading: a ranked, token-budgeted outline of a repository;
+the repository's own check commands; and a digest of a long test log that
+never calls a failing or unrecognised run a pass. `writing-plans` and
+`receiving-code-review` cover planning a multi-file change and acting on
+review comments. Each delegating request pays about 80 tokens for the four
+kinds' descriptions, inside the 32K budget. Details: the
+[Coding Agent guide](docs/guide/coding-agent.md#subagent-kinds).
 
 ### Sandbox & File System
 

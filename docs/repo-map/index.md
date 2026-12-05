@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-05, level 1, "A design run that makes no version says so and links what it wrote; one folder for renders; an honest Pro reminder"
+Synced by change cycle: 2026-12-05, level 1, "Four subagent kinds and four offload skills on a fresh install"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -800,6 +800,10 @@ flowchart LR
 | `skills/public/spike/**` | Bundled coding skills |
 | `skills/public/subagent-driven-development/**` | Bundled coding skills |
 | `skills/public/repo-change-cycle/**` | Bundled coding skills |
+| `skills/public/repo-map/**` | Bundled coding skills |
+| `skills/public/verification-before-completion/**` | Bundled coding skills |
+| `skills/public/writing-plans/**` | Bundled coding skills |
+| `skills/public/receiving-code-review/**` | Bundled coding skills |
 | `skills/public/git-pr-workflow/**` | Git and pull-request workflow |
 | `examples/**` | Extensions and plugins |
 | `examples/deerflow-extension-agent-teams/**` | Custom agents |

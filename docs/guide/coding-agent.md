@@ -99,8 +99,51 @@ is DeerFlow's own.
 | `subagent-driven-development` | Executing a multi-task plan with subagents (Ultra mode) |
 | `git-pr-workflow` | Branching, committing, pushing and opening a PR from the sandbox |
 | `repo-change-cycle` | Setting up a repository with a feature map and a change cycle |
+| `repo-map` | Getting the shape of an unfamiliar repository in one call |
+| `verification-before-completion` | Before saying "done": find the repo's checks, run them, read a digest |
+| `writing-plans` | A change across several files: a plan of verified steps, then execute it |
+| `receiving-code-review` | Acting on review comments: verify each point before changing code |
 
 Turn any of them off in **Capability Center → Skills**.
+
+### Skills that do the work in a script
+
+Two of them hand the model a script's result instead of a dozen turns of
+reading ([FORK.md §60](../../FORK.md#60-subagent-kinds-and-offload-skills-on-a-fresh-install)).
+Both only read files; they start no processes and touch no network.
+
+- `repo-map` runs `scripts/repo_map.py <repo> --budget 1500 [--focus name]`:
+  each file's classes and functions with line numbers, the files the rest of
+  the code uses most listed first, cut at the token budget. `--focus` puts the
+  area the task names first.
+- `verification-before-completion` runs `scripts/detect_checks.py <repo>`,
+  which prints the repository's own format, lint, type-check, test and build
+  commands from its Makefile, justfile, `package.json`, `pyproject.toml`,
+  `Cargo.toml` or `go.mod`, and `scripts/digest_output.py <log>`, which reduces
+  a long run to its counts, failing tests and first errors. The digest exits
+  1 when the log shows a failure **or no result it recognises**: an unknown
+  run is never reported as a pass.
+
+## Subagent kinds
+
+In Ultra and the Ultracode modes the agent can delegate to these kinds, each
+with its own tools. All of them run on the lead's model unless you set one
+(`subagents.agents.<kind>.model` in `config.yaml`).
+
+| Kind | Tools | Use |
+| --- | --- | --- |
+| `general-purpose` | Everything but delegation | Bounded work with a clear benefit from isolation or parallelism |
+| `bash` | Shell and file tools | A long shell workflow whose output would crowd the conversation |
+| `reader` | Read, search, web search and fetch; **no writes, no shell** | Finding where something lives, reading long files or pages |
+| `planner` | Same as `reader` | A step-by-step plan with files, risks and checks |
+| `reviewer` | Read, search and `bash` for checks; **no file writes** | An independent review of a change, with tests run |
+| `coder` | File tools and `bash` | One bounded change that owns its files and runs its tests |
+
+**Your own agent keeps its name.** If `config.yaml` (`subagents.custom_agents`)
+or Settings → Subagents already defines a `reader`, `planner`, `reviewer` or
+`coder`, yours runs and Settings marks the built-in one as the conflict. An
+admin can replace one of these four from Settings the same way;
+`general-purpose` and `bash` cannot be replaced.
 
 ### Git and pull requests
 

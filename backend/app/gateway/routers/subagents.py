@@ -20,7 +20,7 @@ from deerflow.persistence.managed_subagents.base import (
     MANAGED_SUBAGENT_NAME_PATTERN,
     normalize_managed_subagent_name,
 )
-from deerflow.subagents.builtins import BUILTIN_SUBAGENTS
+from deerflow.subagents.builtins import BUILTIN_SUBAGENTS, YIELDING_BUILTINS
 
 router = APIRouter(prefix="/api/subagents", tags=["subagents"])
 _ADMIN_REQUIRED_DETAIL = "Admin privileges are required to manage subagents."
@@ -109,10 +109,23 @@ def _explicit_overrides(name: str, app_config) -> dict[str, Any]:
     return result
 
 
+def _overrides_builtin(name: str, app_config: Any) -> bool:
+    """Whether a built-in keeps *name* against a config or managed definition.
+
+    Only the fork's yielding kinds (FORK.md §60) give their name up, so an
+    operator can replace one; upstream's built-ins keep theirs, and a
+    definition under their name is the one excluded.
+    """
+    return name in BUILTIN_SUBAGENTS and name not in YIELDING_BUILTINS
+
+
 def _catalog(include_system_prompt: bool) -> SubagentsListResponse:
     app_config = get_app_config()
     config_names = set(app_config.subagents.custom_agents)
-    reserved_names = set(BUILTIN_SUBAGENTS) | config_names
+    store = get_managed_subagent_store(app_config)
+    managed = store.list()
+    # A yielding built-in is the excluded one when an install defines its name.
+    shadowed = config_names | {definition.name for definition in managed if definition.enabled}
     items: list[SubagentResponse] = []
 
     for name, definition in BUILTIN_SUBAGENTS.items():
@@ -130,6 +143,7 @@ def _catalog(include_system_prompt: bool) -> SubagentsListResponse:
                 max_turns=definition.max_turns,
                 timeout_seconds=definition.timeout_seconds,
                 source="builtin",
+                conflict=name in YIELDING_BUILTINS and name in shadowed,
                 config_overrides=_explicit_overrides(name, app_config),
             )
         )
@@ -149,20 +163,19 @@ def _catalog(include_system_prompt: bool) -> SubagentsListResponse:
                 max_turns=definition.max_turns,
                 timeout_seconds=definition.timeout_seconds,
                 source="config",
-                conflict=name in BUILTIN_SUBAGENTS,
+                conflict=_overrides_builtin(name, app_config),
                 config_overrides=_explicit_overrides(name, app_config),
             )
         )
 
-    store = get_managed_subagent_store(app_config)
-    for definition in store.list():
+    for definition in managed:
         items.append(
             SubagentResponse(
                 **definition.model_dump(exclude={"system_prompt"}),
                 system_prompt=definition.system_prompt if include_system_prompt else None,
                 source="managed",
                 editable=True,
-                conflict=definition.name in reserved_names,
+                conflict=definition.name in config_names or _overrides_builtin(definition.name, app_config),
                 config_overrides=_explicit_overrides(definition.name, app_config),
             )
         )
@@ -188,7 +201,7 @@ async def create_managed_subagent(request: Request, body: ManagedSubagentCreateR
         raise HTTPException(status_code=422, detail=exc.errors()) from exc
     app_config = await asyncio.to_thread(get_app_config)
     _validate_model(definition.model, app_config)
-    if definition.name in BUILTIN_SUBAGENTS or definition.name in app_config.subagents.custom_agents:
+    if _overrides_builtin(definition.name, app_config) or definition.name in app_config.subagents.custom_agents:
         raise HTTPException(status_code=409, detail=f"Subagent name '{definition.name}' is reserved by a built-in or config.yaml definition.")
     store = get_managed_subagent_store(app_config)
     try:
@@ -229,7 +242,7 @@ async def update_managed_subagent(name: str, request: Request, body: ManagedSuba
         # read above. Preserve the endpoint's not-found contract instead of
         # leaking that race as a 500.
         raise HTTPException(status_code=404, detail=f"Managed subagent '{name}' not found")
-    conflict = updated.name in BUILTIN_SUBAGENTS or updated.name in app_config.subagents.custom_agents
+    conflict = _overrides_builtin(updated.name, app_config) or updated.name in app_config.subagents.custom_agents
     return SubagentResponse(
         **updated.model_dump(exclude={"system_prompt"}),
         system_prompt=updated.system_prompt,

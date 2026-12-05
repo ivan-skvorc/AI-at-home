@@ -7757,3 +7757,72 @@ in a chat; its steps appear under the chat, collapsed, with a count; open the
 group and a step, reload, and the group is still open; file the chat into a
 folder and the steps go with it; delete the chat and the steps return to the
 main list. **Designs** sits right under Democracy.
+
+### 60. Subagent kinds and offload skills on a fresh install
+
+The owner asked for what opencode, Hermes Agent and their peers ship on a fresh
+install, and for skills that take work off the model. A survey of opencode
+(`build`/`plan` primaries, `general`/`explore` subagents), Claude Code
+(Explore, Plan, general-purpose), Codex CLI (explorer, worker), Kilo/Roo modes
+(ask, architect, debug), Hermes Agent's bundled and optional skills and
+obra/superpowers found two convergent gaps: a read-only searcher and a
+read-only planner. Upstream DeerFlow shipped only `general-purpose` and `bash`,
+so in an Ultra or Ultracode run nearly every delegation was `general-purpose`.
+
+**Four built-in kinds** (`deerflow/subagents/builtins/shipped_kinds.py`):
+`reader` (read-only search of code, files and the web), `planner` (read-only
+plan with files, risks and checks), `reviewer` (finds bugs, may run checks with
+`bash`, never edits) and `coder` (one bounded change with file tools and
+`bash`). `coder` and `reader` are the names roadmap item 66 chose; this ships
+that item's "kinds that ship" bullet and leaves its model table open.
+Load-bearing:
+
+- **Read-only is an allowlist, not an instruction.** `reader` and `planner`
+  list no write tools and no `bash`; `reviewer` lists `bash` and denies
+  `write_file`/`str_replace`. A prompt that says "do not edit" is a request;
+  `_filter_tools` is a fact. `reviewer` can still change files through `bash`,
+  which its prompt forbids; the allowlist only removes the easy path.
+- **`model: inherit` on every kind**, so an install that sets nothing runs
+  every delegation on the model it used before. Per-kind models are item 66.
+- **A kind yields its name.** `YIELDING_BUILTINS` lists the four;
+  `registry.get_subagent_config` prefers a `custom_agents` entry, then an
+  enabled managed definition of the same name, so an install that already had
+  its own `planner` or `reviewer` keeps it on update. Upstream's two keep
+  upstream's rule (the built-in wins). Settings → Subagents marks the shadowed
+  built-in, not the install's definition, as the conflict, and an admin may
+  create a managed definition under a kind's name to replace it.
+- **Each kind's first description line is model-visible on every delegating
+  request.** The four lines cost about 80 tokens of the 32K context-fit
+  check; with the four skills below, Double Plus Ultracode went from 216 to
+  115 tokens of headroom. The lines are pinned at ≤ 25 tokens each. Pay any
+  growth back rather than raising the allowance (§55).
+
+**Four offload skills** (`skills/public/`), original text after the practices
+they name, enabled by default like every public skill:
+
+- `repo-map` — `scripts/repo_map.py` prints a token-budgeted outline of a
+  repository's classes and functions, files ranked by a personalised PageRank
+  over "mentions a name this file defines" (aider's repo-map idea; Python by
+  `ast`, other languages by pattern). One call replaces the first exploration
+  turns, sized for a 32K model.
+- `verification-before-completion` — `detect_checks.py` reads Makefile,
+  justfile, package.json (runner from the lockfile), pyproject, Cargo and
+  go.mod and prints the project's own check commands; `digest_output.py`
+  reduces a long log to counts, failing names and first errors, and **exits 1
+  on no recognisable result**, because a digest that calls an unknown run a
+  pass is worse than none.
+- `writing-plans` and `receiving-code-review` — prose: a plan file of small
+  verified steps that can be handed to `coder` subagents, and checking review
+  feedback against the code before acting on it.
+
+The scripts import no `subprocess`, sockets or HTTP (the skill scanner rates a
+Python subprocess an error, §55) and only read files. The research's other
+techniques need core changes and are roadmap items 70–76.
+
+Pinned by `backend/tests/test_shipped_subagent_kinds.py` (tool promises,
+inherit, yielding to config and enabled managed definitions, upstream two keep
+their names, the Settings conflict flags, line length) and
+`tests/skills/test_offload_skills.py` (map ranking, focus, budget and exit
+codes; check detection; the digest never calls a failing or unknown run a
+pass; no process or network imports). No checklist row: both run in CI and
+fail loudly, and the token cost is inside the context-fit critical check.
