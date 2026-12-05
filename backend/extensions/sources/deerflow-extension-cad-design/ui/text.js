@@ -119,6 +119,8 @@ const EN = {
   loadingVersion: (n) => `Loading v${n}…`,
   rendering: (n) =>
     `v${n} has no report.json yet: cadkit is still rendering it, or the render stopped. Showing the STL files it holds.`,
+  renderStopped: (n) =>
+    `v${n} has no report.json: its render stopped before it finished (an error, or the command's time limit). Showing the STL files it holds; ask the model to render again.`,
   size: (x, y, z) => `${x} × ${y} × ${z} mm`,
   volume: (v) => `${v} mm³`,
   mass: (g) => `≈ ${g} g PLA`,
@@ -164,6 +166,26 @@ const EN = {
   download: (name) => `Download ${name}`,
   noNewVersion:
     "The model answered without making a new version, so the preview did not change.",
+  // The preview pane's banner when the last run made no version (outcomes.js lastRunOutcome).
+  lastRun: {
+    none: (folder, newest) =>
+      `The last run made no new version: nothing was rendered into ${folder}, so ${newest === null ? "there is nothing to preview" : `the preview still shows v${newest}`}, whatever its answer says.`,
+    stopped: (reason) =>
+      ({
+        loop_capped:
+          "The host stopped it: it kept repeating the same tool calls.",
+        token_capped: "The host stopped it: it used up its token budget.",
+        recursion_capped: "The host stopped it: it reached its step limit.",
+      })[reason] ?? `The host stopped it (${reason}).`,
+    stray: (folder, n) =>
+      `It rendered into ${folder}/v${n}, which this page does not show.`,
+    wrote: "Files it wrote under /mnt/user-data/outputs:",
+    more: (n) => `… and ${n} more.`,
+    wroteNothing:
+      "It wrote no file under /mnt/user-data/outputs; its commands are under “bash result” in the conversation.",
+    partial: "Only part of /mnt/user-data/outputs was searched.",
+    unlisted: "The files under /mnt/user-data/outputs could not be listed.",
+  },
   container: {
     title: "The Designs page needs the CAD container.",
     body: "Each design runs OpenSCAD, the checks and the slicer in its own sandbox container, and this DeerFlow does not run sandbox containers. On the host, run:",
@@ -297,6 +319,8 @@ const ZH = {
   loadingVersion: (n) => `正在加载 v${n}…`,
   rendering: (n) =>
     `v${n} 还没有 report.json：cadkit 仍在渲染，或渲染已中止。显示其中已有的 STL 文件。`,
+  renderStopped: (n) =>
+    `v${n} 没有 report.json：渲染在完成前就停止了（出错，或命令超时）。显示其中已有的 STL 文件；请让模型重新渲染。`,
   mass: (g) => `≈ ${g} g PLA`,
   open: "不是封闭实体",
   bodyFailed: (error) => `未能渲染：${error}`,
@@ -333,6 +357,23 @@ const ZH = {
   noFiles: "还没有文件。",
   download: (name) => `下载 ${name}`,
   noNewVersion: "模型这次回答没有生成新版本，所以预览没有变化。",
+  lastRun: {
+    none: (folder, newest) =>
+      `上次运行没有生成新版本：没有任何渲染结果写入 ${folder}，所以无论回答怎么说，${newest === null ? "都没有可预览的内容" : `预览仍是 v${newest}`}。`,
+    stopped: (reason) =>
+      ({
+        loop_capped: "主机停止了它：它一直重复同样的工具调用。",
+        token_capped: "主机停止了它：它用完了 token 预算。",
+        recursion_capped: "主机停止了它：它达到了步数上限。",
+      })[reason] ?? `主机停止了它（${reason}）。`,
+    stray: (folder, n) => `它渲染到了 ${folder}/v${n}，此页面不显示该文件夹。`,
+    wrote: "它在 /mnt/user-data/outputs 下写入的文件：",
+    more: (n) => `… 还有 ${n} 个。`,
+    wroteNothing:
+      "它没有在 /mnt/user-data/outputs 下写入任何文件；它运行的命令在对话中的“bash 结果”里。",
+    partial: "只搜索了 /mnt/user-data/outputs 的一部分。",
+    unlisted: "无法列出 /mnt/user-data/outputs 下的文件。",
+  },
   container: {
     title: "设计页面需要 CAD 容器。",
     body: "每个设计在自己的沙箱容器中运行 OpenSCAD、检查和切片，而此 DeerFlow 没有运行沙箱容器。请在主机上运行：",

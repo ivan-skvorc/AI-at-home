@@ -45,6 +45,22 @@ each version's bodies in 3D, its view images, its checks and its files.
   colour, each with a show/hide switch; Views shows the PNGs; Checks summarises
   `report.json`, `check.json` and `print/print.json`; Code shows the version's
   `model.scad` read-only; Files links every file for download.
+- **A run that made no version says so in the preview pane.** Once a run has
+  ended (one the page started, one it followed again after a reload, or the
+  design's `last_run` when it is opened), the page checks whether the newest
+  version's `model.scad` was written since the run's `started_at`; cadkit
+  copies it into each new folder first. When it was not, a banner above the
+  tabs (also in the phone's Preview pane) says that nothing was rendered into
+  `/mnt/user-data/outputs/design`, whatever the answer says, gives the host's
+  `stop_reason`, names a render into another folder (`outputs/<dir>/v<N>`), and
+  links for download the files the run wrote anywhere under
+  `/mnt/user-data/outputs` (a search 4 folders deep and 200 entries wide that
+  skips the design's older versions), or says it wrote none. A failed run
+  gets the banner too. Times come from the Gateway's clock and the files'
+  from the host's, which match on one machine. A version without
+  `report.json` reads as still rendering while a run is active and as a render
+  that stopped once none is. A failed `run_status` is asked again on the next
+  poll; only 403 and 404 stop the page following the run.
 - **A message names an older version.** When the user writes while looking at
   an older version, the message tells the model which one
   (`prompt` with `viewing` and `newest`).

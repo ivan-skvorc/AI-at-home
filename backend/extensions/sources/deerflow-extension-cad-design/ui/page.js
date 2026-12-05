@@ -10,6 +10,7 @@ import {
   filesByName,
   freshUrl,
   hasFolder,
+  line,
   newestRender,
   parseJson,
   printSummary,
@@ -53,7 +54,19 @@ import {
   toOpenAI,
   toShareGPT,
 } from "./library.js";
-import { endedWithoutVersion, pickVersion } from "./outcomes.js";
+import {
+  MAX_RUN_FILES,
+  OUTPUTS,
+  endedWithoutVersion,
+  filesSince,
+  lastRunOutcome,
+  olderVersions,
+  pickVersion,
+  strayRenders,
+  timeOf,
+  unreportedState,
+  walkOutputs,
+} from "./outcomes.js";
 import {
   assistantMessages,
   createRunState,
@@ -188,6 +201,12 @@ export function mountPage(root, context) {
     phone: "preview",
     narrow: false,
     note: null,
+    // The design's last prompted run, `{ id, started_at }` (get_design last_run), kept after it ends.
+    lastRun: null,
+    // What the preview pane says about a last run that made no version (judgeRun), or null.
+    outcome: null,
+    // The opening run_status of the design's active run is in flight.
+    resuming: false,
   };
   // Created with the first design view; released when it closes.
   let viewer = null;
@@ -477,6 +496,10 @@ export function mountPage(root, context) {
     tabs.append(node);
   }
   head.append(versionLabel, tabs);
+  // Above the panels, so it shows on every tab and in the phone's Preview pane.
+  const outcomeBox = element("div", "notice outcome");
+  outcomeBox.hidden = true;
+  outcomeBox.setAttribute("role", "status");
 
   // Preview panel
   const previewPanel = element("div", "panel preview");
@@ -516,6 +539,7 @@ export function mountPage(root, context) {
 
   work.append(
     head,
+    outcomeBox,
     previewPanel,
     viewsPanel,
     checksPanel,
@@ -541,6 +565,8 @@ export function mountPage(root, context) {
     node.textContent = message ?? "";
   };
   const busy = (error) => /\(409\)/.test(String(error?.message ?? ""));
+  /** The host refused the run (403) or does not know it (404): no retry will find it. */
+  const gone = (error) => /\((403|404)\)/.test(String(error?.message ?? ""));
   const call = async (action, payload) => {
     const result = await context.callBackend(action, payload);
     if (signal.aborted) throw new DOMException("closed", "AbortError");
@@ -1454,6 +1480,11 @@ export function mountPage(root, context) {
     S.loaded = null;
     S.hidden = new Set();
     S.note = null;
+    S.lastRun = lastRunOf(loaded.last_run);
+    // Set before the first listing renders: a version without report.json is
+    // not called stopped while the design's run may still be rendering it.
+    S.resuming = ID.test(S.design.run_id ?? "");
+    clearOutcome();
     S.history = histories.get(S.design.id) ?? emptyHistory();
     S.finished = null;
     S.loadingOlder = false;
@@ -1493,6 +1524,9 @@ export function mountPage(root, context) {
       remember(histories, S.design.id, S.history);
     }
     S.design = null;
+    S.lastRun = null;
+    S.resuming = false;
+    clearOutcome();
     S.history = emptyHistory();
     S.finished = null;
     resetHistoryView();
@@ -1756,6 +1790,20 @@ export function mountPage(root, context) {
     placeholder.hidden = S.versions.length > 0 || viewerFailed;
   }
 
+  /** A version without report.json: cadkit may be rendering it while a run is active; after, its render stopped. */
+  function unreported(n) {
+    return unreportedState(!!S.run || S.resuming) === "rendering"
+      ? text.rendering(n)
+      : text.renderStopped(n);
+  }
+
+  /** Say it again when a run starts or ends while such a version is shown. */
+  function renderUnreported() {
+    if (!S.loaded || S.loaded.report !== undefined) return;
+    renderInfo();
+    renderChecks();
+  }
+
   function renderVersion() {
     renderBodies();
     renderInfo();
@@ -1819,7 +1867,7 @@ export function mountPage(root, context) {
       ),
     );
     if (loaded.report === undefined)
-      info.append(element("span", "muted", text.rendering(loaded.n)));
+      info.append(element("span", "muted", unreported(loaded.n)));
   }
 
   function renderViews() {
@@ -1879,7 +1927,7 @@ export function mountPage(root, context) {
     const render = section(c.render);
     const summary = renderSummary(loaded.report);
     if (loaded.report === undefined)
-      render.append(element("p", "muted", text.rendering(loaded.n)));
+      render.append(element("p", "muted", unreported(loaded.n)));
     else if (!summary)
       render.append(element("p", "error", c.unreadable("report.json")));
     else {
@@ -2351,6 +2399,7 @@ export function mountPage(root, context) {
     stopButton.hidden = !running;
     promptBox.disabled = running;
     runStatus.textContent = running ? text.working : "";
+    renderUnreported();
   }
 
   async function startRun(payload, prompt) {
@@ -2389,20 +2438,63 @@ export function mountPage(root, context) {
     }
   }
 
+  /**
+   * On opening a design: follow its active run, or, when it has none, say
+   * whether its last run made a version (judgeRun), as after a run the page
+   * followed itself.
+   */
   async function resumeRun() {
     const design = S.design;
     const runId = design?.run_id;
-    if (!runId || !ID.test(runId) || S.run) return;
+    if (!design || S.run) return;
+    if (!runId || !ID.test(runId)) {
+      const last = S.lastRun;
+      if (!last) return;
+      // run_status of the last run says why the host stopped it, when it did.
+      let ended = null;
+      try {
+        ended = await call("run_status", {
+          design_id: design.id,
+          run_id: last.id,
+        });
+      } catch {
+        /* Judged without the host's reason. */
+      }
+      if (S.design !== design || S.run) return;
+      if (isRecord(ended) && ACTIVE.has(ended.status)) return;
+      judgeRun({
+        id: last.id,
+        startedAt: isRecord(ended) ? ended.started_at : null,
+        stopReason: isRecord(ended) ? ended.stop_reason : null,
+      }).catch(() => {});
+      return;
+    }
+    let answer = null;
+    let transient = false;
     try {
-      const { status } = await call("run_status", {
+      answer = await call("run_status", {
         design_id: design.id,
         run_id: runId,
       });
-      if (S.design === design && ACTIVE.has(status))
-        follow(runId, design.thread_id, "resume");
-    } catch {
-      /* An unknown run is simply not followed. */
+    } catch (error) {
+      // An unknown run (403, 404) is not followed. Any other failure is
+      // passing: follow the run, whose polling asks again.
+      transient = !gone(error) && !signal.aborted;
     }
+    if (S.design !== design) return;
+    S.resuming = false;
+    if (S.run) return;
+    if (transient || (answer && ACTIVE.has(answer.status))) {
+      follow(runId, design.thread_id, "resume");
+      return;
+    }
+    renderUnreported();
+    if (!isRecord(answer)) return;
+    judgeRun({
+      id: runId,
+      startedAt: answer.started_at,
+      stopReason: answer.stop_reason,
+    }).catch(() => {});
   }
 
   /** Follow a run: stream it (or poll), re-list the versions as tools answer, then settle. */
@@ -2423,9 +2515,13 @@ export function mountPage(root, context) {
       results: 0,
       streamed: false,
       stopped: false,
+      // From run_status: when the run started (the design's last run only) and why the host stopped it.
+      startedAt: null,
+      stopReason: null,
     };
     S.run = run;
     S.finished = null;
+    clearOutcome();
     renderRunState();
     renderMessages();
     if (context.joinRunStream) {
@@ -2464,31 +2560,52 @@ export function mountPage(root, context) {
     }
   }
 
+  /**
+   * Ask run_status until the run ends. A failed ask (the network, a Gateway
+   * restarting) is asked again on the next poll; only 403 and 404, a run the
+   * host refuses or does not know, stop following it.
+   */
   async function poll(run) {
     while (!run.controller.signal.aborted) {
+      let answer = null;
       try {
-        const { status, log_full: full } = await call("run_status", {
+        answer = await call("run_status", {
           design_id: run.designId,
           run_id: run.id,
         });
-        if (!ACTIVE.has(status)) {
+      } catch (error) {
+        if (gone(error) || signal.aborted) return;
+      }
+      if (isRecord(answer)) {
+        noteStatus(run, answer);
+        if (!ACTIVE.has(answer.status)) {
           // The run may have filled the design's log: say so beside the switch.
+          const full = answer.log_full;
           if (typeof full === "boolean" && S.design?.id === run.designId) {
             S.logFull = full;
             renderDetailed();
           }
-          if (status === "error") run.state.error = text.runEnded.error;
-          if (status === "interrupted")
+          if (answer.status === "error") run.state.error = text.runEnded.error;
+          if (answer.status === "interrupted")
             run.state.error = text.runEnded.interrupted;
           return;
         }
-      } catch {
-        return;
       }
-      // Without a stream there is no tool result to wait for: list on each poll.
-      if (!run.streamed) scheduleRefresh(0);
+      // Without a stream, or after it dropped, no tool result says when to
+      // look: list on each poll.
+      if (!run.streamed || !run.state.ended) scheduleRefresh(0);
       await new Promise((resolve) => later(resolve, POLL_MS));
     }
+  }
+
+  /** What run_status says beside the status: the run's start, and why the host stopped it. */
+  function noteStatus(run, answer) {
+    if (timeOf(answer.started_at) !== null) {
+      run.startedAt = answer.started_at;
+      if (S.design?.id === run.designId)
+        S.lastRun = { id: run.id, started_at: answer.started_at };
+    }
+    run.stopReason = line(answer.stop_reason) || null;
   }
 
   async function settle(run) {
@@ -2525,7 +2642,139 @@ export function mountPage(root, context) {
     // A turn that made no version leaves the preview as it was: say so, not nothing.
     if (endedWithoutVersion(run, newest())) S.note = text.noNewVersion;
     renderMessages();
+    // Every run, prompted or resumed, failed or not: the preview pane says
+    // when it made no version, whatever its answer says.
+    judgeRun({
+      id: run.id,
+      startedAt: run.startedAt,
+      stopReason: run.stopReason,
+    }).catch(() => {});
     await history;
+  }
+
+  // -- a run that made no version -----------------------------------------------------------
+
+  // Only the latest judgement applies; a run starting or the design closing drops the others.
+  let outcomeToken = 0;
+
+  /** get_design's last_run, or null for anything else. */
+  function lastRunOf(value) {
+    return isRecord(value) &&
+      ID.test(value.id ?? "") &&
+      timeOf(value.started_at) !== null
+      ? { id: value.id, started_at: value.started_at }
+      : null;
+  }
+
+  function clearOutcome() {
+    outcomeToken += 1;
+    S.outcome = null;
+    renderOutcome();
+  }
+
+  /**
+   * Whether the ended run `{ id, startedAt, stopReason }` made a version, from
+   * the files alone, so a reload or a reopen says the same as the end of a run
+   * the page followed. When it made none, list what it wrote anywhere under
+   * the outputs (a bounded search) for the preview pane's banner. Without a
+   * start time (a run that is not the design's last, an older backend) it
+   * says nothing.
+   */
+  async function judgeRun(ended) {
+    const token = ++outcomeToken;
+    S.outcome = null;
+    renderOutcome();
+    const design = S.design;
+    const startedAt =
+      ended.startedAt ??
+      (S.lastRun?.id === ended.id ? S.lastRun.started_at : null);
+    if (!design || !files || S.run || !ID.test(design.thread_id ?? "")) return;
+    if (timeOf(startedAt) === null) return;
+    const current = () =>
+      token === outcomeToken &&
+      S.design === design &&
+      !S.run &&
+      !signal.aborted;
+    let newestN = null;
+    let newestEntries = null;
+    try {
+      const numbers = versionNumbers((await listFolder(S.folder)) ?? []);
+      newestN = numbers.length ? numbers[numbers.length - 1] : null;
+      if (newestN !== null)
+        newestEntries = (await listFolder(`${S.folder}/v${newestN}`)) ?? [];
+    } catch {
+      return;
+    }
+    if (!current()) return;
+    if (lastRunOutcome({ newestEntries, startedAt }) !== "none") return;
+    const outcome = {
+      newest: newestN,
+      stopReason: line(ended.stopReason) || null,
+      files: [],
+      strays: [],
+      truncated: false,
+      failed: false,
+    };
+    try {
+      const walked = await walkOutputs(listFolder, {
+        skip: olderVersions(S.folder, newestN),
+      });
+      outcome.files = filesSince(walked.entries, startedAt);
+      outcome.strays = strayRenders(outcome.files, S.folder);
+      outcome.truncated = walked.truncated;
+    } catch {
+      outcome.failed = true;
+    }
+    if (!current()) return;
+    S.outcome = outcome;
+    renderOutcome();
+    // On a phone reading the conversation, the Preview tab has news.
+    if (S.narrow && S.phone !== "preview") phoneDot.hidden = false;
+  }
+
+  /** The banner: no version, why the host stopped the run, where it rendered instead, what it wrote. */
+  function renderOutcome() {
+    const outcome = S.outcome;
+    outcomeBox.replaceChildren();
+    outcomeBox.hidden = !outcome;
+    if (!outcome) return;
+    const t = text.lastRun;
+    outcomeBox.append(element("strong", "", t.none(S.folder, outcome.newest)));
+    if (outcome.stopReason)
+      outcomeBox.append(element("p", "", t.stopped(outcome.stopReason)));
+    for (const stray of outcome.strays)
+      outcomeBox.append(element("p", "", t.stray(stray.folder, stray.n)));
+    if (outcome.failed) {
+      outcomeBox.append(element("p", "", t.unlisted));
+      return;
+    }
+    if (!outcome.files.length)
+      outcomeBox.append(element("p", "", t.wroteNothing));
+    else {
+      outcomeBox.append(element("p", "", t.wrote));
+      const ul = element("ul");
+      for (const entry of outcome.files.slice(0, MAX_RUN_FILES)) {
+        const name = entry.path.slice(OUTPUTS.length + 1);
+        const li = element("li");
+        const href = fileUrl(entry, { download: true });
+        if (href) {
+          const link = element("a", "", name);
+          link.href = href;
+          link.download = entry.name;
+          link.setAttribute("aria-label", text.download(name));
+          li.append(link);
+        } else li.append(name);
+        if (typeof entry.size === "number")
+          li.append(" ", element("span", "muted", bytes(entry.size)));
+        ul.append(li);
+      }
+      if (outcome.files.length > MAX_RUN_FILES)
+        ul.append(
+          element("li", "muted", t.more(outcome.files.length - MAX_RUN_FILES)),
+        );
+      outcomeBox.append(ul);
+    }
+    if (outcome.truncated) outcomeBox.append(element("p", "muted", t.partial));
   }
 
   /**

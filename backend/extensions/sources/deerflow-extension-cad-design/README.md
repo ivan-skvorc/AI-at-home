@@ -45,6 +45,22 @@ each version's bodies in 3D, its view images, its checks and its files.
   colour, each with a show/hide switch; Views shows the PNGs; Checks summarises
   `report.json`, `check.json` and `print/print.json`; Code shows the version's
   `model.scad` read-only; Files links every file for download.
+- **A run that made no version says so in the preview pane.** Once a run has
+  ended (one the page started, one it followed again after a reload, or the
+  design's `last_run` when it is opened), the page checks whether the newest
+  version's `model.scad` was written since the run's `started_at`; cadkit
+  copies it into each new folder first. When it was not, a banner above the
+  tabs (also in the phone's Preview pane) says that nothing was rendered into
+  `/mnt/user-data/outputs/design`, whatever the answer says, gives the host's
+  `stop_reason`, names a render into another folder (`outputs/<dir>/v<N>`), and
+  links for download the files the run wrote anywhere under
+  `/mnt/user-data/outputs` (a search 4 folders deep and 200 entries wide that
+  skips the design's older versions), or says it wrote none. A failed run
+  gets the banner too. Times come from the Gateway's clock and the files'
+  from the host's, which match on one machine. A version without
+  `report.json` reads as still rendering while a run is active and as a render
+  that stopped once none is. A failed `run_status` is asked again on the next
+  poll; only 403 and 404 stop the page following the run.
 - **A message names an older version.** When the user writes while looking at
   an older version, the message tells the model which one
   (`prompt` with `viewing` and `newest`).
@@ -128,7 +144,13 @@ each version's bodies in 3D, its view images, its checks and its files.
   `cad-design` option names a live design whose thread is the run's own;
   everything else, a forged option included, pays no tokens for it
   (`backend/tests/test_context_fit_critical.py`,
-  `backend/tests/test_cad_design_end_to_end.py`).
+  `backend/tests/test_cad_design_end_to_end.py`). The brief gives the full
+  cadkit command with absolute paths, because the page lists only
+  `/mnt/user-data/outputs/design`; it asks the model to present the new
+  version's `model.scad` (and the zip once exported) with `present_files`,
+  since the host ends a run that presents none of the files it wrote as an
+  error, and to begin its answer with "No new version:" when no render reached
+  that folder.
 - **Designs and the trash.** Designs are stored per user in SQLite under
   `DEER_FLOW_HOME` (`storage_path`, default `cad-design/designs.sqlite`);
   deleted designs go to a trash inside the page. "Delete forever" also deletes
@@ -137,12 +159,15 @@ each version's bodies in 3D, its view images, its checks and its files.
 
 Backend actions: `list_designs` (each design's id, title, `thread_id` and
 times), `create_design` (optional `choice`), `get_design` (the design, the
-fixed `folder`, the host's `container` flag, the design's `choice` and
+fixed `folder`, the host's `container` flag, the design's `choice`, its
+`last_run` as `{id, started_at}` or null, kept after the run ends, and
 whether its log is `detailed`), `rename_design`, `delete_design`,
 `restore_design`, `purge_design` (the log too), `prompt`, `messages` (a page
 of the conversation, each tool call as its id, name and one bounded line of
 its arguments, with `has_more`, `next_before_seq` and `source`),
-`run_status`, `cancel`, `set_detailed`, `library`, `trace_runs`, `export_run`
+`run_status` (`status`, the host's `stop_reason` for a run it capped, the
+run's `started_at` when it is the design's last run, and `log_full` once it
+ended), `cancel`, `set_detailed`, `library`, `trace_runs`, `export_run`
 (one run as the record `cad-design.trace/1`) and `clear_trace`. It needs
 extension API 0.2.16 (`HostPolicySnapshot.sandbox_container`,
 `AgentRuns.list_messages`).

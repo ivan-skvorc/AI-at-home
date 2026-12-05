@@ -16,7 +16,8 @@ checkpoint alone: compaction rewrites the checkpoint's messages. A host without
 the feed, or a thread whose feed is empty, falls back to the checkpoint.
 
 Each design remembers the model, mode and effort of its last prompt
-(``design_choices``), and a design can keep a detailed log of its runs
+(``design_choices``) and the id and start time of the run it started
+(``design_runs``), and a design can keep a detailed log of its runs
 (traces.py), which the Library lists and exports (export.py).
 """
 
@@ -33,7 +34,7 @@ from deerflow_extension_api import PLUGIN_OPTIONS_CONTEXT_KEY, AgentRunError
 from .constants import CHOICE_KEYS, FOLDER, ID, NAMESPACE, RUN_ID
 from .export import build_record, check_options, image_refs, needed_bodies
 from .notes import VIEWING_SUFFIX
-from .store import Conflict, NotFound, Store, clean_title, new_id
+from .store import Conflict, NotFound, Store, clean_title, new_id, now
 from .traces import Traces
 
 ACTIVE = frozenset({"pending", "running"})
@@ -415,14 +416,18 @@ class Designs:
         what it was created with), for the page's controls; ``detailed`` is
         whether its detailed log is on, and ``log_full`` whether that log has
         reached its size limit, so new calls are no longer stored.
+        ``last_run`` is the last run a prompt started, ``{id, started_at}``, or
+        None: it outlives the run, so after a reload or a reopen the page can
+        still tell whether that run left a version folder.
         """
         owner = self._owner(context)
         design_id = _id(payload, "design_id")
         design = await self._call(self.store.get_design, owner, design_id)
         choice = await self._call(self.store.choice, owner, design_id)
+        last_run = await self._call(self.store.last_run, owner, design_id)
         detailed = await self._call(self.traces.detailed, design_id)
         full = await self._call(self.traces.full, design_id) if detailed else False
-        return {"design": design, "folder": FOLDER, "container": self.sandbox.container, "choice": choice, "detailed": detailed, "log_full": bool(full)}
+        return {"design": design, "folder": FOLDER, "container": self.sandbox.container, "choice": choice, "last_run": last_run, "detailed": detailed, "log_full": bool(full)}
 
     async def rename_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         if not isinstance(payload.get("title"), str):
@@ -470,6 +475,9 @@ class Designs:
         host without composer controls) leaves the record alone, and a refused
         start records nothing. A design with its detailed log on gets
         ``detail`` in its run option; the store says so, never the page.
+        The run becomes the design's ``last_run``, started at a time read
+        before the host admitted it, so it is never later than the run's first
+        file.
         """
         owner = self._owner(context)
         design_id = _id(payload, "design_id")
@@ -486,6 +494,7 @@ class Designs:
         design = await self._call(self.store.get_design, owner, design_id)
         detailed = await self._call(self.traces.detailed, design_id)
         run_context = design_run_context(raw_context, design_id, detail=detailed)
+        started_at = now()
         run = await self._runs(context).start(
             thread_id=design["thread_id"],
             input={"messages": [{"role": "user", "content": text}]},
@@ -493,7 +502,7 @@ class Designs:
             stream_mode=list(STREAM_MODE),
         )
         choice = design_choice(run_context) if raw_context is not None else None
-        await self._call(self.store.set_run, owner, design_id, run.run_id, choice=choice)
+        await self._call(self.store.set_run, owner, design_id, run.run_id, choice=choice, started_at=started_at)
         return {"run_id": run.run_id, "thread_id": design["thread_id"]}
 
     async def messages(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
@@ -535,17 +544,30 @@ class Designs:
         return {"messages": simplify_messages(values.get("messages") if isinstance(values, Mapping) else None), "has_more": False, "next_before_seq": None, "source": "checkpoint"}
 
     async def run_status(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        """The run's status, why the host stopped it (``stop_reason``, a cap, else None) and when it started.
+
+        ``started_at`` is known for the design's last run only (``last_run``),
+        else None. Once the run has ended, ``log_full`` says whether it filled
+        the design's detailed log.
+        """
         owner = self._owner(context)
         design_id = _id(payload, "design_id")
         run_id = _run_id(payload)
         design = await self._call(self.store.get_design, owner, design_id)
         run = await self._runs(context).get(thread_id=design["thread_id"], run_id=run_id)
+        last_run = await self._call(self.store.last_run, owner, design_id)
+        stop_reason = getattr(run, "stop_reason", None)
+        status = {
+            "status": run.status,
+            "stop_reason": stop_reason if isinstance(stop_reason, str) and stop_reason else None,
+            "started_at": last_run["started_at"] if last_run is not None and last_run["id"] == run_id else None,
+        }
         if run.status in ACTIVE:
-            return {"status": run.status}
+            return status
         if design.get("run_id") == run_id:
             await self._call(self.store.set_run, owner, design_id, None)
         # A finished run may have filled the design's log; the page shows it beside the switch.
-        return {"status": run.status, "log_full": await self._call(self._log_full, design_id)}
+        return {**status, "log_full": await self._call(self._log_full, design_id)}
 
     def _log_full(self, design_id: str) -> bool:
         """Whether the design's log is on and full: its calls are counted but no longer stored."""
