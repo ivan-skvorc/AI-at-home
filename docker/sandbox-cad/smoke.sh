@@ -177,7 +177,7 @@ run_step 0 "render the worked example" render "$box/model.scad" --design /mnt/us
 run_step 0 "check the worked example's poses" check /mnt/user-data/outputs/box --poses "$box/poses.json" --clearance 0.2
 echo "== rebuild the worked example's lid in CadQuery (expect exit 0)"
 if ! docker run --rm --network none --user 1000:1000 --cap-drop=ALL --security-opt no-new-privileges \
-  --memory 2g -e HOME=/tmp -v "$work:/mnt/user-data" --entrypoint python3 "$image" "$box/lid_cq.py"; then
+  --memory 2g --pids-limit 512 -e HOME=/tmp -v "$work:/mnt/user-data" --entrypoint python3 "$image" "$box/lid_cq.py"; then
   echo "FAIL: cadquery.md's template did not run" >&2
   failures=$((failures + 1))
 fi

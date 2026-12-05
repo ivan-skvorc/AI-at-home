@@ -84,6 +84,8 @@ def test_the_language_card_names_the_python_habits_that_fail():
         "keeps its first child",
         "x >= 0",
         "Ignoring unknown function 'cube'",
+        "Ignoring unknown module 'while'",
+        "Can't call function on undefined",
         "was assigned on line N but was overwritten",
         "one short comment per variable or module",
     ]:
@@ -110,7 +112,7 @@ def test_the_mirror_example_lands_where_the_card_says():
 
 def test_the_parse_step_gives_a_command_that_reads_the_lines_not_the_exit_code():
     section = _section("Parse before you render")
-    command = "openscad -o /tmp/parse.csg /mnt/user-data/workspace/<design>/model.scad 2>&1 | grep -E '^(ERROR|WARNING)' || echo clean"
+    command = "openscad -o /tmp/parse.csg /mnt/user-data/workspace/<design>/model.scad 2>&1 | grep -E '^(ERROR|WARNING|DEPRECATED)' || echo clean"
     assert command in section
     assert "exit 0" in section and "read the lines, not the exit code" in section
     assert "-D 'layout=\"print\"'" in section
@@ -131,9 +133,9 @@ def test_lettering_rules_are_stroke_widths_that_fit_the_fdm_page():
     bold_ratio = _mm(r"Bold strokes are about ([\d.]+) × `size`")
     raised_tall = _mm(r"Raised letters at least ([\d.]+) mm tall")
     cut_tall = _mm(r"cut ones ([\d.]+) mm")
-    # Two nozzle widths is fdm.md's thinnest wall; a cut stroke may be narrower but not below a line width.
+    # Two nozzle widths is fdm.md's thinnest wall; a groove prints narrower than drawn, so a cut stroke is no thinner.
     assert f"Walls at least two nozzle widths, {raised_stroke:g} mm" in " ".join((SKILL / "references" / "fdm.md").read_text(encoding="utf-8-sig").split())
-    assert 0.4 < cut_stroke < raised_stroke
+    assert cut_stroke >= raised_stroke
     # A bold font at the smallest size the page allows meets its own stroke rules.
     assert bold_ratio * raised_tall >= raised_stroke and bold_ratio * cut_tall >= cut_stroke
     assert cut_tall > raised_tall

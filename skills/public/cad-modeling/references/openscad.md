@@ -63,8 +63,10 @@ if (part == "strut" || part == "all") place("strut") strut();
   lines above it included, with a warning `was assigned on line N but was
   overwritten`. A name set inside `if () { }` or a module stays there; the
   outer value is unchanged after it.
-- No `+=`, `++`, `return`, `while`, `break`, `continue` or methods: each is a
-  parser error. A function is one expression:
+- No `+=`, `++`, `return`, `break` or `continue`: each is a parser error. No
+  `while` or methods either: `while (c) { }` and `y = v.append(3);` parse, warn
+  `Ignoring unknown module 'while'` or `Can't call function on undefined`, and
+  do nothing. A function is one expression:
   `function f(x) = let(y = 2 * x) y > 3 ? y : 0;`. Build a list with
   `[for (i = [0 : n - 1]) i * pitch]`.
 - A range includes its end: `[0 : 3]` is 0, 1, 2, 3.
@@ -85,10 +87,10 @@ if (part == "strut" || part == "all") place("strut") strut();
 ## Parse before you render
 
 A `.csg` output only evaluates the file, in well under a second where a
-render takes minutes:
+render can take minutes:
 
 ```bash
-openscad -o /tmp/parse.csg /mnt/user-data/workspace/<design>/model.scad 2>&1 | grep -E '^(ERROR|WARNING)' || echo clean
+openscad -o /tmp/parse.csg /mnt/user-data/workspace/<design>/model.scad 2>&1 | grep -E '^(ERROR|WARNING|DEPRECATED)' || echo clean
 ```
 
 Fix every line before the render. A syntax error exits 1, but an unknown
@@ -126,11 +128,12 @@ render.
 - **Lettering.** `text()` works in the image with the DejaVu and Liberation
   fonts; name a bold one (`font = "Liberation Sans:style=Bold"`). Its `size` is
   about the capital height. The stroke decides what prints: raised strokes at
-  least two nozzle widths, 0.8 mm; cut strokes at least 0.5 mm. Bold strokes
-  are about 0.2 × `size`, regular 0.13 ×. Raised letters at least 5 mm tall,
-  cut ones 6 mm, both 0.6 mm high or deep. Text on the face that lies on the
-  bed is cut, not raised, one or two layers deep, and drawn through
-  `mirror([1, 0, 0])` so it reads right from below.
+  least two nozzle widths, 0.8 mm; cut strokes at least 1 mm, since a groove
+  prints narrower than drawn. Bold strokes are about 0.2 × `size`, regular
+  0.13 ×. Raised letters at least 5 mm tall, cut ones 6 mm, both 0.6 mm high
+  or deep. Text on the face that lies on the bed is cut, not raised, one or
+  two layers (0.2 to 0.4 mm) deep, and drawn through `mirror([1, 0, 0])` so it
+  reads right from below.
 - **Threads.** Model a printed thread as a stack of `linear_extrude` with
   `twist`, or as a polyhedron; give it at least 0.3 mm of clearance on the
   flank per side, and check the nut and screw as two bodies in `check`.

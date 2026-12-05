@@ -92,7 +92,8 @@ fails the seated pose and the first lift state:
 ```
 
 Broken: the lip 0.1 mm short of the plate (`-D join=-0.1`). Render exits 0, so
-read the shells. `join = 0` merged only because the faces met exactly.
+read the shells. `-D join=0` meets the plate exactly and merges, but
+`-D join=0 -D lip_h=6.3` misses it by rounding and gives 2 shells: overlap.
 
 ```text
   lid: 60 x 40 x 8 mm, vol 6457.7 mm3, ~8 g solid PLA, 2 separate shells, 44 triangles
@@ -101,7 +102,7 @@ read the shells. `join = 0` merged only because the faces met exactly.
 A value that breaks an `assert()` (`-D slip=-0.3`) exits 2:
 
 ```text
-  box: ERROR ERROR: Assertion '(slip > 0)' failed: "the lip needs a gap to the opening"
+  box: ERROR ERROR: Assertion '(slip > 0)' failed: "the lip needs a gap to the opening" in file model.scad, line 18; Current top level object is empty.
 ```
 
 For an editable STEP of the lid, see `cadquery.md`.
