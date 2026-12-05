@@ -122,3 +122,6 @@ Full text and tests: [FORK_NOTES.md](FORK_NOTES.md).
 - **`double_ultracode` mode suspends run limits** (FORK.md §44). The token and
   loop hard stops are skipped, and `task` subagents inherit the mode with no turn
   or time limit.
+- **The fork's kinds yield their names** (`builtins/shipped_kinds.py`, FORK.md
+  §60) to a `custom_agents` or enabled managed definition, so an update never
+  replaces an install's own agent. Their description lines cost 32K headroom.

@@ -430,6 +430,7 @@ def _build_available_subagents_description(available_names: list[str], bash_avai
     }
 
     # Lazy import moved outside loop to avoid repeated import overhead
+    from deerflow.subagents.builtins import BUILTIN_SUBAGENTS, NEEDS_SHELL
     from deerflow.subagents.registry import get_subagent_config
 
     lines = []
@@ -447,6 +448,9 @@ def _build_available_subagents_description(available_names: list[str], bash_avai
                 # prompt — the same class as the #4137 <soul>, #4097 memory, and
                 # #4128 skill render-site fixes.
                 desc = html.escape(config.description.split("\n")[0].strip(), quote=False)  # First line only for brevity
+                if not bash_available and name in NEEDS_SHELL and config.description == BUILTIN_SUBAGENTS[name].description:
+                    # Fork (FORK.md §60): the kind's line promises commands it cannot run here.
+                    desc = f"{desc} No shell in this run: cannot run commands."
                 lines.append(f"- **{name}**: {desc}")
 
     return "\n".join(lines)

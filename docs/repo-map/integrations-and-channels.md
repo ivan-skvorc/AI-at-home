@@ -133,12 +133,12 @@ External: the services each skill names (GitHub, Vercel, ...)
 Tests: tests/skills/test_data_analysis_json_export.py, tests/skills/test_github_deep_research.py, tests/skills/test_github_research_issues.py, backend/tests/test_skills_bundled.py, tests/skills/test_claude_to_deerflow.py
 
 ### Bundled coding skills
-What: coding-discipline skills that ship in skills/public: systematic debugging, test-driven development, requesting code review, simplify code, spike, subagent-driven development, and repo-change-cycle (sets a repository up with a feature map and a three-level change cycle from the bundled setup brief).
+What: coding-discipline skills that ship in skills/public: systematic debugging, test-driven development, requesting code review, receiving code review, simplify code, spike, subagent-driven development, writing plans, repo-change-cycle (sets a repository up with a feature map and a three-level change cycle from the bundled setup brief), and two that hand the model a script's result: repo-map (a ranked, budgeted outline of a repository) and verification-before-completion (a repository's own check commands and a digest of a long log).
 Entry points: the skills by name or slash command
-Files: skills/public/systematic-debugging/**, skills/public/test-driven-development/**, skills/public/requesting-code-review/**, skills/public/simplify-code/**, skills/public/spike/**, skills/public/subagent-driven-development/**, skills/public/repo-change-cycle/**, backend/packages/harness/deerflow/skills/describe.py
+Files: skills/public/systematic-debugging/**, skills/public/test-driven-development/**, skills/public/requesting-code-review/**, skills/public/simplify-code/**, skills/public/spike/**, skills/public/subagent-driven-development/**, skills/public/repo-change-cycle/**, skills/public/repo-map/**, skills/public/verification-before-completion/**, skills/public/writing-plans/**, skills/public/receiving-code-review/**, backend/packages/harness/deerflow/skills/describe.py
 Data: thread workspace
 External: none
-Tests: tests/skills/test_coding_skills.py, backend/tests/test_change_cycle_doc.py, backend/tests/test_context_fit_critical.py
+Tests: tests/skills/test_coding_skills.py, tests/skills/test_offload_skills.py, backend/tests/test_change_cycle_doc.py, backend/tests/test_context_fit_critical.py
 
 ### Git and pull-request workflow
 What: a bundled skill that takes a change in the sandbox through branch, commit, push and pull request.

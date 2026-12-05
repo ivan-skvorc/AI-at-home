@@ -190,9 +190,9 @@ Open items, one line each. The full orchestrator prompts follow.
   mistake, and what each check costs.
 - **65. Tuned specialists stay out of the model list** — a model FrontalRobotomy tuned sits
   in the same Ollama and is never offered as a chat, lead or subagent model.
-- **66. A model for each kind of subagent work** — kinds of subagent that ship with the
-  fork beyond the two built-in ones, each with its model, and a thread's picker that sets a
-  model per kind instead of one for all.
+- **66. A model for each kind of subagent work** — the kinds that now ship (`reader`,
+  `planner`, `reviewer`, `coder`) each get their model, and a thread's picker sets a model
+  per kind instead of one for all.
 - **67. Specialists from Settings** — a published coding specialist is found by its use tag,
   fetched, scored on this machine and removed; how far the fork goes by itself — use, fetch
   or train — is a level an admin presets or answers on a card in the chat.
@@ -203,6 +203,19 @@ Open items, one line each. The full orchestrator prompts follow.
   chosen from what the host already knows about the model: a compact path and a loop card
   for every local model (the class decides, not the window), today's brief for the cloud
   models until a bench shows better, after a shared pass rewrites the skill for every model.
+
+- **70. Old tool results masked, not summarised** — outside the last few turns a tool
+  result becomes a one-line pointer to its saved output; summarisation runs later, or not.
+- **71. Skills found by search on a small window** — past a count, a 32K request carries a
+  search over each skill's whole text instead of every skill's name.
+- **72. Checks that run themselves after an edit** — the repository's own linter or type
+  checker runs on the files an edit touched, and its first errors ride the tool result.
+- **73. MCP tools as code in the sandbox** — the agent calls MCP tools from a script and
+  filters the data there, so a 10,000-row answer reaches the model as five rows.
+- **74. Skills induced from runs that passed** — a repeated procedure is proposed as a skill
+  with a script and its test, and saved only when the test passes.
+- **75. Local first, cloud on a failed check** — a delegation starts on a local model and
+  moves to a cloud model only on a deterministic failure signal.
 
 **Suggested order for 19–25.** Voice first (19), since it is the one missing modality and it
 closes a live privacy leak. Then the injection boundary (23), *before* anything widens the
@@ -232,6 +245,14 @@ in the Ollama this fork lists. 66 any time; it needs nothing from FrontalRobotom
 useful without it. 67 once FrontalRobotomy's runtime exists (its items 21, 22, 28, 35 and 37).
 68 last, and only if FrontalRobotomy's item 34 shows that a small model drafting and a big
 one cleaning up saves anything.
+
+**Suggested order for 70–75** (from the 2026-12-05 survey of how harnesses move work off
+the model, FORK.md §60). 70 first: the cheapest and the best-measured, and it helps every
+32K run. 72 before 75, whose escalation signal it provides. 71 once the skill count grows
+past what the index can carry. 73 and 74 are larger and wait for a need. A stable,
+cacheable prefix is not listed because it already ships (`DynamicContextMiddleware` keeps
+the system prompt static; `claude_provider.py` sets cache breakpoints and the usage store
+counts cached tokens).
 
 **69** can start any time, in its own order: the shared skill pass first, and before any
 teacher run is recorded for distillation; then the model signal, the selector and the
@@ -1436,10 +1457,9 @@ admin create further subagent types, each with its prompt, tools and model, and
 only from `subagents.agents.<name>.model` in `config.yaml`. Ultra's second picker sends
 every delegation of a thread to one model (FORK.md §3). A Democracy panelist and a workflow
 step can each name theirs (FORK.md §22, the Script workflows README). And `model_routing`
-picks by what a task needs. What is missing is what a person sees: no kind ships beyond
-`general-purpose` and `bash`, so in an ordinary Ultra or Ultracode run nearly every
-delegation is `general-purpose` and lands on one model, and the thread's picker overrides
-every kind with one choice. The owner's words (2026-11-28): "in ai at home's modes where
+picks by what a task needs. What is missing is what a person sees: the kinds now ship (FORK.md §60:
+`reader`, `planner`, `reviewer`, `coder`), but every one of them inherits the lead's model,
+and the thread's picker overrides every kind with one choice. The owner's words (2026-11-28): "in ai at home's modes where
 subagents are used, all subagents use the same model."
 
 **Depends on** — nothing shipped. Where two local models would share the card, the
@@ -1448,17 +1468,11 @@ lock.
 
 **Scope**
 
-- **Kinds that ship.** A small built-in set beyond the two: `coder`, with the file tools
-  and bash, which writes all its code itself (item 68 later gives it specialists), and a
-  read-only `reader` for search, fetch and summarise. Each has its prompt, its tool
-  allowlist and `model: inherit`, so an install that sets nothing behaves as it does today.
-  A managed or `custom_agents` definition an install already has under one of those names
-  keeps running as it is: the new kinds never take a name in use, and a test pins it.
-- **The lead picks the kind, not the model.** Each kind's `description` says when to use
-  it; the lead reads it in its subagent list (`_build_available_subagents_description` in
-  `agents/lead_agent/prompt.py`). The upstream `task` docstring is left alone. Each new
-  kind adds a line to every delegating request: state the count against
-  `FIXED_REQUEST_ALLOWANCE_TOKENS` on a 32K window (`test_context_fit_critical.py`).
+- **Kinds that ship — shipped** (FORK.md §60): `reader`, `planner`, `reviewer` and
+  `coder`, each with its prompt, tool allowlist and `model: inherit`; a definition an
+  install already has under one of those names keeps running
+  (`test_shipped_subagent_kinds.py`). The four description lines cost about 80 tokens
+  of the 32K allowance; a kind added later states its count the same way.
 - **Settings → Subagents sets the model of a built-in kind too**, stored outside
   `config.yaml` the way managed definitions are.
 - **The thread's picker becomes a table.** The second picker, shown in Ultra and workflow
@@ -1903,6 +1917,170 @@ applies the sign test and marks stale verdicts; and on the owner's RTX 3090 rig,
 round of `compact` against `standard` on gpt-oss-120b and Qwen 27B, then `extended` against
 `standard` on Grok 4.7, has dated results in FORK.md §58 — the acceptance check, named as
 such.
+
+---
+
+## 70. Old tool results masked, not summarised
+
+**Goal** — On a long run, a tool result older than the last few turns is replaced in the
+request by a one-line pointer (tool, arguments, size, the path of its saved output), so the
+window fills with reasoning and recent evidence rather than stale output.
+
+**Why it fits** — Local 32K models are the fork's cheap tier, and their window fills with
+tool output long before it fills with reasoning. JetBrains' "The Complexity Trap" (NeurIPS
+2025 DL4C workshop, arXiv 2508.21433) found observation masking cut cost by more than half,
+matched or beat LLM summarisation (Qwen3-Coder 480B: 53.8% → 54.8% solved), and that a
+hybrid saved a further 7–11%. Masking costs no model call; summarisation costs one.
+
+**Depends on** — nothing. The externalised tool outputs (`tool_output_budget_middleware.py`,
+`TOOL_OUTPUT_PERSISTENCE.md`) already give each large result a path to point at.
+
+**Scope**
+
+- A request-time transform (not a state rewrite: the thread keeps every result) that masks
+  tool messages outside the last N model turns; N per window class, small windows first.
+- Never mask a result the current turn references, an error the model has not acted on, or
+  a receipt the delegation ledger cites.
+- Summarisation (`summarization_middleware.py`) triggers on what is left after masking.
+- Measure with item 25's suite or `make drift-eval`: tokens per run and task outcome, masked
+  and unmasked, on one local and one cloud model.
+
+**Key files** — `agents/middlewares/` (a new masking middleware beside
+`summarization_middleware.py`), `context_window_guard_middleware.py`, `config.example.yaml`.
+
+**Done when** — a 40-tool-call run on a 32K model sends fewer tokens per request with masking
+on and the same outcome; masked messages point at a file that exists; the context-fit
+critical check still passes; masking is off for a model above a configured window.
+
+---
+
+## 71. Skills found by search on a small window
+
+**Goal** — Past a skill count, a small-window request carries `describe_skill` search over
+each skill's full text instead of the `<skill_index>` list of every name.
+
+**Why it fits** — Every public skill's name rides each 32K request (FORK.md §55), and §60
+spent 20 of the last 216 tokens of headroom on four names. Anthropic's tool search cut tool
+definitions from ~77K to ~8.7K tokens and raised MCP-eval accuracy (Opus 4: 49% → 74%;
+anthropic.com/engineering/advanced-tool-use, 2025-11-24). SkillRouter (arXiv 2603.22455)
+reports that hiding the skill body from the retriever costs 31–44 points of Hit@1, so search
+the body, not the description.
+
+**Depends on** — nothing. `skills/catalog.py` already ranks by keyword.
+
+**Scope** — index name, description and SKILL.md body (BM25 or the existing intent scorer,
+no embedding model required); above a configured count on a small window, replace the
+index with one line naming the search tool and the top matches for the first message; keep
+slash activation working by exact name. Prove recall on the shipped skills with a table of
+requests and the skill each must find.
+
+**Key files** — `deerflow/skills/catalog.py`, `describe.py`, the `<skill_index>` render in
+the lead prompt, `test_context_fit_critical.py`.
+
+**Done when** — a 32K request with every public skill enabled is smaller than today's and
+the recall table passes; large windows are unchanged.
+
+---
+
+## 72. Checks that run themselves after an edit
+
+**Goal** — After a successful edit, the repository's own fast check (linter or type checker)
+runs on the touched files and its first errors are appended to the tool result, the way an
+editor's language server reports them.
+
+**Why it fits** — §55 warns when an edit leaves a file unparseable and §60's
+`detect_checks.py` finds a repository's check commands, but the model still has to decide
+to run them. opencode feeds LSP diagnostics back after edits, and its docs recommend command
+line linters where a language server is heavy. A deterministic check replaces a model's
+self-review with a fact.
+
+**Depends on** — nothing; it reuses `detect_checks.py`'s detection.
+
+**Scope** — opt-in `harness_guard.check_after_edit`; only checks that take a file list and
+finish within a few seconds (ruff, eslint, tsc on the project, gofmt, clippy is too slow);
+run in the sandbox, time-boxed, result capped to a few lines; advisory like §55's syntax
+warning, never a block.
+
+**Key files** — `deerflow/sandbox/tools.py`, `harness_guard_middleware.py`,
+`skills/public/verification-before-completion/scripts/detect_checks.py`.
+
+**Done when** — an edit that introduces an unused import in a ruff project returns `OK`
+plus the ruff line; a project without a fast check returns plain `OK`; a hung checker is
+killed at the time box.
+
+---
+
+## 73. MCP tools as code in the sandbox
+
+**Goal** — The agent can call configured MCP tools from a script in the sandbox, so it can
+filter, join and loop over their results there and return only what matters.
+
+**Why it fits** — Anthropic's "Code execution with MCP" (2025-11-04) cut a Drive→Salesforce
+flow from ~150K to ~2K tokens; programmatic tool calling cut tokens 37% and removed most
+round trips (advanced-tool-use, 2025-11-24). Cursor measured −46.9% tokens on runs using MCP
+tools after syncing their descriptions to files (cursor.com/blog/dynamic-context-discovery).
+
+**Depends on** — item 23 (the untrusted-content boundary), because a script that calls tools
+widens what injected content can reach.
+
+**Scope** — generate one stub per MCP tool under a read-only sandbox path; a loopback bridge
+the stubs call, authorised per thread with the same tool policy as direct calls; a skill
+that teaches the pattern.
+
+**Key files** — `deerflow/mcp/`, `deerflow/sandbox/`, `deerflow/authz/`, a new public skill.
+
+**Done when** — a request that needs one field from a large MCP result returns it with the
+result never entering the model's context, and a tool the thread may not call fails from
+the script exactly as it fails directly.
+
+---
+
+## 74. Skills induced from runs that passed
+
+**Goal** — When the same multi-step procedure succeeds more than once, the agent proposes a
+skill with a script and a test for it, and the skill is saved only when its test passes.
+
+**Why it fits** — §55's learning loop saves skills the model writes; SkillsBench (arXiv
+2602.12670) found self-written skills without checks slightly hurt (−1.3 points) while
+curated ones helped (+16.2). Verified induction helps: ASI (arXiv 2504.06821) +23.5% over a
+static agent with 10–15% fewer steps; Agent Workflow Memory (arXiv 2409.07429) +24.6–51.1%
+relative success.
+
+**Depends on** — §55's skill ledger and `skill_manage`.
+
+**Scope** — detect repetition from the ledger and run history; `skill_manage` gains a
+create path that requires a test file and runs it in the sandbox before saving; the user
+approves the first save of each skill, as today.
+
+**Key files** — `deerflow/skills/learning.py`, `skill_manage` tool, `completion_review_middleware.py`.
+
+**Done when** — a skill without a passing test cannot be saved through the induced path; a
+procedure repeated twice yields a proposal whose test runs green in the sandbox.
+
+---
+
+## 75. Local first, cloud on a failed check
+
+**Goal** — A delegation of a kind marked for it starts on a local model and is retried once
+on a cloud model when a deterministic signal says the local attempt failed: its tool calls
+did not parse, its acceptance criteria were not met, or its checks failed.
+
+**Why it fits** — The fork's cost story is local where it can be, paid where it must.
+RouteLLM reported up to 85% lower cost at 95% of GPT-4 quality on MT-Bench
+(github.com/lm-sys/RouteLLM); this cascade needs no router model, because the subagent
+acceptance checks (`acceptance_checks.py`) already decide success in code.
+
+**Depends on** — item 66 (a model per kind), and 72 for the check signal on coding kinds.
+
+**Scope** — a per-kind `escalate_to` model; the retry gets the local attempt's report as
+context; spend caps count both attempts; the subagent card shows both models.
+
+**Key files** — `deerflow/subagents/executor.py`, `routing.py`, `acceptance_checks.py`,
+`task_tool.py`.
+
+**Done when** — a `coder` delegation whose acceptance check fails on the local model is
+retried once on the cloud model and its card names both; one that passes locally never
+reaches the cloud.
 
 ---
 
