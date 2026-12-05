@@ -6997,7 +6997,13 @@ code runs **never in the Gateway, and only in the per-thread container**.
   tested (export read-back, an assembly guide, studies "across radii", a front
   test piece, a CadQuery rebuild of a STEP); the log had step titles only, so
   each is this fork's own reading of what the step did. It works in any
-  container-mode chat; the page only fixes the paths.
+  container-mode chat; the page only fixes the paths. Every path `SKILL.md`
+  hands cadkit is absolute, because the bash tool starts each command in
+  `/mnt/user-data/workspace`: a relative `render model.scad` looked there, not
+  in `<design>/`, exited 2 and made no version, so the page showed nothing
+  while the model said it was done. After an exit 2 the skill says to fix the
+  `ERROR` line and report nothing no command printed
+  (`tests/skills/test_cad_modeling.py`).
 - **Config migration 79** removes the retired `cad` record (matched by module or
   package, not by name) and the unused `max_source_bytes` from the `cad-design`
   record. Like every structural migration it rewrites `config.yaml` without its

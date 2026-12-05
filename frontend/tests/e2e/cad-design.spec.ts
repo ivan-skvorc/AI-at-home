@@ -14,6 +14,7 @@ import {
   mockCadDesign,
   mockModels,
   RENDER_COMMAND,
+  STAND,
   TEXT_ANSWER,
 } from "./utils/cad-design";
 import { mockLangGraphAPI } from "./utils/mock-api";
@@ -72,6 +73,23 @@ const thumbnail = (page: Page, title: string) =>
 const render = (n: number) =>
   new RegExp(
     `/artifacts/mnt/user-data/outputs/design/v${n}/views/shaded\\.png\\?t=`,
+  );
+/** The preview pane's banner on a last run that made no version (above the tabs' panels). */
+const outcome = (page: Page) => page.locator(".work .outcome");
+const NO_VERSION =
+  "The last run made no new version: nothing was rendered into /mnt/user-data/outputs/design, so there is nothing to preview, whatever its answer says.";
+const STILL_V1 =
+  "The last run made no new version: nothing was rendered into /mnt/user-data/outputs/design, so the preview still shows v1, whatever its answer says.";
+const WROTE_NOTHING =
+  "It wrote no file under /mnt/user-data/outputs; its commands are under “bash result” in the conversation.";
+const STRAY =
+  "It rendered into outputs/stand/v1, which this page does not show.";
+/** A download link of the banner, by its path under /mnt/user-data/outputs. */
+const download = (page: Page, name: string) =>
+  outcome(page).getByRole("link", { name: `Download ${name}`, exact: true });
+const downloadHref = (name: string) =>
+  new RegExp(
+    `/api/threads/thread-[0-9a-f]+/artifacts/mnt/user-data/outputs/${name.replaceAll(".", "\\.")}\\?download=true$`,
   );
 
 test("a prompt streams the run and the preview shows the new version's bodies, views, checks, code and files", async ({
@@ -421,6 +439,10 @@ test("a turn that makes no version says so, and the next one shows it", async ({
   ).toBeVisible();
   await expect(prompt(page)).toBeEnabled();
   await expect(page.getByText(/^No version yet/)).toBeVisible();
+  // The preview pane says so too, and that the run wrote no file at all.
+  await expect(outcome(page).getByText(NO_VERSION)).toBeVisible();
+  await expect(outcome(page).getByText(WROTE_NOTHING)).toBeVisible();
+  await expect(outcome(page).getByRole("link")).toHaveCount(0);
 
   backend.render = true;
   await prompt(page).fill("M4, please");
@@ -429,6 +451,179 @@ test("a turn that makes no version says so, and the next one shows it", async ({
     page.getByText("v1 · 2 bodies · rendered in 2.5 s"),
   ).toBeVisible();
   await expect(page.getByText(/without making a new version/)).toHaveCount(0);
+  await expect(page.getByText(/^The last run made no new version/)).toHaveCount(
+    0,
+  );
+  await expect(outcome(page)).toBeHidden();
+});
+
+test("a run that renders into another folder says so in the preview pane, on a phone too, and links what it wrote", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  // SKILL.md's <design> read as cadkit's own example, plus a zip made by hand.
+  backend.renderInto = STAND;
+  backend.extraFiles = [`${STAND}.zip`];
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "New design" }).click();
+
+  await prompt(page).fill("A phone stand");
+  await send(page);
+  // The answer claims the version; none reached the design's folder.
+  await expect(page.getByText("v1 is ready.")).toBeVisible();
+  await expect(prompt(page)).toBeEnabled();
+  await expect(page.getByText(/^No version yet/)).toBeVisible();
+  await expect(outcome(page).getByText(NO_VERSION)).toBeVisible();
+  await expect(outcome(page).getByText(STRAY)).toBeVisible();
+  for (const name of [
+    "stand/v1/plate.stl",
+    "stand/v1/peg.stl",
+    "stand/v1/print/print.gcode",
+    "stand.zip",
+  ])
+    await expect(download(page, name)).toHaveAttribute(
+      "href",
+      downloadHref(name),
+    );
+  await expect(outcome(page).getByText(WROTE_NOTHING)).toHaveCount(0);
+
+  // A phone shows the Preview pane first, and the banner is in it.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(tab(page, "Preview").first()).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(prompt(page)).toBeHidden();
+  await expect(outcome(page).getByText(NO_VERSION)).toBeVisible();
+  await expect(download(page, "stand.zip")).toBeVisible();
+});
+
+test("a run followed again after a reload says it made no version when it ends", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  backend.renderInto = STAND;
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "New design" }).click();
+  backend.holdRun = true;
+  await prompt(page).fill("A phone stand");
+  await send(page);
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeVisible();
+
+  await page.reload();
+  await page.getByRole("button", { name: /Untitled design/ }).click();
+  await expect(stop).toBeVisible();
+  // Nothing is said while the run may still render.
+  await expect(outcome(page)).toBeHidden();
+  backend.holdRun = false;
+  await expect(prompt(page)).toBeEnabled();
+  await expect(outcome(page).getByText(NO_VERSION)).toBeVisible();
+  await expect(outcome(page).getByText(STRAY)).toBeVisible();
+  await expect(download(page, "stand/v1/plate.stl")).toHaveAttribute(
+    "href",
+    downloadHref("stand/v1/plate.stl"),
+  );
+});
+
+test("reopening a design after its run ended says it made no version and why the host stopped it", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  const bracket = await backend.seed("Bracket");
+  backend.render = false;
+  backend.endStatus = "error";
+  backend.stopReason = "loop_capped";
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: /Bracket/ }).click();
+  await expect(page.getByRole("combobox", { name: "Version" })).toHaveValue(
+    "1",
+  );
+  backend.holdRun = true;
+  await prompt(page).fill("Make the peg taller");
+  await send(page);
+  await expect(
+    page.getByRole("button", { name: "Stop", exact: true }),
+  ).toBeVisible();
+
+  // Leave while it works; it ends, in error, while the design is closed.
+  await page.getByRole("button", { name: "← Designs" }).click();
+  backend.holdRun = false;
+  const reason = "The host stopped it: it kept repeating the same tool calls.";
+  for (let open = 0; open < 2; open++) {
+    // The second time the run is over for the design too (run_status said so
+    // on the first): only its last run is left to read.
+    if (open === 1) expect(bracket.run_id).toBeNull();
+    await page.getByRole("button", { name: /Bracket/ }).click();
+    await expect(outcome(page).getByText(STILL_V1)).toBeVisible();
+    await expect(outcome(page).getByText(reason)).toBeVisible();
+    await expect(outcome(page).getByText(WROTE_NOTHING)).toBeVisible();
+    await expect(page.getByText(/^10 × 10 × 21 mm/)).toBeVisible();
+    await page.getByRole("button", { name: "← Designs" }).click();
+  }
+});
+
+test("a version whose render was cut short says it stopped once the run has ended", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  // The command's time limit killed cadkit after it copied model.scad.
+  backend.partial = true;
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "New design" }).click();
+  backend.holdRun = true;
+  await prompt(page).fill("A plate");
+  await send(page);
+
+  const info = page.locator(".work .info");
+  const rendering =
+    "v1 has no report.json yet: cadkit is still rendering it, or the render stopped. Showing the STL files it holds.";
+  const stopped =
+    /^v1 has no report\.json: its render stopped before it finished/;
+  await expect(page.getByRole("combobox", { name: "Version" })).toHaveValue(
+    "1",
+  );
+  await expect(info.getByText(rendering)).toBeVisible();
+  backend.holdRun = false;
+  await expect(prompt(page)).toBeEnabled();
+  await expect(info.getByText(stopped)).toBeVisible();
+  await expect(page.getByText(rendering)).toHaveCount(0);
+  // It did make v1: no banner.
+  await expect(outcome(page)).toBeHidden();
+
+  await page.getByRole("button", { name: "← Designs" }).click();
+  await page.getByRole("button", { name: /Untitled design/ }).click();
+  await expect(info.getByText(stopped)).toBeVisible();
+  await expect(page.getByText(rendering)).toHaveCount(0);
+  await tab(page, "Checks").click();
+  await expect(page.locator(".work .checks").getByText(stopped)).toBeVisible();
+});
+
+test("a failed run_status while the run works is asked again, not taken for the run's end", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "New design" }).click();
+  backend.holdRun = true;
+  backend.failStatus = 2;
+  await prompt(page).fill("A plate with a peg");
+  await send(page);
+
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  // Two failed asks, then one that says the run still works.
+  await expect
+    .poll(() => backend.calledWith("run_status").length, { timeout: 15_000 })
+    .toBeGreaterThanOrEqual(3);
+  await expect(stop).toBeVisible();
+  await expect(prompt(page)).toBeDisabled();
+  backend.holdRun = false;
+  await expect(prompt(page)).toBeEnabled();
+  await expect(stop).toBeHidden();
+  await expect(
+    page.getByText("v1 · 2 bodies · rendered in 2.5 s"),
+  ).toBeVisible();
+  await expect(outcome(page)).toBeHidden();
 });
 
 test("a prompt sent while an older version is shown names it, and the answer is shown", async ({

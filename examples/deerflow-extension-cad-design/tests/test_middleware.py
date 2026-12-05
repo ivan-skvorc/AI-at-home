@@ -153,8 +153,44 @@ async def test_without_bash_the_model_is_told_to_send_the_user_to_the_setup(stor
 def test_the_brief_names_the_fixed_paths_and_stays_short():
     for text in ("/mnt/user-data/outputs/design", "/mnt/user-data/workspace/design/model.scad", "--print-layout", "/mnt/skills/public/cad-modeling/SKILL.md", "report.json"):
         assert text in DESIGN_BRIEF, text
-    # The size of the brief it replaced; backend/tests/test_context_fit_critical.py measures the whole request.
-    assert len(DESIGN_BRIEF) + len(NO_CONTAINER) <= 1100
+    # 1100 until the brief spelled out the whole command, the path rules, present_files and the
+    # honest ending; backend/tests/test_context_fit_critical.py measures the whole request.
+    assert len(DESIGN_BRIEF) + len(NO_CONTAINER) <= 1510
+
+
+def test_the_brief_leaves_no_other_folder_to_render_into():
+    """The page lists one folder; the skill and cadkit's help name others.
+
+    Every command starts in /mnt/user-data/workspace, the skill writes
+    ``/mnt/user-data/outputs/<design>`` and cadkit's help ``.../outputs/stand``,
+    and cadkit reports success for any ``--design``: a render anywhere else
+    ends with a clean summary and nothing on the page.
+    """
+    command = "python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render /mnt/user-data/workspace/design/model.scad --design /mnt/user-data/outputs/design --print-layout"
+    assert f"`{command}`" in DESIGN_BRIEF
+    for rule in (
+        "shows only the newest version folder under /mnt/user-data/outputs/design and sees no other folder",
+        "absolute paths only",
+        "`<design>` and cadkit's example `stand` both mean `design` here",
+        "`--design` never ends in v<N>",
+    ):
+        assert rule in DESIGN_BRIEF, rule
+    # Every path the brief gives is absolute.
+    for word in DESIGN_BRIEF.replace("`", " ").replace("(", " ").split():
+        if "/" in word and word != "v<N>:":
+            assert word.startswith("/mnt/"), word
+
+
+def test_the_brief_asks_for_an_honest_ending_and_a_presented_file():
+    """A Pro run's to-do reminder pushes the model to say it finished, and the host fails a run that presents nothing it wrote.
+
+    Without a render line for this folder the answer starts "No new version:";
+    ``present_files`` on the new version's model.scad (a file each render
+    writes) meets the host's delivery check, so a good render no longer ends
+    as "Artifact delivery incomplete".
+    """
+    assert 'no render printed `v<N>: ... -> /mnt/user-data/outputs/design/v<N>`, begin with "No new version:" and why; never say done' in DESIGN_BRIEF
+    assert "call `present_files` on files this turn wrote under /mnt/user-data/outputs/design: the new version's model.scad, and its zip once exported" in DESIGN_BRIEF
 
 
 def test_a_trashed_design_gets_no_brief(store):

@@ -179,6 +179,13 @@ def test_every_flag_in_inline_code_belongs_to_one_cadkit_command():
                 assert any(set(flags) <= FLAGS[owner] for owner in owners), f"{page}: `{span}`"
 
 
+#: Where SKILL.md keeps the working files, and the design folder whose v<N> folders the design page lists.
+WORKSPACE = "/mnt/user-data/workspace/<design>/"
+DESIGN = "/mnt/user-data/outputs/<design>"
+#: The arguments of cadkit's commands that name a file or a folder, and where each belongs.
+PATH_ARGUMENTS = {"model": WORKSPACE, "poses": WORKSPACE, "steps": WORKSPACE, "design": DESIGN, "path": DESIGN, "a": DESIGN, "b": DESIGN}
+
+
 def _skill_command_lines() -> list[list[str]]:
     """The arguments of each cadkit command in SKILL.md's code blocks, as written; `<design>` stays a path."""
     blocks = re.findall(r"```bash\n(.*?)```", _read(SKILL / "SKILL.md"), flags=re.DOTALL)
@@ -215,16 +222,49 @@ def test_the_commands_the_skill_names_in_its_prose_parse_on_the_design_folder(nu
     testpiece = PARSER.parse_args(shlex.split(quoted["testpiece"].strip("`").split("cadkit.py", 1)[1]))
     assert testpiece.path == "/mnt/user-data/outputs/<design>" and testpiece.box == "x0,y0,z0,x1,y1,z1"
     compare = PARSER.parse_args(shlex.split(quoted["compare"].strip("`").split("cadkit.py", 1)[1]))
-    # The editable STEP is named so that export finds its compare result and zips it.
-    assert (compare.a, compare.b) == ("<body>.stl", "<body>-cq.step")
+    # The editable STEP is named, and sits in the version folder, so that export finds its compare result and zips it.
+    assert (compare.a, compare.b) == (f"{DESIGN}/v<N>/<body>.stl", f"{DESIGN}/v<N>/<body>-cq.step")
     assert "v<N>/<body>-cq.step" in flat and '"<body>-cq.compare.json"' not in flat
     assert 'f"{body}-cq.compare.json"' in _read(CADKIT) and 'f"{b_path.stem}.compare.json"' in _read(CADKIT)
+
+
+def _skill_commands() -> list[list[str]]:
+    """Every cadkit command SKILL.md writes out, in its code blocks and in its sentences, as arguments."""
+    prose = " ".join(re.sub(r"```.*?```", "", _read(SKILL / "SKILL.md"), flags=re.DOTALL).split())
+    return _skill_command_lines() + [shlex.split(span) for span in re.findall(r"`cadkit\.py ([a-z]+ [^`]+)`", prose)]
+
+
+def test_every_path_the_skill_hands_cadkit_is_absolute():
+    # The bash tool starts every command in the workspace, so `render model.scad` looks for the file there rather than
+    # in <design>/, exits 2 and makes no version: the design page shows nothing however the turn ends (FORK.md §58).
+    tools = _read(REPO_ROOT / "backend" / "packages" / "harness" / "deerflow" / "sandbox" / "tools.py")
+    assert 'command = f"cd {VIRTUAL_PATH_PREFIX}/workspace; {command}"' in tools
+    assert 'VIRTUAL_PATH_PREFIX = "/mnt/user-data"' in _read(REPO_ROOT / "backend" / "packages" / "harness" / "deerflow" / "config" / "paths.py")
+    skill = " ".join(_read(SKILL / "SKILL.md").split())
+    assert "`--design` is the design folder, never a `v<N>`. Every command starts in `/mnt/user-data/workspace`, so a relative path lands there" in skill
+    commands = _skill_commands()
+    assert sorted(argv[0] for argv in commands) == sorted(COMMANDS)
+    for argv in commands:
+        args = PARSER.parse_args(argv)
+        for name, folder in PATH_ARGUMENTS.items():
+            value = getattr(args, name, None)
+            assert value is None or value.startswith(folder), f"SKILL.md: cadkit.py {args.command} takes {value!r}, not a path under {folder}"
+        # A v<N> as the design would put the next render in v<N>/v1, which the page never lists.
+        assert not re.search(r"/v(?:\d+|<N>)/?$", getattr(args, "design", "") or ""), argv
+    # A flag quoted on its own, like the pose for views, names its file in full too.
+    for flag, value in re.findall(r"(--poses|--steps|--design)\s+([^\s`]+)", skill):
+        assert value.startswith("/mnt/user-data/"), f"SKILL.md: {flag} {value}"
 
 
 def test_the_skill_states_the_exit_codes_cadkit_returns():
     skill = " ".join(_read(SKILL / "SKILL.md").split())
     assert "Exit 0 is clean, 1 means a check failed, 2 means the command could not run." in skill
     assert "Exit status: 0 pass, 1 a check failed, 2 the command could not run" in " ".join(cadkit.__doc__.split())
+    # A model that reads past an exit 2 reports a version the design page never gets (FORK.md §58).
+    assert "Exit 2 made no usable version: fix its ERROR line and render again; never report a version, check or file that no command printed." in skill
+    # Exit 2 comes with an ERROR line: main()'s on stderr, or a failed body's own in the render summary.
+    source = _read(CADKIT)
+    assert 'print(f"ERROR: {exc}", file=sys.stderr)' in source and "print(f\"  {name}: ERROR {info['error']}\")" in source
 
 
 def _scad_blocks(page: str) -> list[str]:

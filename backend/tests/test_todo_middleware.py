@@ -24,6 +24,7 @@ from deerflow.agents.middlewares.safety_finish_reason_middleware import SafetyFi
 from deerflow.agents.middlewares.todo_middleware import (
     TODO_REMINDER_MESSAGE_NAME,
     TodoMiddleware,
+    _format_completion_reminder,
     _format_todos,
     _has_tool_call_intent_or_error,
     _reminder_in_messages,
@@ -516,6 +517,40 @@ class TestAfterModel:
         assert "Step 1" not in content  # completed — should not appear
         assert "Step 2" in content
         assert "Step 3" in content
+
+    def test_reminder_lets_a_blocked_item_stay_in_progress(self):
+        """The wording is the contract: a blocked item stays open and is reported, never called done.
+
+        The plan-mode prompt keeps an item in_progress on an error, partial
+        work or a blocker; a reminder demanding that every item be finished
+        sent Pro runs from an honest failure to a false "done".
+        """
+        assert _format_completion_reminder(_incomplete_todos()) == (
+            "<system_reminder>\n"
+            "Your todo list still has items that are not completed:\n\n"
+            "- [in_progress] Step 2\n"
+            "- [pending] Step 3\n\n"
+            "Continue working on them, and call `write_todos` to mark each item completed as soon as it is fully done. "
+            "If an item is blocked by an error you cannot fix, keep it `in_progress` and say plainly in your answer "
+            "what is blocked and why. Never mark or report an item completed unless it is fully done.\n"
+            "</system_reminder>"
+        )
+
+    def test_reminder_agrees_with_the_plan_mode_prompt(self):
+        from deerflow.agents.lead_agent.agent import _create_todo_list_middleware
+
+        plan_mode = _create_todo_list_middleware(is_plan_mode=True)
+        reminder = _format_completion_reminder(_incomplete_todos())
+        assert "a blocker keep it `in_progress`" in plan_mode.system_prompt
+        assert "keep it `in_progress`" in reminder
+        assert "all items are done" not in reminder
+
+    def test_reminder_wording_moves_the_release_policy(self, monkeypatch):
+        import deerflow.agents.middlewares.todo_middleware as todo_module
+
+        current = TodoMiddleware().release_policy_parameters()["completion_reminder_hash"]
+        monkeypatch.setattr(todo_module, "_format_completion_reminder", lambda todos: "only respond when all items are done")
+        assert TodoMiddleware().release_policy_parameters()["completion_reminder_hash"] != current
 
     def test_allows_exit_after_max_reminders(self):
         mw = TodoMiddleware()
@@ -1044,6 +1079,82 @@ class TestTodoMiddlewareAgentGraphIntegration:
         # the second reminder: the retry did not spend the two-reminder cap.
         assert [len(_todo_completion_reminders(messages)) for messages in model.seen_messages] == [0, 0, 1, 1, 1]
         assert result["messages"][-1].content == "premature final 3"
+
+    @pytest.mark.parametrize("invoke_async", [False, True], ids=["sync", "async"])
+    def test_blocked_answer_stays_the_last_word_in_the_pro_chain(self, production_chain_config, invoke_async):
+        """Pro (plan mode) through the real lead chain: an honest blocker survives the reminders.
+
+        The scripted model writes its to-dos, runs a step that fails the way a
+        render does without its renderer, and answers that it is blocked. From
+        then on it does what each completion reminder asks: one that lets a
+        blocked item stay in_progress gets the blocker restated, one that
+        demands every item be finished gets the list marked completed and a
+        false "done", which is how two unrelated models ended Pro runs.
+        """
+        from langchain_core.outputs import ChatGeneration, ChatResult
+
+        from deerflow.agents.lead_agent.agent import build_middlewares
+
+        blocked = "No new version: the render could not run (OpenSCAD is not installed here, exit 2)."
+        claim = "All done: v1 is rendered and checked."
+        todos = [
+            {"content": "Write the model", "status": "completed"},
+            {"content": "Render each body", "status": "in_progress"},
+            {"content": "Check, views and print", "status": "pending"},
+        ]
+        renders = []
+
+        @tool
+        def render(design: str) -> str:
+            """Render the design."""
+            renders.append(design)
+            return "ERROR: openscad is not installed here.\n\nExit Code: 2"
+
+        class FollowsTheReminder(_CapturingFakeMessagesListChatModel):
+            def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+                reminders = _todo_completion_reminders(messages)
+                if not reminders:
+                    return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+                self._seen_messages.append(list(messages))
+                if "If an item is blocked by an error you cannot fix, keep it `in_progress`" in reminders[-1].content:
+                    reply = AIMessage(content=blocked)
+                else:
+                    done = [{**todo, "status": "completed"} for todo in todos]
+                    reply = AIMessage(content="", tool_calls=[{"name": "write_todos", "args": {"todos": done}, "id": "todos-done"}])
+                return ChatResult(generations=[ChatGeneration(message=reply)])
+
+        model = FollowsTheReminder(
+            responses=[
+                AIMessage(content="", tool_calls=[{"name": "write_todos", "args": {"todos": todos}, "id": "todos-start"}]),
+                AIMessage(content="Rendering.", tool_calls=[{"name": "render", "args": {"design": "stand"}, "id": "render-1"}]),
+                AIMessage(content=blocked),
+                # Reached only after a reminder had the list marked completed.
+                AIMessage(content=claim),
+            ]
+        )
+        middlewares = build_middlewares({"configurable": {"is_plan_mode": True}}, model_name="offline", app_config=production_chain_config, memory_enabled=False, available_skills=set())
+        todo_mw = next(mw for mw in middlewares if isinstance(mw, TodoMiddleware))
+        graph = create_agent(model=model, tools=[render], middleware=middlewares, state_schema=ThreadState)
+        context = {"thread_id": "pro-blocked-thread", "run_id": "pro-blocked-run"}
+        state = {"messages": [("user", "A phone stand.")]}
+
+        result = asyncio.run(graph.ainvoke(state, context=context)) if invoke_async else graph.invoke(state, context=context)
+
+        assert renders == ["stand"]
+        final = result["messages"][-1]
+        assert isinstance(final, AIMessage)
+        assert final.content == blocked
+        assert not final.tool_calls
+        assert not any(isinstance(message, AIMessage) and message.content == claim for message in result["messages"])
+        assert result["todos"] == todos
+        # The two-reminder cap is unchanged: write_todos, render, the blocked
+        # answer, then one model call per reminder, each carrying the
+        # plan-mode rule the reminder now agrees with.
+        assert [len(_todo_completion_reminders(messages)) for messages in model.seen_messages] == [0, 0, 0, 1, 1]
+        assert all("a blocker keep it `in_progress`" in messages[0].text for messages in model.seen_messages[3:])
+        assert _todo_completion_reminders(result["messages"]) == []
+        assert todo_mw._pending_completion_reminders == {}
+        assert todo_mw._completion_reminder_counts == {}
 
     @pytest.mark.parametrize("invoke_async", [False, True], ids=["sync", "async"])
     @pytest.mark.parametrize(

@@ -128,7 +128,13 @@ each version's bodies in 3D, its view images, its checks and its files.
   `cad-design` option names a live design whose thread is the run's own;
   everything else, a forged option included, pays no tokens for it
   (`backend/tests/test_context_fit_critical.py`,
-  `backend/tests/test_cad_design_end_to_end.py`).
+  `backend/tests/test_cad_design_end_to_end.py`). The brief gives the full
+  cadkit command with absolute paths, because the page lists only
+  `/mnt/user-data/outputs/design`; it asks the model to present the new
+  version's `model.scad` (and the zip once exported) with `present_files`,
+  since the host ends a run that presents none of the files it wrote as an
+  error, and to begin its answer with "No new version:" when no render reached
+  that folder.
 - **Designs and the trash.** Designs are stored per user in SQLite under
   `DEER_FLOW_HOME` (`storage_path`, default `cad-design/designs.sqlite`);
   deleted designs go to a trash inside the page. "Delete forever" also deletes
@@ -137,12 +143,15 @@ each version's bodies in 3D, its view images, its checks and its files.
 
 Backend actions: `list_designs` (each design's id, title, `thread_id` and
 times), `create_design` (optional `choice`), `get_design` (the design, the
-fixed `folder`, the host's `container` flag, the design's `choice` and
+fixed `folder`, the host's `container` flag, the design's `choice`, its
+`last_run` as `{id, started_at}` or null, kept after the run ends, and
 whether its log is `detailed`), `rename_design`, `delete_design`,
 `restore_design`, `purge_design` (the log too), `prompt`, `messages` (a page
 of the conversation, each tool call as its id, name and one bounded line of
 its arguments, with `has_more`, `next_before_seq` and `source`),
-`run_status`, `cancel`, `set_detailed`, `library`, `trace_runs`, `export_run`
+`run_status` (`status`, the host's `stop_reason` for a run it capped, the
+run's `started_at` when it is the design's last run, and `log_full` once it
+ended), `cancel`, `set_detailed`, `library`, `trace_runs`, `export_run`
 (one run as the record `cad-design.trace/1`) and `clear_trace`. It needs
 extension API 0.2.16 (`HostPolicySnapshot.sandbox_container`,
 `AgentRuns.list_messages`).

@@ -10,7 +10,9 @@ there are still incomplete todo items. When the model produces a final response
 (no tool calls) but todos are not yet complete, the middleware queues a reminder
 for the next model request and jumps back to the model node to force continued
 engagement. The completion reminder is injected via ``wrap_model_call`` instead
-of being persisted into graph state as a normal user-visible message.
+of being persisted into graph state as a normal user-visible message. It lets an
+item blocked by an error the model cannot fix stay ``in_progress`` and asks for
+the blocker to be reported plainly, never as completed work.
 
 The completion guard defers to ``model_length_termination``: when a length-capped
 turn has already been terminalized by ``ModelLengthFinishReasonMiddleware``,
@@ -100,15 +102,24 @@ def _format_todos(todos: Iterable[Mapping[str, Any]]) -> str:
 
 
 def _format_completion_reminder(todos: Iterable[Mapping[str, Any]]) -> str:
-    """Format a completion reminder for incomplete todo items."""
+    """Format a completion reminder for incomplete todo items.
+
+    The reminder must agree with the plan-mode prompt
+    (``lead_agent/agent.py::_create_todo_list_middleware``): errors, partial
+    work or a blocker keep an item ``in_progress``. A reminder that demands
+    every item be finished sends a model that has just reported an error it
+    cannot fix back to say "done", so it lets a blocked item stay open and asks
+    for the blocker to be reported plainly.
+    """
     incomplete = [t for t in todos if t.get("status") != "completed"]
     incomplete_text = "\n".join(f"- [{t.get('status', 'pending')}] {t.get('content', '')}" for t in incomplete)
     return (
         "<system_reminder>\n"
-        "You have incomplete todo items that must be finished before giving your final response:\n\n"
+        "Your todo list still has items that are not completed:\n\n"
         f"{incomplete_text}\n\n"
-        "Please continue working on these tasks. Call `write_todos` to mark items as completed "
-        "as you finish them, and only respond when all items are done.\n"
+        "Continue working on them, and call `write_todos` to mark each item completed as soon as it is fully done. "
+        "If an item is blocked by an error you cannot fix, keep it `in_progress` and say plainly in your answer "
+        "what is blocked and why. Never mark or report an item completed unless it is fully done.\n"
         "</system_reminder>"
     )
 
@@ -175,6 +186,9 @@ class TodoMiddleware(TodoListMiddleware):
         return {
             "system_prompt_hash": canonical_hash(self.system_prompt),
             "tool_description_hash": canonical_hash(self.tool_description),
+            # The reminder is model-facing text like the prompt: a rewording
+            # changes what a run does, so it moves the assembly fingerprint.
+            "completion_reminder_hash": canonical_hash(_format_completion_reminder([])),
             "state_channel": "todos",
             "skip_completion_reminder_on_length_cap": True,
             "skip_completion_reminder_on_safety_cap": True,
