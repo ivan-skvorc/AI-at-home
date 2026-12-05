@@ -29,7 +29,12 @@ const ACTIONS = [
 ];
 
 export const FOLDER = "/mnt/user-data/outputs/design";
-export const RENDER_COMMAND = `python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render /mnt/user-data/workspace/design/model.scad --design ${FOLDER} --print-layout`;
+/** The cadkit render command for a design folder, as the brief gives it. */
+const renderCommand = (folder: string) =>
+  `python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render /mnt/user-data/workspace/design/model.scad --design ${folder} --print-layout`;
+export const RENDER_COMMAND = renderCommand(FOLDER);
+/** A folder the Designs page does not show: SKILL.md's `<design>` read as cadkit's `stand` example. */
+export const STAND = "/mnt/user-data/outputs/stand";
 /** What the mocked model says when it answers without rendering. */
 export const TEXT_ANSWER = "Which bolt size should the holes take?";
 export const SCAD = `BODIES = ["plate", "peg"];
@@ -125,6 +130,8 @@ export type Design = {
   detailed?: boolean;
   /** Its log reached the size limit: calls are counted but not stored. */
   logFull?: boolean;
+  /** What get_design returns as `last_run`: the last prompted run and when it started. */
+  lastRun?: { id: string; started_at: string } | null;
 };
 
 export type ActionCall = { action: string; payload: Record<string, unknown> };
@@ -300,17 +307,19 @@ export function traceRecord(
 const modelsOf = (record: Record<string, unknown>): string[] =>
   (record.run as { provider_models: string[] }).provider_models;
 
-/** An injected failure of the `messages` action: the Gateway answers 500. */
-class MessagesUnavailable extends Error {
-  constructor() {
-    super("messages unavailable");
-  }
-}
+/** An injected failure of an action (`messages`, `run_status`): the Gateway answers 500. */
+class Unavailable extends Error {}
 
 let counter = 0;
 /** The store's ids: 32 lowercase hex. */
 const hexId = () => (++counter).toString(16).padStart(32, "0");
 const now = () => new Date().toISOString();
+/** The store's times (store.py now()): UTC to the second. */
+const stamp = () => now().replace(/\.\d{3}Z$/, "Z");
+/** A listing's times (thread_files.py _modified_at): UTC to the second, with an offset. */
+const listedTime = (iso: string) => iso.replace(/\.\d{3}Z$/, "+00:00");
+/** Seeded versions are an hour old: no run of the test made them. */
+const anHourAgo = () => new Date(Date.now() - 3_600_000).toISOString();
 
 /** Two models for the composer controls: one with thinking and effort, one without. */
 export const MODELS = [
@@ -371,11 +380,23 @@ export class DesignBackend {
    * ended, so the page is still following the run until the test sets it back.
    */
   holdRun = false;
+  /** Where the next prompt renders: FOLDER, or a folder the page does not show (STAND). */
+  renderInto = FOLDER;
+  /** Files the next prompt writes, besides its render if it makes one: a zip made by hand, a saved tool output. */
+  extraFiles: string[] = [];
+  /** True: the next prompt's render is killed after cadkit copied model.scad (the command's time limit). */
+  partial = false;
+  /** The next `run_status` answers that fail with a 500. */
+  failStatus = 0;
+  /** How run_status says the run ended, and why the host stopped it. */
+  endStatus = "success";
+  stopReason: string | null = null;
 
-  /** A design with `versions` rendered folders already in its thread. */
+  /** A design with `versions` rendered folders already in its thread, an hour old. */
   async seed(title: string, versions = 1) {
     const design = this.newDesign(title);
-    for (let i = 0; i < versions; i++) await this.writeVersion(design);
+    for (let i = 0; i < versions; i++)
+      await this.writeVersion(design, { modified: anHourAgo() });
     return design;
   }
 
@@ -460,23 +481,35 @@ export class DesignBackend {
     return design;
   }
 
-  /** The next v<N> folder, as cadkit render, check, views and print leave it. */
-  async writeVersion(design: Design) {
+  /**
+   * The next v<N> folder of `folder`, as cadkit render, check, views and print
+   * leave it; `partial` leaves only the model.scad render copies first.
+   */
+  async writeVersion(
+    design: Design,
+    {
+      folder = FOLDER,
+      partial = false,
+      modified = now(),
+    }: { folder?: string; partial?: boolean; modified?: string } = {},
+  ) {
     const tree = this.trees.get(design.thread_id)!;
     const numbers = [...tree.keys()]
-      .map((key) => /^\/mnt\/user-data\/outputs\/design\/v(\d+)\//.exec(key))
+      .filter((key) => key.startsWith(`${folder}/`))
+      .map((key) => /^v(\d+)\//.exec(key.slice(folder.length + 1)))
       .filter((match) => match)
       .map((match) => Number(match![1]));
     const n = Math.max(0, ...numbers) + 1;
-    const base = `${FOLDER}/v${n}`;
+    const base = `${folder}/v${n}`;
     const plate = await readFile(path.join(cadFixtures, "mounting-plate.stl"));
     const put = (name: string, body: Buffer | string) =>
       tree.set(`${base}/${name}`, {
         body: typeof body === "string" ? Buffer.from(body) : body,
-        modified: now(),
+        modified,
       });
     const json = (value: unknown) => JSON.stringify(value, null, 2);
     put("model.scad", SCAD);
+    if (partial) return n;
     put("plate.stl", plate);
     put("peg.stl", boxStl([0, 0, 3], [10, 10, 23 + n]));
     put("assembly.glb", Buffer.alloc(16));
@@ -522,6 +555,13 @@ export class DesignBackend {
     put("print/print.gcode", "; gcode\n");
     design.updated_at = now();
     return n;
+  }
+
+  /** Write `extraFiles` into the design's thread, as the run's own. */
+  private writeExtra(design: Design) {
+    const tree = this.trees.get(design.thread_id)!;
+    for (const file of this.extraFiles)
+      tree.set(file, { body: Buffer.from("PK"), modified: now() });
   }
 
   /** Remove v<N>/views/: the model rendered that version without running views. */
@@ -573,12 +613,15 @@ export class DesignBackend {
           choice: design.choice ?? null,
           detailed: design.detailed === true,
           log_full: design.detailed === true && design.logFull === true,
+          last_run: design.lastRun ?? null,
         };
       }
       case "prompt": {
         const design = this.design(payload);
         const runId = `run-${hexId().slice(-8)}`;
         design.run_id = runId;
+        // Read before the run starts, so no file of the run is older.
+        design.lastRun = { id: runId, started_at: stamp() };
         // Recorded once the run is admitted, and only when the page sent a context.
         if (payload.context !== undefined)
           design.choice = choiceOf(payload.context);
@@ -588,6 +631,7 @@ export class DesignBackend {
           text: String(payload.text),
         });
         if (!this.render) {
+          this.writeExtra(design);
           this.streams.set(runId, answerStream(runId));
           this.push(design, runId, {
             id: `ai-${runId}`,
@@ -597,14 +641,22 @@ export class DesignBackend {
           return { run_id: runId, thread_id: design.thread_id };
         }
         // The model's part: render the next version in the container.
-        const n = await this.writeVersion(design);
-        this.streams.set(runId, renderStream(runId, n));
+        const folder = this.renderInto;
+        const n = await this.writeVersion(design, {
+          folder,
+          partial: this.partial,
+        });
+        this.writeExtra(design);
+        const result = this.partial
+          ? "Error: the command was stopped after 600 s"
+          : `v${n}: 2/2 bodies rendered in 2.5 s${folder === FOLDER ? "" : ` -> ${folder}/v${n}`}`;
+        this.streams.set(runId, renderStream(runId, n, folder, result));
         this.push(design, runId, {
           id: `ai-${runId}`,
           role: "assistant",
           text: "Rendering the plate and the peg.",
           tool_calls: [
-            { id: "call-render", name: "bash", summary: RENDER_COMMAND },
+            { id: "call-render", name: "bash", summary: renderCommand(folder) },
           ],
         });
         this.push(design, runId, {
@@ -612,7 +664,7 @@ export class DesignBackend {
           role: "tool",
           tool_name: "bash",
           tool_call_id: "call-render",
-          text: `v${n}: 2/2 bodies rendered in 2.5 s`,
+          text: result,
         });
         this.push(design, runId, {
           id: `ai-${runId}-end`,
@@ -628,10 +680,21 @@ export class DesignBackend {
       }
       case "run_status": {
         const design = this.design(payload);
-        if (this.holdRun) return { status: "running" };
+        if (this.failStatus > 0) {
+          this.failStatus -= 1;
+          throw new Unavailable("run_status unavailable");
+        }
+        // Known for the design's last run only (actions.py run_status).
+        const last = design.lastRun;
+        const started_at =
+          last && last.id === payload.run_id ? last.started_at : null;
+        if (this.holdRun)
+          return { status: "running", stop_reason: null, started_at };
         if (design.run_id === payload.run_id) design.run_id = null;
         return {
-          status: "success",
+          status: this.endStatus,
+          stop_reason: this.stopReason,
+          started_at,
           log_full: design.detailed === true && design.logFull === true,
         };
       }
@@ -639,7 +702,7 @@ export class DesignBackend {
         const design = this.design(payload);
         if (this.failMessages > 0) {
           this.failMessages -= 1;
-          throw new MessagesUnavailable();
+          throw new Unavailable("messages unavailable");
         }
         // The host's page: the newest `limit` rows before `before_seq`, oldest first.
         const before =
@@ -739,6 +802,25 @@ export class DesignBackend {
     }
   }
 
+  /**
+   * A folder's own time as a file system keeps it: when a child was last
+   * added to it. A file was added when it was written; a subfolder when its
+   * first file was.
+   */
+  private folderTime(tree: Tree, folder: string) {
+    const added = new Map<string, string>();
+    for (const [key, file] of tree) {
+      if (!key.startsWith(`${folder}/`)) continue;
+      const [name, ...rest] = key.slice(folder.length + 1).split("/");
+      const seen = added.get(name!);
+      // A file's time, or the earliest file time in a subfolder.
+      if (seen === undefined || (rest.length && file.modified < seen))
+        added.set(name!, file.modified);
+    }
+    const times = [...added.values()].sort();
+    return times.length ? listedTime(times[times.length - 1]!) : null;
+  }
+
   /** GET /api/threads/{tid}/files?path=: one directory of the thread's tree. */
   list(threadId: string, folder: string) {
     const tree = this.trees.get(threadId);
@@ -756,14 +838,14 @@ export class DesignBackend {
               path: child,
               kind: "directory",
               size: null,
-              modified_at: null,
+              modified_at: this.folderTime(tree, child),
             }
           : {
               name,
               path: child,
               kind: "file",
               size: file.body.length,
-              modified_at: file.modified,
+              modified_at: listedTime(file.modified),
             },
       );
     }
@@ -805,10 +887,15 @@ function answerStream(runId: string) {
  * ["values", "messages-tuple"]: text, the bash call's arguments in pieces,
  * the tool's answer, the closing text, then `end`.
  */
-function renderStream(runId: string, n: number) {
+function renderStream(
+  runId: string,
+  n: number,
+  folder: string,
+  result: string,
+) {
   const args = JSON.stringify({
     description: "Render the next version",
-    command: RENDER_COMMAND,
+    command: renderCommand(folder),
   });
   const half = Math.floor(args.length / 2);
   const meta = { langgraph_node: "model" };
@@ -842,7 +929,7 @@ function renderStream(runId: string, n: number) {
           id: `tool-${runId}`,
           tool_call_id: "call-render",
           name: "bash",
-          content: `v${n}: 2/2 bodies rendered in 2.5 s`,
+          content: result,
         },
         { langgraph_node: "tools" },
       ],
@@ -916,7 +1003,7 @@ export async function mockCadDesign(page: Page, backend: DesignBackend) {
         await route.fulfill({ json: await backend.handle(action, payload) });
       } catch (error) {
         await route.fulfill({
-          status: error instanceof MessagesUnavailable ? 500 : 404,
+          status: error instanceof Unavailable ? 500 : 404,
           json: { detail: String((error as Error).message) },
         });
       }

@@ -11,7 +11,8 @@ reads them, inserts leave the extra column NULL, and the foreign key's cascade
 removes a purged design's old version rows. The schema is never altered or
 dropped, so a downgrade still opens the file. New data goes in new tables
 only: ``design_choices`` holds the model, mode and effort of each design's last
-prompt, and a downgrade's ``SELECT *`` on ``designs`` never sees it.
+prompt, ``design_runs`` the id and start time of the last run a prompt started,
+and a downgrade's ``SELECT *`` on ``designs`` never sees either.
 
 The file is created on first use, not at install, so a Gateway that never opens
 the page never touches DEER_FLOW_HOME. Every query that a caller reaches names
@@ -96,6 +97,9 @@ class Store:
             db.execute("CREATE INDEX IF NOT EXISTS designs_owner ON designs(owner)")
             # Added after the first release, beside designs: never a column on it.
             db.execute("CREATE TABLE IF NOT EXISTS design_choices (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, choice TEXT NOT NULL, updated_at TEXT NOT NULL)")
+            # The last run a prompt started. Unlike designs.run_id it outlives the run, so the page
+            # can tell, after a reload or a reopen, whether that run left a version folder.
+            db.execute("CREATE TABLE IF NOT EXISTS design_runs (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, run_id TEXT NOT NULL, started_at TEXT NOT NULL)")
 
     # -- reading ---------------------------------------------------------------
 
@@ -155,6 +159,18 @@ class Store:
             row = db.execute("SELECT choice FROM design_choices WHERE design_id=?", (design_id,)).fetchone()
         return self._parse_choice(row[0]) if row is not None else None
 
+    def last_run(self, owner: str, design_id: str) -> dict[str, str] | None:
+        """The last run a prompt started, ``{id, started_at}``, kept after it ends; None before any.
+
+        A malformed row reads as no run, never as an error.
+        """
+        with closing(self.connect()) as db:
+            self._owned(db, owner, design_id)
+            row = db.execute("SELECT run_id, started_at FROM design_runs WHERE design_id=?", (design_id,)).fetchone()
+        if row is None or not all(isinstance(value, str) and value for value in (row[0], row[1])):
+            return None
+        return {"id": row[0], "started_at": row[1]}
+
     # -- for the middleware: bound to the run's conversation, not an owner -------
 
     def design_for_thread(self, design_id: str, thread_id: str) -> dict[str, Any] | None:
@@ -206,14 +222,19 @@ class Store:
             self._owned(db, owner, design_id, deleted=True)
             db.execute("DELETE FROM designs WHERE id=?", (design_id,))
 
-    def set_run(self, owner: str, design_id: str, run_id: str | None, *, choice: Mapping[str, str] | None = None) -> None:
+    def set_run(self, owner: str, design_id: str, run_id: str | None, *, choice: Mapping[str, str] | None = None, started_at: str | None = None) -> None:
         """Record the design's active run and, with ``choice``, what that run was started with.
 
+        A run also becomes the design's last run (``last_run``), started at
+        ``started_at`` (default now); clearing the active run with None keeps it.
         The choice goes to its own table and leaves ``designs.updated_at`` to the
         run: the list order and the page's thumbnail cache are keyed on it.
         """
+        stamp = now()
         with closing(self.connect()) as db, db:
             self._owned(db, owner, design_id)
-            db.execute("UPDATE designs SET run_id=?, updated_at=? WHERE id=?", (run_id, now(), design_id))
+            db.execute("UPDATE designs SET run_id=?, updated_at=? WHERE id=?", (run_id, stamp, design_id))
+            if run_id is not None:
+                db.execute("INSERT OR REPLACE INTO design_runs (design_id, run_id, started_at) VALUES (?,?,?)", (design_id, run_id, started_at or stamp))
             if choice:
                 self._put_choice(db, design_id, choice)

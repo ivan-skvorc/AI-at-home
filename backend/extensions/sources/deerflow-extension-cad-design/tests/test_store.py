@@ -15,8 +15,8 @@ def test_the_file_is_created_on_first_use_only(tmp_path):
     with sqlite3.connect(store.path) as db:
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         # Versions are the run's folders: a new file has no table for them. A design's run
-        # choice sits in a table of its own, never in a column on designs.
-        assert [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["designs", "design_choices"]
+        # choice and last run sit in tables of their own, never in columns on designs.
+        assert [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["designs", "design_choices", "design_runs"]
 
 
 def test_a_relative_path_is_refused():
@@ -40,6 +40,33 @@ def test_a_design_records_its_run(store):
     assert store.get_design("alice", "a" * 32)["run_id"] == "run-1"
     store.set_run("alice", "a" * 32, None)
     assert store.get_design("alice", "a" * 32)["run_id"] is None
+
+
+def test_the_last_run_outlives_the_run(store):
+    """After a reload or a reopen the page still learns which run went last and when it began."""
+    store.create_design("alice", "a" * 32, "One", "thread-1")
+    assert store.last_run("alice", "a" * 32) is None
+    store.set_run("alice", "a" * 32, "run-1", started_at="2026-12-05T07:00:00Z")
+    assert store.last_run("alice", "a" * 32) == {"id": "run-1", "started_at": "2026-12-05T07:00:00Z"}
+    # The run ends: the design is free again, and its last run stays.
+    store.set_run("alice", "a" * 32, None)
+    assert store.get_design("alice", "a" * 32)["run_id"] is None
+    assert store.last_run("alice", "a" * 32) == {"id": "run-1", "started_at": "2026-12-05T07:00:00Z"}
+    # The next run replaces it; without a start time it began now.
+    store.set_run("alice", "a" * 32, "run-2")
+    last = store.last_run("alice", "a" * 32)
+    assert last["id"] == "run-2" and last["started_at"] >= "2026-12-05T07:00:00Z" and last["started_at"].endswith("Z")
+    with pytest.raises(NotFound):
+        store.last_run("bob", "a" * 32)
+    # A malformed row reads as no run.
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE design_runs SET started_at=? WHERE design_id=?", ("", "a" * 32))
+    assert store.last_run("alice", "a" * 32) is None
+    # Purging the design takes its last run with it.
+    store.delete("alice", "a" * 32)
+    store.purge("alice", "a" * 32)
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT count(*) FROM design_runs").fetchone()[0] == 0
 
 
 def test_trash_restore_and_purge(store):
@@ -114,15 +141,22 @@ def test_a_file_from_the_first_release_keeps_working_unchanged(tmp_path):
         after = sorted(db.execute("SELECT type, name, sql FROM sqlite_master").fetchall())
         assert db.execute("SELECT count(*) FROM versions").fetchone()[0] == 0
         assert db.execute("SELECT head_version_id FROM designs WHERE id=?", ("b" * 32,)).fetchone()[0] is None
-    # The first release's objects are byte-identical, and the only addition is the choice table.
+    # The first release's objects are byte-identical, and the only additions are the choice and last-run tables.
     assert [entry for entry in after if entry in before] == before, "the first release's schema was altered"
-    assert [entry[:2] for entry in after if entry not in before] == [("index", "sqlite_autoindex_design_choices_1"), ("table", "design_choices")]
+    assert [entry[:2] for entry in after if entry not in before] == [
+        ("index", "sqlite_autoindex_design_choices_1"),
+        ("index", "sqlite_autoindex_design_runs_1"),
+        ("table", "design_choices"),
+        ("table", "design_runs"),
+    ]
+    assert store.last_run("alice", "b" * 32) is None
 
 
 def test_a_downgrade_still_reads_a_file_with_choices(tmp_path):
-    """An earlier release reads designs with SELECT * and its own field list; the new table is invisible to it."""
+    """An earlier release reads designs with SELECT * and its own field list; the new tables are invisible to it."""
     store = Store(tmp_path / "designs.sqlite")
     store.create_design("alice", "a" * 32, "One", "thread-1", choice={"model_name": "qwen3:8b"})
+    store.set_run("alice", "a" * 32, "run-1")
     with sqlite3.connect(store.path) as db:
         db.row_factory = sqlite3.Row
         (row,) = db.execute("SELECT * FROM designs").fetchall()

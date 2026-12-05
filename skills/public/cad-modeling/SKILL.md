@@ -86,8 +86,12 @@ for a part to print. In short:
 ## Step 3: Render each body
 
 ```bash
-python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render model.scad --design /mnt/user-data/outputs/<design> --print-layout
+python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render /mnt/user-data/workspace/<design>/model.scad --design /mnt/user-data/outputs/<design> --print-layout
 ```
+
+`--design` is the design folder, never a `v<N>`. Every command starts in
+`/mnt/user-data/workspace`, so a relative path lands there: write each path in
+full, as every command here does.
 
 Each render makes the next version folder, `/mnt/user-data/outputs/<design>/v<N>/`,
 with one STL per body, `assembly.glb` for the preview, `report.json` and the
@@ -95,7 +99,9 @@ with one STL per body, `assembly.glb` for the preview, `report.json` and the
 `layout="print"` into `v<N>/print/`. Read the summary: every body must render,
 be a closed solid and be one shell unless you meant otherwise. A `CLASH as
 modelled` means two bodies overlap where they sit. Exit 0 is clean, 1 means a
-check failed, 2 means the command could not run.
+check failed, 2 means the command could not run. Exit 2 made no usable version:
+fix its ERROR line and render again; never report a version, check or file that
+no command printed.
 
 ## Step 4: Check by numbers
 
@@ -105,7 +111,7 @@ the paths for putting the parts together and taking them apart.
 `references/checks.md` gives the format and what each line of the answer means.
 
 ```bash
-python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py check /mnt/user-data/outputs/<design> --poses poses.json --clearance 0.3
+python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py check /mnt/user-data/outputs/<design> --poses /mnt/user-data/workspace/<design>/poses.json --clearance 0.3
 ```
 
 Every `CLASH` is a defect until you can name why it is not (two bodies meant to
@@ -114,8 +120,10 @@ Fix the cause, render again, and check again: a fix often moves a clash
 somewhere else.
 
 Choosing a dimension: when one size decides between a clash and a fit (a hinge
-radius, a slot width), try several in one run with `cadkit.py study model.scad
---design /mnt/user-data/outputs/<design> --param r=8,10,12 --poses poses.json`.
+radius, a slot width), try several in one run with `cadkit.py study
+/mnt/user-data/workspace/<design>/model.scad --design
+/mnt/user-data/outputs/<design> --param r=8,10,12 --poses
+/mnt/user-data/workspace/<design>/poses.json`.
 It renders each value outside the versions, prints a row per value (clashes,
 smallest gap, volumes) and draws `compare.png`; set the value it picks and render.
 
@@ -127,10 +135,10 @@ python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py views /mnt/user-data/o
 
 Open both images with `view_image` and look: a feature on the wrong face, a
 floating or missing part, a thin neck, a hole that does not go through. Put
-sections through every joint, pin and slot. Add `--poses poses.json --pose
-"<name>" [--at <value>]` to look at the bodies in one pose. Without
-`view_image`, say that you could not look, and lean on the section planes the
-summary names.
+sections through every joint, pin and slot. Add `--poses
+/mnt/user-data/workspace/<design>/poses.json --pose "<name>" [--at <value>]`
+to look at the bodies in one pose. Without `view_image`, say that you could not
+look, and lean on the section planes the summary names.
 
 ## Step 6: Print and strength
 
@@ -160,7 +168,7 @@ change the clearance or the feature it names and say so.
 Write the assembly steps to `steps.md` beside the model, one step per paragraph.
 
 ```bash
-python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py guide /mnt/user-data/outputs/<design> --steps steps.md
+python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py guide /mnt/user-data/outputs/<design> --steps /mnt/user-data/workspace/<design>/steps.md
 python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py export /mnt/user-data/outputs/<design> --step --3mf --zip
 ```
 
@@ -168,8 +176,10 @@ python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py export /mnt/user-data/
 `export` reads every file back and packs `<design>-v<N>.zip` with a manifest; a
 `FAIL` line is a file that does not match its body, so fix it first. For a STEP
 the user will edit, rebuild that body in CadQuery in the container, save it as
-`v<N>/<body>-cq.step`, and prove it in that folder with `cadkit.py compare
-<body>.stl <body>-cq.step`; only a `PASS` joins the zip.
+`v<N>/<body>-cq.step`, and prove it with `cadkit.py compare
+/mnt/user-data/outputs/<design>/v<N>/<body>.stl
+/mnt/user-data/outputs/<design>/v<N>/<body>-cq.step`; only a `PASS` joins the
+zip.
 
 Present the files with `present_files`: the zip, `guide.pdf`, the print-layout
 STLs or the 3MF, the STEP, `model.scad`, and the two view images. Then report

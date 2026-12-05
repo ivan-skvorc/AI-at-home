@@ -47,7 +47,7 @@ async def test_a_refused_create_deletes_its_thread(designs, runs, monkeypatch):
 async def test_get_design_names_the_fixed_folder_and_the_host_mode(designs, runs, sandbox):
     design = await new_design(designs, runs)
     context = action_context("alice", runs)
-    assert await designs.get_design({"design_id": design["id"]}, context) == {"design": design, "folder": FOLDER, "container": False, "choice": None, "detailed": False, "log_full": False}
+    assert await designs.get_design({"design_id": design["id"]}, context) == {"design": design, "folder": FOLDER, "container": False, "choice": None, "last_run": None, "detailed": False, "log_full": False}
     # The Gateway hands every service the projected host policy when it starts.
     await sandbox.start(ExtensionRuntimeDeps(policy=HostPolicySnapshot(sandbox_container=True)))
     assert (await designs.get_design({"design_id": design["id"]}, context))["container"] is True
@@ -267,15 +267,67 @@ async def test_run_status_releases_the_design_once_the_run_ends(designs, runs):
     context = action_context("alice", runs)
     run = await designs.prompt({"design_id": design["id"], "text": "a plate"}, context)
     runs.status = "running"
-    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "running"}
+    started_at = designs.store.last_run("alice", design["id"])["started_at"]
+    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "running", "stop_reason": None, "started_at": started_at}
     assert designs.store.get_design("alice", design["id"])["run_id"] == run["run_id"]
     runs.status = "success"
     # Another run's end leaves the design's own run alone.
     await designs.run_status({"design_id": design["id"], "run_id": "run-other"}, context)
     assert designs.store.get_design("alice", design["id"])["run_id"] == run["run_id"]
     # A design without a log answers that it has no full log.
-    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "success", "log_full": False}
+    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "success", "stop_reason": None, "started_at": started_at, "log_full": False}
     assert designs.store.get_design("alice", design["id"])["run_id"] is None
+
+
+async def test_the_design_remembers_its_last_run_after_it_ends(designs, runs, monkeypatch):
+    """A reload or a reopen after the run still learns which run went last and when it began.
+
+    The page compares that start with its version folders' times to say plainly
+    when a run made no version, so the start is read before the host admits the
+    run: never later than the run's first file.
+    """
+    import deerflow_extension_cad_design.actions as actions
+
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    ticks = iter(range(0, 60, 9))
+    monkeypatch.setattr(actions, "now", lambda: f"2026-12-05T07:00:{next(ticks):02d}Z")
+    start = runs.start
+
+    async def slow_start(**kwargs):
+        # The host admits the run later than the page asked: the start is the earlier time.
+        actions.now()
+        return await start(**kwargs)
+
+    monkeypatch.setattr(runs, "start", slow_start)
+    run = await designs.prompt({"design_id": design["id"], "text": "a plate"}, context)
+    last_run = {"id": run["run_id"], "started_at": "2026-12-05T07:00:00Z"}
+    assert (await designs.get_design({"design_id": design["id"]}, context))["last_run"] == last_run
+    runs.status = "success"
+    assert (await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context))["started_at"] == "2026-12-05T07:00:00Z"
+    # The run has ended and the design is free; its last run stays for the next reopen.
+    assert designs.store.get_design("alice", design["id"])["run_id"] is None
+    assert (await designs.get_design({"design_id": design["id"]}, context))["last_run"] == last_run
+    # A run that is not the design's last one has no known start.
+    assert (await designs.run_status({"design_id": design["id"], "run_id": "run-other"}, context))["started_at"] is None
+    # A refused start leaves the last run as it was.
+    runs.refuse = (409, "busy")
+    with pytest.raises(AgentRunError):
+        await designs.prompt({"design_id": design["id"], "text": "again"}, context)
+    assert (await designs.get_design({"design_id": design["id"]}, context))["last_run"] == last_run
+
+
+@pytest.mark.parametrize("reason", ["loop_capped", "token_capped", "recursion_capped"])
+async def test_run_status_says_why_the_host_stopped_a_run(designs, runs, reason):
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    run = await designs.prompt({"design_id": design["id"], "text": "a plate"}, context)
+    runs.status, runs.stop_reason = "error", reason
+    assert (await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context))["stop_reason"] == reason
+    # An empty or malformed reason from the host reads as none.
+    for bad in ("", 7):
+        runs.stop_reason = bad
+        assert (await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context))["stop_reason"] is None
 
 
 async def test_cancel(designs, runs):

@@ -4,20 +4,33 @@ The brief rides the system message only on design runs (middleware.py), so
 ordinary conversations pay nothing for it. It is static text: the version
 folders are the record, and the brief tells the model to read the newest one
 instead of repeating it, which also keeps the system message cacheable.
+
+The page lists one folder, so the brief spells out every path in full: the
+skill and cadkit's help name other folders (``<design>``, ``stand``), and every
+command starts in /mnt/user-data/workspace, so a relative path or another name
+renders where the page never looks. It asks for ``present_files`` because the
+host ends a run that wrote outputs without presenting one of them as an error
+("Artifact delivery incomplete"), and for an answer that starts "No new
+version:" when no render reached the folder, because a Pro run's to-do
+reminder pushes the model to say it finished.
 """
 
 from __future__ import annotations
 
 from .constants import FOLDER, WORKING_FILE
 
+#: cadkit as the cad-modeling skill installs it in the CAD container.
+CADKIT = "/mnt/skills/public/cad-modeling/scripts/cadkit.py"
+
 DESIGN_BRIEF = f"""## Design page
-This conversation is a design on the user's Designs page. The page shows the newest version folder under {FOLDER}: its bodies in 3D, the view images, the checks and the files.
-Follow the cad-modeling skill (read /mnt/skills/public/cad-modeling/SKILL.md first) with these fixed paths:
+This conversation is a design on the user's Designs page, which shows only the newest version folder under {FOLDER} and sees no other folder.
+Follow the cad-modeling skill (read /mnt/skills/public/cad-modeling/SKILL.md first) with absolute paths only; its `<design>` and cadkit's example `stand` both mean `design` here:
 - Edit {WORKING_FILE} in place.
-- Render with `cadkit.py render {WORKING_FILE} --design {FOLDER} --print-layout`: each render is the next version the page shows.
+- Render with `python3 {CADKIT} render {WORKING_FILE} --design {FOLDER} --print-layout`: each render is the next version; `--design` never ends in v<N>.
 - Run check, views and print on {FOLDER}; export when the user asks for files or is happy.
-- Before you change anything, read the newest version's report.json.
-End each turn with what changed, which checks pass and what is left."""
+- Read the newest version's report.json before any change.
+- Before you answer, call `present_files` on files this turn wrote under {FOLDER}: the new version's model.scad, and its zip once exported.
+End each turn with what changed, which checks pass and what is left. If the turn should have made a version and no render printed `v<N>: ... -> {FOLDER}/v<N>`, begin with "No new version:" and why; never say done."""
 
 #: Added when the run cannot render in a per-thread CAD container (no container mode, or
 #: no bash tool): the page cannot work, and the model must not pretend it does or run the

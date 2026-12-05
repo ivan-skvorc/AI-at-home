@@ -25,6 +25,12 @@ a{color:var(--primary)}
 .banner{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
 .banner p{margin:0}
 .banner pre{margin:0;max-width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--background);overflow-x:auto;font:12px/1.5 ui-monospace,monospace}
+/* the preview pane's word on a run that made no version: above the panels, so phones see it */
+.outcome{flex:none;display:flex;flex-direction:column;gap:4px;max-height:14rem;overflow:auto}
+.outcome p{margin:0}
+.outcome ul{margin:0;padding-left:18px}
+.outcome li{overflow-wrap:anywhere}
+.outcome.added{background:color-mix(in oklch,var(--accent) 60%,var(--background))}
 /* list */
 .list{flex:1;overflow:auto;padding:16px;display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));align-content:start;margin:0;list-style:none}
 .card{border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0}

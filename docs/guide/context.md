@@ -74,6 +74,11 @@ call.
 In planning mode, if the original `write_todos` call is no longer visible,
 DeerFlow adds a reminder using the latest task statuses before the next model
 call. Skipped or failed compaction leaves the existing messages unchanged.
+When the model gives a final answer while todos are still open, DeerFlow sends
+it back with a hidden completion reminder, at most twice per run. The reminder
+asks it to continue, and to keep an item blocked by an error it cannot fix
+`in_progress` and say plainly what is blocked, never marking or reporting that
+item as completed.
 When loop detection, the run token budget, or a provider safety/output-length
 limit stops a run, unfinished todos are retained for a later user run; todo
 completion reminders do not restart model calls or tool execution after that stop.

@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-01, level 1, "Each design keeps its model, the whole design conversation, the detailed log and the Library export"
+Synced by change cycle: 2026-12-05, level 1, "A design run that makes no version says so and links what it wrote; one folder for renders; an honest Pro reminder"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
