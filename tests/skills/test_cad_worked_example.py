@@ -1,0 +1,229 @@
+"""The cad-modeling worked example and the CadQuery page run as written.
+
+references/example.md quotes a model, its poses, the cadkit commands and the
+lines cadkit prints; references/cadquery.md quotes a CadQuery template that
+rebuilds the example's lid. A page whose model no longer renders, or that
+quotes a line cadkit no longer prints, teaches the model a wrong answer to
+expect. The offline tests read the pages and cadkit's source; the end-to-end
+group renders the example and needs openscad, trimesh and manifold3d (and
+cadquery for the STEP), so Skill Review CI skips it the way it skips
+test_cadkit.py's. docker/sandbox-cad/smoke.sh renders the example in the image.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib.util
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SKILL = REPO_ROOT / "skills" / "public" / "cad-modeling"
+CADKIT = SKILL / "scripts" / "cadkit.py"
+EXAMPLE = SKILL / "references" / "example.md"
+CADQUERY = SKILL / "references" / "cadquery.md"
+WORKSPACE = "/mnt/user-data/workspace/box"
+DESIGN = "/mnt/user-data/outputs/box"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("cadkit_for_worked_example", CADKIT)
+    module = importlib.util.module_from_spec(spec)
+    # A scripts/__pycache__ would land in the committed skill tree, which the skill review scans.
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
+    return module
+
+
+cadkit = _load()
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8-sig")
+
+
+def _blocks(path: Path, language: str) -> list[str]:
+    return re.findall(rf"```{language}\n(.*?)```", _read(path), flags=re.DOTALL)
+
+
+def _quoted_lines(path: Path) -> list[str]:
+    """The lines a page quotes as cadkit's output: every line of its text blocks."""
+    return [line.rstrip() for block in _blocks(path, "text") for line in block.splitlines() if line.strip()]
+
+
+def _cadkit_commands(path: Path) -> list[list[str]]:
+    """The arguments of each cadkit command in a page's bash blocks."""
+    lines = [line for block in _blocks(path, "bash") for line in block.splitlines() if "cadkit.py " in line]
+    return [shlex.split(line.split("cadkit.py", 1)[1]) for line in lines]
+
+
+def _source_fragments() -> set[str]:
+    """The literal text of every string in cadkit.py, f-strings split at their fields."""
+    tree = ast.parse(_read(CADKIT))
+    texts = {node.value.strip() for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    return {text for text in texts if len(text) >= 5 and re.search("[A-Za-z]", text)}
+
+
+def _parser():
+    """cadkit's argparse tree, caught at parse_args as test_cad_modeling.py does."""
+
+    class Captured(Exception):
+        pass
+
+    def capture(self, *args, **kwargs):
+        raise Captured(self)
+
+    with mock.patch.object(argparse.ArgumentParser, "parse_args", capture):
+        try:
+            cadkit.main([])
+        except Captured as caught:
+            return caught.args[0]
+    raise AssertionError("cadkit.main did not build its parser")
+
+
+PARSER = _parser()
+
+
+# ---------------------------------------------------------------- offline
+
+
+def test_the_example_holds_one_model_one_poses_file_and_the_loop_on_absolute_paths():
+    (model,) = _blocks(EXAMPLE, "openscad")
+    (poses,) = _blocks(EXAMPLE, "json")
+    bodies = cadkit._bodies_of(model, None)
+    assert bodies == ["box", "lid"]
+    assert set(re.findall(r'part == "([^"]+)"', model)) - {"all"} == set(bodies)
+    assert re.search(r'^part = "all";', model, flags=re.MULTILINE) and re.search(r'^layout = "assembled";', model, flags=re.MULTILINE)
+    assert "module place(name)" in model and "$fn = " in model and "assert(" in model and "echo(" in model
+    data = json.loads(poses)
+    assert [pose["name"] for pose in data["poses"]] == ["seated", "lid lifts out"]
+    commands = _cadkit_commands(EXAMPLE)
+    assert [argv[0] for argv in commands] == ["render", "check", "print"]
+    for argv in commands:
+        args = PARSER.parse_args(argv)
+        for value in (getattr(args, "model", None), getattr(args, "design", None), getattr(args, "path", None), getattr(args, "poses", None)):
+            assert value is None or value.startswith((WORKSPACE, DESIGN)), argv
+    (compare,) = _cadkit_commands(CADQUERY)
+    args = PARSER.parse_args(compare)
+    assert (args.a, args.b) == (f"{DESIGN}/v1/lid.stl", f"{DESIGN}/v1/lid-cq.step")
+
+
+def test_the_poses_are_ones_cadkit_accepts(tmp_path):
+    path = tmp_path / "poses.json"
+    path.write_text(_blocks(EXAMPLE, "json")[0])
+    poses = cadkit._read_poses(path, ["box", "lid"])
+    assert poses["poses"][1]["sweep"]["steps"] == 11
+
+
+@pytest.mark.parametrize("page", [EXAMPLE, CADQUERY], ids=lambda path: path.name)
+def test_every_line_a_page_quotes_as_cadkit_output_has_words_cadkit_prints(page):
+    fragments = _source_fragments()
+    lines = _quoted_lines(page)
+    assert lines
+    for line in lines:
+        assert any(fragment in line for fragment in fragments), f"{page.name} quotes a line with no words from cadkit.py: {line}"
+
+
+def test_the_cadquery_page_stays_small_and_its_template_writes_the_editable_step():
+    assert CADQUERY.stat().st_size <= 3.5 * 1024
+    (template,) = _blocks(CADQUERY, "python")
+    compile(template, "cadquery.md", "exec")
+    assert f'OUT = "{DESIGN}/v1/lid-cq.step"' in template and "cq.exporters.export(" in template and "isValid()" in template
+
+
+# ---------------------------------------------------------------- end to end
+
+# The same condition and reason as test_cadkit.py's needs_cad, so CI skips both groups alike.
+E2E_MISSING = [name for name in ("trimesh", "manifold3d") if importlib.util.find_spec(name) is None] + ([] if shutil.which("openscad") else ["openscad"])
+needs_cad = pytest.mark.skipif(bool(E2E_MISSING), reason=f"end to end needs {', '.join(E2E_MISSING)} (the CAD sandbox image has them)")
+
+
+def _run(capsys, *argv) -> tuple[int, str]:
+    code = cadkit.main([str(arg) for arg in argv])
+    out, err = capsys.readouterr()
+    return code, out + err
+
+
+def _normal(text: str, tmp_path: Path) -> str:
+    """Output as the page writes it: the page's paths, and a render time that varies."""
+    text = text.replace(str(tmp_path / "workspace" / "box"), WORKSPACE).replace(str(tmp_path / "outputs" / "box"), DESIGN)
+    return re.sub(r"rendered in [\d.]+ s", "rendered in T s", text)
+
+
+def _example(tmp_path: Path) -> tuple[Path, Path, Path]:
+    work = tmp_path / "workspace" / "box"
+    work.mkdir(parents=True)
+    (work / "model.scad").write_text(_blocks(EXAMPLE, "openscad")[0])
+    (work / "poses.json").write_text(_blocks(EXAMPLE, "json")[0])
+    return work / "model.scad", work / "poses.json", tmp_path / "outputs" / "box"
+
+
+@needs_cad
+def test_the_example_renders_checks_and_breaks_as_the_page_says(tmp_path, capsys):
+    model, poses, design = _example(tmp_path)
+    outputs = []
+    # Right: the page's three commands, each exit 0.
+    code, out = _run(capsys, "render", model, "--design", design, "--print-layout")
+    assert code == 0, out
+    report = json.loads((design / "v1" / "report.json").read_text())
+    for name in ("box", "lid"):
+        assert report["bodies"][name]["watertight"] and report["bodies"][name]["shells"] == 1, name
+    assert report["assembled"]["clashes"] == [] and report["echo"]
+    outputs.append(out)
+    code, out = _run(capsys, "check", design, "--poses", poses, "--clearance", "0.2")
+    assert code == 0 and "PASS: no overlap in any state" in out, out
+    outputs.append(out)
+    code, out = _run(capsys, "print", design)
+    assert code == 0, out
+    outputs.append(out)
+    # Broken, in the page's order: the lid drawn into the rim, the lip short of the plate, an assert.
+    code, out = _run(capsys, "render", model, "--design", design, "-D", "seat=-0.5")
+    assert code == 1 and "CLASH as modelled: box / lid" in out, out
+    outputs.append(out)
+    code, out = _run(capsys, "check", design, "--poses", poses, "--clearance", "0.2")
+    assert code == 1, out
+    outputs.append(out)
+    code, out = _run(capsys, "render", model, "--design", design, "-D", "join=-0.1")
+    assert code == 0 and "2 separate shells" in out, out
+    outputs.append(out)
+    code, out = _run(capsys, "render", model, "--design", design, "-D", "slip=-0.3")
+    assert code == 2 and "Assertion '(slip > 0)' failed" in out, out
+    outputs.append(out)
+    answers = _normal("\n".join(outputs), tmp_path)
+    for line in _quoted_lines(EXAMPLE):
+        assert _normal(line, tmp_path) in answers, f"example.md quotes a line cadkit did not print: {line}"
+
+
+@needs_cad
+def test_the_cadquery_template_writes_a_step_that_compare_passes(tmp_path, capsys):
+    pytest.importorskip("cadquery")
+    model, _, design = _example(tmp_path)
+    code, out = _run(capsys, "render", model, "--design", design)
+    assert code == 0, out
+    (template,) = _blocks(CADQUERY, "python")
+    step = design / "v1" / "lid-cq.step"
+    script = tmp_path / "lid_cq.py"
+    script.write_text(template.replace(f"{DESIGN}/v1/lid-cq.step", str(step)))
+    run = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=300, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    assert run.returncode == 0, run.stderr
+    # The template's own comment says what it prints.
+    claimed = [line[2:] for line in template.splitlines() if line.startswith("# valid") or line.startswith("# bbox")]
+    assert claimed and run.stdout.splitlines() == claimed
+    code, out = _run(capsys, "compare", design / "v1" / "lid.stl", step)
+    assert code == 0, out
+    for line in _quoted_lines(CADQUERY):
+        assert line.strip() in out, line

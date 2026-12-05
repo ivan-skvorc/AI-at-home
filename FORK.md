@@ -7904,3 +7904,107 @@ codes; check detection; the digest's verdict on each failure shape, the exit
 status outranking the text; no process or network imports), and
 `test_shipped_subagent_kinds.py`'s no-shell line on the stock sandbox. No checklist row: both run in CI and
 fail loudly, and the token cost is inside the context-fit critical check.
+
+### 61. CAD: cadkit does the arithmetic, and the shared skill pass
+
+The owner asked for more skills and improvements for the CAD design module, with
+anything not directly implementable listed. A research pass on 2026-12-05 read
+published CAD-agent work (CADSmith's spec-then-check loop, the CADTests evaluation,
+AgentsCAD's orientation tools, FunCAD-Harness, Son et al.'s FEA feedback) against
+the 2026-12-01 report in `docs/skill-library/cad/report.md`. Its common finding:
+the gains come from deterministic checks the model reads, and from short idiom and
+worked-example pages, not from a longer prompt. This section lands the report's
+"shared skill pass" (roadmap item 69, first phase) and the cadkit commands that
+move the model's hand work into code; roadmap items 76–78 hold the rest.
+
+**cadkit, four new commands and two new behaviours**
+(`skills/public/cad-modeling/scripts/cadkit.py`):
+
+- `render` now says what changed since the version before (`since v3: ...`),
+  warns when `model.scad` and the `-D` values repeat that version byte for byte
+  (`the edit did not land`), and exits 1 with a `DEFECT` line on the OpenSCAD
+  2021.01 warnings that exit 0 yet drop part of the model: an unknown module,
+  variable or function, a 2D shape in a 3D body, a variable set twice, an
+  undefined operation, an argument a module does not take, in the assembled
+  render and in the print layout, each listed once. Before this, a version with
+  an `Ignoring unknown module` line passed. The edit counts as lost only when
+  the bodies are unchanged too, so a change in an included file is seen.
+- `spec` checks the numbered requirements in `spec.json` (sizes with a
+  tolerance, minimum and maximum sizes, shells, closed, volume, solid mass) and
+  prints a `SPEC OK`/`SPEC FAIL` line per value. It reads only `report.json`,
+  so it needs no mesh library.
+- `check --stability [--load x,y,z:N | body@x,y,z:N]` combines the solid bodies'
+  centres of mass with the user's loads in every pose state and fails with
+  `TIPS` when the centre leaves the footprint (the hull of the faces lying flat
+  on the lowest level), when nothing lies flat (a ball, a part on its edge), or
+  when under 5 degrees of tilt would tip it: a faceted roller stands on one
+  narrow facet in the model and rolls off it in use. A body that is not a
+  closed solid has no weight, so the check refuses rather than leave it out.
+  The skill runs it on every check.
+- `section` gives each cut's area, centroid, second moments and section modulus
+  per in-plane axis, and its holes; a text-only model reads it in place of the
+  images, and `calc` takes its `I` and `c`.
+- `calc beam|snap|pin|flex` works out `strength.md`'s formulas and prints each
+  step, the limit and PASS or FAIL against a safety factor of 3 (5 with
+  `--cycled`, 10 with `--fatigue`). Its material table (`MATERIALS`) is the page's table; a test
+  keeps them equal.
+- `orient --body` tries each flat face of the body's hull as the face on the
+  bed and ranks them by unsupported area, bed contact and height, printing the
+  `place()` line for each. The angles are rebuilt through `_step_matrix` before
+  scoring, so the line printed is the line measured (AgentsCAD: models
+  "hallucinated rotation angles" without such a tool).
+
+**The waiver pin decides how cadkit can change.** Skill Review CI rates
+cadkit's three `subprocess.run` calls as errors, waived in
+`.github/skill-review-waivers.v1.json` by file hash *and line*, and only the
+base revision's manifest can waive. So the new code adds no `subprocess` call,
+`render` and `check` grew by wrapping (`cmd_render_checked`, `cmd_check_all`)
+rather than by edits above line 977, and the docstring was rewrapped to keep
+lines 427, 509 and 977 where they were. The change landed as two pull
+requests: a manifest-only one adding the new hash to
+`preapproved_file_sha256s`, then this one. Items 76–78 follow the same order.
+
+**The shared skill pass** (report recommendations; item 69's first phase):
+
+- `SKILL.md` rewritten under its 10 KiB cap: requirements become `spec.json`
+  with sourced product sizes (rec 5, 13), a parse before every render (rec 1),
+  every new command in its step, countable fix rules (rec 6: attempt three on
+  the same check stops and asks; never loosen a check), a parameters line and
+  an honest hand-off (rec 13).
+- `references/openscad.md`: an "OpenSCAD is not Python" card and the parse
+  command, each claim run on 2021.01 (rec 2, 1); `assert()` and `echo()` in the
+  template (rec 9); lettering by stroke width.
+- `references/example.md`: one worked two-body design with its poses and the
+  real cadkit output, right and broken (rec 7); an end-to-end test renders it
+  and `smoke.sh` runs it in the image.
+- `references/cadquery.md`: the editable-STEP branch, each fact run on
+  CadQuery 2.7.0 (rec 11).
+- `references/elements.md` (new) and `strength.md`, `fdm.md`: bearings,
+  magnets, dowel pins, print-in-place hinges, slides, flexures and living
+  hinges, threads, gears; snap fits with tapered arms and forces, fatigue,
+  creep and heat limits, a print recipe for tight factors; the knife edge,
+  sealed cavities, parts larger than the bed and polygon hole compensation.
+  Sources for every number are in `docs/cad-reference-sources.md`.
+- `references/checks.md`: what each new line means, the `spec.json` format,
+  poses taken from echoed variables and proven able to fail with a negative
+  clearance in `study` (rec 9; zero only touches, which reads as `tight`).
+
+**What it costs.** Nothing fixed: no design-brief text changed, so
+`test_context_fit_critical.py` is untouched, and a request that is not a design
+run pays nothing. On demand, `SKILL.md` is the same size, and the references
+grew (`checks.md` from 6.6 to about 11 KB); a 32K local model reads them at
+their step, which is item 69's compact path to trim. cadkit's new output is a
+few lines per command.
+
+Pinned by `tests/skills/test_cadkit.py` (defect warnings, the change line,
+spec, section against the textbook, calc's working, orientation angles round
+trip, stability with loads that move with a body; end to end: a pasted
+`orient` line prints clean), `tests/skills/test_cad_modeling.py` (every command
+and flag the pages quote is cadkit's, each command once in `SKILL.md` with
+absolute paths, `MATERIALS` equals `strength.md`), the reference tests
+`test_cad_elements.py`, `test_cad_worked_example.py` and
+`test_cad_openscad_card.py`, and `backend/tests/test_skill_review_waivers.py`
+(the preapproved hash). No checklist row: Skill Review CI runs these tests; the
+end-to-end ones skip there without OpenSCAD, so run them where it is installed
+(`docs/guide/cad-design.md`). The Sandbox CAD Image workflow runs `smoke.sh`,
+which now renders the worked example in the image.

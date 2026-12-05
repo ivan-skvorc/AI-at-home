@@ -8,20 +8,19 @@ description: Use this skill when the user asks for a physical part, mechanism or
 ## Overview
 
 You design the part as parametric OpenSCAD and prove it on the model before
-anyone prints it. `scripts/cadkit.py` does the mechanical work inside the
-container: it renders every body to its own STL, measures the bodies, checks
-them against each other in every pose, draws sections and a shaded render,
-checks the print layout and runs a slicer, writes STEP and 3MF and reads each
-back, and makes a guide and a zip to deliver. You decide what to build, read
-every result, and fix what failed.
+anyone prints it. `scripts/cadkit.py` does the mechanical work and the
+arithmetic inside the container: it renders every body to its own STL, measures
+the bodies against the requirements, checks them against each other in every
+pose, draws sections and a shaded render, checks the print layout and runs a
+slicer, works out loads, writes STEP and 3MF and reads each back, and makes a
+guide and a zip. You decide what to build, read every result, and fix what
+failed. Every version runs the same loop until every check passes or a check
+shows the idea cannot work:
 
-Every version runs the same loop, and you keep running it until every check
-passes or a check shows the idea cannot work:
-
-1. propose the mechanism and get the user's pick;
+1. requirements, the concept, the user's pick;
 2. write the OpenSCAD;
-3. render each body;
-4. check by numbers: clashes and gaps in every pose and through every swing;
+3. render each body and compare it with the requirements;
+4. check by numbers: clashes and gaps in every pose and swing;
 5. check by eye: sections and a shaded render;
 6. check print and strength;
 7. fix what failed and go back to 3;
@@ -48,24 +47,26 @@ Use the image's own `python3`. A virtual environment without
 
 ## Step 1: Requirements and the concept
 
-Write the requirements down as a numbered list the user can see: sizes, loads
-(a 2.5 kg tablet), what moves and how far, what it must fit. Mark what cannot be
-checked here (real strength, the fit to a real object) as not checked.
+Number the requirements where the user sees them: sizes, loads (a 2.5 kg
+tablet), what moves and how far, what it must fit. When it fits a real product,
+take its sizes from one `web_search` and `web_fetch`, and put the source in a
+comment beside the variable; list every other size as an assumption. Write the
+measurable ones to `/mnt/user-data/workspace/<design>/spec.json`
+(`references/checks.md`). Mark what cannot be checked here (real strength, the
+fit to a real object) as not checked.
 
 For anything that moves or carries a load, settle the concept by numbers before
-any code: a tipping check (centre of mass inside the footprint at every
-position), the force on each link, the travel. Offer two or three mechanisms
-when they differ in a way the user would care about (slots or a lead screw, a
-twist lock or a latch), one line each with the number that separates them, and
-ask the user to pick. Ask at most three questions in one message, only about
-what decides the shape; never ask for printer facts. Choose the rest, list them
-as assumptions, and build a draft: a picture is corrected faster than a
-question is answered.
+any code: the force on each link, the travel, whether it tips. Offer two or
+three mechanisms when they differ in a way the user would care about, one line
+each with the number that separates them, and ask the user to pick. Ask at most
+three questions, only about what decides the shape; never ask for printer facts.
+Choose the rest, list them as assumptions, and build a draft.
 
 ## Step 2: Write the OpenSCAD
 
-Read `references/openscad.md` before the first file, and `references/fdm.md`
-for a part to print. In short:
+Read `references/openscad.md` and `references/example.md` before the first
+file; `references/fdm.md` for a part to print, `references/elements.md` for
+bearings, magnets, threads, gears, hinges and slides. In short:
 
 - Millimetres, Z up. Every dimension and clearance is a named variable at the
   top. Each body is its own module, drawn where it sits in use.
@@ -82,11 +83,14 @@ for a part to print. In short:
   edit it in place; every render copies it into its version folder.
 - No `include`, `use` or `import` of files you did not write in this
   conversation.
+- Parse it before every render, as `references/openscad.md` shows: every
+  ERROR and WARNING line is a defect to fix first.
 
 ## Step 3: Render each body
 
 ```bash
 python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render /mnt/user-data/workspace/<design>/model.scad --design /mnt/user-data/outputs/<design> --print-layout
+python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py spec /mnt/user-data/outputs/<design> --spec /mnt/user-data/workspace/<design>/spec.json
 ```
 
 `--design` is the design folder, never a `v<N>`. Every command starts in
@@ -95,37 +99,31 @@ full, as every command here does.
 
 Each render makes the next version folder, `/mnt/user-data/outputs/<design>/v<N>/`,
 with one STL per body, `assembly.glb` for the preview, `report.json` and the
-`.scad` it was made from. `--print-layout` also renders every body with
-`layout="print"` into `v<N>/print/`. Read the summary: every body must render,
-be a closed solid and be one shell unless you meant otherwise. A `CLASH as
-modelled` means two bodies overlap where they sit. Exit 0 is clean, 1 means a
-check failed, 2 means the command could not run. Exit 2 made no usable version:
-fix its ERROR line and render again; never report a version, check or file that
-no command printed.
+`.scad` it was made from; `--print-layout` adds `v<N>/print/`. Every body must
+render, be a closed solid and be one shell unless you meant otherwise. `since
+v<N>` says what changed; `the edit did not land` means read the file again. Exit 0
+is clean, 1 means a check failed, 2 means the command could not run. Exit 2 made
+no usable version: fix its ERROR line and render again; never report a version,
+check or file that no command printed. `spec` prints a `SPEC FAIL` line per
+requirement the model misses: fix the model, not the spec.
 
 ## Step 4: Check by numbers
 
 Write `poses.json` next to the model with every way the bodies sit and move:
-each slot or detent, both ends of every swing, a sweep through each range, and
-the paths for putting the parts together and taking them apart.
-`references/checks.md` gives the format and what each line of the answer means.
+each slot or detent, both ends and a sweep of every swing, and the paths for
+putting the parts together and taking them apart (`references/checks.md`).
 
 ```bash
-python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py check /mnt/user-data/outputs/<design> --poses /mnt/user-data/workspace/<design>/poses.json --clearance 0.3
+python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py check /mnt/user-data/outputs/<design> --poses /mnt/user-data/workspace/<design>/poses.json --clearance 0.3 --stability
 ```
 
-Every `CLASH` is a defect until you can name why it is not (two bodies meant to
-be one, listed under `ignore`). Read `tight` gaps against the fit you intended.
-Fix the cause, render again, and check again: a fix often moves a clash
-somewhere else.
-
-Choosing a dimension: when one size decides between a clash and a fit (a hinge
-radius, a slot width), try several in one run with `cadkit.py study
-/mnt/user-data/workspace/<design>/model.scad --design
+Every `CLASH` is a defect until you can name why it is not (listed under
+`ignore`). Read `tight` gaps against the fit you intended, and `TIPS` as a
+stand that falls over; add the user's load with `--load`. When one size decides
+between a clash and a fit, try several in one run:
+`cadkit.py study /mnt/user-data/workspace/<design>/model.scad --design
 /mnt/user-data/outputs/<design> --param r=8,10,12 --poses
-/mnt/user-data/workspace/<design>/poses.json`.
-It renders each value outside the versions, prints a row per value (clashes,
-smallest gap, volumes) and draws `compare.png`; set the value it picks and render.
+/mnt/user-data/workspace/<design>/poses.json`, then set the value it picks.
 
 ## Step 5: Check by eye
 
@@ -134,11 +132,11 @@ python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py views /mnt/user-data/o
 ```
 
 Open both images with `view_image` and look: a feature on the wrong face, a
-floating or missing part, a thin neck, a hole that does not go through. Put
-sections through every joint, pin and slot. Add `--poses
-/mnt/user-data/workspace/<design>/poses.json --pose "<name>" [--at <value>]`
-to look at the bodies in one pose. Without `view_image`, say that you could not
-look, and lean on the section planes the summary names.
+floating part, a thin neck, a hole that does not go through. Put sections
+through every joint, pin and slot; `--poses` with `--pose "<name>"` draws one
+pose. Without `view_image`, read
+`cadkit.py section /mnt/user-data/outputs/<design> --at z=5,y=0` instead: each
+cut's area, holes and their centres, as numbers.
 
 ## Step 6: Print and strength
 
@@ -146,22 +144,23 @@ look, and lean on the section planes the summary names.
 python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py print /mnt/user-data/outputs/<design> --slice
 ```
 
-It checks the print layout: bed contact, overhangs, bridges and one-sided
-ledges, thin walls, gaps between bodies printed together, the bed size, and
-slices without supports for grams and time. Fix every `PROBLEM`, or tell the
-user why it stays. For a joint or fit that matters, cut it out with `cadkit.py
-testpiece /mnt/user-data/outputs/<design> --box x0,y0,z0,x1,y1,z1` and offer
-those pieces as a short print to try first. Then work out the loads by hand with
-`references/strength.md`: for each part that carries load, the force, the
-stress, the material's limit and the safety factor. Write the arithmetic down.
+Fix every `PROBLEM`, or tell the user why it stays. For a body that prints
+badly, `cadkit.py orient /mnt/user-data/outputs/<design> --body <body>` ranks
+the ways down and prints the `place()` line for each. For a joint that matters,
+`cadkit.py testpiece /mnt/user-data/outputs/<design> --box x0,y0,z0,x1,y1,z1`
+cuts it out for a short print first. For each part that carries load, work the
+force, stress and safety factor with `cadkit.py calc beam --force 24.5 --length
+40 --rect 10,4` (and `snap`, `pin`, `flex`), as `references/strength.md` says.
 
 ## Step 7: Fix and render again
 
 Say the cause in one sentence, change that, and run steps 3 to 6 again. Keep a
-short log: version, what changed, which check drove it. When the same failure
-comes back, your change did not reach its cause: build the feature another way.
-When the user reports a real print, that report outranks every model check:
-change the clearance or the feature it names and say so.
+log: version, what changed, which check drove it. Keep every size in the top
+block, so a fix is one edit. Fix the geometry, never the check: add no `ignore`
+pair and loosen no flag unless a requirement sets the value, and say so. Count
+attempts per failing check: after the third version fails the same check, stop,
+show the line and the three changes, and ask. A real print the user reports
+outranks every model check: change the clearance it names and say so.
 
 ## Step 8: Deliver
 
@@ -172,24 +171,22 @@ python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py guide /mnt/user-data/o
 python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py export /mnt/user-data/outputs/<design> --step --3mf --zip
 ```
 
-`guide` writes `guide.pdf`: parts, a page per body, the steps, the checks.
-`export` reads every file back and packs `<design>-v<N>.zip` with a manifest; a
-`FAIL` line is a file that does not match its body, so fix it first. For a STEP
-the user will edit, rebuild that body in CadQuery in the container, save it as
-`v<N>/<body>-cq.step`, and prove it with `cadkit.py compare
-/mnt/user-data/outputs/<design>/v<N>/<body>.stl
+`export` reads every file back; a `FAIL` line is a file that does not match its
+body, so fix it first. For a STEP the user will edit, rebuild that body in
+CadQuery (`references/cadquery.md`), save it as `v<N>/<body>-cq.step`, and prove
+it with `cadkit.py compare /mnt/user-data/outputs/<design>/v<N>/<body>.stl
 /mnt/user-data/outputs/<design>/v<N>/<body>-cq.step`; only a `PASS` joins the
 zip.
 
-Present the files with `present_files`: the zip, `guide.pdf`, the print-layout
-STLs or the 3MF, the STEP, `model.scad`, and the two view images. Then report
-in this order:
+Present with `present_files`: the zip, `guide.pdf`, the print-layout STLs or
+the 3MF, the STEP, `model.scad` and the two view images. Then report:
 
-- **Build**: the bodies, the version, what each version changed and why.
-- **Checks by numbers**: poses and sweeps checked, clashes found and fixed, the
-  smallest gap.
+- **Build**: the bodies, the version, what each version changed and why; a
+  dropped or shrunk feature is a different design, so say so.
+- **Checks by numbers**: each requirement against its `spec` line, poses and
+  sweeps checked, clashes found and fixed, the smallest gap.
 - **Checks by eye**: what the sections and the render showed.
-- **Print and strength**: grams and time from the slicer, overhangs, the loads
-  and safety factors.
+- **Print and strength**: grams and time, overhangs, loads and safety factors.
+- **Parameters**: the five to eight variables the user may change.
 - **Limit**: every figure is a check on the model, not on a print. Ask for the
   print's result; it decides the next clearance.

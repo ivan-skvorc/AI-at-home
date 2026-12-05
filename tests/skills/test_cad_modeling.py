@@ -27,7 +27,16 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "skills" / "public" / "cad-modeling"
 CADKIT = SKILL / "scripts" / "cadkit.py"
-PAGES = ["SKILL.md", "references/checks.md", "references/fdm.md", "references/openscad.md", "references/strength.md"]
+PAGES = [
+    "SKILL.md",
+    "references/cadquery.md",
+    "references/checks.md",
+    "references/elements.md",
+    "references/example.md",
+    "references/fdm.md",
+    "references/openscad.md",
+    "references/strength.md",
+]
 
 
 def _read(path: Path) -> str:
@@ -95,10 +104,7 @@ def test_the_skill_is_named_after_its_directory_and_says_it_needs_the_container(
 def test_the_skill_holds_its_pages_and_one_script():
     assert sorted(path.relative_to(SKILL).as_posix() for path in SKILL.rglob("*") if path.is_file()) == [
         "SKILL.md",
-        "references/checks.md",
-        "references/fdm.md",
-        "references/openscad.md",
-        "references/strength.md",
+        *(page for page in PAGES if page != "SKILL.md"),
         "scripts/cadkit.py",
     ]
 
@@ -157,7 +163,7 @@ def _flags(text: str) -> list[str]:
 
 def test_every_quoted_command_and_flag_is_one_cadkit_takes():
     quoted = _quoted_commands()
-    assert {command for _, command, _ in quoted} == set(COMMANDS) == {"render", "check", "views", "print", "export", "guide", "study", "testpiece", "compare"}
+    assert {command for _, command, _ in quoted} == set(COMMANDS) == {"render", "check", "views", "print", "export", "guide", "study", "testpiece", "compare", "spec", "section", "calc", "orient"}
     for where, command, rest in quoted:
         assert command in COMMANDS, f"{where}: cadkit.py {command}"
         for flag in _flags(rest):
@@ -183,7 +189,7 @@ def test_every_flag_in_inline_code_belongs_to_one_cadkit_command():
 WORKSPACE = "/mnt/user-data/workspace/<design>/"
 DESIGN = "/mnt/user-data/outputs/<design>"
 #: The arguments of cadkit's commands that name a file or a folder, and where each belongs.
-PATH_ARGUMENTS = {"model": WORKSPACE, "poses": WORKSPACE, "steps": WORKSPACE, "design": DESIGN, "path": DESIGN, "a": DESIGN, "b": DESIGN}
+PATH_ARGUMENTS = {"model": WORKSPACE, "poses": WORKSPACE, "steps": WORKSPACE, "spec": WORKSPACE, "design": DESIGN, "path": DESIGN, "a": DESIGN, "b": DESIGN}
 
 
 def _skill_command_lines() -> list[list[str]]:
@@ -199,13 +205,18 @@ def test_the_skill_runs_each_command_on_the_design_folder_and_cadkit_parses_it(n
     assert "/mnt/user-data/outputs/<design>/v<N>/" in skill and "/mnt/user-data/workspace/<design>/model.scad" in skill
     lines = _skill_command_lines()
     # The guide goes first so the zip that export packs holds it.
-    assert [argv[0] for argv in lines] == ["render", "check", "views", "print", "guide", "export"]
+    assert [argv[0] for argv in lines] == ["render", "spec", "check", "views", "print", "guide", "export"]
     for argv in lines:
         try:
             args = PARSER.parse_args(argv)
         except SystemExit:
             pytest.fail(f"cadkit.py does not parse: {' '.join(argv)}")
         assert (args.design if args.command == "render" else args.path) == "/mnt/user-data/outputs/<design>"
+        if args.command == "spec":
+            assert args.spec == "/mnt/user-data/workspace/<design>/spec.json"
+        if args.command == "check":
+            # The tipping check rides every check, so a stand that falls over fails before it is printed.
+            assert args.stability and args.poses
         if getattr(args, "sections", None):
             assert cadkit._parse_sections(args.sections, {})
     export = PARSER.parse_args(lines[-1])
@@ -213,10 +224,14 @@ def test_the_skill_runs_each_command_on_the_design_folder_and_cadkit_parses_it(n
 
 
 def test_the_commands_the_skill_names_in_its_prose_parse_on_the_design_folder(numpy_only):
-    """study, testpiece and compare appear in sentences, not code blocks; each still parses as written."""
+    """study, testpiece, compare, section, orient and calc appear in sentences, not code blocks; each parses as written."""
     flat = " ".join(_read(SKILL / "SKILL.md").split())
-    quoted = {match.group(1): match.group(0) for match in re.finditer(r"`cadkit\.py (study|testpiece|compare) ([^`]+)`", flat)}
-    assert set(quoted) == {"study", "testpiece", "compare"}
+    quoted = {match.group(1): match.group(0) for match in re.finditer(r"`cadkit\.py (study|testpiece|compare|section|orient|calc) ([^`]+)`", flat)}
+    assert set(quoted) == {"study", "testpiece", "compare", "section", "orient", "calc"}
+    for command in ("section", "orient", "calc"):
+        args = PARSER.parse_args(shlex.split(quoted[command].strip("`").split("cadkit.py", 1)[1]))
+        assert getattr(args, "path", DESIGN) == DESIGN, command
+    assert PARSER.parse_args(shlex.split(quoted["calc"].strip("`").split("cadkit.py", 1)[1])).kind == "beam"
     study = PARSER.parse_args(shlex.split(quoted["study"].strip("`").split("cadkit.py", 1)[1]))
     assert study.design == "/mnt/user-data/outputs/<design>" and cadkit._parse_param(study.param, study.define)[0] == "r"
     testpiece = PARSER.parse_args(shlex.split(quoted["testpiece"].strip("`").split("cadkit.py", 1)[1]))
@@ -252,7 +267,7 @@ def test_every_path_the_skill_hands_cadkit_is_absolute():
         # A v<N> as the design would put the next render in v<N>/v1, which the page never lists.
         assert not re.search(r"/v(?:\d+|<N>)/?$", getattr(args, "design", "") or ""), argv
     # A flag quoted on its own, like the pose for views, names its file in full too.
-    for flag, value in re.findall(r"(--poses|--steps|--design)\s+([^\s`]+)", skill):
+    for flag, value in re.findall(r"(--poses|--steps|--design|--spec)\s+([^\s`]+)", skill):
         assert value.startswith("/mnt/user-data/"), f"SKILL.md: {flag} {value}"
 
 
@@ -332,6 +347,17 @@ QUOTED = [
     "bounding boxes by at most",
     "symmetric difference",
     "largest surface deviation",
+    "the edit did not land",
+    "DEFECT: ",
+    "OpenSCAD warning(s)",
+    "SPEC OK",
+    "SPEC FAIL",
+    "TIPS at [",
+    "outside the footprint",
+    "smallest margin",
+    "bed contact",
+    "unsupported",
+    "cuts nothing",
 ]
 
 
@@ -383,3 +409,29 @@ def test_every_hole_in_the_fdm_table_clears_its_metal_part():
     for column in next(iter(rows.values())):
         values = [row[column] for row in rows.values()]
         assert values == sorted(values) and len(set(values)) == len(values), column
+
+
+# ---------------------------------------------------------------- strength.md and calc
+
+
+def test_calc_works_with_the_material_values_strength_md_states():
+    """calc's MATERIALS is strength.md's table: the low end of the tensile range, shear, E and the snap strains."""
+    page = _read(SKILL / "references" / "strength.md")
+    header = next(line for line in page.splitlines() if line.startswith("| Material |"))
+    columns = [cell.strip() for cell in header.strip("|").split("|")]
+    rows = {}
+    for line in page.splitlines():
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if line.startswith("| ") and len(cells) == len(columns) and cells[0] not in ("Material", "---"):
+            row = dict(zip(columns, cells))
+            numbers = {name: [float(v) for v in re.findall(r"\d+(?:\.\d+)?", value)] for name, value in row.items()}
+            for material in (m.strip() for m in row["Material"].split("/")):
+                rows[material] = numbers
+    assert set(rows) == set(cadkit.MATERIALS)
+    for material, values in cadkit.MATERIALS.items():
+        row = rows[material]
+        assert values["tensile"] == row["Tensile strength"][0], material
+        assert values["shear"] == next(v for k, v in row.items() if k.startswith("Shear"))[-1], material
+        assert values["E"] == row["Young's modulus"][0] * 1000, material
+        once, repeated = row["Snap strain, once / repeated"]
+        assert (values["snap_once"], values["snap_repeated"]) == (pytest.approx(once / 100), pytest.approx(repeated / 100)), material

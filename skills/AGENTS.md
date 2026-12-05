@@ -9,7 +9,9 @@ run in Skill Review CI, independent of package review.
   tag-neutralized, and raw payloads stay in tool artifacts.
 - **CI waivers are in `.github/skill-review-waivers.v1.json`.** Only the
   manifest from the trusted base revision can suppress a run, and a blocker
-  finding cannot be waived.
+  finding cannot be waived. A waiver matches the file's hash and the finding's
+  line, so a change to a waived script keeps those lines in place and lands
+  after a manifest-only pull request preapproves its new hash (FORK.md §61).
 - **Read `SKILL.md` as `utf-8-sig` and write text resources as `utf-8`.** The
   platform locale is not reliable, and a leading BOM would become part of the
   content.
