@@ -9,7 +9,7 @@ from typing import Any
 
 from deerflow.persistence.managed_subagents import ManagedSubagentDefinition, get_managed_subagent_store
 from deerflow.sandbox.security import is_host_bash_allowed
-from deerflow.subagents.builtins import BUILTIN_SUBAGENTS
+from deerflow.subagents.builtins import BUILTIN_SUBAGENTS, YIELDING_BUILTINS
 from deerflow.subagents.config import SubagentConfig
 
 logger = logging.getLogger(__name__)
@@ -111,7 +111,8 @@ def get_subagent_config(name: str, *, app_config: Any | None = None) -> Subagent
     """Get a subagent configuration by name, with config.yaml overrides applied.
 
     Resolution order (mirrors Codex's config layering):
-    1. Built-in subagents (general-purpose, bash)
+    1. Built-in subagents (general-purpose, bash, and the fork's kinds, which
+       yield to a custom or managed definition of the same name)
     2. Custom subagents from config.yaml custom_agents section
     3. Enabled administrator-managed subagents
     4. Per-agent overrides from config.yaml agents section (timeout, max_turns, model, thinking_enabled, reasoning_effort, skills)
@@ -125,6 +126,13 @@ def get_subagent_config(name: str, *, app_config: Any | None = None) -> Subagent
     """
     # Step 1: Look up built-in, then fall back to custom_agents
     config = BUILTIN_SUBAGENTS.get(name)
+    is_builtin = config is not None
+    if name in YIELDING_BUILTINS:
+        # Fork (FORK.md §60): a kind shipped after installs could name their
+        # own agents yields to the definition an install already has.
+        existing = _build_custom_subagent_config(name, app_config=app_config) or _build_managed_subagent_config(name, app_config=app_config)
+        if existing is not None:
+            config, is_builtin = existing, False
     if config is None:
         config = _build_custom_subagent_config(name, app_config=app_config)
     if config is None:
@@ -138,7 +146,6 @@ def get_subagent_config(name: str, *, app_config: Any | None = None) -> Subagent
     # but must NOT override custom agents' own values — custom agents define
     # their own defaults in the custom_agents section.
     subagents_config = _resolve_subagents_app_config(app_config)
-    is_builtin = name in BUILTIN_SUBAGENTS
     agent_override = subagents_config.agents.get(name)
 
     overrides = {}

@@ -538,11 +538,13 @@ models:
   #          and keep sensitive work on the direct Anthropic or local Ollama models.
   # Prices are NOT markers on these names — see the note above. Each entry carries
   # a structured `price:` block, and a `discount:` block only while the provider
-  # is actually running a promotion. One promo is live in this bundle: Gemini 3.8
-  # Flash ($1.50/7.50 standard, $0.75/3.75 discounted, 50% off on every Google
+  # is actually running a promotion. Two promos are live in this bundle: Gemini
+  # 3.8 Flash ($1.50/7.50 standard, $0.75/3.75 discounted, 50% off on every Google
   # endpoint OpenRouter routes it to). OpenRouter shows no end date, so its
   # `until:` is inherited from the home entry's Google-announced window — the
-  # same introductory rate, served only by Google's own endpoints. MiniMax M3's
+  # same introductory rate, served only by Google's own endpoints. And Qwen4 Max
+  # ($1.50/4.50 standard, $1.425/4.275 discounted, 5% off on the one Alibaba
+  # endpoint standard routing reaches; open-ended, so no `until:`). MiniMax M3's
   # old 60%-off promo is gone: MiniMax made a 50% cut permanent, so $0.30/1.20 is
   # now its plain price. Re-read each model page's "N% off" badge when refreshing
   # (OpenRouter has no separate promotions page): an ended promo means deleting
@@ -674,8 +676,11 @@ models:
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
-  #     input: 1.5                     # the list rate on both Alibaba endpoints; the 5% off one of them shows is not on every endpoint, so it is not shipped
+  #     input: 1.5                     # the list rate, Alibaba's own $1.50/$4.50 International price
   #     output: 4.5
+  #   discount:                       # OpenRouter: 5% off on the one standard-routed (Alibaba) endpoint, badged on the model page (2026-12-05); the opt-in US regional endpoint charges list. Shown beside the standard rate, never billed instead of it
+  #     input: 1.425
+  #     output: 4.275
   #
   # - name: openrouter-kimi-k3.1-pro
   #   display_name: Kimi K3.1 Pro (OpenRouter) (p)

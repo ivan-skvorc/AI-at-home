@@ -23,7 +23,7 @@ def test_get_available_subagent_names_hides_bash_when_host_bash_disabled(monkeyp
 
     names = registry_module.get_available_subagent_names(app_config=builtin_subagents_config)
 
-    assert names == ["general-purpose"]
+    assert names == ["general-purpose", "reader", "planner", "reviewer", "coder"]
 
 
 def test_get_available_subagent_names_keeps_bash_when_allowed(monkeypatch, builtin_subagents_config) -> None:
@@ -31,7 +31,7 @@ def test_get_available_subagent_names_keeps_bash_when_allowed(monkeypatch, built
 
     names = registry_module.get_available_subagent_names(app_config=builtin_subagents_config)
 
-    assert names == ["general-purpose", "bash"]
+    assert names == ["general-purpose", "bash", "reader", "planner", "reviewer", "coder"]
 
 
 def test_build_subagent_section_hides_bash_examples_when_unavailable(monkeypatch) -> None:

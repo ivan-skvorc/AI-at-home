@@ -29,10 +29,11 @@ def test_enabled_managed_definitions_join_runtime_catalog(monkeypatch):
 
 
 def test_default_lead_catalog_preserves_builtin_defaults(monkeypatch):
-    monkeypatch.setattr(registry, "_managed_definitions", lambda **_: [_managed("planner")])
+    monkeypatch.setattr(registry, "_managed_definitions", lambda **_: [_managed("triager")])
     config = SubagentsAppConfig()
 
-    assert registry.get_subagent_names(app_config=config) == ["general-purpose", "bash", "planner"]
+    # The fork's kinds (FORK.md §60) follow upstream's two built-ins.
+    assert registry.get_subagent_names(app_config=config) == ["general-purpose", "bash", "reader", "planner", "reviewer", "coder", "triager"]
 
     general = registry.get_subagent_config("general-purpose", app_config=config)
     assert general is not None
@@ -88,7 +89,7 @@ def test_managed_definitions_cache_reuses_and_invalidates_store_snapshot(monkeyp
     class FakeStore:
         def __init__(self):
             self.revision = 1
-            self.definitions = [_managed("planner")]
+            self.definitions = [_managed("triager")]
             self.signature_calls = 0
             self.list_calls = 0
 
@@ -110,8 +111,8 @@ def test_managed_definitions_cache_reuses_and_invalidates_store_snapshot(monkeyp
     monkeypatch.setattr(registry, "get_managed_subagent_store", lambda *_: store)
     monkeypatch.setattr(time, "monotonic", lambda: now[0])
 
-    assert "planner" in registry.get_subagent_names(app_config=config)
-    assert registry.get_subagent_config("planner", app_config=config).description == "Managed planner"
+    assert "triager" in registry.get_subagent_names(app_config=config)
+    assert registry.get_subagent_config("triager", app_config=config).description == "Managed triager"
     assert store.signature_calls == 1
     assert store.list_calls == 1
 
@@ -120,7 +121,7 @@ def test_managed_definitions_cache_reuses_and_invalidates_store_snapshot(monkeyp
     now[0] += registry._MANAGED_SIGNATURE_TTL_SECONDS
 
     assert "writer" in registry.get_subagent_names(app_config=config)
-    assert "planner" not in registry.get_subagent_names(app_config=config)
+    assert "triager" not in registry.get_subagent_names(app_config=config)
     assert store.signature_calls == 2
     assert store.list_calls == 2
 
@@ -151,7 +152,8 @@ def test_list_subagents_checks_managed_signature_once_per_ttl_window(monkeypatch
 
     configs = registry.list_subagents(app_config=config)
 
-    assert len(configs) == 27
+    # Six built-ins (FORK.md §60) plus the 25 managed workers.
+    assert len(configs) == 31
     assert store.signature_calls == 1
     assert store.list_calls == 1
 
