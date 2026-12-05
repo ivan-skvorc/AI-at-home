@@ -1055,8 +1055,10 @@ def test_section_properties_match_the_textbook_for_a_plate_with_a_hole():
         # A snap cycled a million times takes the repeated strain, as --cycled does.
         (["snap", "--length", "20", "--thick", "2", "--width", "6", "--deflect", "1.5", "--fatigue"], ["= 1.12 % against 1.2 % (many snaps)", "PASS"], 0),
         # A face too steep to slide is an answer, not bad input: the strain verdict stands.
-        (["snap", "--length", "20", "--thick", "2", "--width", "6", "--deflect", "1.5", "--lead-angle", "70"], ["W: self-locking at 70 deg with mu 0.4", "PASS: strain 1.12 %"], 0),
-        (["snap", "--length", "20", "--thick", "2", "--width", "6", "--deflect", "1.5", "--lead-angle", "90"], ["W: self-locking at 90 deg"], 0),
+        (["snap", "--length", "20", "--thick", "2", "--width", "6", "--deflect", "1.5", "--lead-angle", "70"], ["W: self-locking at 70 deg (mu 0.4 x tan a >= 1)", "PASS: strain 1.12 %"], 0),
+        (["snap", "--length", "20", "--thick", "2", "--width", "6", "--deflect", "1.5", "--lead-angle", "90", "--friction", "0"], ["W: self-locking at 90 deg (a face square to the push)"], 0),
+        # atan(1 / 0.4): rounding leaves mu tan a a hair under 1, which is still a face that locks.
+        (["snap", "--length", "20", "--thick", "2", "--width", "6", "--deflect", "1.5", "--lead-angle", "68.19859051364818"], ["W: self-locking at 68.1986 deg"], 0),
     ],
 )
 def test_calc_shows_its_working_and_judges_it(capsys, argv, lines, code):
@@ -1221,6 +1223,12 @@ def test_a_hole_reads_as_the_file_drew_it():
     assert cadkit._hole_text(polygon(4, 64, (5, 10))) == "d4.00 at (5.0, 10.0)"
     assert cadkit._hole_text(polygon(3, 5)) == "d3.00 5-sided, 2.43 across flats, at (0.0, 0.0)"
     assert cadkit._hole_text(polygon(6.35, 6)) == "d6.35 6-sided, 5.50 across flats, at (0.0, 0.0)"
+    # A mesh cut leaves points along the straight edges, and the ring can start at any of them.
+    hexagon = polygon(6.35, 6)[:-1]
+    cut = [q for k, p in enumerate(hexagon) for q in (p, tuple((a + b) / 2 for a, b in zip(p, hexagon[(k + 1) % 6])), tuple((3 * a + b) / 4 for a, b in zip(p, hexagon[(k + 1) % 6])))]
+    for start in range(len(cut)):
+        ring = cut[start:] + cut[:start]
+        assert cadkit._hole_text([*ring, ring[0]]) == "d6.35 6-sided, 5.50 across flats, at (0.0, 0.0)", start
     assert cadkit._hole_text([(25, 7.5), (30, 7.5), (30, 12.5), (25, 12.5), (25, 7.5)]) == "5 x 5 slot at (27.5, 10.0)"
     assert cadkit._hole_text([(0, 0), (12, 0), (12, 4), (0, 4), (0, 0)]) == "12 x 4 slot at (6.0, 2.0)"
 
@@ -1308,3 +1316,79 @@ def test_a_body_that_rolls_or_balances_does_not_stand(tmp_path, capsys, body, li
     design, code, out, _ = render(capsys, tmp_path, f'part = "all";\nBODIES = ["thing"];\n{body}\n')
     code, out, _ = run(capsys, "check", design, "--stability")
     assert code == 1 and line in out and "FAIL: tips in 1 states" in out, out
+
+
+@needs_cad
+def test_a_body_that_fails_again_unchanged_is_a_lost_edit_and_a_moved_hole_is_not(tmp_path, capsys):
+    failing = 'part = "all";\nBODIES = ["a", "b"];\nif (part == "a" || part == "all") cube(5);\nif (part == "b" || part == "all") square(5);\n'
+    render(capsys, tmp_path, failing)
+    _, code, out, _ = render(capsys, tmp_path, failing)
+    assert "the edit did not land" in out, out
+    work = tmp_path / "workspace"
+    plate = 'include <dims.scad>\npart = "all";\nBODIES = ["plate"];\ndifference() { cube([60, 20, 5]); translate([hx, 10, -1]) cylinder(d = 4, h = 10, $fn = 32); }\n'
+    (work / "dims.scad").write_text("hx = 10;")
+    render(capsys, tmp_path, plate)
+    (work / "dims.scad").write_text("hx = 40;")
+    _, code, out, _ = render(capsys, tmp_path, plate)
+    assert "since v3: plate reshaped inside the same box (centre of mass x -0.32 mm)" in out and "did not land" not in out, out
+
+
+@needs_cad
+def test_a_print_layout_change_is_seen_and_its_defects_count_once(tmp_path, capsys):
+    work = tmp_path / "workspace"
+    work.mkdir()
+    model = 'include <lay.scad>\npart = "all";\nlayout = "assembled";\nBODIES = ["a"];\nif (part == "a" || part == "all") place("a") cube([20, 10, 5]);\nfoo();\n'
+    (work / "lay.scad").write_text('module place(name) { if (layout == "print") translate([0, 0, 0]) children(); else children(); }')
+    design, code, out, _ = render(capsys, tmp_path, model, "--print-layout")
+    assert code == 1 and "DEFECT: 1 OpenSCAD warning(s)" in out and "print/" not in out.split("DEFECT")[1], out
+    (work / "lay.scad").write_text('module place(name) { if (layout == "print") translate([50, 0, 20]) rotate([0, 90, 0]) children(); else children(); }')
+    _, code, out, _ = render(capsys, tmp_path, model, "--print-layout")
+    assert "print/a 5 x 10 x 20 mm (was 20 x 10 x 5)" in out and "did not land" not in out, out
+
+
+@needs_cad
+def test_a_plane_between_the_pieces_of_a_closed_body_cuts_nothing(tmp_path, capsys):
+    pins = 'part = "all";\nBODIES = ["pins"];\ncube(10); translate([0, 0, 20]) cube(10); translate([30, 0, 0]) cube(10);\n'
+    design, code, out, _ = render(capsys, tmp_path, pins)
+    code, out, _ = run(capsys, "section", design, "--at", "z=15,x=20")
+    assert code == 0 and "pins @ z=15: cuts nothing" in out and "pins @ x=20: cuts nothing" in out, out
+
+
+@needs_cad
+@pytest.mark.parametrize(
+    ("body", "code", "line"),
+    [
+        # One piece: a flat foot in front and a leg whose edge rests on the desk behind; it stands between them.
+        (
+            "union() { cube([70, 30, 4]); translate([0, 30, 0]) rotate([-25, 0, 0]) translate([0, -4, 0]) cube([70, 4, 110]); translate([0, 95, 0]) rotate([35, 0, 0]) cube([70, 4, 72]); }",
+            0,
+            "PASS: stands in every state",
+        ),
+        # A rod on the line between two facets: no face lies flat.
+        ("translate([0, 0, 10]) rotate([90, 0, 0]) cylinder(r = 10, h = 40, center = true, $fn = 64);", 1, "rests on an edge or a point"),
+    ],
+)
+def test_edge_contacts_count_and_a_round_side_does_not(tmp_path, capsys, body, code, line):
+    design, _, out, _ = render(capsys, tmp_path, f'part = "all";\nBODIES = ["thing"];\n{body}\n')
+    got, out, _ = run(capsys, "check", design, "--stability")
+    assert got == code and line in out, out
+
+
+@needs_cad
+def test_section_names_each_hole_as_the_file_drew_it(tmp_path, capsys):
+    """A default d3 (5 sides), an M3 nut trap, a square, an octagon and a smooth hole, through one plate."""
+    plate = (
+        'part = "all";\nBODIES = ["plate"];\n'
+        "difference() { cube([60, 20, 5]);\n"
+        "  translate([5, 10, -1]) cylinder(d = 3, h = 10);\n"
+        "  translate([15, 10, -1]) cylinder(d = 6.35, h = 10, $fn = 6);\n"
+        "  translate([25, 7.5, -1]) cube([5, 5, 10]);\n"
+        "  translate([35, 10, -1]) cylinder(d = 10, h = 10, $fn = 8);\n"
+        "  translate([47, 10, -1]) cylinder(d = 8, h = 10, $fn = 64); }\n"
+    )
+    design, code, out, _ = render(capsys, tmp_path, plate)
+    code, out, _ = run(capsys, "section", design, "--at", "z=2.5")
+    assert (
+        code == 0
+        and ("5 hole(s): d3.00 5-sided, 2.43 across flats, at (5.0, 10.0), d6.35 6-sided, 5.50 across flats, at (15.0, 10.0), 5 x 5 slot at (27.5, 10.0), d10.00 8-sided, 9.24 across flats, at (35.0, 10.0), d8.00 at (47.0, 10.0)") in out
+    ), out

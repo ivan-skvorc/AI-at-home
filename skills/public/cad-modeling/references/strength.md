@@ -89,7 +89,7 @@ Change the print before the shape when the factor is close to 3:
 this page:
 
 - `cadkit.py calc beam --force N --length L (--rect B,H | --rod D) [--material PLA|PETG|ABS|ASA] [--across] [--cycled | --fatigue]`
-- `cadkit.py calc snap --length L --thick H --width B --deflect Y [--taper] [--lead-angle 30] [--friction 0.4] [--material M] [--cycled]`
+- `cadkit.py calc snap --length L --thick H --width B --deflect Y [--taper] [--lead-angle 30] [--friction 0.4] [--material M] [--cycled | --fatigue]`
 - `cadkit.py calc pin --force N --diameter D [--planes 1|2] [--bearing T] [--steel] [--material M] [--cycled]`
 - `cadkit.py calc flex --thick H --bend DEG --length L [--material M] [--cycled]`
 

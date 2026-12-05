@@ -2161,44 +2161,56 @@ def _numbered_versions(design: Path) -> list[Path]:
     return sorted(found, key=lambda p: int(p.name[1:]))
 
 
-def _render_changes(version: Path, report: dict, previous: Path | None) -> dict:
-    """Each body against the version before: new, gone, unchanged, or its size, place, volume and shells then and now."""
-    if previous is None:
-        return {}
-    earlier = _read_json(previous / "report.json") or {}
-    before = earlier.get("bodies", {})
-    now = report.get("bodies", {})
-    same_file = (previous / "model.scad").is_file() and (version / "model.scad").read_bytes() == (previous / "model.scad").read_bytes()
-    same_defines = report.get("defines", []) == earlier.get("defines", [])
+def _body_changes(before: dict, now: dict, prefix: str = "") -> dict:
+    """Each body against the version before: new, gone, unchanged, or what changed in size, place, shape, volume and shells."""
     bodies = {}
     for name in [*now, *(n for n in before if n not in now)]:
         a, b = before.get(name), now.get(name)
+        key = prefix + name
         if a is None:
-            bodies[name] = "new"
+            bodies[key] = "new"
         elif b is None:
-            bodies[name] = "gone"
+            bodies[key] = "gone"
         elif "error" in a or "error" in b:
-            bodies[name] = "rendered now" if "error" in a and "error" not in b else ("failed now" if "error" in b and "error" not in a else "failed in both")
+            bodies[key] = "rendered now" if "error" in a and "error" not in b else ("failed now" if "error" in b and "error" not in a else "failed in both")
         else:
             parts = []
             if a.get("size_mm") != b.get("size_mm"):
                 parts.append(f"{' x '.join(f'{v:g}' for v in b['size_mm'])} mm (was {' x '.join(f'{v:g}' for v in a['size_mm'])})")
             elif a.get("min_mm") and b.get("min_mm") and a["min_mm"] != b["min_mm"]:
                 parts.append("moved " + ", ".join(f"{axis} {v - u:+g}" for axis, u, v in zip("xyz", a["min_mm"], b["min_mm"]) if v != u) + " mm")
+            elif a.get("center_of_mass_mm") and b.get("center_of_mass_mm") and a["center_of_mass_mm"] != b["center_of_mass_mm"]:
+                # Same box, same place: a hole, slot or boss inside it moved.
+                parts.append("reshaped inside the same box (centre of mass " + ", ".join(f"{axis} {v - u:+g}" for axis, u, v in zip("xyz", a["center_of_mass_mm"], b["center_of_mass_mm"]) if v != u) + " mm)")
             if "volume_mm3" in a and "volume_mm3" in b and a["volume_mm3"] != b["volume_mm3"]:
                 parts.append(f"vol {b['volume_mm3'] - a['volume_mm3']:+g} mm3")
             if a.get("shells") != b.get("shells"):
                 parts.append(f"{b.get('shells')} shell(s) (was {a.get('shells')})")
-            bodies[name] = ", ".join(parts) or "unchanged"
+            bodies[key] = ", ".join(parts) or "unchanged"
+    return bodies
+
+
+def _render_changes(version: Path, report: dict, previous: Path | None) -> dict:
+    """The version against the one before: each body, and the print layout's bodies when both versions have one."""
+    if previous is None:
+        return {}
+    earlier = _read_json(previous / "report.json") or {}
+    before, now = earlier.get("bodies", {}), report.get("bodies", {})
+    same_file = (previous / "model.scad").is_file() and (version / "model.scad").read_bytes() == (previous / "model.scad").read_bytes()
+    same_defines = report.get("defines", []) == earlier.get("defines", [])
+    bodies = _body_changes(before, now)
+    layouts = [(_read_json(v / "print" / "report.json") or {}).get("bodies") for v in (previous, version)]
+    if layouts[0] and layouts[1]:
+        bodies.update({k: v for k, v in _body_changes(*layouts, "print/").items() if v != "unchanged"})
     # The edit did not land only when the file, the -D values and every body are as before: a change in an
     # included file, or a render of more bodies than last time, changes the bodies with the same model.scad.
-    same = bool(same_file and same_defines and set(before) == set(now) and all(v == "unchanged" for v in bodies.values()))
+    same = bool(same_file and same_defines and set(before) == set(now) and all(v in ("unchanged", "failed in both") for v in bodies.values()))
     return {"previous": previous.name, "same_source": same, "bodies": bodies}
 
 
-def _defect_lines(lines: list[str], prefix: str = "") -> list[str]:
+def _defect_lines(lines: list[str], prefix: str = "", seen: set | None = None) -> list[str]:
     """The warnings that mean OpenSCAD built something other than the file, once each (every body repeats a file-level one)."""
-    found, seen = [], set()
+    found, seen = [], set() if seen is None else seen
     for line in lines:
         if DEFECT_WARNING.search(line):
             text = line.split(": ", 1)[1] if re.match(r"^[\w.-]+: ", line) else line
@@ -2221,7 +2233,8 @@ def cmd_render_checked(args) -> int:
     older = [p for p in _numbered_versions(design) if int(p.name[1:]) < int(version.name[1:])]
     changes = _render_changes(version, report, older[-1] if older else None)
     layout = _read_json(version / "print" / "report.json") or {}
-    defects = _defect_lines(report.get("warnings", [])) + _defect_lines(layout.get("warnings", []), "print/")
+    seen: set = set()
+    defects = _defect_lines(report.get("warnings", []), "", seen) + _defect_lines(layout.get("warnings", []), "print/", seen)
     report["since"] = changes
     report["defect_warnings"] = defects
     _write_json(version / "report.json", report)
@@ -2413,13 +2426,36 @@ def _section_regions(mesh, axis: str, value: float):
     return [p for p in getattr(region, "geoms", [region]) if p.area > 1e-6]
 
 
+def _corners(points: list) -> list:
+    """The ring's corners: points closer than 0.001 mm merged, and every point on the straight line between its neighbours dropped."""
+    ring = []
+    for p in points:
+        if not ring or math.dist(p, ring[-1]) > 1e-3:
+            ring.append(p)
+    if len(ring) > 1 and math.dist(ring[0], ring[-1]) <= 1e-3:
+        ring.pop()
+    changed = True
+    while changed and len(ring) > 3:
+        changed = False
+        for k in range(len(ring)):
+            a, b, c = ring[k - 1], ring[k], ring[(k + 1) % len(ring)]
+            cross = (c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])
+            # Within 0.002 mm of the line from a to c: the cut's points are rounded to 0.0001 mm, a corner of any
+            # polygon OpenSCAD draws for a hole stands farther out than that.
+            if abs(cross) <= 0.002 * math.dist(a, c):
+                del ring[k]
+                changed = True
+                break
+    return ring
+
+
 def _hole_text(hole) -> str:
     """A hole as OpenSCAD drew it: a circle of $fn sides by the d in the file, a polygon with its width across flats, or a slot."""
     from shapely.geometry import Polygon
 
     shape = Polygon(hole)
     cu, cv = round(shape.centroid.x, 3) + 0.0, round(shape.centroid.y, 3) + 0.0
-    corners = list(shape.simplify(0.005).exterior.coords)[:-1]
+    corners = _corners(list(shape.exterior.coords)[:-1])
     reach = [math.dist(p, (cu, cv)) for p in corners]
     if len(corners) >= 5 and max(reach) - min(reach) <= 0.02 * max(reach):
         # A regular polygon: cylinder(d = D, $fn = N) puts its corners on the circle of diameter D.
@@ -2452,7 +2488,7 @@ def cmd_section(args) -> int:
             regions = _section_regions(meshes[name], axis, value)
             if not regions:
                 k = "xyz".index(axis)
-                if meshes[name].bounds[0][k] < value < meshes[name].bounds[1][k]:
+                if not meshes[name].is_volume and meshes[name].bounds[0][k] < value < meshes[name].bounds[1][k]:
                     print(f"  {name} @ {axis}={value:g}: the cut does not close (the body is not a closed solid); no section properties")
                     out.append({"plane": f"{axis}={value:g}", "body": name, "cut": False, "open": True})
                 else:
@@ -2565,11 +2601,12 @@ def cmd_calc(args) -> int:
         mu, lead = args.friction, math.radians(args.lead_angle)
         if not (0 <= mu < 1 and 0 < args.lead_angle <= 90):
             raise Unusable("--friction is 0 to under 1 and --lead-angle more than 0 and at most 90 degrees.")
-        if args.lead_angle < 90 and mu * math.tan(lead) < 1:
+        if args.lead_angle < 90 and mu * math.tan(lead) < 1 - 1e-9:
             push = force * (mu + math.tan(lead)) / (1 - mu * math.tan(lead))
             slide = f"force to push it home W = P (mu + tan a) / (1 - mu tan a) = {push:.2f} N (mu {mu:g}, lead-in {args.lead_angle:g} deg); a 90 deg return face does not let go"
         else:
-            slide = f"W: self-locking at {args.lead_angle:g} deg with mu {mu:g} (mu tan a >= 1): a face this steep does not slide, so it neither pushes home nor releases"
+            why = "a face square to the push" if args.lead_angle >= 90 else f"mu {mu:g} x tan a >= 1"
+            slide = f"W: self-locking at {args.lead_angle:g} deg ({why}): a face this steep does not slide, so it neither pushes home nor releases"
         lines = [
             f"arm {args.length:g} long, {args.thick:g} thick, {args.width:g} wide, hook {args.deflect:g} deep{', tapered to half at the tip' if args.taper else ''}",
             f"strain = {factor:g} y h / L^2 = {strain * 100:.2f} % against {limit * 100:g} % ({'many snaps' if repeated else 'snapped a few times'})",
@@ -2750,7 +2787,10 @@ def _stability_state(meshes: dict, matrices: dict, loads: list[dict], np):
     for vertices, faces, normals in placed:
         low = vertices[:, 2] <= ground + 0.05
         flat = (normals[:, 2] < -0.999) & low[faces].all(axis=1)
-        feet.append(vertices[np.unique(faces[flat])][:, :2] if flat.any() else vertices[low][:, :2])
+        # A face lying flat within 0.05 mm, and an edge or a point exactly on the ground (a leg's edge): a round
+        # side's neighbouring facets, a few hundredths higher, carry nothing.
+        touching = vertices[:, 2] <= ground + 1e-3
+        feet.append(vertices[np.unique(np.concatenate([faces[flat].ravel(), np.flatnonzero(touching)]))][:, :2])
     footprint = MultiPoint([tuple(p) for p in np.vstack(feet)]).convex_hull
     total = float(sum(weights))
     centre = sum(w * c for w, c in zip(weights, centres)) / total
@@ -2929,7 +2969,7 @@ def main(argv: list[str] | None = None) -> int:
     calc.add_argument("--bend", type=float, help="degrees the blade bends")
     calc.add_argument("--across", action="store_true", help="the load pulls the layers apart: half strength")
     calc.add_argument("--cycled", action="store_true", help="held for months, hit, cycled or warm: safety factor 5, and the repeated strain limits")
-    calc.add_argument("--fatigue", action="store_true", help="over about a million cycles (a gear tooth, a vibrating mount): safety factor 10")
+    calc.add_argument("--fatigue", action="store_true", help="over about a million cycles (a gear tooth, a vibrating mount): safety factor 10, and the repeated strain limits")
     calc.set_defaults(run=cmd_calc)
 
     orient = sub.add_parser("orient", help="ranked ways to lay one body on the bed, with the place() line for each")
