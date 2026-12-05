@@ -2,11 +2,13 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import action_context
-from deerflow_extension_api import AgentRunError, ExtensionRuntimeDeps, HostPolicySnapshot
+from deerflow_extension_api import SURFACE_PRESENTED_PATHS_CONTEXT_KEY, AgentRunError, ExtensionRuntimeDeps, HostPolicySnapshot
 
-from deerflow_extension_cad_design.actions import ACTIONS, MAX_MESSAGE_CHARS, MAX_SUMMARY_CHARS, MAX_TOOL_CHARS, Designs, HostSandbox, simplify_messages, summarize_args
+from deerflow_extension_cad_design.actions import ACTIONS, MAX_ERROR_CHARS, MAX_MESSAGE_CHARS, MAX_SUMMARY_CHARS, MAX_TOOL_CHARS, Designs, HostSandbox, simplify_messages, summarize_args
 
 FOLDER = "/mnt/user-data/outputs/design"
+#: What every design run tells the host about the page: it shows the design folder itself.
+SHOWN = {SURFACE_PRESENTED_PATHS_CONTEXT_KEY: [FOLDER]}
 
 
 async def new_design(designs, runs, user="alice", title="Bracket"):
@@ -147,7 +149,7 @@ async def test_prompt_starts_a_streaming_design_run_with_the_chosen_run_context(
     started = runs.started[0]
     assert started["stream_mode"] == ["values", "messages-tuple"]
     assert started["input"] == {"messages": [{"role": "user", "content": "make it taller"}]}
-    assert started["context"] == {**ULTRA, "plugin_options": {"cad-design": {"design_id": design["id"]}}}
+    assert started["context"] == {**ULTRA, "plugin_options": {"cad-design": {"design_id": design["id"]}}, **SHOWN}
     assert designs.store.get_design("alice", design["id"])["run_id"] == "run-1"
 
 
@@ -155,7 +157,7 @@ async def test_without_a_run_context_the_server_defaults_apply(designs, runs):
     design = await new_design(designs, runs)
     for payload in ({}, {"context": None}, {"context": {}}, {"context": {"model_name": None, "mode": None}}):
         await designs.prompt({"design_id": design["id"], "text": "a plate", **payload}, action_context("alice", runs))
-        assert runs.started[-1]["context"] == {"plugin_options": {"cad-design": {"design_id": design["id"]}}}
+        assert runs.started[-1]["context"] == {"plugin_options": {"cad-design": {"design_id": design["id"]}}, **SHOWN}
 
 
 async def test_the_run_context_keeps_only_what_the_chat_sends(designs, runs):
@@ -175,10 +177,36 @@ async def test_the_run_context_keeps_only_what_the_chat_sends(designs, runs):
     }
     await designs.prompt({"design_id": design["id"], "text": "x", "context": context}, action_context("alice", runs))
     sent = runs.started[-1]["context"]
-    assert set(sent) == set(ULTRA) | {"democracy_participants", "democracy_grading", "max_total_subagents", "max_concurrent_subagents", "plugin_options"}
+    assert set(sent) == set(ULTRA) | {"democracy_participants", "democracy_grading", "max_total_subagents", "max_concurrent_subagents", "plugin_options", SURFACE_PRESENTED_PATHS_CONTEXT_KEY}
     # Like the chat, a subagent model rides only on a run that delegates.
     await designs.prompt({"design_id": design["id"], "text": "x", "context": {**ULTRA, "mode": "pro", "subagent_enabled": False}}, action_context("alice", runs))
     assert "subagent_model_name" not in runs.started[-1]["context"]
+
+
+async def test_a_design_run_names_the_design_folder_as_shown_by_the_page(designs, runs):
+    """The host fails a run that wrote outputs and presented none (``present_files``).
+
+    The page lists every version under the design folder itself, so each
+    prompt's run names that folder (API 0.2.17) and a render the model did not
+    present is no failed run. The page cannot choose the paths: a copy it
+    sends is dropped and the folder set after it. No other action starts a run.
+    """
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    await designs.get_design({"design_id": design["id"]}, context)
+    await designs.messages({"design_id": design["id"]}, context)
+    assert runs.started == [] and SURFACE_PRESENTED_PATHS_CONTEXT_KEY not in runs.threads[0]["metadata"]
+    for sent in (None, {}, {**ULTRA, SURFACE_PRESENTED_PATHS_CONTEXT_KEY: ["/mnt/user-data/outputs"]}, {SURFACE_PRESENTED_PATHS_CONTEXT_KEY: ["/mnt/user-data/outputs/other"]}):
+        await designs.prompt({"design_id": design["id"], "text": "a plate", "context": sent}, context)
+        assert runs.started[-1]["context"][SURFACE_PRESENTED_PATHS_CONTEXT_KEY] == [FOLDER], sent
+    # The run's own options carry no copy: only the start context names it.
+    assert SURFACE_PRESENTED_PATHS_CONTEXT_KEY not in runs.started[-1]["context"]["plugin_options"]["cad-design"]
+    # The recorded choice is the model, mode and effort alone.
+    assert set(designs.store.choice("alice", design["id"])) <= {"model_name", "mode", "reasoning_effort", "subagent_model_name"}
+    runs.status = "success"
+    await designs.run_status({"design_id": design["id"], "run_id": runs.started[-1]["run_id"]}, context)
+    await designs.cancel({"design_id": design["id"], "run_id": runs.started[-1]["run_id"]}, context)
+    assert len(runs.started) == 4
 
 
 async def test_a_forged_design_flag_is_replaced_and_other_plugins_options_ride_along(designs, runs):
@@ -268,14 +296,14 @@ async def test_run_status_releases_the_design_once_the_run_ends(designs, runs):
     run = await designs.prompt({"design_id": design["id"], "text": "a plate"}, context)
     runs.status = "running"
     started_at = designs.store.last_run("alice", design["id"])["started_at"]
-    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "running", "stop_reason": None, "started_at": started_at}
+    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "running", "stop_reason": None, "error": None, "started_at": started_at}
     assert designs.store.get_design("alice", design["id"])["run_id"] == run["run_id"]
     runs.status = "success"
     # Another run's end leaves the design's own run alone.
     await designs.run_status({"design_id": design["id"], "run_id": "run-other"}, context)
     assert designs.store.get_design("alice", design["id"])["run_id"] == run["run_id"]
     # A design without a log answers that it has no full log.
-    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "success", "stop_reason": None, "started_at": started_at, "log_full": False}
+    assert await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context) == {"status": "success", "stop_reason": None, "error": None, "started_at": started_at, "log_full": False}
     assert designs.store.get_design("alice", design["id"])["run_id"] is None
 
 
@@ -328,6 +356,38 @@ async def test_run_status_says_why_the_host_stopped_a_run(designs, runs, reason)
     for bad in ("", 7):
         runs.stop_reason = bad
         assert (await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context))["stop_reason"] is None
+
+
+async def test_run_status_says_why_a_run_failed(designs, runs):
+    """The host's error for a failed run (``AgentRun.error``) reaches the page, which shows it under "The run failed."."""
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    run = await designs.prompt({"design_id": design["id"], "text": "a plate"}, context)
+
+    async def status():
+        return await designs.run_status({"design_id": design["id"], "run_id": run["run_id"]}, context)
+
+    # The host's whole message (the worker's _recursion_capped_message), passed on as written.
+    capped = "The run stopped at its step limit (recursion_limit=250) before finishing. Send a message to continue."
+    runs.status, runs.stop_reason, runs.error = "error", "recursion_capped", capped
+    answer = await status()
+    assert (answer["status"], answer["stop_reason"], answer["error"]) == ("error", "recursion_capped", capped)
+    # Passed on as the host wrote it (markup too: the page sets it as text), trimmed and bounded.
+    runs.stop_reason, runs.error = None, "  Artifact delivery incomplete: <b>no</b> produced output artifact was presented\n"
+    assert (await status())["error"] == "Artifact delivery incomplete: <b>no</b> produced output artifact was presented"
+    runs.error = "x" * (MAX_ERROR_CHARS + 10)
+    assert (await status())["error"] == "x" * MAX_ERROR_CHARS + "..."
+    # None when the host recorded none, or nothing readable.
+    for bad in (None, "", "   ", 7):
+        runs.error = bad
+        assert (await status())["error"] is None
+    # A host older than API 0.2.17 reports no error at all.
+    runs.get = lambda **kwargs: _older_run(kwargs["run_id"])
+    assert (await status())["error"] is None
+
+
+async def _older_run(run_id):
+    return SimpleNamespace(thread_id="thread-1", run_id=run_id, status="error", stop_reason=None)
 
 
 async def test_cancel(designs, runs):

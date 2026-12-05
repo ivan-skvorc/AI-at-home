@@ -165,6 +165,9 @@ next request without a Gateway restart.
 A run that reaches its limit ends with status `error` and
 `stop_reason: recursion_capped`. Its error message lists up to five outputs it
 created but did not present and asks the user to send a message to continue.
+Outputs under a folder that a plugin page shows the user itself, named by its
+extension when it started the run (`AgentRuns.start`, extension API 0.2.17),
+count as presented and are not listed.
 An active goal stands down without an evaluator call and stays active.
 
 These settings also apply to IM channel runs. A `recursion_limit` in an IM

@@ -21,11 +21,12 @@ import gc
 import inspect
 import logging
 import os
+import posixpath
 import sys
 import threading
 import time
 import weakref
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from contextvars import Context
 from dataclasses import dataclass, field
@@ -45,7 +46,13 @@ from deerflow.agents.middlewares.input_sanitization_middleware import neutralize
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.database_config import CheckpointChannelMode
 from deerflow.config.title_config import AUTO_TITLE_ENABLED_CONTEXT_KEY, apply_auto_title_preference
-from deerflow.constants import CONVERSATION_READER_CONTEXT_KEY, DELIVERY_PRESENTATION_TOOL_NAMES, TOOL_RESULTS_DIRNAME
+from deerflow.constants import (
+    CONVERSATION_READER_CONTEXT_KEY,
+    DELIVERY_PRESENTATION_TOOL_NAMES,
+    SURFACE_PRESENTED_PATHS_CONTEXT_KEY,
+    SURFACE_PRESENTED_PATHS_LIMIT,
+    TOOL_RESULTS_DIRNAME,
+)
 from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_RUNTIME_KEY, execution_scope
 from deerflow.mcp_scope import (
     THREAD_INCARNATION_CONTEXT_KEY,
@@ -374,7 +381,8 @@ def _recursion_capped_message(recursion_limit: object, delivery_content: dict[st
     limit = f" (recursion_limit={recursion_limit})" if isinstance(recursion_limit, int) and not isinstance(recursion_limit, bool) else ""
     message = f"The run stopped at its step limit{limit} before finishing."
     content = delivery_content or {}
-    presented = set(content.get("matched_paths") or [])
+    # An output the page shows the user itself is not missing either.
+    presented = set(content.get("matched_paths") or []) | set(content.get("surface_matched_paths") or [])
     unpresented = [path for path in content.get("produced_paths") or [] if path not in presented]
     if unpresented:
         listed = ", ".join(unpresented[:_RECURSION_CAPPED_LISTED_OUTPUTS])
@@ -392,13 +400,64 @@ def _presented_path_covers_output(presented_path: str, produced_path: str) -> bo
     return bool(presented_path) and (produced_path == presented_path or produced_path.startswith(f"{presented_path}/"))
 
 
+_OUTPUTS_VIRTUAL_ROOT = "/mnt/user-data/outputs"
+_SURFACE_PRESENTED_PATH_MAX_CHARS = 1024
+
+
+def admit_surface_presented_paths(value: object) -> tuple[str, ...]:
+    """The usable entries of a ``SURFACE_PRESENTED_PATHS_CONTEXT_KEY`` value.
+
+    A page that shows a folder of outputs to the user itself (the Designs page
+    shows ``/mnt/user-data/outputs/design``) names it here, so a run whose model
+    skipped ``present_files`` is not failed for outputs the user already sees.
+    Kept: absolute, normalized virtual paths strictly below the outputs root,
+    at most 1024 characters, without ``..``, ``.`` or NUL, deduplicated in
+    order, the first ``SURFACE_PRESENTED_PATHS_LIMIT``. A value that is not a
+    list and every other entry are ignored, never an error: the claim can only
+    relax the caller's own delivery verdict, so a bad one leaves it strict. The
+    outputs root itself is refused, because it would switch the check off.
+    """
+    if not isinstance(value, (list, tuple)):
+        return ()
+    admitted: list[str] = []
+    for entry in value:
+        if len(admitted) >= SURFACE_PRESENTED_PATHS_LIMIT:
+            break
+        if not isinstance(entry, str) or "\x00" in entry or len(entry) > _SURFACE_PRESENTED_PATH_MAX_CHARS:
+            continue
+        path = entry.rstrip("/")
+        if not path.startswith(f"{_OUTPUTS_VIRTUAL_ROOT}/") or any(segment in ("..", ".") for segment in path.split("/")):
+            continue
+        if posixpath.normpath(path) != path or path in admitted:
+            continue
+        admitted.append(path)
+    return tuple(admitted)
+
+
+def _surface_presented_paths_from_config(config: Mapping[str, Any]) -> tuple[str, ...]:
+    """Read the run's surface claim from the context the Gateway admitted."""
+    context = config.get("context")
+    if not isinstance(context, Mapping):
+        return ()
+    return admit_surface_presented_paths(context.get(SURFACE_PRESENTED_PATHS_CONTEXT_KEY))
+
+
 def _delivery_content_with_outputs(
     content: dict[str, Any],
     produced_paths: list[str],
     *,
     pre_run_snapshot: WorkspaceSnapshot | None = None,
+    surface_paths: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Attach a delivery verdict or explain why a truncated scan skipped it."""
+    """Attach a delivery verdict or explain why a truncated scan skipped it.
+
+    ``surface_paths`` are the admitted paths a page shows the user itself
+    (``admit_surface_presented_paths``). A produced output under one of them
+    counts as delivered, recorded apart from the tool presentations:
+    ``surface_paths`` and ``surface_matched_paths`` in the receipt, and the
+    stage ``presented_by_surface`` when no tool presentation matched.
+    ``matched_paths`` stays the tools' own evidence.
+    """
     if not produced_paths:
         if pre_run_snapshot is not None and pre_run_snapshot.truncated:
             return {**content, "verification_skipped": "truncated_pre_run_snapshot"}
@@ -407,8 +466,15 @@ def _delivery_content_with_outputs(
     by_tool = content.get("by_tool", {})
     presented_paths = [path for tool_name in DELIVERY_PRESENTATION_TOOL_NAMES for path in by_tool.get(tool_name, [])]
     matched_paths = [produced_path for produced_path in produced_paths if any(_presented_path_covers_output(presented_path, produced_path) for presented_path in presented_paths)]
-    satisfied = bool(matched_paths)
-    return {
+    surface_matched_paths = [produced_path for produced_path in produced_paths if any(_presented_path_covers_output(surface_path, produced_path) for surface_path in surface_paths)]
+    satisfied = bool(matched_paths or surface_matched_paths)
+    if matched_paths:
+        stage = "presented"
+    elif surface_matched_paths:
+        stage = "presented_by_surface"
+    else:
+        stage = "mismatched" if presented_paths else "not_started"
+    delivery = {
         **content,
         "verification": {
             "source": "outputs_changed",
@@ -417,9 +483,13 @@ def _delivery_content_with_outputs(
         "produced_paths": produced_paths,
         "presented_paths": presented_paths,
         "matched_paths": matched_paths,
-        "stage": "presented" if satisfied else ("mismatched" if presented_paths else "not_started"),
+        "stage": stage,
         "satisfied": satisfied,
     }
+    if surface_paths:
+        delivery["surface_paths"] = list(surface_paths)
+        delivery["surface_matched_paths"] = surface_matched_paths
+    return delivery
 
 
 def _delivery_error(content: dict[str, Any]) -> str | None:
@@ -1117,6 +1187,10 @@ async def run_agent(
     scheduled_goal: GoalState | None = None
     final_goal_verdict: dict[str, Any] | None = None
     produced_output_paths: list[str] | None = None
+    # Outputs the page that started this run shows the user itself. Read once
+    # from the admitted context, so the delivery verdict on every path (normal
+    # end, step limit, the finally receipt) uses the same claim.
+    surface_presented_paths = _surface_presented_paths_from_config(config)
     terminal_error_frame: dict[str, str] | None = None
     # Journal construction moved ahead of preflight so every terminal run can
     # emit a receipt. Completion persistence keeps its prior boundary: before
@@ -1947,6 +2021,7 @@ async def run_agent(
                     journal.get_delivery_content() if journal is not None else _empty_delivery_content(),
                     produced_output_paths,
                     pre_run_snapshot=pre_run_workspace_snapshot,
+                    surface_paths=surface_presented_paths,
                 )
                 delivery_error = _delivery_error(delivery_content)
             cancel_action = await run_manager.set_status_if_not_cancelled(
@@ -1988,6 +2063,7 @@ async def run_agent(
                 journal.get_delivery_content() if journal is not None else _empty_delivery_content(),
                 produced_output_paths,
                 pre_run_snapshot=pre_run_workspace_snapshot,
+                surface_paths=surface_presented_paths,
             )
             error_msg = _recursion_capped_message(config.get("recursion_limit"), delivery_content)
             if not record.abort_event.is_set():
@@ -2136,7 +2212,7 @@ async def run_agent(
                     if delivery_content is None:
                         if produced_output_paths is None:
                             produced_output_paths = await _produced_output_paths(pre_run_workspace_snapshot, thread_id=thread_id, user_id=workspace_changes_user_id, extra_excluded_dir_names=workspace_excluded_dir_names)
-                        delivery_content = _delivery_content_with_outputs(journal.get_delivery_content(), produced_output_paths, pre_run_snapshot=pre_run_workspace_snapshot)
+                        delivery_content = _delivery_content_with_outputs(journal.get_delivery_content(), produced_output_paths, pre_run_snapshot=pre_run_workspace_snapshot, surface_paths=surface_presented_paths)
                     receipt_persisted = await _persist_delivery_receipt(event_store, thread_id=thread_id, run_id=run_id, content=delivery_content)
                     if produced_output_paths and record.status == RunStatus.success and not receipt_persisted:
                         await run_manager.set_status(run_id, RunStatus.error, error=_DELIVERY_RECEIPT_FAILED_ERROR, persist=False)

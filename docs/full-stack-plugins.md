@@ -38,7 +38,12 @@ before any read); it needs `runs:read` and an owned thread. With
 `run_events.backend: memory` the feed is empty after a restart, and a host
 without a SQL database answers 503, as the chat's page route does, so keep a
 fallback to `get_state`. Declare `@extension(api="0.2.16")` to call it, or look
-it up with `getattr` so an older host keeps the old behaviour.
+it up with `getattr` so an older host keeps the old behaviour. Since extension
+API 0.2.17 `start(context={SURFACE_PRESENTED_PATHS_CONTEXT_KEY: [...]})` names up
+to eight output folders the page shows the user itself (such as
+`/mnt/user-data/outputs/design`), so a run whose model wrote files there without
+calling `present_files` is not failed for it, and `AgentRun.error` carries the
+host's reason when a run does fail, for the page to show.
 
 The browser contribution API is experimental. `BrowserModule(code=...)` remains the
 self-contained transport; `BrowserAssets(root=...)` adds manifest-listed resources

@@ -178,6 +178,14 @@ async def runtime(host, monkeypatch, tmp_path):
             await asyncio.Event().wait()
         if prompt == "approve":
             prompt = interrupt({"question": "Continue?"})
+        if prompt.startswith("write:"):
+            # A model that writes an output and never calls present_files.
+            from deerflow.config.paths import get_paths
+            from deerflow.runtime.user_context import get_effective_user_id
+
+            target = get_paths().sandbox_outputs_dir(runtime.context["thread_id"], user_id=get_effective_user_id()) / prompt.removeprefix("write:")
+            await asyncio.to_thread(target.parent.mkdir, parents=True, exist_ok=True)
+            await asyncio.to_thread(target.write_text, "solid part\nendsolid part\n", encoding="utf-8")
         return {"messages": [AIMessage(content=f"answer:{prompt}")]}
 
     def factory(*, config):
@@ -403,6 +411,55 @@ async def test_foreign_thread_and_forged_privileged_input_are_rejected(runtime):
     assert rejected.value.status_code == 400
     with pytest.raises(AgentRunError):
         await runs.start(thread_id=thread, input={}, context={"agent_name": "different"})
+
+
+@pytest.mark.asyncio
+async def test_surface_claim_reaches_the_run_only_through_start_and_a_failed_run_says_why(runtime):
+    """API 0.2.17: the outputs a page shows count as presented, and AgentRun.error carries the host's reason.
+
+    The third run sends the same claim the way an HTTP client would, in
+    ``body.context`` and ``body.config.context``, on a request without the
+    handle's host state: admission strips both copies, so the run fails.
+    """
+    from deerflow_extension_api import SURFACE_PRESENTED_PATHS_CONTEXT_KEY
+
+    from app.gateway.routers.thread_runs import create_run
+    from app.gateway.run_models import RunCreateRequest
+
+    runs, state, request, _, _ = runtime
+    runs = runs.for_plugin("designs-fixture")
+    thread = await runs.create_thread(thread_id="surface-claim")
+    claim = ["/mnt/user-data/outputs/design"]
+
+    def writes(folder):
+        return {"messages": [{"role": "user", "content": f"write:design/{folder}/part.stl"}]}
+
+    async def receipt(run_id):
+        events = await state.run_event_store.list_events(thread, run_id)
+        return next(event["content"] for event in events if event["event_type"] == "run.delivery")
+
+    unclaimed = await runs.start(thread_id=thread, input=writes("v1"))
+    failed = await runs.wait(thread_id=thread, run_id=unclaimed.run_id, timeout=5)
+    assert failed.status == "error"
+    assert failed.error == "Artifact delivery incomplete: no produced output artifact was presented"
+    assert (await runs.get(thread_id=thread, run_id=unclaimed.run_id)).error == failed.error
+
+    claimed = await runs.start(thread_id=thread, input=writes("v2"), context={SURFACE_PRESENTED_PATHS_CONTEXT_KEY: claim, "thinking_enabled": False})
+    done = await runs.wait(thread_id=thread, run_id=claimed.run_id, timeout=5)
+    assert (done.status, done.error) == ("success", None)
+    delivered = await receipt(claimed.run_id)
+    assert delivered["stage"] == "presented_by_surface"
+    assert delivered["surface_paths"] == claim
+    assert delivered["surface_matched_paths"] == ["/mnt/user-data/outputs/design/v2/part.stl"]
+
+    async with runs._request("runs:create", thread) as plain_request:
+        assert getattr(plain_request.state, "extension_surface_presented_paths", None) is None
+        body = RunCreateRequest(assistant_id="lead_agent", input=writes("v3"), context={SURFACE_PRESENTED_PATHS_CONTEXT_KEY: claim}, config={"context": {SURFACE_PRESENTED_PATHS_CONTEXT_KEY: claim}}, on_disconnect="continue")
+        forged = await create_run(thread, body, plain_request)
+    rejected = await runs.wait(thread_id=thread, run_id=forged.run_id, timeout=5)
+    assert rejected.status == "error"
+    assert rejected.error == "Artifact delivery incomplete: no produced output artifact was presented"
+    assert "surface_paths" not in await receipt(forged.run_id)
 
 
 @pytest.mark.asyncio

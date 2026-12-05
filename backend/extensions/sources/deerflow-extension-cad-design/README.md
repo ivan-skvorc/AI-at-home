@@ -69,6 +69,22 @@ each version's bodies in 3D, its view images, its checks and its files.
   poll after a 5xx, a timeout, a rate limit or a network failure; any other
   4xx stops the page following the run, and a 409 (another account signed in
   on this browser) also says to reload the page.
+- **A failed run says why.** Under "The run failed." the page shows the
+  host's reason as plain text (`run_status.error`, the text the chat shows),
+  for example "Artifact delivery incomplete: no produced output artifact was
+  presented". A step-limit stop (`recursion_capped`) is not headlined as a
+  failure: "The run reached its step limit before it finished.", the host's
+  reason without its closing "Send a message to continue.", then the page's
+  own way on in the page's language, which says what the run rendered is
+  kept only when it made a version (`ui/outcomes.js` `runEndedLines`).
+  Reopening a design whose run already ended shows the banner, not this
+  notice.
+- **A render is delivered by the page.** Every design run names
+  `/mnt/user-data/outputs/design` as a folder the page shows the user itself
+  (extension API 0.2.17), so the host's delivery check, which fails a run that
+  wrote outputs without `present_files`, counts a new version as delivered.
+  Local models often skip the call; a render they made no longer ends as
+  "The run failed." beside a good version.
 - **A message names an older version.** When the user writes while looking at
   an older version, the message tells the model which one
   (`prompt` with `viewing` and `newest`).
@@ -155,11 +171,10 @@ each version's bodies in 3D, its view images, its checks and its files.
   `backend/tests/test_cad_design_end_to_end.py`). The brief gives the full
   cadkit command with absolute paths and reads the skill's `<design>` and
   cadkit's `stand` as `design`, because the page lists only
-  `/mnt/user-data/outputs/design`; it asks the model to present the files the
-  turn wrote there with `present_files` (the new version's `model.scad`, the
-  zip once exported), since the host ends a run that presents none of the
-  files it wrote as an error, and to begin its answer with "No new version:"
-  and why when a turn that should have made a version made none.
+  `/mnt/user-data/outputs/design`, and asks the model to begin its answer
+  with "No new version:" and why when a turn that should have made a version
+  made none. It does not ask for `present_files`: the run names the design
+  folder as shown by the page.
 - **Designs and the trash.** Designs are stored per user in SQLite under
   `DEER_FLOW_HOME` (`storage_path`, default `cad-design/designs.sqlite`);
   deleted designs go to a trash inside the page. "Delete forever" also deletes
@@ -171,15 +186,18 @@ times), `create_design` (optional `choice`), `get_design` (the design, the
 fixed `folder`, the host's `container` flag, the design's `choice`, its
 `last_run` as `{id, started_at}` or null, kept after the run ends, and
 whether its log is `detailed`), `rename_design`, `delete_design`,
-`restore_design`, `purge_design` (the log too), `prompt`, `messages` (a page
+`restore_design`, `purge_design` (the log too), `messages` (a page
 of the conversation, each tool call as its id, name and one bounded line of
 its arguments, with `has_more`, `next_before_seq` and `source`),
+`prompt` (a design run, which names the design folder as shown by the page),
 `run_status` (`status`, the host's `stop_reason` for a run it capped, the
-run's `started_at` when it is the design's last run, and `log_full` once it
+host's `error` for a failed run, cut at 2,000 characters, the run's
+`started_at` when it is the design's last run, and `log_full` once it
 ended), `cancel`, `set_detailed`, `library`, `trace_runs`, `export_run`
 (one run as the record `cad-design.trace/1`) and `clear_trace`. It needs
-extension API 0.2.16 (`HostPolicySnapshot.sandbox_container`,
-`AgentRuns.list_messages`).
+extension API 0.2.17 (`HostPolicySnapshot.sandbox_container`,
+`AgentRuns.list_messages`, `SURFACE_PRESENTED_PATHS_CONTEXT_KEY`,
+`AgentRun.error`).
 
 Configuration (`plugins:` record `cad-design` in `config.yaml`):
 

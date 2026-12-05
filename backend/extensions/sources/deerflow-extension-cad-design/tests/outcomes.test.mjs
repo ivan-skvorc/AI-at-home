@@ -4,6 +4,7 @@ import test from "node:test";
 import { FOLDER } from "../ui/files.js";
 import {
   MAX_RUN_FILES,
+  MAX_REASON,
   OUTPUTS,
   WALK_DEPTH,
   WALK_ENTRIES,
@@ -14,6 +15,7 @@ import {
   lastRunOutcome,
   olderVersions,
   pickVersion,
+  runEndedLines,
   runSearchSkip,
   runStatusFailure,
   statusOf,
@@ -22,6 +24,7 @@ import {
   unreportedState,
   walkOutputs,
 } from "../ui/outcomes.js";
+import { strings } from "../ui/text.js";
 
 const run = (fields = {}) => ({
   kind: "prompt",
@@ -445,4 +448,93 @@ test("the newest version shows unless the user picked an older one that still ex
   assert.equal(pickVersion([1, 2, 3], { selected: 1, follow: false }), 1);
   assert.equal(pickVersion([2, 3], { selected: 1, follow: false }), 3);
   assert.equal(pickVersion([1, 2], { selected: null, follow: false }), 2);
+});
+
+test("a failed run's notice gives the host's reason under its line, and after the step limit how to go on", () => {
+  for (const locale of ["en-US", "zh-CN"]) {
+    const t = strings(locale).runEnded;
+    // The host's whole message (worker.py _recursion_capped_message): its
+    // closing sentence is said once, in the page's language.
+    const cause =
+      "The run stopped at its step limit (recursion_limit=250) before finishing.";
+    const capped = `${cause} Send a message to continue.`;
+    const step = {
+      status: "error",
+      error: capped,
+      stopReason: "recursion_capped",
+    };
+    // Not "The run failed.": it reached the limit, and kept the version it made.
+    assert.deepEqual(
+      runEndedLines({ ...step, made: true }, t),
+      [t.capped, cause, t.kept],
+      locale,
+    );
+    // No version made: nothing said to be kept, only the way on.
+    for (const made of [false, undefined])
+      assert.deepEqual(
+        runEndedLines({ ...step, made }, t),
+        [t.capped, cause, t.continue],
+        locale,
+      );
+    // Outputs it left unpresented stay in the host's words.
+    const listed = `${cause} Created but not presented: /mnt/user-data/outputs/notes.md.`;
+    assert.deepEqual(
+      runEndedLines(
+        { ...step, error: `${listed} Send a message to continue.` },
+        t,
+      ),
+      [t.capped, listed, t.continue],
+    );
+    // Without the host's reason the way on is still said.
+    assert.deepEqual(
+      runEndedLines({ status: "error", stopReason: "recursion_capped" }, t),
+      [t.capped, t.continue],
+    );
+    // Said once: the host's English sentence is gone in either language.
+    for (const lines of [
+      runEndedLines({ ...step, made: true }, t),
+      runEndedLines(step, t),
+    ])
+      assert.equal(
+        lines.filter((line) => line.includes("Send a message")).length,
+        locale === "en-US" ? 1 : 0,
+        locale,
+      );
+    // Any other failure: the reason as the host wrote it, nothing more.
+    const delivery =
+      "Artifact delivery incomplete: no produced output artifact was presented";
+    for (const made of [false, true])
+      assert.deepEqual(
+        runEndedLines({ status: "error", error: `  ${delivery}\n`, made }, t),
+        [t.error, delivery],
+      );
+    assert.deepEqual(
+      runEndedLines(
+        { status: "error", error: delivery, stopReason: "loop_capped" },
+        t,
+      ),
+      [t.error, delivery],
+    );
+    // No reason (an older host, an empty or non-text one): the line alone.
+    for (const error of [null, undefined, "", "   ", 7, { message: "x" }])
+      assert.deepEqual(runEndedLines({ status: "error", error }, t), [t.error]);
+    // A stopped run and a run that did not fail.
+    assert.deepEqual(
+      runEndedLines({ status: "interrupted", error: "cancelled" }, t),
+      [t.interrupted],
+    );
+    for (const status of ["success", "running", undefined])
+      assert.deepEqual(runEndedLines({ status, error: "x" }, t), []);
+  }
+  // Markup is returned as the text it is; a long reason is cut.
+  const t = strings("en").runEnded;
+  assert.deepEqual(runEndedLines({ status: "error", error: "<b>x</b>" }, t), [
+    t.error,
+    "<b>x</b>",
+  ]);
+  const [, cut] = runEndedLines(
+    { status: "error", error: "y".repeat(MAX_REASON + 50) },
+    t,
+  );
+  assert.equal(cut, `${"y".repeat(MAX_REASON)}...`);
 });

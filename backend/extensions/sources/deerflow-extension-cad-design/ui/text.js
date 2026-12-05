@@ -246,7 +246,17 @@ const EN = {
     accountChanged:
       "Another account signed in on this browser, so this page no longer follows the run. Reload the page.",
   },
-  runEnded: { error: "The run failed.", interrupted: "The run was stopped." },
+  // A failed run's notice: this line, then the host's reason under it. A
+  // step-limit stop (recursion_capped) is not a failure: `capped`, the reason,
+  // then `kept` when the run made a version, else `continue`
+  // (outcomes.js runEndedLines).
+  runEnded: {
+    error: "The run failed.",
+    interrupted: "The run was stopped.",
+    capped: "The run reached its step limit before it finished.",
+    kept: "What it rendered so far is kept. Send a message to continue where it stopped.",
+    continue: "Send a message to continue where it stopped.",
+  },
 };
 
 const ZH = {
@@ -431,7 +441,13 @@ const ZH = {
     accountChanged:
       "此浏览器上登录了另一个账号，此页面不再跟踪这次运行。请重新加载页面。",
   },
-  runEnded: { error: "运行失败。", interrupted: "运行已停止。" },
+  runEnded: {
+    error: "运行失败。",
+    interrupted: "运行已停止。",
+    capped: "运行在完成之前达到了步数上限。",
+    kept: "它到目前为止渲染的内容都已保留。发送一条消息，让它从停下的地方继续。",
+    continue: "发送一条消息，让它从停下的地方继续。",
+  },
 };
 
 export function strings(locale) {

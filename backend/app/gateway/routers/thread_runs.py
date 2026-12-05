@@ -349,6 +349,9 @@ class RunResponse(BaseModel):
     middleware_tokens: int = 0
     message_count: int = 0
     stop_reason: str | None = None
+    # The host's reason for a run that ended with status ``error``, the text
+    # the run's stream error event and the ``/wait`` envelope already carry.
+    error: str | None = None
     # The model the run actually used: the requested name at admission, then
     # the effective one the worker assembled (agent default, `models[0]`,
     # fallback). A child thread an extension started requests none, so this is
@@ -639,6 +642,7 @@ def _record_to_response(record: RunRecord) -> RunResponse:
         middleware_tokens=record.middleware_tokens,
         message_count=record.message_count,
         stop_reason=record.stop_reason,
+        error=record.error,
         model_name=record.model_name,
     )
 

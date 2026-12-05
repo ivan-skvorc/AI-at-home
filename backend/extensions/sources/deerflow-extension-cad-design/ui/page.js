@@ -62,6 +62,7 @@ import {
   filesSince,
   lastRunOutcome,
   pickVersion,
+  runEndedLines,
   runSearchSkip,
   runStatusFailure,
   strayRenders,
@@ -561,10 +562,19 @@ export function mountPage(root, context) {
 
   // -- small view helpers --------------------------------------------------------
 
+  /**
+   * A notice of one line, or of several (`message` an array): the first, then
+   * each other as a paragraph under it. Every line is text, never markup: a
+   * run's error comes from the host and may hold anything.
+   */
   const setNotice = (node, message, kind = "error") => {
-    node.hidden = !message;
+    const lines = (Array.isArray(message) ? message : [message]).filter(
+      (line) => typeof line === "string" && line,
+    );
+    node.hidden = !lines.length;
     node.className = kind === "info" ? "notice info" : "notice";
-    node.textContent = message ?? "";
+    node.textContent = lines[0] ?? "";
+    for (const line of lines.slice(1)) node.append(element("p", "line", line));
   };
   const busy = (error) => /\(409\)/.test(String(error?.message ?? ""));
   /**
@@ -2544,6 +2554,9 @@ export function mountPage(root, context) {
       // Set when run_status answered for another account: the page's line
       // asking for a reload. Whether the run ended is then unknown.
       lostNotice: null,
+      // How run_status said the run ended, `{ status, error, stopReason }`;
+      // settle turns it into the notice's lines (runEndedLines).
+      ended: null,
     };
     S.run = run;
     S.finished = null;
@@ -2618,9 +2631,15 @@ export function mountPage(root, context) {
             S.logFull = full;
             renderDetailed();
           }
-          if (answer.status === "error") run.state.error = text.runEnded.error;
-          if (answer.status === "interrupted")
-            run.state.error = text.runEnded.interrupted;
+          // How it ended: a failed run says why under "The run failed.", in
+          // the host's words (run_status.error).
+          run.ended = {
+            status: answer.status,
+            error: answer.error,
+            stopReason: answer.stop_reason,
+          };
+          if (answer.status === "error" || answer.status === "interrupted")
+            run.state.error = answer.status;
           return;
         }
       }
@@ -2672,7 +2691,15 @@ export function mountPage(root, context) {
       await history;
       return;
     }
-    if (run.state.error)
+    // After the listing, so a step-limit stop says "kept" only when it made a version.
+    const ended = run.ended
+      ? runEndedLines(
+          { ...run.ended, made: newest() > (run.newestBefore ?? 0) },
+          text.runEnded,
+        )
+      : [];
+    if (ended.length) setNotice(designNotice, ended);
+    else if (run.state.error)
       setNotice(
         designNotice,
         run.state.error === "error"

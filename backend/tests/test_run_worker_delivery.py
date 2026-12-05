@@ -15,11 +15,12 @@ from deerflow.config.paths import Paths
 from deerflow.config.run_ownership_config import RunOwnershipConfig
 from deerflow.config.sandbox_config import SandboxConfig
 from deerflow.config.tool_output_config import ToolOutputConfig
+from deerflow.constants import SURFACE_PRESENTED_PATHS_CONTEXT_KEY
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.runtime.runs.store.memory import MemoryRunStore
-from deerflow.runtime.runs.worker import RunContext, _delivery_content_with_outputs, run_agent
+from deerflow.runtime.runs.worker import RunContext, _delivery_content_with_outputs, _delivery_error, _recursion_capped_message, admit_surface_presented_paths, run_agent
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.workspace_changes import WorkspaceChangeLimits, capture_workspace_snapshot
 from deerflow.workspace_changes.api import get_workspace_changes_response
@@ -54,6 +55,138 @@ def test_delivery_verification_treats_presented_directory_as_covering_produced_f
         "/mnt/user-data/outputs/site/assets/style.css",
     ]
     assert delivery["satisfied"] is True
+
+
+_DESIGN_OUTPUTS = ["/mnt/user-data/outputs/design/v1/assembly.glb", "/mnt/user-data/outputs/design/v1/cube.stl"]
+
+
+def test_outputs_under_a_surface_path_count_as_presented_and_are_recorded_apart():
+    """The reported case: the Designs page shows the design folder, the model skipped present_files."""
+    delivery = _delivery_content_with_outputs({"presented": 0, "paths": [], "by_tool": {}}, _DESIGN_OUTPUTS, surface_paths=("/mnt/user-data/outputs/design",))
+
+    assert delivery["satisfied"] is True
+    assert delivery["stage"] == "presented_by_surface"
+    # The tools' own evidence stays empty; the surface claim is its own record.
+    assert delivery["presented_paths"] == [] and delivery["matched_paths"] == []
+    assert delivery["surface_paths"] == ["/mnt/user-data/outputs/design"]
+    assert delivery["surface_matched_paths"] == _DESIGN_OUTPUTS
+    assert _delivery_error(delivery) is None
+
+
+def test_a_surface_path_covers_only_its_own_folder():
+    produced = ["/mnt/user-data/outputs/design-notes.md", "/mnt/user-data/outputs/report.md"]
+    delivery = _delivery_content_with_outputs({"presented": 0, "paths": [], "by_tool": {}}, produced, surface_paths=("/mnt/user-data/outputs/design",))
+
+    assert delivery["satisfied"] is False
+    assert delivery["stage"] == "not_started"
+    assert delivery["surface_matched_paths"] == []
+    assert _delivery_error(delivery) == "Artifact delivery incomplete: no produced output artifact was presented"
+
+
+def test_a_tool_presentation_keeps_its_stage_beside_a_surface_path():
+    content = {"presented": 1, "paths": ["/mnt/user-data/outputs/report.md"], "by_tool": {"present_files": ["/mnt/user-data/outputs/report.md"]}}
+    delivery = _delivery_content_with_outputs(content, ["/mnt/user-data/outputs/report.md", *_DESIGN_OUTPUTS], surface_paths=("/mnt/user-data/outputs/design",))
+
+    assert delivery["stage"] == "presented"
+    assert delivery["matched_paths"] == ["/mnt/user-data/outputs/report.md"]
+    assert delivery["surface_matched_paths"] == _DESIGN_OUTPUTS
+    assert delivery["satisfied"] is True
+
+
+def test_a_receipt_without_a_surface_claim_keeps_its_shape():
+    delivery = _delivery_content_with_outputs({"presented": 0, "paths": [], "by_tool": {}}, _DESIGN_OUTPUTS)
+
+    assert "surface_paths" not in delivery and "surface_matched_paths" not in delivery
+    assert delivery["stage"] == "not_started" and delivery["satisfied"] is False
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "/mnt/user-data/outputs/design",
+        {"path": "/mnt/user-data/outputs/design"},
+        [None, 3, b"/mnt/user-data/outputs/design"],
+        ["design", "outputs/design", "./design"],
+        ["/mnt/user-data/outputs", "/mnt/user-data/outputs/", "/mnt/user-data/workspace/design", "/mnt/user-data/outputsdesign", "/etc"],
+        ["/mnt/user-data/outputs/../workspace", "/mnt/user-data/outputs/design/..", "/mnt/user-data/outputs/./design", "/mnt/user-data/outputs//design"],
+        ["/mnt/user-data/outputs/de\x00sign", "/mnt/user-data/outputs/" + "d" * 1024],
+    ],
+    ids=["none", "bare-string", "mapping", "not-strings", "relative", "outside-or-root", "dot-segments", "nul-or-too-long"],
+)
+def test_invalid_surface_claims_are_ignored(value):
+    assert admit_surface_presented_paths(value) == ()
+    delivery = _delivery_content_with_outputs({"presented": 0, "paths": [], "by_tool": {}}, _DESIGN_OUTPUTS, surface_paths=admit_surface_presented_paths(value))
+    assert delivery["satisfied"] is False
+
+
+def test_surface_claim_keeps_valid_entries_in_order_without_duplicates_up_to_the_cap():
+    valid = [f"/mnt/user-data/outputs/folder-{n}" for n in range(10)]
+    admitted = admit_surface_presented_paths(["relative", "/mnt/user-data/outputs/design/", "/mnt/user-data/outputs/design", *valid])
+
+    assert admitted == ("/mnt/user-data/outputs/design", *valid[:7])
+    assert len(admitted) == 8
+    assert admit_surface_presented_paths(("/mnt/user-data/outputs/design",)) == ("/mnt/user-data/outputs/design",)
+
+
+def test_recursion_cap_message_leaves_out_outputs_the_page_shows():
+    produced = [*_DESIGN_OUTPUTS, "/mnt/user-data/outputs/notes.md"]
+    delivery = _delivery_content_with_outputs({"presented": 0, "paths": [], "by_tool": {}}, produced, surface_paths=("/mnt/user-data/outputs/design",))
+
+    assert _recursion_capped_message(250, delivery) == ("The run stopped at its step limit (recursion_limit=250) before finishing. Created but not presented: /mnt/user-data/outputs/notes.md. Send a message to continue.")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("claim", "satisfied"),
+    [
+        (["/mnt/user-data/outputs/design"], True),
+        (None, False),
+        (["/mnt/user-data/outputs"], False),
+        (["design", "/mnt/user-data/outputs/other"], False),
+    ],
+    ids=["design-folder", "no-claim", "outputs-root", "relative-or-elsewhere"],
+)
+async def test_run_writing_into_a_surface_folder_succeeds_without_present_files(tmp_path, monkeypatch, claim, satisfied):
+    """End to end through the worker: real files written under outputs, the claim read from the run context."""
+    paths = Paths(base_dir=tmp_path)
+    monkeypatch.setattr("deerflow.workspace_changes.recorder.get_paths", lambda: paths)
+    outputs = paths.sandbox_outputs_dir("thread-1", user_id=get_effective_user_id())
+    outputs.mkdir(parents=True)
+    run_manager = RunManager()
+    record = await run_manager.create("thread-1")
+    store = MemoryRunEventStore()
+
+    class DesignAgent:
+        async def astream(self, graph_input, config=None, stream_mode=None, subgraphs=False):
+            (outputs / "design" / "v1").mkdir(parents=True)
+            (outputs / "design" / "v1" / "cube.stl").write_text("solid cube\nendsolid cube\n", encoding="utf-8")
+            yield {"messages": [AIMessage(content="Rendered v1.")]}
+
+    context = {} if claim is None else {SURFACE_PRESENTED_PATHS_CONTEXT_KEY: claim}
+    await run_agent(
+        _make_bridge(),
+        run_manager,
+        record,
+        ctx=RunContext(checkpointer=None, event_store=store),
+        agent_factory=lambda *, config: DesignAgent(),
+        graph_input={},
+        config={"context": context},
+    )
+
+    delivery = (await _delivery_events(store, "thread-1", record.run_id))[0]["content"]
+    assert delivery["produced_paths"] == ["/mnt/user-data/outputs/design/v1/cube.stl"]
+    assert delivery["satisfied"] is satisfied
+    if satisfied:
+        assert record.status == RunStatus.success
+        assert record.error is None
+        assert delivery["stage"] == "presented_by_surface"
+        assert delivery["surface_matched_paths"] == ["/mnt/user-data/outputs/design/v1/cube.stl"]
+    else:
+        assert record.status == RunStatus.error
+        assert record.error == "Artifact delivery incomplete: no produced output artifact was presented"
+        assert delivery["stage"] == "not_started"
+        assert delivery.get("surface_matched_paths", []) == []
 
 
 @pytest.mark.anyio

@@ -153,9 +153,10 @@ async def test_without_bash_the_model_is_told_to_send_the_user_to_the_setup(stor
 def test_the_brief_names_the_fixed_paths_and_stays_short():
     for text in ("/mnt/user-data/outputs/design", "/mnt/user-data/workspace/design/model.scad", "--print-layout", "/mnt/skills/public/cad-modeling/SKILL.md", "report.json"):
         assert text in DESIGN_BRIEF, text
-    # 1100 until the brief spelled out the whole command, the path rules, present_files and the
-    # honest ending; backend/tests/test_context_fit_critical.py measures the whole request.
-    assert len(DESIGN_BRIEF) + len(NO_CONTAINER) <= 1510
+    # 1100 until the brief spelled out the whole command, the path rules and the honest ending;
+    # 1510 while it also asked for present_files, which the run's surface claim made needless.
+    # backend/tests/test_context_fit_critical.py measures the whole request.
+    assert len(DESIGN_BRIEF) + len(NO_CONTAINER) <= 1350
 
 
 def test_the_brief_leaves_no_other_folder_to_render_into():
@@ -181,16 +182,16 @@ def test_the_brief_leaves_no_other_folder_to_render_into():
             assert word.startswith("/mnt/"), word
 
 
-def test_the_brief_asks_for_an_honest_ending_and_a_presented_file():
-    """A Pro run's to-do reminder pushes the model to say it finished, and the host fails a run that presents nothing it wrote.
+def test_the_brief_asks_for_an_honest_ending_and_no_presented_file():
+    """A Pro run's to-do reminder pushes the model to say it finished.
 
-    Without a render line for this folder the answer starts "No new version:";
-    ``present_files`` on the new version's model.scad (a file each render
-    writes) meets the host's delivery check, so a good render no longer ends
-    as "Artifact delivery incomplete".
+    Without a render line for this folder the answer starts "No new version:".
+    The brief no longer asks for ``present_files``: a design run names the
+    folder as shown by the page (test_actions.py), which meets the host's
+    delivery check, and local models skipped the call anyway.
     """
     assert 'no render printed `v<N>: ... -> /mnt/user-data/outputs/design/v<N>`, begin with "No new version:" and why; never say done' in DESIGN_BRIEF
-    assert "call `present_files` on files this turn wrote under /mnt/user-data/outputs/design: the new version's model.scad, and its zip once exported" in DESIGN_BRIEF
+    assert "present_files" not in DESIGN_BRIEF
 
 
 def test_a_trashed_design_gets_no_brief(store):

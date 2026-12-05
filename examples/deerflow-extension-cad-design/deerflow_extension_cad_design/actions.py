@@ -9,6 +9,10 @@ Nothing here reads or writes the design's files: the model renders them in the
 run's container, and the page lists and reads them through the host's thread
 file routes. ``container`` tells the page whether this host runs those
 containers at all (``HostPolicySnapshot.sandbox_container``, API 0.2.15).
+A design run names the design folder as one the page shows the user itself
+(``SURFACE_PRESENTED_PATHS_CONTEXT_KEY``, API 0.2.17), so the host does not
+fail a run that rendered a version without calling ``present_files``, and
+``run_status`` passes on why a failed run failed (``AgentRun.error``).
 
 The conversation comes from the thread's durable message feed
 (``AgentRuns.list_messages``, API 0.2.16), page by page, never from the
@@ -29,7 +33,7 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from deerflow_extension_api import PLUGIN_OPTIONS_CONTEXT_KEY, AgentRunError
+from deerflow_extension_api import PLUGIN_OPTIONS_CONTEXT_KEY, SURFACE_PRESENTED_PATHS_CONTEXT_KEY, AgentRunError
 
 from .constants import CHOICE_KEYS, FOLDER, ID, NAMESPACE, RUN_ID
 from .export import build_record, check_options, image_refs, needed_bodies
@@ -56,6 +60,8 @@ MAX_SUMMARY_CHARS = 200
 #: The argument that says best what a call does, in order: a bash command, a file, the files presented.
 SUMMARY_KEYS = ("command", "path", "image_path", "filepaths", "description")
 MAX_VERSION = 100_000
+#: The most of a failed run's error text ``run_status`` passes on (the host's own reasons are a line or two).
+MAX_ERROR_CHARS = 2000
 MODEL_NAME = re.compile(r"[A-Za-z0-9._:/@+-]{1,128}")
 
 # -- the run context the page sends -----------------------------------------------
@@ -164,13 +170,18 @@ RUN_CONTEXT_KEYS: dict[str, Callable[[Any], Any]] = {
 
 
 def design_run_context(raw: Any, design_id: str, *, detail: bool = False) -> dict[str, Any]:
-    """The run's context: the page's allowed keys, checked, and this design's flag.
+    """The run's context: the page's allowed keys, checked, this design's flag and the folder the page shows.
 
     A key the page leaves out, or sends as ``null``, is the server's default.
     The ``cad-design`` entry of ``plugin_options`` is always this design's, set
     after the page's entries are merged, so a page cannot point a run at another
     design or switch its detailed log: ``detail`` comes from the store. Like the
     chat, a subagent model rides only on a run that delegates.
+
+    The design folder is named as shown by the page itself
+    (``SURFACE_PRESENTED_PATHS_CONTEXT_KEY``): the page lists every version
+    under it, so a render the model did not ``present_files`` is no failed
+    delivery. It is set here, never taken from the page, which cannot name it.
     """
     if raw is None:
         raw = {}
@@ -184,6 +195,7 @@ def design_run_context(raw: Any, design_id: str, *, detail: bool = False) -> dic
     if len(options) > PLUGIN_OPTIONS_MAX_NAMESPACES or len(json.dumps(options, ensure_ascii=False).encode()) > PLUGIN_OPTIONS_MAX_BYTES:
         raise ValueError(f"plugin_options must stay within {PLUGIN_OPTIONS_MAX_NAMESPACES} namespaces and {PLUGIN_OPTIONS_MAX_BYTES} bytes")
     context[PLUGIN_OPTIONS_CONTEXT_KEY] = options
+    context[SURFACE_PRESENTED_PATHS_CONTEXT_KEY] = [FOLDER]
     return context
 
 
@@ -546,9 +558,12 @@ class Designs:
     async def run_status(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         """The run's status, why the host stopped it (``stop_reason``, a cap, else None) and when it started.
 
-        ``started_at`` is known for the design's last run only (``last_run``),
-        else None. Once the run has ended, ``log_full`` says whether it filled
-        the design's detailed log.
+        ``error`` is the error the host recorded on the run (``AgentRun.error``,
+        API 0.2.17), the reason the chat shows for a failed run, cut at
+        ``MAX_ERROR_CHARS``; None when it recorded none. The page shows it as
+        text, never as markup. ``started_at`` is known for the design's last
+        run only (``last_run``), else None. Once the run has ended,
+        ``log_full`` says whether it filled the design's detailed log.
         """
         owner = self._owner(context)
         design_id = _id(payload, "design_id")
@@ -557,9 +572,11 @@ class Designs:
         run = await self._runs(context).get(thread_id=design["thread_id"], run_id=run_id)
         last_run = await self._call(self.store.last_run, owner, design_id)
         stop_reason = getattr(run, "stop_reason", None)
+        error = getattr(run, "error", None)
         status = {
             "status": run.status,
             "stop_reason": stop_reason if isinstance(stop_reason, str) and stop_reason else None,
+            "error": _cut(error.strip(), MAX_ERROR_CHARS) if isinstance(error, str) and error.strip() else None,
             "started_at": last_run["started_at"] if last_run is not None and last_run["id"] == run_id else None,
         }
         if run.status in ACTIVE:

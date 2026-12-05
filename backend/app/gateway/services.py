@@ -63,6 +63,7 @@ from deerflow.config.deviation_monitor_config import DEVIATION_MONITOR_CONTEXT_K
 from deerflow.config.run_limit_overrides import UNLIMITED_STEPS, effective_recursion_limit, run_limits_suspended
 from deerflow.config.title_config import AUTO_TITLE_ENABLED_CONTEXT_KEY, AUTO_TITLE_MODEL_CONTEXT_KEY
 from deerflow.config.user_ui_state import get_auto_title_preference
+from deerflow.constants import SURFACE_PRESENTED_PATHS_CONTEXT_KEY
 from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_KEY, KNOWLEDGE_SCOPE_RUNTIME_KEY
 from deerflow.mcp_scope import (
     THREAD_INCARNATION_METADATA_GUARD_KEY,
@@ -1222,6 +1223,11 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: frozenset[str] = (
             AGENT_AUTH_CONTEXT_KEY,
             KNOWLEDGE_SCOPE_KEY,
             KNOWLEDGE_SCOPE_RUNTIME_KEY,
+            # The outputs an extension's page shows the user itself (extension
+            # API 0.2.17). It relaxes the run's delivery check, so only the
+            # extension run handle sets it, as ``request.state`` that
+            # ``start_run`` stamps back after this strip.
+            SURFACE_PRESENTED_PATHS_CONTEXT_KEY,
         }
     )
     | SANDBOX_SERVER_OWNED_CONTEXT_KEYS
@@ -2928,6 +2934,13 @@ async def start_run(
         # so a client cannot seed a fake low baseline to widen its own cap.
         if spend_budget_status.active:
             config.setdefault("context", {})[SPEND_BUDGET_BASELINE_KEY] = spend_budget_status.to_baseline()
+        # Server-owned as well: ``inject_authenticated_user_context`` dropped
+        # every caller copy above, and only the extension run handle sets this
+        # host state (``AgentRuns.start``, already admitted by the worker's
+        # rule). Runtime context only, so no checkpoint keeps it.
+        surface_presented_paths = getattr(getattr(request, "state", None), "extension_surface_presented_paths", None)
+        if surface_presented_paths:
+            config.setdefault("context", {})[SURFACE_PRESENTED_PATHS_CONTEXT_KEY] = list(surface_presented_paths)
 
         if agent_config is not None and getattr(run_ctx.app_config, "mcp_agent_auth", None):
             from deerflow.mcp.agent_auth import McpAgentAuthorizationError, capture_agent_authority

@@ -81,8 +81,35 @@ capabilities or interpret the revision as cross-process recovery authority.
   mode such as `debug`, raises `AgentRunError(422)` before admission. Declare
   `@extension(api="0.2.14")` when you pass it, because an older host's `start`
   rejects the keyword.
+- `start(..., context={SURFACE_PRESENTED_PATHS_CONTEXT_KEY: [...]})` (API
+  0.2.17) names the output folders the plugin's page shows the user itself.
+  The host fails a run that changed files under `/mnt/user-data/outputs`
+  without presenting one of them (`present_files`), and local models often
+  skip that call even though the page already shows the files. An output
+  under one of these paths counts as presented; the run's `run.delivery`
+  receipt records it apart (`surface_paths`, `surface_matched_paths`, stage
+  `presented_by_surface`), so the journal still says what the model itself
+  presented. Pass at most `SURFACE_PRESENTED_PATHS_LIMIT` (8) absolute
+  virtual paths strictly below the outputs root, for example
+  `/mnt/user-data/outputs/design`; a folder covers every file below it.
+  Relative paths, paths elsewhere, the outputs root itself, `..`, `.`, NUL
+  and paths over 1024 characters are ignored, never an error, and so is a
+  value that is not a list. The key is host state: only this handle's
+  `start` sets it, and admission strips a copy that any HTTP client, the
+  plugin's own browser page included, puts in `context` or `config`.
+  `resume` and a queued `send_input` do not carry it. An older host drops
+  the key with the other context keys it does not know, so declare
+  `@extension(api="0.2.17")` when the run's verdict depends on it.
 - `get(thread_id, run_id)` returns an `AgentRun` with IDs, status, originating
-  assistant, and stop reason. It follows the normal owner-scoped run API.
+  assistant, stop reason and, since API 0.2.17, `error`: the error the host
+  recorded on the run, set when it ended with status `error` (for example the
+  delivery check's or the step limit's message, the text of the run's stream
+  `error` event), `None` when the host recorded none. `start`, `resume`,
+  `wait` and `dispatch_input` return the same `AgentRun`. Show `error` as
+  text instead of a generic "the run failed"; it can hold paths and other
+  model-influenced text. An `AgentRun` from a contract older than 0.2.17 has no such field, so
+  an extension that still loads on an older host reads it with
+  `getattr(run, "error", None)`. It follows the normal owner-scoped run API.
 - `wait(thread_id, run_id, timeout=60)` polls until the run leaves pending/running.
   The timeout must be positive and at most 3600 seconds. Timeout or cancellation
   of the waiting task leaves the Agent run active; call `cancel` explicitly.

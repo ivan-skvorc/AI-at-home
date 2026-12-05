@@ -208,11 +208,29 @@ and `--design` is always the design folder, never a `v<N>` inside it.
 force a model to follow them, which is why the banner above judges from the
 files.
 
-- **The files are handed over.** Before it answers, the assistant is asked to
-  present the files the turn wrote in the design folder (the new version's
-  `model.scad`, and the zip once exported). DeerFlow marks a run that wrote
-  output files and presented none of them as failed, so a good render used to
-  end in "The run failed.".
+- **The page hands the versions over.** DeerFlow marks a run that wrote
+  output files and presented none of them (`present_files`) as failed, so a
+  good render used to end in "The run failed.", and local models often skip
+  the call. Every design run now tells DeerFlow that the page shows
+  `/mnt/user-data/outputs/design` itself, so a version rendered there counts
+  as delivered and the assistant is not asked to present it. A run whose new
+  files all lie outside that folder, such as a render into `outputs/stand`,
+  still fails unless the assistant presents one of them.
+- **A failed run says why.** Under "The run failed." the page shows
+  DeerFlow's reason as plain text, the message the chat shows for that run,
+  such as "Artifact delivery incomplete: no produced output artifact was
+  presented".
+- **A step-limit stop is not a failure.** A run the step limit stopped keeps
+  what it rendered, so its notice opens with "The run reached its step limit
+  before it finished." instead, then DeerFlow's reason ("The run stopped at
+  its step limit (recursion_limit=250) before finishing."), then how to go
+  on: that what it rendered is kept, when it made a version, and that a
+  message continues where it stopped. The page says that last sentence in
+  your language in place of DeerFlow's "Send a message to continue.", so it
+  appears once. When the run stopped before it made a version, the preview's
+  banner says so and the notice does not claim anything was kept.
+- **The notice belongs to a run the page followed**; a design opened after
+  its run ended shows the banner above, not the notice.
 - **A failed render is reported as one.** When a turn should have made a
   version and no render reached the design folder, the assistant is asked to
   begin its answer with "No new version:" and why, and never to say the work

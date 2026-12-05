@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from types import MappingProxyType
 from typing import Any
 
-from deerflow_extension_api.agent_runs import AgentRun, AgentRunError, ExecutionFence, WorkspaceMerge, WorkspaceSnapshot
+from deerflow_extension_api.agent_runs import SURFACE_PRESENTED_PATHS_CONTEXT_KEY, AgentRun, AgentRunError, ExecutionFence, WorkspaceMerge, WorkspaceSnapshot
 from fastapi import HTTPException, Request
 from pydantic import TypeAdapter, ValidationError
 
@@ -59,7 +59,8 @@ def _stream_modes(value) -> list[str] | None:
 
 
 def _view(response) -> AgentRun:
-    return AgentRun(response.thread_id, response.run_id, response.status, response.assistant_id, response.stop_reason)
+    """Project a run response or record; ``error`` is the host's failure reason (API 0.2.17)."""
+    return AgentRun(response.thread_id, response.run_id, response.status, response.assistant_id, response.stop_reason, getattr(response, "error", None))
 
 
 class GatewayAgentRunsHost:
@@ -313,6 +314,7 @@ class _BoundAgentRuns:
         from app.gateway.routers.thread_runs import create_run
         from app.gateway.run_models import RunCreateRequest
         from app.gateway.services import resolve_thread_assistant_id
+        from deerflow.runtime.runs.worker import admit_surface_presented_paths
 
         if idempotency_key is not None and (not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 200):
             raise AgentRunError(422, "Idempotency key must contain 1 to 200 characters")
@@ -328,7 +330,13 @@ class _BoundAgentRuns:
             validate_import_receipts(imports)
         if run_context is not None and any(key in run_context for key in ("agent_name", "is_bootstrap")):
             raise AgentRunError(422, "Agent identity is bound to the thread")
+        # The outputs the plugin's page shows the user itself (API 0.2.17). It
+        # travels as host state, never as request context: admission strips the
+        # key from every caller's run config and stamps this admitted copy back.
+        surface_paths = admit_surface_presented_paths(run_context.pop(SURFACE_PRESENTED_PATHS_CONTEXT_KEY, None)) if run_context is not None else ()
         async with self._request("runs:create", thread_id) as request:
+            if surface_paths:
+                request.state.extension_surface_presented_paths = surface_paths
             if imports:
                 request.state.extension_artifact_imports = imports
             if execution_fence is not None:

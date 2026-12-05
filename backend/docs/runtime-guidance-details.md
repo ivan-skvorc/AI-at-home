@@ -119,8 +119,16 @@ oversized tool outputs does not fail delivery. At least one candidate must be
 covered by a path attributed by the journal to `present_files` or `present_shared_artifact`; presenting only
 an unrelated pre-existing path does not satisfy delivery. Receipts for such
 runs add `produced_paths`, `presented_paths`, `matched_paths`, `verification`,
-`stage`, and `satisfied` to the Slice 1 fact fields. Missing a matching
-presentation becomes a run error; a successful presentation is also downgraded
+`stage`, and `satisfied` to the Slice 1 fact fields. A run whose admitted
+context carries `deerflow_surface_presented_paths` (only an extension's
+`AgentRuns.start` sets it; admission strips every client copy) also counts a
+candidate under one of those page-shown folders as delivered, recorded as
+`surface_paths`, `surface_matched_paths` and, when no tool presentation
+matched, the stage `presented_by_surface`; the worker re-validates the list
+(absolute, normalized, strictly below the outputs root, at most eight) and
+ignores what fails. The step-limit message leaves those outputs out of its
+"Created but not presented" list. Missing a matching presentation becomes a
+run error; a successful presentation is also downgraded
 to error if its receipt cannot be durably verified. Runs without changed
 outputs preserve ordinary chat behavior and the original receipt shape. Orphan
 recovery first atomically claims an expired lease, then uses the same singleton

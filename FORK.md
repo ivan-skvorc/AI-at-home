@@ -555,7 +555,7 @@ Then confirm each fork feature end-to-end:
 | **Internet switch on the conversation** (§27)                                                           | `cd backend && uv run pytest tests/test_internet_toggle.py` plus `python3 scripts/pnpm.py rstest run internet-toggle`. The asserts that are silent when broken: **absent is not off** (only an explicit `False` opts out, so IM/TUI/scheduler callers keep their tools), the group classification is an **allowlist** (an unclassified group is dropped — a blocklist of `web`/`browser` passes everything else and ships the next provider group), **MCP and ACP tools go too**, a **subagent inherits** the switch from the parent run context, and the offline notice is appended to the _rendered_ prompt rather than a template placeholder an operator's saved `SYSTEM_PROMPT.md` would not have. UI wiring: `pnpm test:e2e internet-toggle` drives the composer control by its own `data-slot="internet-toggle"` — and because the composer is shared, a change to it means the **whole** `pnpm test:e2e`, not that one spec.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | **Tiered voice input** (§24)                                                                            | `cd backend && uv run pytest tests/test_voice_stt.py` plus `python3 scripts/pnpm.py rstest run voice-input`. The asserts that are silent when broken: `voice.allow_cloud_fallback` and `voice.stt.enabled` both default **false** and `resolveVoiceInputTier` returns `null` rather than `"cloud"` when neither local tier is available; `DEFAULT_VOICE_SERVER_CONFIG` keeps cloud off when `/api/voice/config` errors or is unreachable (fail closed, not open); `is_local_endpoint` treats Tailscale CGNAT `100.64.0.0/10` as local, so a tailnet STT service is not mislabelled as off-machine; the upload size cap refuses **before** the STT service is called; error text never echoes the service body (a transcript is speech); and `recorder.test.ts` proves the microphone track is stopped on all four exits — success, recorder error, failed construction, and abandonment. A regression in the first two reads as "voice still works" while audio goes back to the vendor.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | **CAD model preview** (§56) | `cd examples/deerflow-extension-cad-preview && node --test` and `cd frontend && pnpm test:e2e cad-preview`. Silent when broken: `twenty file switches leave one live context…` (a leaked WebGL context blanks old previews only after about sixteen switches; §56 says why) and the bounding box against `report.json` (1000× off if the GLB is not read as metres). |
-| **CAD design page** (§58) | `cd examples/deerflow-extension-cad-design && node --test && ../../backend/.venv/bin/python -m pytest tests -q`, `cd backend && uv run pytest tests/test_bundled_cad_design_extension.py tests/test_cad_design_end_to_end.py tests/test_sandbox_cad_image.py tests/test_extension_agent_runs.py -q`, `cd frontend && pnpm test composer-controls plugin-composer-controls plugin-thread-usage model-selector-overflow surfaces && pnpm test:e2e cad-design`; tokens in the first critical check. Silent when broken: the brief lost in the host's isolation wrapper and the version folders unread through the host routes (`test_cad_design_end_to_end.py`), the image's `FROM` off the pin, snapshot drift, a page-wide `composerControls.mount` or a shared `storageKey` (`cad-design.spec.ts` "each design keeps its own model…"), `initial` not forwarded by `surfaces.ts`, a merging hold or a repair that stores a held selection (`surfaces.dom.test.ts`, `plugin-composer-controls.dom.test.tsx`), `messages` back on the checkpoint, a cursor computed from the filtered rows or a page that clears its history (`test_actions.py` `test_messages_survive_compaction` and `test_the_cursor_comes_from_the_host_page`, `history.test.mjs`), the detailed log's flag taken from the page or reaching a non-design run, or a recorder that changes the request (`test_traces.py`, `test_actions.py::test_the_detailed_switch_is_the_stores_never_the_pages`, `test_cad_design_end_to_end.py::test_a_logged_design_run_records_what_the_model_received`), an export that trains on a request's rewritten copy of an answer or on an earlier run's turns again (`test_traces.py::test_a_trainable_turn_is_the_answer_as_recorded_not_a_rewritten_copy`, `library.test.mjs` "ShareGPT makes each answer a target once"), a ShareGPT line that drops a `view_image` call or flattens a run into text, or an OpenAI line with a trained turn before its last user message (`library.test.mjs` "ShareGPT keeps a view_image call…" and "…one structured line…", `test_traces.py::test_a_message_the_host_adds_for_one_request_ends_a_segment_and_the_next_one_continues`), a run split by the host's durable-context message (`test_cad_design_end_to_end.py::test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation`), an export a `datasets` loader refuses past its first block (`library.test.mjs` "every line has the types of the first…"), a capped or partly logged run kept by Only finished runs (`test_traces.py::test_a_run_the_host_capped_carries_its_stop_reason`, `library.test.mjs` "…pick the teacher's finished runs"), a compaction read as a continuation (`test_traces.py::test_a_compaction_that_keeps_only_the_prompt_and_the_last_answer_does_not_continue`), the narration note coming and going within a run near a cap, or "Log full" only on the design that ran last at the owner cap (`test_near_a_cap_the_narration_note_holds_for_the_whole_run`, `test_at_the_owner_cap_every_logged_design_reads_full_before_it_runs`), the note beside the Ultracode brief (`test_a_detailed_cad_design_run_fits_in_every_mode`), `threadUsage` dropped from `plugin-surfaces.tsx` (`plugin-composer-controls.dom.test.tsx`), no banner after a run that made no version, or none after a reload, a reopen or a failed run (`cad-design.spec.ts` "reopening a design after its run ended…"), and a brief or `SKILL.md` path outside `outputs/design` (`test_middleware.py`, `tests/skills/test_cad_modeling.py`). A sync must not restore `cad_build` or the browser renderer (§51). |
+| **CAD design page** (§58) | `cd examples/deerflow-extension-cad-design && node --test && ../../backend/.venv/bin/python -m pytest tests -q`, `cd backend && uv run pytest tests/test_bundled_cad_design_extension.py tests/test_cad_design_end_to_end.py tests/test_sandbox_cad_image.py tests/test_extension_agent_runs.py -q`, `cd frontend && pnpm test composer-controls plugin-composer-controls plugin-thread-usage model-selector-overflow surfaces && pnpm test:e2e cad-design`; tokens in the first critical check. Silent when broken: the brief lost in the host's isolation wrapper and the version folders unread through the host routes (`test_cad_design_end_to_end.py`), the image's `FROM` off the pin, snapshot drift, a page-wide `composerControls.mount` or a shared `storageKey` (`cad-design.spec.ts` "each design keeps its own model…"), `initial` not forwarded by `surfaces.ts`, a merging hold or a repair that stores a held selection (`surfaces.dom.test.ts`, `plugin-composer-controls.dom.test.tsx`), `messages` back on the checkpoint, a cursor computed from the filtered rows or a page that clears its history (`test_actions.py` `test_messages_survive_compaction` and `test_the_cursor_comes_from_the_host_page`, `history.test.mjs`), the detailed log's flag taken from the page or reaching a non-design run, or a recorder that changes the request (`test_traces.py`, `test_actions.py::test_the_detailed_switch_is_the_stores_never_the_pages`, `test_cad_design_end_to_end.py::test_a_logged_design_run_records_what_the_model_received`), an export that trains on a request's rewritten copy of an answer or on an earlier run's turns again (`test_traces.py::test_a_trainable_turn_is_the_answer_as_recorded_not_a_rewritten_copy`, `library.test.mjs` "ShareGPT makes each answer a target once"), a ShareGPT line that drops a `view_image` call or flattens a run into text, or an OpenAI line with a trained turn before its last user message (`library.test.mjs` "ShareGPT keeps a view_image call…" and "…one structured line…", `test_traces.py::test_a_message_the_host_adds_for_one_request_ends_a_segment_and_the_next_one_continues`), a run split by the host's durable-context message (`test_cad_design_end_to_end.py::test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation`), an export a `datasets` loader refuses past its first block (`library.test.mjs` "every line has the types of the first…"), a capped or partly logged run kept by Only finished runs (`test_traces.py::test_a_run_the_host_capped_carries_its_stop_reason`, `library.test.mjs` "…pick the teacher's finished runs"), a compaction read as a continuation (`test_traces.py::test_a_compaction_that_keeps_only_the_prompt_and_the_last_answer_does_not_continue`), the narration note coming and going within a run near a cap, or "Log full" only on the design that ran last at the owner cap (`test_near_a_cap_the_narration_note_holds_for_the_whole_run`, `test_at_the_owner_cap_every_logged_design_reads_full_before_it_runs`), the note beside the Ultracode brief (`test_a_detailed_cad_design_run_fits_in_every_mode`), `threadUsage` dropped from `plugin-surfaces.tsx` (`plugin-composer-controls.dom.test.tsx`), no banner after a run that made no version, or none after a reload, a reopen or a failed run (`cad-design.spec.ts` "reopening a design after its run ended…"), a design run that no longer names its shown folder, which fails every render the model did not `present_files` (`test_cad_design_end_to_end.py::test_a_design_run_that_renders_without_present_files_ends_as_a_success`), a client's own `deerflow_surface_presented_paths` surviving admission, which lets a browser relax its runs' delivery check (`test_extension_agent_runs.py::test_surface_claim_reaches_the_run_only_through_start_and_a_failed_run_says_why`), a failed run's notice without the host's reason or the step limit's way on, or a step-limit stop headlined as a failure, saying its way on twice or calling kept what it never made (`cad-design.spec.ts` "a run the step limit stopped…", `outcomes.test.mjs`), and a brief or `SKILL.md` path outside `outputs/design` (`test_middleware.py`, `tests/skills/test_cad_modeling.py`). A sync must not restore `cad_build` or the browser renderer (§51). |
 | **CAD image smoke** (§58) | `make sandbox-cad-image && bash docker/sandbox-cad/smoke.sh` (Docker; CI `sandbox-cad-image.yml`): the cadkit loop inside the image as uid 1000 (render through `export --zip`, `guide`, `study`, `testpiece`, `compare`), which no offline test runs. |
 | **CAD image sets itself up** (§58) | `cd backend && uv run pytest tests/test_sandbox_cad_image_script.py tests/test_sandbox_toggle.py tests/test_setup_wizard.py -q && uv run pytest tests/test_config_upgrade_script.py -q -k SandboxCadImageMigration`. Silent when broken: a launcher that stops calling `sandbox_cad_image.sh ensure` (a sync rewriting `serve.sh`, `sandbox-preflight.sh`, `deploy.sh`, `docker.sh` or `setup-sandbox.sh`; the two Docker launchers pass `--docker`) leaves a config on the local-only tag with no image after the next update, and every sandbox fails to start; an upstream move of the AIO pin moves the image's base, so the pin in `sandbox_toggle.py`, `config_upgrade.py`, `sandbox_cad_image.sh`, the Makefile and the Dockerfile moves together, and migration 80 matches only the old pin. |
 
@@ -6841,7 +6841,7 @@ code runs **never in the Gateway, and only in the per-thread container**.
   `report.json` and `print/`; `check`, `views` and `export` then add
   `check.json`, `views/`, the STEP files and `bodies.3mf`).
 - **The brief.** A lead middleware at `MODEL_LOGICAL` (`DesignMode`) appends a
-  short brief (1,226 characters since 2026-12-05, 808 before) to the system
+  short brief (1,065 characters since 2026-12-05, 808 before) to the system
   message of a design run: the page shows only the newest version folder under
   `/mnt/user-data/outputs/design` and no other folder; follow the
   `cad-modeling` skill with absolute paths only, where the skill's `<design>`
@@ -6849,9 +6849,8 @@ code runs **never in the Gateway, and only in the per-thread container**.
   (`python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render
   /mnt/user-data/workspace/design/model.scad --design
   /mnt/user-data/outputs/design --print-layout`), whose `--design` never ends
-  in `v<N>`; read the newest `report.json` before changing anything; call
-  `present_files` before answering on the files the turn wrote under the
-  folder; end each turn with what changed, which checks pass and what is left,
+  in `v<N>`; read the newest `report.json` before changing anything; end
+  each turn with what changed, which checks pass and what is left,
   and begin with "No new version:" and why when a turn that should have made a
   version printed no `v<N>: ... -> /mnt/user-data/outputs/design/v<N>`, never
   saying done. When the host runs no per-thread containers (`sandbox_container` false, which includes host bash and the external AIO container) or the request has no `bash` tool, it adds one line telling the model to run no CAD code, give the user the setup commands and stop. Everything else gets nothing.
@@ -6928,13 +6927,25 @@ code runs **never in the Gateway, and only in the per-thread container**.
     `resumeRun` follows the run after a passing `run_status` failure.
   - **The brief pins the folder and asks for an honest end** (above), and the
     skill's paths are absolute (*The skill*, below).
-  - **`present_files` keeps good renders from reading as failed.** The run
-    worker ends a run that changed files under the outputs and presented none
-    of them as an error (`worker.py::_delivery_error`, "Artifact delivery
-    incomplete"), so a render without it showed "The run failed." beside a
-    good version, and that `error` also suppressed the old note. Presenting a
-    file inside the folder, or the folder, satisfies the check; presenting an
-    older version's `model.scad` on a turn that only ran check does not.
+  - **The page delivers the design folder, so good renders do not read as
+    failed.** The run worker ends a run that changed files under the outputs
+    and presented none of them as an error (`worker.py::_delivery_error`,
+    "Artifact delivery incomplete"), so a render without `present_files`
+    showed "The run failed." beside a good version. The brief asked for the
+    call for a while, and local models (Qwen) skipped it anyway; since
+    extension API 0.2.17 every `prompt` run names
+    `/mnt/user-data/outputs/design` as shown by the page
+    (`SURFACE_PRESENTED_PATHS_CONTEXT_KEY`, §58 below), the brief no longer
+    asks, and a render into another folder still fails. A failed run's notice
+    gives the host's reason under "The run failed." as text
+    (`run_status.error` from `AgentRun.error`, `outcomes.js::runEndedLines`).
+    A step-limit stop is headlined "The run reached its step limit before it
+    finished.", not as a failure; the host's closing "Send a message to
+    continue." gives way to the page's localized line, so it is said once,
+    and "what it rendered is kept" appears only when the run made a version
+    (`outcomes.test.mjs`, `test_run_status_says_why_a_run_failed`, the e2e
+    "a run the step limit stopped keeps its version…",
+    `backend/tests/test_cad_design_end_to_end.py::test_a_design_run_that_renders_without_present_files_ends_as_a_success`).
   - **The to-do reminder allows an honest blocker.** The plan-mode reminder
     (`todo_middleware.py::_format_completion_reminder`, upstream code, used by
     Pro, Ultra, Democracy and the Ultracode modes) said "only respond when all items are
@@ -7001,8 +7012,51 @@ code runs **never in the Gateway, and only in the per-thread container**.
   method checks `limit` (an int from 1 to 200) and `before_seq` (a positive int
   below 2^63, or None; bools refused) itself, because the route function
   called directly skips FastAPI's Query bounds and a value past BIGINT would
-  come back as a 500. The harness pins `deerflow-extension-api==0.2.16`, and
-  the package declares `@extension(api="0.2.16")` and `>=0.2.16,<0.3`.
+  come back as a 500. The harness pinned `deerflow-extension-api==0.2.16`, and
+  the package declared `@extension(api="0.2.16")` and `>=0.2.16,<0.3` (0.2.17
+  since, next bullet).
+- **Outputs a page shows count as delivered; a failed run says why**
+  (extension API 0.2.16 → 0.2.17, additive, 2026-12-05). The owner: "It says
+  the run failed but generates a 3d model and preview." The worker's delivery
+  check fails a run that changed outputs without a `present_files` or
+  `present_shared_artifact` covering one, and local models (Qwen) skipped the
+  call while the Designs page showed the design folder anyway; the page then
+  said only "The run failed." `AgentRuns.start(context={SURFACE_PRESENTED_PATHS_CONTEXT_KEY: [...]})`
+  (`deerflow_surface_presented_paths`, also `deerflow.constants`) names up to
+  `SURFACE_PRESENTED_PATHS_LIMIT` (8) folders the page shows (a generic hook:
+  core knows no design folder, the package names it); the host carries
+  them as `request.state.extension_surface_presented_paths`, never as request
+  context, because the key is in the Gateway's `_SERVER_OWNED_RUNTIME_CONTEXT_KEYS`
+  and admission strips every client copy (a browser cannot relax its own
+  runs' check), then stamps the handle's copy into `config["context"]` only.
+  `worker.admit_surface_presented_paths` admits absolute, normalized paths
+  strictly below `/mnt/user-data/outputs` (not the root, which would switch
+  the check off) and ignores the rest; the verdict records `surface_paths`,
+  `surface_matched_paths` and the stage `presented_by_surface` beside the
+  tools' untouched `matched_paths`, and the step-limit message leaves those
+  outputs out of "Created but not presented". `AgentRun.error` carries the run
+  record's error, through the new `error` field of every Gateway run object
+  (`RunResponse`), which repeats what the stream error event and `/wait`
+  already gave the owner; `dispatch_input` projects through the same `_view`
+  (`test_run_inputs.py::test_dispatch_input_reports_the_error_of_a_run_that_failed`). The harness pins `deerflow-extension-api==0.2.17`;
+  the package declares `@extension(api="0.2.17")` and `>=0.2.17,<0.3`, its
+  `prompt` sets `[FOLDER]` under the key after merging the page's context
+  (the page cannot name it), the brief dropped its `present_files` line
+  (1,226 → 1,065 characters), and `run_status` passes `error` on, cut at
+  2,000 characters, for the page to show as text. Only `start` carries the
+  claim: `resume` and a queued `send_input` start runs without it, and the
+  run's presented-files ZIP (`thread_runs.py::_archive_presented_paths`)
+  still lists the tools' presentations only. The page shows the reason for a
+  run it follows; a design opened after its run ended gets the no-version
+  banner, which reads only `stop_reason` (`ui/page.js::resumeRun`).
+  Silent when broken: a stamp that lands before `inject_authenticated_user_context`
+  is stripped again and design runs fail as before. Pinned by
+  `test_run_worker_delivery.py` (`surface` tests),
+  `test_run_recursion_capped.py::test_recursion_cap_does_not_list_outputs_the_page_shows`,
+  `test_extension_agent_runs.py::test_surface_claim_reaches_the_run_only_through_start_and_a_failed_run_says_why`,
+  `test_extension_api_contracts.py`,
+  `test_cad_design_end_to_end.py::test_a_design_run_that_renders_without_present_files_ends_as_a_success`
+  and the package's `test_actions.py`.
 - **The CAD image.** `docker/sandbox-cad/Dockerfile` with `requirements.txt`:
   `FROM` the pinned `ghcr.io/agent-infra/sandbox:1.11.0` (Ubuntu 22.04, Python
   3.10), apt `openscad` (2021.01), `prusa-slicer` (2.4), `fonts-dejavu-core` and
@@ -7326,11 +7380,11 @@ model (§44).
   or the delivery check failed. `last_run` has a table of its own because
   `designs.run_id` is cleared when the run ends.
 - **The brief names one folder, in full.** Absolute paths, `<design>` and
-  `stand` read as `design`, and `present_files` before the answer: a relative
-  path or another name renders where the page never looks, and nothing fails
-  where the page could show it
+  `stand` read as `design`: a relative path or another name renders where
+  the page never looks. It asks for no `present_files`, which the run's
+  surface claim makes needless
   (the package's `test_middleware.py::test_the_brief_leaves_no_other_folder_to_render_into`
-  and `test_the_brief_asks_for_an_honest_ending_and_a_presented_file`).
+  and `test_the_brief_asks_for_an_honest_ending_and_no_presented_file`).
 
 **Known gaps.** No live model run happened here (no LLM keys, no GPU): the brief
 and the page were exercised with faked runs, and the skill's loop only by its
@@ -7386,21 +7440,24 @@ name that tool although the provider was not sent it; the fix belongs in the
 anchors of `extensions/stack.py` or that middleware's position. A newest-history
 load walks back at most 10 pages (1,000 messages) to meet the rows shown, and
 the per-design history cache is in memory only. In container mode, a design run in Plus and Double Plus Ultracode
-with the workflows options the page forwards measures 12,132 and 12,258 fixed
-tokens against the 12,000 allowance (12,028 and 12,153 before the 2026-12-05
-brief); this predates the log (the first budget
+with the workflows options the page forwards measures 12,092 and 12,218 fixed
+tokens against the 12,000 allowance (12,132 and 12,258 with the 1,226-character
+brief that still asked for `present_files`, 12,028 and 12,153 before the
+2026-12-05 brief); this predates the log (the first budget
 test built the run without the Ultracode brief and without `bash`), the log
 adds nothing there, and closing it is the owner's choice: a shorter brief on
 Ultracode design runs, a shorter Ultracode brief or a larger allowance.
 
 **On an upstream sync.** The package, the image, the skill and cadkit are
 fork-only. Upstream owns every host file the page needs:
-`backend/app/gateway/extension_agent_runs.py` (`stream_mode`, `delete_thread`),
+`backend/app/gateway/extension_agent_runs.py` (`stream_mode`, `delete_thread`,
+the surface claim taken out of `start`'s context, `AgentRun.error` in `_view`,
+which `run_inputs.py::dispatch_one_input` also returns),
 `deerflow/extensions/isolation.py` and `injection.py` (the `MODEL_LOGICAL`
 adjustment; an upstream rewrite that drops it silently takes the brief away
 again, which `test_cad_design_end_to_end.py` catches), `deerflow/extensions/policy.py`
 and `deerflow_extension_api/contracts.py` (`sandbox_container`),
-`deerflow_extension_api/agent_runs.py` and `API_VERSION` (`list_messages`, 0.2.16),
+`deerflow_extension_api/agent_runs.py` and `API_VERSION` (`list_messages`, 0.2.16; `SURFACE_PRESENTED_PATHS_CONTEXT_KEY` and `AgentRun.error`, 0.2.17),
 `backend/app/gateway/routers/thread_files.py` and `artifacts.py` (the routes
 under `threadFiles`), the extension docs `middleware.mdx` and `index.mdx` in both
 locales, `frontend/src/core/extensions/` (`services.ts`, `surfaces.ts`,
@@ -7409,17 +7466,23 @@ locales, `frontend/src/core/extensions/` (`services.ts`, `surfaces.ts`,
 `core/threads/thread-search-query.ts` and the i18n locales, plus
 `core/extensions/composer-controls.ts` and `core/settings/store.ts`
 (`composerSeed`, `holdThreadContext`, the `initial` hold) and
-`routers/thread_runs.py` (the message page `list_messages` calls). Three more
-since 2026-12-05: `agents/middlewares/todo_middleware.py`, whose reminder text
+`routers/thread_runs.py` (the message page `list_messages` calls, and
+`RunResponse.error`). More since 2026-12-05: `agents/middlewares/todo_middleware.py`, whose reminder text
 is the fork's (an upstream rewrite fails
 `test_reminder_lets_a_blocked_item_stay_in_progress`; keep the fork's wording
 unless upstream's also lets a blocked item stay `in_progress`),
-`runtime/runs/worker.py`, whose delivery check is why the brief asks for
-`present_files` (no test here ties the brief's wording to what satisfies
-that check), and
+`runtime/runs/worker.py`, whose delivery check must keep counting a design
+run's shown folder as delivered, because the brief no longer asks for
+`present_files` (`test_cad_design_end_to_end.py::test_a_design_run_that_renders_without_present_files_ends_as_a_success`
+runs a render through the real worker), `app/gateway/services.py`, whose
+`_SERVER_OWNED_RUNTIME_CONTEXT_KEYS` holds `SURFACE_PRESENTED_PATHS_CONTEXT_KEY`
+and whose `start_run` stamps the handle's claim only after
+`inject_authenticated_user_context` (a merge that moves the stamp earlier
+loses the claim, and one that drops the key from the set lets a browser
+forge it; `test_extension_agent_runs.py` catches both), and
 `sandbox/tools.py` with `config/paths.py`, whose `cd /mnt/user-data/workspace;`
 prefix `tests/skills/test_cad_modeling.py` reads by exact line. If upstream
-brings its own 0.2.14, 0.2.15 or 0.2.16, move the fork's floor past it (the
+brings its own 0.2.14, 0.2.15, 0.2.16 or 0.2.17, move the fork's floor past it (the
 package's `@extension` marker and requirement in both copies, its
 `test_install.py`, the harness pin, `backend/uv.lock`,
 `docs/full-stack-plugins.md`, `backend/docs/extension-agent-runs.md`). An upstream change to the run stream's
@@ -7447,14 +7510,16 @@ paged back to the first prompt and across compaction, the cursor from the host
 page, the checkpoint fallback, the choice recorded only after an admitted
 start, `test_the_detailed_switch_is_the_stores_never_the_pages`,
 `test_the_design_remembers_its_last_run_after_it_ends`,
-`test_run_status_says_why_the_host_stopped_a_run`),
+`test_run_status_says_why_the_host_stopped_a_run`,
+`test_run_status_says_why_a_run_failed`,
+`test_a_design_run_names_the_design_folder_as_shown_by_the_page`),
 `test_middleware` through the host wrapper (the note,
 `test_the_detail_note_stays_out_beside_the_ultracode_brief`, and the brief's
 one folder and honest end), `test_traces`
 (an ordinary run touches no store, a forged or unswitched flag records nothing,
 `test_the_recorder_only_observes_through_the_host_wrapper`, fail-open, bodies
 stored once, the caps, the record's segments, redaction, purge, and the log off
-the event loop), `test_install` (API 0.2.16), `test_cad_design_registration`); `scripts/check_extension.py`
+the event loop), `test_install` (API 0.2.17), `test_cad_design_registration`); `scripts/check_extension.py`
 on the package; `backend/tests/test_bundled_cad_design_extension.py` (snapshot
 equality, the install on every host, the shipped record, a record from before
 migration 79, the host mode the backend reads, and migration 78's cases);

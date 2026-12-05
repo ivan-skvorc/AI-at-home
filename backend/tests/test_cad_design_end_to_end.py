@@ -425,6 +425,52 @@ def test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation(clien
     assert segments[1]["system"] != segments[0]["system"]
 
 
+def _render_into(folder: str) -> list[AIMessage]:
+    """The model's part: cadkit's next version in ``folder``, through bash, and an answer; no present_files."""
+    command = f"mkdir -p {folder}/v1 && printf 'cube(10);' > {folder}/v1/model.scad && printf 'solid a\\nendsolid a\\n' > {folder}/v1/a.stl && echo 'v1: 1/1 bodies rendered in 0.1 s -> {folder}/v1'"
+    return [
+        AIMessage(content="Rendering the block.", tool_calls=[{"name": "bash", "args": {"description": "render", "command": command}, "id": "call_render", "type": "tool_call"}]),
+        AIMessage(content="v1 is a 10 mm block."),
+    ]
+
+
+@pytest.mark.parametrize("client", ["container"], indirect=True)
+def test_a_design_run_that_renders_without_present_files_ends_as_a_success(client):
+    """The owner's report: "It says the run failed but generates a 3d model and preview."
+
+    Through the real worker's delivery check, which fails a run that changed
+    outputs without presenting one: a design run names the design folder as
+    shown by the page (actions.py prompt, extension API 0.2.17), so a version
+    the model rendered there and never presented is delivered. A render into a
+    folder the page does not show still fails, and run_status says why.
+    """
+    from deerflow.config.paths import get_paths, make_safe_user_id
+
+    design = _action(client, "create_design", {"title": "Block"})["design"]
+    user_id = make_safe_user_id(client.get("/api/v1/auth/me").json()["id"])
+    outputs = get_paths().sandbox_outputs_dir(design["thread_id"], user_id=user_id)
+
+    SCRIPT.extend(_render_into("/mnt/user-data/outputs/design"))
+    started = _action(client, "prompt", {"design_id": design["id"], "text": "A 10 mm block", "context": FLASH})
+    assert _settle(client, design["id"], started["run_id"]) == "success"
+    assert not SCRIPT and (outputs / "design" / "v1" / "model.scad").read_text(encoding="utf-8") == "cube(10);", "the render did not reach the design folder"
+    answer = _action(client, "run_status", {"design_id": design["id"], "run_id": started["run_id"]})
+    assert (answer["status"], answer["error"]) == ("success", None)
+    # The receipt says how it was delivered: by the page, not by a present_files call.
+    events = client.get(f"/api/threads/{design['thread_id']}/runs/{started['run_id']}/events", params={"event_types": "run.delivery"})
+    assert events.status_code == 200, events.text
+    (receipt,) = [event["content"] for event in events.json() if event["event_type"] == "run.delivery"]
+    assert (receipt["stage"], receipt["presented_paths"], receipt["surface_paths"]) == ("presented_by_surface", [], ["/mnt/user-data/outputs/design"])
+    assert sorted(receipt["surface_matched_paths"]) == ["/mnt/user-data/outputs/design/v1/a.stl", "/mnt/user-data/outputs/design/v1/model.scad"]
+
+    # cadkit's own example folder: the page shows nothing there, so nothing was delivered.
+    SCRIPT.extend(_render_into("/mnt/user-data/outputs/stand"))
+    started = _action(client, "prompt", {"design_id": design["id"], "text": "Again", "context": FLASH})
+    assert _settle(client, design["id"], started["run_id"]) == "error"
+    answer = _action(client, "run_status", {"design_id": design["id"], "run_id": started["run_id"]})
+    assert answer["status"] == "error" and answer["error"].startswith("Artifact delivery incomplete"), answer
+
+
 def test_the_owner_reads_a_version_folder_through_the_host_routes_the_page_uses(client):
     """The design's thread is unlisted and the plugin created it; its owner still lists and opens its outputs."""
     from deerflow.config.paths import get_paths, make_safe_user_id

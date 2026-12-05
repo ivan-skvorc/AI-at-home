@@ -8,11 +8,12 @@ instead of repeating it, which also keeps the system message cacheable.
 The page lists one folder, so the brief spells out every path in full: the
 skill and cadkit's help name other folders (``<design>``, ``stand``), and every
 command starts in /mnt/user-data/workspace, so a relative path or another name
-renders where the page never looks. It asks for ``present_files`` because the
-host ends a run that wrote outputs without presenting one of them as an error
-("Artifact delivery incomplete"), and for an answer that starts "No new
-version:" when no render reached the folder, because a Pro run's to-do
-reminder pushes the model to say it finished.
+renders where the page never looks. It asks for an answer that starts "No new
+version:" when no render reached the folder, because a Pro run's to-do reminder
+pushes the model to say it finished. It does not ask for ``present_files``: a
+design run names the folder as one the page shows the user itself
+(actions.py, ``SURFACE_PRESENTED_PATHS_CONTEXT_KEY``), so the host's delivery
+check counts a version under it as presented.
 """
 
 from __future__ import annotations
@@ -29,7 +30,6 @@ Follow the cad-modeling skill (read /mnt/skills/public/cad-modeling/SKILL.md fir
 - Render with `python3 {CADKIT} render {WORKING_FILE} --design {FOLDER} --print-layout`: each render is the next version; `--design` never ends in v<N>.
 - Run check, views and print on {FOLDER}; export when the user asks for files or is happy.
 - Read the newest version's report.json before any change.
-- Before you answer, call `present_files` on files this turn wrote under {FOLDER}: the new version's model.scad, and its zip once exported.
 End each turn with what changed, which checks pass and what is left. If the turn should have made a version and no render printed `v<N>: ... -> {FOLDER}/v<N>`, begin with "No new version:" and why; never say done."""
 
 #: Added when the run cannot render in a per-thread CAD container (no container mode, or

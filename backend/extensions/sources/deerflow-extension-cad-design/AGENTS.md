@@ -35,8 +35,11 @@ cd ../frontend && pnpm exec playwright test cad-design
   `openDesign` with the design's own `storageKey` and disposes them on close:
   one page-wide mount shares a selection, and a design then runs on another's
   model. `prompt` forwards only allowlisted run-context keys and sets the
-  `cad-design` option after merging, so a page can never point a run at
-  another design or switch its log.
+  `cad-design` option and the shown design folder
+  (`SURFACE_PRESENTED_PATHS_CONTEXT_KEY`) after merging, so a page can never
+  point a run at another design or switch its log. Without that folder the
+  host fails a render the model did not `present_files`, which the brief no
+  longer asks for.
 - **The conversation comes from the durable feed**, which `messages` pages
   through `AgentRuns.list_messages`, never from the checkpoint, which
   compaction rewrites. The page merges what arrives (`ui/history.js`) and never

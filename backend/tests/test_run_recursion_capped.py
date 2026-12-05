@@ -50,7 +50,7 @@ class _ToolLoopModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 
-async def _run_until_recursion_cap(tmp_path: Path, *, with_goal: bool) -> dict[str, Any]:
+async def _run_until_recursion_cap(tmp_path: Path, *, with_goal: bool, folder: str = "", context: dict[str, Any] | None = None) -> dict[str, Any]:
     evaluator_calls: list[Any] = []
     published: list[tuple[str, Any]] = []
 
@@ -70,7 +70,7 @@ async def _run_until_recursion_cap(tmp_path: Path, *, with_goal: bool) -> dict[s
             patch.object(worker, "create_goal_evaluator_model", lambda **kwargs: evaluator_calls.append(kwargs)),
         ):
             record = await manager.create("recursion-cap-thread", user_id="recursion-cap-user")
-            outputs = paths.sandbox_outputs_dir(record.thread_id, user_id=get_effective_user_id())
+            outputs = paths.sandbox_outputs_dir(record.thread_id, user_id=get_effective_user_id()) / folder
             outputs.mkdir(parents=True, exist_ok=True)
 
             @tool
@@ -92,7 +92,7 @@ async def _run_until_recursion_cap(tmp_path: Path, *, with_goal: bool) -> dict[s
                 ctx=worker.RunContext(checkpointer=saver, event_store=events, app_config=app_config),
                 agent_factory=lambda config: graph,
                 graph_input={"messages": [HumanMessage(content="Write the report in parts.")]},
-                config={"configurable": {"thread_id": record.thread_id}, "recursion_limit": 6},
+                config={"configurable": {"thread_id": record.thread_id}, "recursion_limit": 6, **({"context": context} if context is not None else {})},
                 stream_modes=["values"],
             )
             goal = await read_thread_goal(saver, record.thread_id)
@@ -133,6 +133,25 @@ async def test_recursion_cap_reports_a_plain_stop_with_unpresented_outputs(tmp_p
     assert len(result["deliveries"]) == 1
     assert result["deliveries"][0]["produced_paths"] == produced
     assert result["deliveries"][0]["satisfied"] is False
+
+
+@pytest.mark.asyncio
+async def test_recursion_cap_does_not_list_outputs_the_page_shows(tmp_path):
+    """The reported design run: capped, its files under the folder the page shows, none presented."""
+    from deerflow.constants import SURFACE_PRESENTED_PATHS_CONTEXT_KEY
+
+    result = await _run_until_recursion_cap(tmp_path, with_goal=False, folder="design", context={SURFACE_PRESENTED_PATHS_CONTEXT_KEY: ["/mnt/user-data/outputs/design"]})
+    record = result["record"]
+
+    assert record.status == RunStatus.error
+    assert record.stop_reason == "recursion_capped"
+    assert result["model_calls"] >= 1
+    assert record.error == "The run stopped at its step limit (recursion_limit=6) before finishing. Send a message to continue."
+    produced = [f"/mnt/user-data/outputs/design/part-{n}.md" for n in range(1, result["model_calls"] + 1)]
+    assert len(result["deliveries"]) == 1
+    assert result["deliveries"][0]["produced_paths"] == produced
+    assert result["deliveries"][0]["surface_matched_paths"] == produced
+    assert result["deliveries"][0]["stage"] == "presented_by_surface"
 
 
 @pytest.mark.asyncio
