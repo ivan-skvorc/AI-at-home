@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-05, level 1, "Four subagent kinds and four offload skills on a fresh install"
+Synced by change cycle: 2026-12-05, level 1, "A design run that rendered into its folder no longer fails the delivery check, and a failed run says why"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
