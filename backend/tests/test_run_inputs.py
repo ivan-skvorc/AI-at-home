@@ -400,6 +400,48 @@ async def test_a_queued_input_keeps_its_plugin_options(input_store, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_dispatch_input_reports_the_error_of_a_run_that_failed(input_store, monkeypatch):
+    """``AgentRuns.dispatch_input`` carries ``AgentRun.error`` (API 0.2.17) like start, get and wait.
+
+    Both returns: a run admission reused under the input's idempotency key,
+    and the run an input already dispatched to, read again.
+    """
+    from app.gateway import run_inputs
+    from app.gateway.routers.thread_runs import RunResponse
+
+    async def current_user(_):
+        return USER_ID
+
+    async def assistant_id(*_, **__):
+        return "lead_agent"
+
+    delivery = "Artifact delivery incomplete: no produced output artifact was presented"
+    capped = "The run stopped at its step limit (recursion_limit=250) before finishing. Send a message to continue."
+
+    async def admit(thread_id, body, _request, idempotency_key=None):
+        return RunResponse(thread_id=thread_id, run_id="next", assistant_id=body.assistant_id, status="error", error=delivery)
+
+    async def read(thread_id, run_id, _request):
+        return RunResponse(thread_id=thread_id, run_id=run_id, assistant_id="lead_agent", status="error", stop_reason="recursion_capped", error=capped)
+
+    monkeypatch.setattr(run_inputs, "get_current_user", current_user)
+    monkeypatch.setattr(run_inputs, "_store", lambda _: input_store)
+    monkeypatch.setattr("app.gateway.routers.thread_runs.create_run", admit)
+    monkeypatch.setattr("app.gateway.routers.thread_runs.get_run", read)
+    monkeypatch.setattr("app.gateway.services.resolve_thread_assistant_id", assistant_id)
+    inputs = RunInputs(input_store, "run", USER_ID, "worker")
+    await inputs.reopen()
+    await inputs.submit("q", "Then add tests", "queue")
+    await input_store.update_status("run", "success")
+    request = SimpleNamespace(state=SimpleNamespace(run_origin=None))
+
+    admitted = await run_inputs.dispatch_one_input("thread", "run", "q", request)
+    assert (admitted.thread_id, admitted.run_id, admitted.status, admitted.stop_reason, admitted.error) == ("thread", "next", "error", None, delivery)
+    again = await run_inputs.dispatch_one_input("thread", "run", "q", request)
+    assert (again.run_id, again.status, again.stop_reason, again.error) == ("next", "error", "recursion_capped", capped)
+
+
+@pytest.mark.asyncio
 async def test_list_thread_inputs_keeps_retryable_inputs_ahead_of_terminal_receipts(monkeypatch):
     """Regression for #7972: 32 recent receipts must not hide an older retryable input."""
     from app.gateway import run_inputs as gateway_run_inputs

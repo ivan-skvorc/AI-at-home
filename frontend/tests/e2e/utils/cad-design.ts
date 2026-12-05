@@ -388,9 +388,10 @@ export class DesignBackend {
   partial = false;
   /** The next `run_status` answers that fail with a 500. */
   failStatus = 0;
-  /** How run_status says the run ended, and why the host stopped it. */
+  /** How run_status says the run ended, why the host stopped it, and the error it recorded. */
   endStatus = "success";
   stopReason: string | null = null;
+  endError: string | null = null;
 
   /** A design with `versions` rendered folders already in its thread, an hour old. */
   async seed(title: string, versions = 1) {
@@ -689,11 +690,17 @@ export class DesignBackend {
         const started_at =
           last && last.id === payload.run_id ? last.started_at : null;
         if (this.holdRun)
-          return { status: "running", stop_reason: null, started_at };
+          return {
+            status: "running",
+            stop_reason: null,
+            error: null,
+            started_at,
+          };
         if (design.run_id === payload.run_id) design.run_id = null;
         return {
           status: this.endStatus,
           stop_reason: this.stopReason,
+          error: this.endError,
           started_at,
           log_full: design.detailed === true && design.logFull === true,
         };

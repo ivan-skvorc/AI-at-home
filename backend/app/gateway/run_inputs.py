@@ -137,8 +137,9 @@ async def dispatch_queued_inputs(inputs: RunInputs, *, agent_runs, thread_id: st
 
 
 async def dispatch_one_input(thread_id, run_id, input_id, request, *, retry=False):
-    from deerflow_extension_api.agent_runs import AgentRun
-
+    # The handle's one projection, so a failed run carries its ``error`` here
+    # as it does from start, get and wait.
+    from app.gateway.extension_agent_runs import _view
     from app.gateway.routers.thread_runs import create_run, get_run
     from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import resolve_thread_assistant_id
@@ -152,8 +153,7 @@ async def dispatch_one_input(thread_id, run_id, input_id, request, *, retry=Fals
     inputs = RunInputs(_store(request), run_id, user_id)
     entry = await inputs.claim(input_id, retry=retry)
     if entry.get("run_id"):
-        run = await get_run(thread_id, entry["run_id"], request)
-        return AgentRun(thread_id, run.run_id, run.status, run.assistant_id, run.stop_reason)
+        return _view(await get_run(thread_id, entry["run_id"], request))
     message_id = str(uuid5(NAMESPACE_URL, f"deerflow-dispatch:{inputs.run_id}:{input_id}"))
     context = entry.get("context", {})
     source_config = (source.get("kwargs") or {}).get("config") or {}
@@ -177,7 +177,7 @@ async def dispatch_one_input(thread_id, run_id, input_id, request, *, retry=Fals
     body = RunCreateRequest(assistant_id=await resolve_thread_assistant_id(request, thread_id, fail_closed=True), input={"messages": [message]}, context=context, config=config, on_disconnect="continue")
     run = await create_run(thread_id, body, request, idempotency_key=f"run-input:{run_id}:{input_id}")
     await inputs.dispatched(entry["id"], run.run_id)
-    return AgentRun(thread_id, run.run_id, run.status, run.assistant_id, run.stop_reason)
+    return _view(run)
 
 
 async def change_run_input(thread_id: str, run_id: str, input_id: str, request: Request, *, retry=False):

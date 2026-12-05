@@ -260,7 +260,7 @@ async def test_a_trashed_designs_log_counts_toward_the_cap_until_the_library_cle
     assert library["trash"] == [{"id": old["id"], "title": "Bracket", "runs": 1, "bytes": held}]
     assert (await designs.get_design({"design_id": new["id"]}, context))["log_full"] is True
     runs.status = "success"
-    assert await designs.run_status({"design_id": new["id"], "run_id": "run-new"}, context) == {"status": "success", "stop_reason": None, "started_at": None, "log_full": True}
+    assert await designs.run_status({"design_id": new["id"], "run_id": "run-new"}, context) == {"status": "success", "stop_reason": None, "error": None, "started_at": None, "log_full": True}
 
     assert await designs.clear_trace({"design_id": old["id"]}, context) == {"cleared": True}
     library = await designs.library({}, context)

@@ -358,7 +358,7 @@ does not accept this header and keeps the existing missing-stream close of
 **Run Option Compatibility:**
 - Supported concurrency strategies: `reject`, `rollback`, and `interrupt`
 - Compatibility default: `if_not_exists="create"`; this matches DeerFlow's current behavior
-- Artifact delivery is enforced automatically when a run creates or modifies regular files under `/mnt/user-data/outputs`. `present_files` or `present_shared_artifact` must present at least one path produced by the current run (or a directory containing it), and the terminal receipt must be persisted; presenting only an unrelated file does not satisfy delivery. Runs without changed outputs retain ordinary conversational behavior. `artifact_delivery` is not a client-settable run option.
+- Artifact delivery is enforced automatically when a run creates or modifies regular files under `/mnt/user-data/outputs`. `present_files` or `present_shared_artifact` must present at least one path produced by the current run (or a directory containing it), and the terminal receipt must be persisted; presenting only an unrelated file does not satisfy delivery. Runs without changed outputs retain ordinary conversational behavior. `artifact_delivery` is not a client-settable run option. Neither is `deerflow_surface_presented_paths`: the folders a plugin page shows the user itself, which also satisfy delivery, come only from an extension's `AgentRuns.start` (extension API 0.2.17), and admission strips a copy in `context`, `config.context` or `config.configurable` from every request.
 - Unsupported options return `422`: `webhook`, `stream_resumable=true`, `after_seconds`, `feedback_keys`, any non-null `on_completion` value (including the SDK values `"complete"` and `"continue"`), `if_not_exists="reject"`, and `multitask_strategy="enqueue"`
 - `stream_resumable=false` is accepted: it is the LangGraph SDK's default and requests the non-resumable stream DeerFlow already serves
 - Undeclared SDK options, including `checkpoint_during` and `durability`, also return `422` instead of being silently discarded
@@ -372,8 +372,12 @@ does not accept this header and keeps the existing missing-stream close of
 When outputs changed during the run, `run.delivery` events retain the Slice 1
 facts (`presented`, `paths`, and `by_tool`) and add `produced_paths`,
 `presented_paths`, `matched_paths`, plus an explicit verdict: `verification`,
-`stage` (`presented`, `mismatched`, or `not_started`), and `satisfied`. Receipts
-for runs without changed outputs keep their existing shape.
+`stage` (`presented`, `presented_by_surface`, `mismatched`, or `not_started`),
+and `satisfied`. A run started by a plugin page that shows some output folders
+itself also records them as `surface_paths`, and the produced paths under them
+as `surface_matched_paths`; `matched_paths` stays the tools' own evidence, and
+`presented_by_surface` means only the page's folders covered the outputs.
+Receipts for runs without changed outputs keep their existing shape.
 
 **Recursion Limit:**
 
@@ -396,7 +400,9 @@ runs have their own floor; see
 reaches the limit ends with status `error` and `stop_reason: "recursion_capped"`;
 its stream `error` event and the `/wait` error envelope use the name
 `GraphRecursionError`, and the message lists up to five outputs the run created
-but did not present.
+but did not present (outputs under a folder the starting plugin page shows
+itself, `deerflow_surface_presented_paths`, are not listed) and ends with "Send a
+message to continue.".
 
 **Configurable Options:**
 - `model_name` (string): Override the default model
@@ -656,7 +662,10 @@ Every run object the Gateway returns (`GET /api/threads/{thread_id}/runs`,
 configured model or a fallback was resolved. It is the requested name until the
 run is assembled, and `null` when the run recorded no model. The web client
 reads it to show the model a conversation an extension started actually ran on,
-because such a conversation records no selection of its own.
+because such a conversation records no selection of its own. The same objects
+carry `error`: the error the run recorded, set when it ended with status
+`error` (the text of the run's stream `error` event and the `/wait` error
+envelope), otherwise usually `null`.
 
 #### Stream Run
 

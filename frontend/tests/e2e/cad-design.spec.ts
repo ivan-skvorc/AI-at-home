@@ -565,6 +565,106 @@ test("reopening a design after its run ended says it made no version and why the
   }
 });
 
+/** The open design's notice under its bar (not the preview pane's banner). */
+const designNotice = (page: Page) =>
+  page.locator(".design:not([hidden]) > .notice[role=status]");
+/** The step limit's error as the host words it, then as the notice shows it (its closing sentence said by the page). */
+const STEP_LIMIT_CAUSE =
+  "The run stopped at its step limit (recursion_limit=250) before finishing.";
+const STEP_LIMIT = `${STEP_LIMIT_CAUSE} Send a message to continue.`;
+const CAPPED = "The run reached its step limit before it finished.";
+const KEPT =
+  "What it rendered so far is kept. Send a message to continue where it stopped.";
+const GO_ON = "Send a message to continue where it stopped.";
+
+test("a run the step limit stopped keeps its version and says why, in the host's words, and how to go on", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  backend.endStatus = "error";
+  backend.stopReason = "recursion_capped";
+  backend.endError = STEP_LIMIT;
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "New design" }).click();
+  await prompt(page).fill("A plate with a peg");
+  await send(page);
+  await expect(prompt(page)).toBeEnabled();
+
+  // Not "The run failed.": the limit, the host's reason under it, what is
+  // kept and the way on, which is said once.
+  const notice = designNotice(page);
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText(new RegExp(`^${CAPPED}`));
+  await expect(notice).not.toContainText("The run failed.");
+  await expect(notice.locator(".line")).toHaveText([STEP_LIMIT_CAUSE, KEPT]);
+  await expect(notice.getByText(/Send a message/)).toHaveCount(1);
+  // What it rendered stays on screen: v1, with no banner saying otherwise.
+  await expect(page.getByRole("combobox", { name: "Version" })).toHaveValue(
+    "1",
+  );
+  await expect(
+    page.getByText("v1 · 2 bodies · rendered in 2.5 s"),
+  ).toBeVisible();
+  await expect(outcome(page)).toBeHidden();
+
+  // Stopped by the limit before it rendered: nothing is said to be kept, and
+  // the preview's banner says it made no version.
+  backend.render = false;
+  await prompt(page).fill("Add a fillet");
+  await send(page);
+  await expect(prompt(page)).toBeEnabled();
+  await expect(notice).toContainText(new RegExp(`^${CAPPED}`));
+  await expect(notice.locator(".line")).toHaveText([STEP_LIMIT_CAUSE, GO_ON]);
+  await expect(notice.getByText(/kept/)).toHaveCount(0);
+  await expect(outcome(page).getByText(STILL_V1)).toBeVisible();
+  backend.render = true;
+
+  // Another failure: its reason alone, as text, whatever it holds.
+  backend.stopReason = null;
+  backend.endError =
+    'Artifact delivery incomplete: <b>no</b> produced output <img src=x onerror="window.__cadXss=1"> was presented';
+  await prompt(page).fill("Taller, please");
+  await send(page);
+  await expect(prompt(page)).toBeEnabled();
+  await expect(page.getByRole("combobox", { name: "Version" })).toHaveValue(
+    "2",
+  );
+  await expect(notice).toContainText(/^The run failed\./);
+  await expect(notice.locator(".line")).toHaveText([backend.endError]);
+  await expect(notice.locator("b, img")).toHaveCount(0);
+  expect(await page.evaluate(() => Reflect.get(window, "__cadXss"))).toBe(
+    undefined,
+  );
+  await expect(notice.getByText(GO_ON)).toHaveCount(0);
+});
+
+test("a run that rendered without present_files ends as a success, not as a failed run", async ({
+  page,
+}) => {
+  // Its stream holds a bash render and no present_files call; the host counts
+  // the design folder as shown by the page (actions.py prompt), so run_status
+  // says success.
+  const backend = await setup(page, 1440);
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "New design" }).click();
+  await prompt(page).fill("A plate with a peg");
+  await send(page);
+  await expect(prompt(page)).toBeEnabled();
+  await expect(page.getByText("v1 is ready.")).toBeVisible();
+  await expect(
+    page.getByText("v1 · 2 bodies · rendered in 2.5 s"),
+  ).toBeVisible();
+  await expect(page.getByText("The run failed.")).toHaveCount(0);
+  await expect(designNotice(page)).toBeHidden();
+  await expect(outcome(page)).toBeHidden();
+  // The page never names the folder itself: the server sets it on the run.
+  expect(backend.calledWith("prompt")[0]!.payload.context).not.toHaveProperty(
+    "deerflow_surface_presented_paths",
+  );
+  expect(backend.streams.size).toBe(1);
+  expect([...backend.streams.values()][0]).not.toContain("present_files");
+});
+
 test("a version whose render was cut short says it stopped once the run has ended", async ({
   page,
 }) => {

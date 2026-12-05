@@ -37,6 +37,43 @@ export function endedWithoutVersion(run, newest) {
   return (newest ?? 0) <= (run.newestBefore ?? 0);
 }
 
+/** The most of the host's reason for a failed run the notice shows (run_status cuts at the same length). */
+export const MAX_REASON = 2000;
+
+/**
+ * The sentence the host ends every step-limit error with (the worker's
+ * `_recursion_capped_message`). The notice says it in the page's language
+ * instead, so it is said once.
+ */
+const HOST_CONTINUE = /\s*Send a message to continue\.$/;
+
+/**
+ * The design notice's lines for a run that ended with `status`, from
+ * run_status: [] for one that neither failed nor was stopped. A failed run's
+ * line is followed by the host's reason (`error`, the text the chat shows),
+ * for the page to show as text, never as markup. A run the step limit stopped
+ * did not fail: its line says it reached the limit, then how to go on, and
+ * that what it rendered is kept only when it `made` a version. `t` is the
+ * locale's `runEnded` strings.
+ */
+export function runEndedLines(
+  { status, error = null, stopReason = null, made = false },
+  t,
+) {
+  if (status === "interrupted") return [t.interrupted];
+  if (status !== "error") return [];
+  const capped = stopReason === "recursion_capped";
+  const lines = [capped ? t.capped : t.error];
+  let reason = typeof error === "string" ? error.trim() : "";
+  if (capped) reason = reason.replace(HOST_CONTINUE, "");
+  if (reason)
+    lines.push(
+      reason.length > MAX_REASON ? `${reason.slice(0, MAX_REASON)}...` : reason,
+    );
+  if (capped) lines.push(made ? t.kept : t.continue);
+  return lines;
+}
+
 /**
  * Whether the run that started at `startedAt` made a version: "made" when the
  * newest version folder's model.scad (else its report.json) was written since,

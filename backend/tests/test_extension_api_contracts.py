@@ -342,8 +342,29 @@ def test_runtime_api_version_matches_the_installed_contract_package():
     """Every additive contract slice bumps both gates together."""
     from importlib.metadata import version
 
-    assert API_VERSION == "0.2.16"
+    assert API_VERSION == "0.2.17"
     assert API_VERSION == version("deerflow-extension-api")
+
+
+def test_agent_run_error_is_an_optional_trailing_field():
+    """API 0.2.17 adds ``AgentRun.error``; positional construction from 0.2.16 keeps working."""
+    from deerflow_extension_api import AgentRun
+
+    run = AgentRun("thread", "run", "error", "lead_agent", "recursion_capped")
+    assert run.error is None
+    assert [field.name for field in dataclasses.fields(AgentRun)][-1] == "error"
+    assert AgentRun("thread", "run", "error", error="Artifact delivery incomplete").error == "Artifact delivery incomplete"
+
+
+def test_surface_presented_paths_key_is_public_and_matches_the_harness():
+    """The extension passes the key the worker reads; the API cannot import deerflow, so both spell it."""
+    import deerflow_extension_api
+
+    from deerflow import constants
+
+    assert {"SURFACE_PRESENTED_PATHS_CONTEXT_KEY", "SURFACE_PRESENTED_PATHS_LIMIT"} <= set(deerflow_extension_api.__all__)
+    assert deerflow_extension_api.SURFACE_PRESENTED_PATHS_CONTEXT_KEY == constants.SURFACE_PRESENTED_PATHS_CONTEXT_KEY == "deerflow_surface_presented_paths"
+    assert deerflow_extension_api.SURFACE_PRESENTED_PATHS_LIMIT == constants.SURFACE_PRESENTED_PATHS_LIMIT == 8
 
 
 def test_extension_service_contract_is_public_and_defaults_to_noop():

@@ -22,6 +22,8 @@ a{color:var(--primary)}
 .pad{padding:12px}
 .notice{padding:6px 12px;border-bottom:1px solid var(--border);background:color-mix(in oklch,var(--destructive) 10%,var(--background));overflow-wrap:anywhere}
 .notice.info{background:color-mix(in oklch,var(--accent) 60%,var(--background))}
+/* a failed run's reason, as the host wrote it, and what to do next */
+.notice .line{margin:4px 0 0;white-space:pre-wrap;max-height:8rem;overflow:auto}
 .banner{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
 .banner p{margin:0}
 .banner pre{margin:0;max-width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--background);overflow-x:auto;font:12px/1.5 ui-monospace,monospace}

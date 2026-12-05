@@ -23,6 +23,17 @@ CONVERSATION_TOOL_NAME = "read_conversation"
 # stable receipt projections.
 DELIVERY_PRESENTATION_TOOL_NAMES = ("present_files", "present_shared_artifact")
 
+# Run-context key for the outputs a page shows the user itself: a list of at
+# most SURFACE_PRESENTED_PATHS_LIMIT absolute virtual paths below
+# /mnt/user-data/outputs. The worker's delivery verdict counts a produced
+# output under one of them as presented, and records it apart from the tool
+# presentations. Only the Gateway's extension run handle sets it; admission
+# strips client copies. The extension API exports the same literal
+# (``deerflow_extension_api.SURFACE_PRESENTED_PATHS_CONTEXT_KEY``, API 0.2.17),
+# which a contract test keeps equal to this one.
+SURFACE_PRESENTED_PATHS_CONTEXT_KEY = "deerflow_surface_presented_paths"
+SURFACE_PRESENTED_PATHS_LIMIT = 8
+
 # Hidden subdirectory (under a thread's outputs dir) that holds the browser
 # tools' per-step screenshots. These are transient live-progress frames, not
 # deliverables, so the workspace-changes scanner excludes this directory. Both

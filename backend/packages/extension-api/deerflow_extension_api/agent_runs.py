@@ -12,6 +12,21 @@ AGENT_RUNS_CONTEXT_KEY = "__deerflow_extension_agent_runs"
 #: messages of runs a plugin-scoped handle started (API 0.2.10). Client copies are
 #: stripped, so a plugin can trust it to recognize the messages it posted.
 EXTENSION_MESSAGE_ORIGIN_KEY = "deerflow_extension_origin"
+#: ``AgentRuns.start(context=...)`` key (API 0.2.17): the outputs the calling
+#: page shows the user itself, a list of at most
+#: ``SURFACE_PRESENTED_PATHS_LIMIT`` absolute virtual paths strictly below
+#: ``/mnt/user-data/outputs`` (a folder covers every file below it). The host's
+#: delivery check fails a run that changed outputs without presenting one
+#: (``present_files``); an output under one of these paths counts as presented,
+#: and the run's ``run.delivery`` receipt records it apart, as
+#: ``surface_paths``, ``surface_matched_paths`` and the stage
+#: ``presented_by_surface``. Entries that are not such a path (relative,
+#: outside the outputs, the outputs root itself, with ``..``, ``.`` or NUL,
+#: longer than 1024 characters) and a value that is not a list are ignored,
+#: never an error. The host takes it from ``start`` only and strips it from
+#: every other run request, so a browser client cannot set it.
+SURFACE_PRESENTED_PATHS_CONTEXT_KEY = "deerflow_surface_presented_paths"
+SURFACE_PRESENTED_PATHS_LIMIT = 8
 
 
 class AgentRunError(Exception):
@@ -56,11 +71,22 @@ class ExecutionFence:
 
 @dataclass(frozen=True)
 class AgentRun:
+    """A run's status as the host reports it.
+
+    ``error`` (API 0.2.17) is the error the host recorded on the run, set when
+    it ended with status ``error`` (for example the delivery check's or the
+    step limit's message, the text the chat shows); None when the host
+    recorded none. A contract older than 0.2.17 has no such field, so an
+    extension that also loads on an older host reads it with
+    ``getattr(run, "error", None)``.
+    """
+
     thread_id: str
     run_id: str
     status: str
     assistant_id: str | None = None
     stop_reason: str | None = None
+    error: str | None = None
 
 
 @dataclass(frozen=True)

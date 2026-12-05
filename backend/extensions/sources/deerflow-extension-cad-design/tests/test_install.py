@@ -89,10 +89,10 @@ def test_an_unsupported_host_fails_clearly():
 
 
 def test_the_api_version_is_stamped():
-    # 0.2.16 brings AgentRuns.list_messages, the durable conversation feed the messages action pages.
-    assert install.__deerflow_api__ == "0.2.16" and install.__deerflow_name__ == "cad-design"
+    # 0.2.17 brings the surface claim design runs name their folder with, and AgentRun.error.
+    assert install.__deerflow_api__ == "0.2.17" and install.__deerflow_name__ == "cad-design"
     project = tomllib.loads((PACKAGE.parent / "pyproject.toml").read_text(encoding="utf-8"))
-    assert "deerflow-extension-api>=0.2.16,<0.3" in project["project"]["dependencies"], "the declared floor follows the stamped API"
+    assert "deerflow-extension-api>=0.2.17,<0.3" in project["project"]["dependencies"], "the declared floor follows the stamped API"
 
 
 def test_documentation_has_both_locales():

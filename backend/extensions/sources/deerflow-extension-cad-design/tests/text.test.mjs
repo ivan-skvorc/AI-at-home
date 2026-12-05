@@ -67,3 +67,24 @@ test("the reload notice and the added-files line exist in both languages", () =>
     strings("en").errors.accountChanged,
   );
 });
+
+test("a failed run's lines and the step limit's way on exist in both languages", () => {
+  const en = strings("en").runEnded;
+  const zh = strings("zh-CN").runEnded;
+  for (const t of [en, zh])
+    for (const key of ["error", "interrupted", "capped", "kept", "continue"])
+      assert.ok(typeof t[key] === "string" && t[key], key);
+  // The step limit's lines: reached, not failed; what is kept and what to do.
+  assert.match(en.capped, /step limit/);
+  assert.doesNotMatch(en.capped, /fail/i);
+  assert.match(en.kept, /kept/);
+  assert.match(en.kept, /Send a message/);
+  assert.match(en.continue, /Send a message/);
+  assert.doesNotMatch(en.continue, /kept/);
+  assert.match(zh.capped, /步数上限/);
+  assert.match(zh.kept, /保留/);
+  assert.match(zh.continue, /发送一条消息/);
+  assert.doesNotMatch(zh.continue, /保留/);
+  for (const key of ["capped", "kept", "continue"])
+    assert.notEqual(zh[key], en[key], key);
+});

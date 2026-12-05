@@ -74,7 +74,7 @@ subscription and managed models are named at run time, so a name table would nee
 for every new entry. The extensions guide's answer to "the hooks cannot express it" is a
 generic, additive contract field, and the CAD logic stays in the extension.
 
-Add `AgentBuildContext.model: ModelTraits` (extension API 0.2.16 → 0.2.17): a frozen
+Add `AgentBuildContext.model: ModelTraits` (extension API 0.2.17 → 0.2.18): a frozen
 dataclass beside `HostPolicySnapshot`, every field defaulted, so an older host reads as
 "unknown".
 
