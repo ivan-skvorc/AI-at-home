@@ -85,12 +85,14 @@ them for the user:
 - `render took longer than ...`: lower `$fn`, or replace `minkowski` and large
   `hull` calls.
 - `since v3: base unchanged; rest 60 x 44 x 16 mm (was 60 x 40 x 16), vol +1200
-  mm3`: each body against the version before. A body you did not mean to
+  mm3`: each body against the version before (`moved z +0.7 mm` when only its
+  place changed). A body you did not mean to
   change that changed, or one you changed that did not, is the next thing to
   read.
-- `the edit did not land`: `model.scad` and the `-D` values are byte for byte
+- `the edit did not land`: `model.scad`, the `-D` values and every body are
   the last version's. Read the file again before you edit it.
-- `DEFECT: N OpenSCAD warning(s)`: exit 1, because OpenSCAD went on without
+- `DEFECT: N OpenSCAD warning(s)`, each listed under it once, `print/` for the
+  print layout's: exit 1, because OpenSCAD went on without
   part of the model. `Ignoring unknown module`, `variable` or `function` is a
   name it skipped (a typo, a module defined after a typo'd brace, a Python
   habit); `Mixing 2D and 3D` and `Ignoring 2D child object` drop a 2D shape
@@ -122,9 +124,13 @@ them for the user:
   `--load rest@0,40,120:24.5` moves the point with the body `rest` in every
   pose. A line
   `TIPS at [state]: the centre of mass (x, y) is D mm outside the footprint`
-  fails the check; `smallest margin` is the closest the centre comes to an
-  edge of the footprint, and the tilt that would tip it. Under about
-  10 mm, or 10 degrees, a nudge tips it: widen the base or move the mass.
+  fails the check. The footprint is the faces lying flat on the bed, so a
+  round bottom or a part on its edge `rests on an edge or a point` and tips,
+  and so does one that tips at under 5 degrees of tilt.
+  `smallest margin` is the closest the centre comes to an edge of the
+  footprint, and the tilt that would tip it. Under about 10 mm, or 10
+  degrees, a nudge tips it: widen the base or move the mass. `stability not
+  checked` (exit 2): a body is not a closed solid, so it has no weight.
 
 `print`
 
@@ -190,9 +196,11 @@ them for the user:
 
 - Per body and plane: the area, the centroid, and about each in-plane axis the
   second moment `I`, the farthest fibre `c` and `Z = I / c`, so the bending
-  stress is M / Z; then the holes, each with its diameter and centre, or a
-  slot's sides. A load along y bends the section about x. `cuts nothing`: the
-  plane misses that body.
+  stress is M / Z; then the holes, each with its centre and its diameter as
+  the file's `d` (`6-sided, 5.50 across flats` for a nut trap; `about d` when
+  it is not a regular polygon), or a slot's sides. A load along y bends the
+  section about x. `cuts nothing`: the plane misses that body; `the cut does
+  not close`: the body is not a closed solid.
 
 `testpiece`
 

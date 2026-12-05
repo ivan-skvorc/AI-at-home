@@ -7925,16 +7925,22 @@ move the model's hand work into code; roadmap items 76–78 hold the rest.
   (`the edit did not land`), and exits 1 with a `DEFECT` line on the OpenSCAD
   2021.01 warnings that exit 0 yet drop part of the model: an unknown module,
   variable or function, a 2D shape in a 3D body, a variable set twice, an
-  undefined operation, an argument a module does not take. Before this, a
-  version with an `Ignoring unknown module` line passed.
+  undefined operation, an argument a module does not take, in the assembled
+  render and in the print layout, each listed once. Before this, a version with
+  an `Ignoring unknown module` line passed. The edit counts as lost only when
+  the bodies are unchanged too, so a change in an included file is seen.
 - `spec` checks the numbered requirements in `spec.json` (sizes with a
   tolerance, minimum and maximum sizes, shells, closed, volume, solid mass) and
   prints a `SPEC OK`/`SPEC FAIL` line per value. It reads only `report.json`,
   so it needs no mesh library.
 - `check --stability [--load x,y,z:N | body@x,y,z:N]` combines the solid bodies'
   centres of mass with the user's loads in every pose state and fails with
-  `TIPS` when the centre leaves the footprint (the hull of every vertex within
-  0.2 mm of the lowest point). The skill runs it on every check.
+  `TIPS` when the centre leaves the footprint (the hull of the faces lying flat
+  on the lowest level), when nothing lies flat (a ball, a part on its edge), or
+  when under 5 degrees of tilt would tip it: a faceted roller stands on one
+  narrow facet in the model and rolls off it in use. A body that is not a
+  closed solid has no weight, so the check refuses rather than leave it out.
+  The skill runs it on every check.
 - `section` gives each cut's area, centroid, second moments and section modulus
   per in-plane axis, and its holes; a text-only model reads it in place of the
   images, and `calc` takes its `I` and `c`.

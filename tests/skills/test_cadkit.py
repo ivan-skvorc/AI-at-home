@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -936,12 +937,37 @@ def test_a_render_says_what_changed_since_the_version_before(tmp_path):
     changes = cadkit._render_changes(new, json.loads((new / "report.json").read_text()), old)
     assert changes["previous"] == "v1" and not changes["same_source"]
     assert changes["bodies"] == {"a": "unchanged", "b": "10 x 20 x 31 mm (was 10 x 20 x 30), vol +200 mm3", "c": "new", "gone": "gone"}
-    # The same file and the same -D values: the edit never reached model.scad.
-    again = _version(tmp_path, "v3", {"a": BOX}, source="cube(2);")
+    # The same file, the same -D values and the same bodies: the edit never reached model.scad.
+    again = _version(tmp_path, "v3", {"a": BOX, "b": taller, "c": BOX}, source="cube(2);")
     assert cadkit._render_changes(again, json.loads((again / "report.json").read_text()), new)["same_source"]
-    other_define = _version(tmp_path, "v4", {"a": BOX}, source="cube(2);", defines=["r=3"])
+    other_define = _version(tmp_path, "v4", {"a": BOX, "b": taller, "c": BOX}, source="cube(2);", defines=["r=3"])
     assert not cadkit._render_changes(other_define, json.loads((other_define / "report.json").read_text()), again)["same_source"]
     assert cadkit._render_changes(old, {}, None) == {}
+
+
+def test_the_same_file_with_other_bodies_is_a_change_not_a_lost_edit(tmp_path):
+    """An included file changed, or this render drew more bodies: model.scad is the same, the bodies are not."""
+    old = _version(tmp_path, "v1", {"a": BOX})
+    bigger = _version(tmp_path, "v2", {"a": {**BOX, "size_mm": [20, 20, 30], "volume_mm3": 12000}})
+    changes = cadkit._render_changes(bigger, json.loads((bigger / "report.json").read_text()), old)
+    assert not changes["same_source"] and changes["bodies"]["a"] == "20 x 20 x 30 mm (was 10 x 20 x 30), vol +6000 mm3"
+    more = _version(tmp_path, "v3", {"a": {**BOX, "size_mm": [20, 20, 30], "volume_mm3": 12000}, "b": BOX})
+    assert not cadkit._render_changes(more, json.loads((more / "report.json").read_text()), bigger)["same_source"]
+    moved = _version(tmp_path, "v4", {"a": {**BOX, "min_mm": [0, 0, 0.7], "max_mm": [10, 20, 30.7]}})
+    changes = cadkit._render_changes(moved, json.loads((moved / "report.json").read_text()), old)
+    assert changes["bodies"] == {"a": "moved z +0.7 mm"} and not changes["same_source"]
+    split = _version(tmp_path, "v5", {"a": {**BOX, "shells": 2}})
+    assert cadkit._render_changes(split, json.loads((split / "report.json").read_text()), old)["bodies"]["a"] == "2 shell(s) (was 1)"
+
+
+def test_a_defect_repeated_by_every_body_is_listed_once():
+    lines = [
+        "a: WARNING: Ignoring unknown module 'foo' in file m.scad, line 6",
+        "b: WARNING: Ignoring unknown module 'foo' in file m.scad, line 6",
+        "b: WARNING: Ignoring unknown variable 'w' in file m.scad, line 2",
+        "a: DEPRECATED: assign",
+    ]
+    assert cadkit._defect_lines(lines, "print/") == ["print/a: WARNING: Ignoring unknown module 'foo' in file m.scad, line 6", "print/b: WARNING: Ignoring unknown variable 'w' in file m.scad, line 2"]
 
 
 def _spec(tmp_path, requirements) -> Path:
@@ -1026,6 +1052,11 @@ def test_section_properties_match_the_textbook_for_a_plate_with_a_hole():
         (["flex", "--thick", "0.8", "--bend", "30", "--length", "10"], ["= 2.09 % against 1.2 %", "L = h theta / (2 e) = 17.5 mm", "FAIL"], 1),
         (["flex", "--thick", "0.8", "--bend", "30", "--length", "10", "--material", "PETG"], ["= 2.09 % against 2.1 %", "PASS"], 0),
         (["beam", "--force", "5", "--length", "40", "--rect", "10,4", "--fatigue"], ["FAIL: bending safety factor 5.33 < 10"], 1),
+        # A snap cycled a million times takes the repeated strain, as --cycled does.
+        (["snap", "--length", "20", "--thick", "2", "--width", "6", "--deflect", "1.5", "--fatigue"], ["= 1.12 % against 1.2 % (many snaps)", "PASS"], 0),
+        # A face too steep to slide is an answer, not bad input: the strain verdict stands.
+        (["snap", "--length", "20", "--thick", "2", "--width", "6", "--deflect", "1.5", "--lead-angle", "70"], ["W: self-locking at 70 deg with mu 0.4", "PASS: strain 1.12 %"], 0),
+        (["snap", "--length", "20", "--thick", "2", "--width", "6", "--deflect", "1.5", "--lead-angle", "90"], ["W: self-locking at 90 deg"], 0),
     ],
 )
 def test_calc_shows_its_working_and_judges_it(capsys, argv, lines, code):
@@ -1044,6 +1075,7 @@ def test_calc_shows_its_working_and_judges_it(capsys, argv, lines, code):
         (["beam", "--force", "-2", "--length", "40", "--rect", "10,4"], "positive"),
         (["beam", "--force", "2", "--length", "40", "--rect", "10"], "--rect takes 2"),
         (["snap", "--length", "8", "--thick", "2", "--width", "6", "--deflect", "1", "--friction", "1.5"], "--friction"),
+        (["snap", "--length", "8", "--thick", "2", "--width", "6", "--deflect", "1", "--lead-angle", "95"], "--lead-angle"),
         (["pin", "--force", "10", "--diameter", "3", "--steel"], "needs --bearing"),
         (["pin", "--force", "10", "--diameter", "3", "--planes", "3"], "--planes"),
     ],
@@ -1084,15 +1116,15 @@ def test_render_says_what_changed_and_fails_on_a_warning_that_is_a_defect(tmp_pa
     design, code, out, _ = render(capsys, tmp_path, TWO_BOXES)
     assert code == 0 and "since" not in out
     _, code, out, _ = render(capsys, tmp_path, TWO_BOXES)
-    assert code == 0 and "WARNING: model.scad and the -D values are the same as v1: the edit did not land" in out
+    assert code == 0 and "WARNING: model.scad, the -D values and every body are the same as v1: the edit did not land" in out
     _, code, out, _ = render(capsys, tmp_path, TWO_BOXES.replace("gap = 0.5;", "gap = 1;"))
-    assert code == 0 and "since v2: a unchanged; b vol" not in out and "since v2: a unchanged; b unchanged" in out
+    assert code == 0 and "since v2: a unchanged; b moved x +0.5 mm" in out
     _, code, out, _ = render(capsys, tmp_path, TWO_BOXES.replace('cube([10, 20, 30]);\nif (part == "b"', 'cube([10, 20, 31]);\nif (part == "b"'))
-    assert code == 0 and "a 10 x 20 x 31 mm (was 10 x 20 x 30), vol +200 mm3; b unchanged" in out
+    assert code == 0 and "a 10 x 20 x 31 mm (was 10 x 20 x 30), vol +200 mm3; b moved x -0.5 mm" in out
     _, code, out, _ = render(capsys, tmp_path, TWO_BOXES + "\nwidth = 3;\nwidth = 4;\nfoo();\n")
-    assert code == 1 and "DEFECT: 4 OpenSCAD warning(s)" in out
+    assert code == 1 and "DEFECT: 2 OpenSCAD warning(s)" in out and "    a: WARNING: Ignoring unknown module 'foo'" in out
     report = json.loads((design / "v5" / "report.json").read_text())
-    assert len(report["defect_warnings"]) == 4 and report["since"]["previous"] == "v4"
+    assert len(report["defect_warnings"]) == 2 and report["since"]["previous"] == "v4"
 
 
 @needs_cad
@@ -1153,8 +1185,126 @@ def test_stability_finds_the_pose_and_the_load_that_tip_it(tmp_path, capsys):
     stacked = {"name": "b out", "place": {"b": [{"translate": [-10.5, 0, 31]}]}, "sweep": {"body": "b", "direction": [1, 0, 0], "from": 0, "to": 40, "steps": 5}}
     lift = poses(tmp_path, {"poses": [stacked]})
     code, out, _ = run(capsys, "check", design, "--poses", lift, "--stability", "--load", "b@15,10,30:40")
-    assert code == 1 and "TIPS at [b out @ 40 mm]" in out and "TIPS at [b out @ 0 mm]" not in out
+    assert code == 1 and "TIPS at [b out @ 40 mm]: the centre of mass" in out, out
     stability = json.loads((design / "v1" / "stability.json").read_text())
     assert len(stability["results"]) == 5 and stability["loads"][0]["body"] == "b"
+    # The 40 N rides on b, so the centre of mass follows b out step by step.
+    xs = [row["centre_of_mass_mm"][0] for row in stability["results"]]
+    assert xs == sorted(xs) and xs[-1] - xs[0] > 30
     code, _, err = run(capsys, "check", design, "--load", "0,0,0:1")
     assert code == 2 and "--load goes with --stability" in err
+
+
+# ---------------------------------------------------------------- what the review of the new commands found
+
+
+def test_spec_holds_a_size_exactly_at_its_tolerance(tmp_path, capsys):
+    lid = {**BOX, "size_mm": [100.3, 60, 3], "max_mm": [100.3, 60, 3]}
+    version = _version(tmp_path, "v1", {"lid": lid})
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "R1", "body": "lid", "size": [100.4, None, 3.1], "tolerance": 0.1}]))
+    assert code == 0 and "SPEC OK   R1 lid z 3 mm (want 3.1 ± 0.1)" in out, out
+
+
+def test_spec_does_not_weigh_an_assembly_with_an_open_body(tmp_path, capsys):
+    open_box = {k: v for k, v in BOX.items() if k not in ("volume_mm3", "solid_mass_g_pla")}
+    version = _version(tmp_path, "v1", {"a": BOX, "shell": open_box})
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "M1", "assembly": True, "max_mass_g": 50}]))
+    assert code == 1 and "SPEC FAIL M1 assembly ~unknown g" in out, out
+
+
+def test_a_hole_reads_as_the_file_drew_it():
+    pytest.importorskip("shapely")
+
+    def polygon(d, sides, at=(0.0, 0.0)):
+        return [(at[0] + d / 2 * math.cos(2 * math.pi * k / sides), at[1] + d / 2 * math.sin(2 * math.pi * k / sides)) for k in range(sides)] + [(at[0] + d / 2, at[1])]
+
+    assert cadkit._hole_text(polygon(4, 64, (5, 10))) == "d4.00 at (5.0, 10.0)"
+    assert cadkit._hole_text(polygon(3, 5)) == "d3.00 5-sided, 2.43 across flats, at (0.0, 0.0)"
+    assert cadkit._hole_text(polygon(6.35, 6)) == "d6.35 6-sided, 5.50 across flats, at (0.0, 0.0)"
+    assert cadkit._hole_text([(25, 7.5), (30, 7.5), (30, 12.5), (25, 12.5), (25, 7.5)]) == "5 x 5 slot at (27.5, 10.0)"
+    assert cadkit._hole_text([(0, 0), (12, 0), (12, 4), (0, 4), (0, 0)]) == "12 x 4 slot at (6.0, 2.0)"
+
+
+def test_a_bad_plane_names_the_flag_it_came_from(numpy_only):
+    with pytest.raises(cadkit.Unusable, match="--at 'q5'"):
+        cadkit._parse_sections("z=5,q5", {}, "--at")
+
+
+OPEN_AND_SHUT = """
+part = "all";
+BODIES = ["base", "shell"];
+if (part == "base" || part == "all") cube(10);
+// A box with its +x side left off: every cut across it is an open U.
+if (part == "shell" || part == "all") translate([20, 0, 0]) polyhedron(
+    [[0, 0, 0], [40, 0, 0], [40, 40, 0], [0, 40, 0], [0, 0, 40], [40, 0, 40], [40, 40, 40], [0, 40, 40]],
+    [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [3, 2, 6, 7], [0, 3, 7, 4]]);
+"""
+
+
+@needs_cad
+def test_an_open_body_is_not_measured_as_if_it_were_solid(tmp_path, capsys):
+    design, code, out, _ = render(capsys, tmp_path, OPEN_AND_SHUT)
+    assert code == 1 and "NOT A CLOSED SOLID" in out, out
+    code, out, _ = run(capsys, "section", design, "--at", "z=5", "--bodies", "shell")
+    assert code == 0 and "shell @ z=5: the cut does not close" in out, out
+    code, out, err = run(capsys, "check", design, "--stability")
+    assert code == 2 and "body shell is not a closed solid" in err, out + err
+    # Alone, the check has no clash part to refuse it, so the tipping check says it cannot weigh the body.
+    design, code, out, _ = render(capsys, tmp_path, OPEN_AND_SHUT, "--bodies", "shell")
+    code, out, _ = run(capsys, "check", design, "--stability")
+    assert code == 2 and "stability not checked: shell is not a closed solid" in out, out
+
+
+@needs_cad
+def test_a_change_in_an_included_file_or_the_print_layout_is_seen(tmp_path, capsys):
+    work = tmp_path / "workspace"
+    work.mkdir()
+    (work / "dims.scad").write_text("size = 10;")
+    design, code, out, _ = render(capsys, tmp_path, 'include <dims.scad>\npart = "all";\nBODIES = ["part"];\ncube(size);\n')
+    (work / "dims.scad").write_text("size = 20;")
+    _, code, out, _ = render(capsys, tmp_path, 'include <dims.scad>\npart = "all";\nBODIES = ["part"];\ncube(size);\n')
+    assert "since v1: part 20 x 20 x 20 mm (was 10 x 10 x 10), vol +7000 mm3" in out and "did not land" not in out, out
+    dropped = TWO_BOXES.replace("translate([30, 0, 0]) children();", "translate([30, 0, 0]) { children(); mouse_ears(); }")
+    _, code, out, _ = render(capsys, tmp_path, dropped, "--print-layout")
+    assert code == 1 and "DEFECT: 1 OpenSCAD warning(s)" in out and "    print/b: WARNING: Ignoring unknown module 'mouse_ears'" in out, out
+
+
+TETRA = """
+part = "all";
+BODIES = ["tet"];
+rotate([20, 35, 50]) polyhedron([[0, 0, 0], [40, 0, 0], [0, 40, 0], [0, 0, 40]], [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]]);
+"""
+
+PLATE = """
+part = "all";
+BODIES = ["plate"];
+rotate([13.37, 27.71, 41.13]) union() { cube([180, 150, 4]); translate([0, 0, 4]) cube([10, 150, 20]); }
+"""
+
+
+@needs_cad
+def test_orient_lays_a_single_triangle_or_a_large_tilted_face_flat(tmp_path, capsys):
+    design, code, out, _ = render(capsys, tmp_path, TETRA)
+    code, out, _ = run(capsys, "orient", design, "--body", "tet")
+    first = out.splitlines()[1]
+    assert code == 0 and "bed contact 0 mm2" not in first and "unsupported 0 mm2" in first, out
+    design, code, out, _ = render(capsys, tmp_path, PLATE)
+    code, out, _ = run(capsys, "orient", design, "--body", "plate")
+    first = out.splitlines()[1]
+    assert code == 0 and "bed contact 27000 mm2, unsupported 0 mm2, height 24 mm" in first, out
+
+
+@needs_cad
+@pytest.mark.parametrize(
+    ("body", "line"),
+    [
+        ("translate([0, 0, 20 * sqrt(2)]) rotate([0, 45, 0]) cube([40, 30, 40], center = true);", "rests on an edge or a point"),
+        # OpenSCAD draws both with one narrow flat facet at the bottom, which a nudge rolls off.
+        ("translate([0, 0, 20]) sphere(r = 20, $fn = 96);", "under 5: a nudge knocks it over"),
+        ("translate([0, 0, 15]) rotate([0, 90, 0]) cylinder(r = 15, h = 100, $fn = 120);", "under 5: a nudge knocks it over"),
+    ],
+)
+def test_a_body_that_rolls_or_balances_does_not_stand(tmp_path, capsys, body, line):
+    design, code, out, _ = render(capsys, tmp_path, f'part = "all";\nBODIES = ["thing"];\n{body}\n')
+    code, out, _ = run(capsys, "check", design, "--stability")
+    assert code == 1 and line in out and "FAIL: tips in 1 states" in out, out
