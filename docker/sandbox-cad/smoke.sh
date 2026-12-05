@@ -3,9 +3,10 @@
 #
 # Runs the cad-modeling skill's cadkit.py through its whole loop (render, check,
 # views, print --slice, export --step --3mf, testpiece, guide, export --zip,
-# study, compare) on a small two-body model, and export on bodies made of
-# several shells, inside the image, the way the agent runs it in a per-thread
-# container: the repo's
+# study, compare) on a small two-body model, export on bodies made of several
+# shells, and the skill's worked example (references/example.md, with the
+# CadQuery lid of references/cadquery.md) as the page writes it, inside the
+# image, the way the agent runs it in a per-thread container: the repo's
 # skills mounted read-only at /mnt/skills, a scratch directory at
 # /mnt/user-data, the shell as uid 1000 without capabilities, and the default
 # sandbox memory cap. It fails on any exit status the step does not expect, and
@@ -154,6 +155,36 @@ run_step 2 "render a missing file" render missing.scad --design "$design"
 run_step 0 "render bodies in pieces" render pieces.scad --design /mnt/user-data/outputs/pieces
 run_step 0 "export bodies in pieces" export /mnt/user-data/outputs/pieces --step --3mf --zip
 
+# The worked example, taken from the pages the agent reads: the model and poses
+# of example.md, and cadquery.md's lid, which writes box/v1/lid-cq.step itself.
+pages=/mnt/skills/public/cad-modeling/references
+box=/mnt/user-data/workspace/box
+if ! docker run --rm --network none --user 1000:1000 -v "$skills:/mnt/skills:ro" -v "$work:/mnt/user-data" \
+  --entrypoint python3 "$image" -c '
+import pathlib, re, sys
+pages, box = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+box.mkdir()
+def block(page, language):
+    return re.search(rf"```{language}\n(.*?)```", (pages / page).read_text(), flags=re.DOTALL).group(1)
+(box / "model.scad").write_text(block("example.md", "openscad"))
+(box / "poses.json").write_text(block("example.md", "json"))
+(box / "lid_cq.py").write_text(block("cadquery.md", "python"))
+' "$pages" "$box"; then
+  echo "FAIL: the worked example's blocks could not be read from $pages" >&2
+  failures=$((failures + 1))
+fi
+run_step 0 "render the worked example" render "$box/model.scad" --design /mnt/user-data/outputs/box --print-layout
+run_step 0 "check the worked example's poses" check /mnt/user-data/outputs/box --poses "$box/poses.json" --clearance 0.2
+echo "== rebuild the worked example's lid in CadQuery (expect exit 0)"
+if ! docker run --rm --network none --user 1000:1000 --cap-drop=ALL --security-opt no-new-privileges \
+  --memory 2g -e HOME=/tmp -v "$work:/mnt/user-data" --entrypoint python3 "$image" "$box/lid_cq.py"; then
+  echo "FAIL: cadquery.md's template did not run" >&2
+  failures=$((failures + 1))
+fi
+run_step 0 "compare the CadQuery lid with its render" compare /mnt/user-data/outputs/box/v1/lid.stl /mnt/user-data/outputs/box/v1/lid-cq.step
+# example.md's first broken way: the lid drawn 0.5 mm into the rim clashes.
+run_step 1 "render the worked example with the lid in the rim" render "$box/model.scad" --design /mnt/user-data/outputs/box -D seat=-0.5
+
 version="$work/outputs/design/v1"
 for file in model.scad plate.stl pin.stl assembly.glb report.json check.json \
   views/shaded.png views/sections.png plate.step pin.step bodies.3mf \
@@ -161,7 +192,8 @@ for file in model.scad plate.stl pin.stl assembly.glb report.json check.json \
   test/plate.stl test/pin.stl test/test.json test/report.json guide.pdf export.json \
   design-v1.zip pin.compare.json plate.compare.json \
   ../studies/gap/0.5/plate.stl ../studies/gap/0.4/pin.stl ../studies/gap/study.json ../studies/gap/compare.png \
-  ../../pieces/v1/pair.step ../../pieces/v1/captive.step ../../pieces/v1/pieces-v1.zip; do
+  ../../pieces/v1/pair.step ../../pieces/v1/captive.step ../../pieces/v1/pieces-v1.zip \
+  ../../box/v1/lid.stl ../../box/v1/print/lid.stl ../../box/v1/check.json ../../box/v1/lid-cq.compare.json ../../box/v2/report.json; do
   if [[ ! -s "$version/$file" ]]; then
     echo "FAIL: v1/$file is missing or empty" >&2
     failures=$((failures + 1))

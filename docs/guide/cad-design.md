@@ -577,8 +577,11 @@ in place, and every render writes the next folder, `design/v<N>/`:
 | `model.scad` | The OpenSCAD the version was rendered from |
 | `<body>.stl` | One mesh per body, in millimetres, where the body sits in use |
 | `assembly.glb` | All bodies in one file for viewers (metres, Y up, one node per body) |
-| `report.json` | The render: each body's size, volume, whether it is a closed solid, overlaps as modelled |
+| `report.json` | The render: each body's size, volume, whether it is a closed solid, overlaps as modelled, what changed since the version before and any OpenSCAD warning that is a defect |
 | `check.json` | The clash and gap check across poses and sweeps |
+| `spec.json` | Each numbered requirement the model was measured against, with OK or FAIL |
+| `stability.json` | Whether the assembly tips over in each pose, with your loads |
+| `section.json`, `orient-<body>.json` | Cut areas, centroids, second moments and holes; ranked ways to lay a body on the bed |
 | `views/shaded*.png`, `views/sections*.png` | The shaded render and the cross-sections |
 | `print/` | Every body laid flat for printing: its STLs, `report.json`, `print.json` and the slicer's `print.gcode` |
 | `<body>.step`, `bodies.3mf` | Written on export and read back: one STEP per body and a 3MF of the bodies |
@@ -599,21 +602,38 @@ only the design owner's own outputs and work while a run is still going.
 Every check runs on the model in the container; none of them is a print.
 
 - **Render**: every body renders, is a closed solid and is one piece unless meant
-  otherwise; two bodies that overlap where they sit are a clash as modelled.
+  otherwise; two bodies that overlap where they sit are a clash as modelled. A
+  warning that means OpenSCAD left part of the file out (an unknown name, a 2D
+  shape in a 3D body, a variable set twice) fails the render, and each render
+  says what changed since the last one, or that nothing did.
+- **Requirements**: the assistant writes your measurable requirements to
+  `spec.json` (sizes with a tolerance, pieces, mass) and `cadkit.py spec` checks
+  each against the bodies, a line per value.
 - **Clashes and gaps**: the bodies are moved through every pose and swing the
   assistant wrote down, and any overlap in any step is a clash; gaps under the
   clearance you asked for are marked tight, and the smallest gap is reported.
+  The same poses are checked for tipping: the bodies' centre of mass, with the
+  loads you named (a tablet on the rest), must stay inside the footprint.
 - **Views**: the sections and the shaded render are for the assistant to look at
   (when its model reads images) and for you to check by eye.
 - **Print**: the print layout sits on the bed with a flat face; overhangs,
   bridges, one-sided ledges, thin walls and bodies close enough to fuse are
   named, the layout must fit the bed, and PrusaSlicer slices it without supports
   for grams and time. The slicer's own warnings count as problems.
-- **Strength**: worked out by hand in the reply, from the loads you gave, with
-  the arithmetic and a safety factor; it is not a file and not a simulation.
+- **Strength**: worked out from the loads you gave by `cadkit.py calc` (beams,
+  snap fits, pins, flexures), with each step of the arithmetic and a safety
+  factor, on the real cross-section `cadkit.py section` measured. It is a
+  textbook calculation with typical material values, not a simulation.
+- **Orientation**: for a body that prints badly as laid out, `cadkit.py orient`
+  ranks the ways to lay it on the bed and gives the line to paste.
 - **Export**: every STEP, the 3MF and every STL are read back and compared with
   the body they came from (volume within 0.5%, bounding box within 0.05 mm); a
   mismatch fails the export and no zip is written.
+
+The checks' own tests are in `tests/skills/test_cadkit.py`. Skill Review CI runs
+them without OpenSCAD, so the end-to-end ones skip there; run them where
+OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
+`python -m pytest tests/skills -q -rs`.
 
 ## Limits
 

@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """cadkit: render, check, look at and export a multi-body OpenSCAD model.
 
-Runs inside the conversation's sandbox container (the CAD image), never in the
-Gateway. Every command reads and writes one version folder, so a design keeps
-its history: ``render`` makes ``<design>/v<N>/`` and the other commands take
-that folder, or the design folder for its newest version.
+Runs inside the conversation's sandbox container (the CAD image), never in the Gateway. Every command reads and
+writes one version folder, so a design keeps its history: ``render`` makes ``<design>/v<N>/`` and the other
+commands take that folder, or the design folder for its newest version.
 
     cadkit.py render    model.scad --design /mnt/user-data/outputs/stand [-D name=value ...]
-    cadkit.py check     /mnt/user-data/outputs/stand [--poses poses.json] [--clearance 0.3]
+    cadkit.py check     /mnt/user-data/outputs/stand [--poses poses.json] [--clearance 0.3] [--stability [--load x,y,z:N]]
     cadkit.py views     /mnt/user-data/outputs/stand [--sections z=5,y=0] [--poses p.json --pose NAME [--at 40]]
     cadkit.py print     /mnt/user-data/outputs/stand/print [--bed 250x210x220] [--slice]
     cadkit.py export    /mnt/user-data/outputs/stand [--step] [--3mf] [--zip]
@@ -15,22 +14,23 @@ that folder, or the design folder for its newest version.
     cadkit.py study     model.scad --design /mnt/user-data/outputs/stand --param r=8,10,12 [--poses poses.json]
     cadkit.py testpiece /mnt/user-data/outputs/stand --box 0,0,0,30,20,15 [--bodies base,pin]
     cadkit.py compare   base.stl base-cq.step [--tolerance 1]
+    cadkit.py spec      /mnt/user-data/outputs/stand --spec spec.json
+    cadkit.py section   /mnt/user-data/outputs/stand --at z=5 [--bodies strut]
+    cadkit.py calc      beam --force 24.5 --length 40 --rect 10,4 [--material PETG] [--across] [--cycled]
+    cadkit.py orient    /mnt/user-data/outputs/stand --body strut
 
-``study`` renders into ``<design>/studies/<name>/<value>/``, outside the
-versions; ``testpiece`` writes ``v<N>/test/``. Both of those folders, like
-``v<N>/print/``, hold a report.json, so ``views`` and ``print`` take them too.
+``study`` renders into ``<design>/studies/<name>/<value>/``, outside the versions; ``testpiece`` writes
+``v<N>/test/``. Both of those folders, like ``v<N>/print/``, hold a report.json, so ``views`` and ``print`` take them too.
 
-Units are millimetres, Z up, as OpenSCAD writes them. A model of several bodies
-declares them in one top-level list and draws one body per ``part`` value:
+Units are millimetres, Z up, as OpenSCAD writes them. A model of several bodies declares them in one top-level list:
 
     part = "all";                       // cadkit sets this per body
     BODIES = ["base", "strut"];
     if (part == "base" || part == "all") base();
     if (part == "strut" || part == "all") strut();
 
-Each command prints a short summary for the model to read and writes the full
-result as JSON next to the meshes. Exit status: 0 pass, 1 a check failed,
-2 the command could not run (bad input, a render error, a missing tool).
+Each command prints a short summary for the model to read and writes the full result as JSON next to the meshes.
+Exit status: 0 pass, 1 a check failed, 2 the command could not run (bad input, a render error, a missing tool).
 """
 
 from __future__ import annotations
@@ -2138,6 +2138,616 @@ def cmd_compare(args) -> int:
     return 0 if passed else 1
 
 
+# ---------------------------------------------------------------- render: what changed, and warnings that are defects
+
+# OpenSCAD 2021.01 exits 0 on these, yet each means the model is not what the file says: a name it skipped, a 2D
+# shape dropped from a 3D body, an expression it could not evaluate, a variable set twice so the first value is lost.
+DEFECT_WARNING = re.compile(
+    r"Ignoring unknown (?:module|variable|function)"
+    r"|Mixing 2D and 3D"
+    r"|Ignoring [23]D child object"
+    r"|undefined operation"
+    r"|was assigned on line \d+ but was overwritten"
+    r"|not specified as parameter"
+    r"|Too many unnamed arguments"
+)
+
+
+def _numbered_versions(design: Path) -> list[Path]:
+    """The v<N> folders of a design that hold a report.json, oldest first."""
+    if not design.is_dir():
+        return []
+    found = [p for p in design.glob("v*") if p.is_dir() and re.fullmatch(r"v\d+", p.name) and (p / "report.json").is_file()]
+    return sorted(found, key=lambda p: int(p.name[1:]))
+
+
+def _render_changes(version: Path, report: dict, previous: Path | None) -> dict:
+    """Each body against the version before: new, gone, unchanged, or its size and volume then and now."""
+    if previous is None:
+        return {}
+    before = (_read_json(previous / "report.json") or {}).get("bodies", {})
+    now = report.get("bodies", {})
+    same_source = (previous / "model.scad").is_file() and (version / "model.scad").read_bytes() == (previous / "model.scad").read_bytes()
+    same_defines = report.get("defines", []) == (_read_json(previous / "report.json") or {}).get("defines", [])
+    bodies = {}
+    for name in [*now, *(n for n in before if n not in now)]:
+        a, b = before.get(name), now.get(name)
+        if a is None:
+            bodies[name] = "new"
+        elif b is None:
+            bodies[name] = "gone"
+        elif "error" in a or "error" in b:
+            bodies[name] = "rendered now" if "error" in a and "error" not in b else ("failed now" if "error" in b and "error" not in a else "failed in both")
+        elif a.get("size_mm") == b.get("size_mm") and a.get("volume_mm3") == b.get("volume_mm3") and a.get("shells") == b.get("shells"):
+            bodies[name] = "unchanged"
+        else:
+            parts = []
+            if a.get("size_mm") != b.get("size_mm"):
+                parts.append(f"{' x '.join(f'{v:g}' for v in b['size_mm'])} mm (was {' x '.join(f'{v:g}' for v in a['size_mm'])})")
+            if "volume_mm3" in a and "volume_mm3" in b and a["volume_mm3"] != b["volume_mm3"]:
+                parts.append(f"vol {b['volume_mm3'] - a['volume_mm3']:+g} mm3")
+            if a.get("shells") != b.get("shells"):
+                parts.append(f"{b.get('shells')} shells (was {a.get('shells')})")
+            bodies[name] = ", ".join(parts) or "changed"
+    return {"previous": previous.name, "same_source": bool(same_source and same_defines), "bodies": bodies}
+
+
+def cmd_render_checked(args) -> int:
+    """render, then say what changed since the previous version and which OpenSCAD warnings are defects."""
+    design = Path(args.design).resolve()
+    before = {p.name for p in _numbered_versions(design)}
+    code = cmd_render(args)
+    made = [p for p in _numbered_versions(design) if p.name not in before]
+    if not made:
+        return code
+    version = made[-1]
+    report = _read_json(version / "report.json") or {}
+    older = [p for p in _numbered_versions(design) if int(p.name[1:]) < int(version.name[1:])]
+    changes = _render_changes(version, report, older[-1] if older else None)
+    defects = [line for line in report.get("warnings", []) if DEFECT_WARNING.search(line)]
+    report["since"] = changes
+    report["defect_warnings"] = defects
+    _write_json(version / "report.json", report)
+    if changes:
+        if changes["same_source"]:
+            print(f"  WARNING: model.scad and the -D values are the same as {changes['previous']}: the edit did not land; read model.scad again before the next render")
+        else:
+            print(f"  since {changes['previous']}: " + "; ".join(f"{name} {what}" for name, what in changes["bodies"].items()))
+    if defects:
+        print(f"  DEFECT: {len(defects)} OpenSCAD warning(s) mean the model is not what the file says (an unknown name, a 2D shape in a 3D body, a value set twice): fix each WARNING line above")
+        return code if code == 2 else 1
+    return code
+
+
+# ---------------------------------------------------------------- spec
+
+
+SPEC_KEYS = {"id", "body", "assembly", "size", "tolerance", "min_size", "max_size", "shells", "closed", "volume_mm3", "max_mass_g", "note"}
+
+
+def _spec_number(value, where: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise Unusable(f"{where} must be a number.")
+    return float(value)
+
+
+def _spec_triple(value, where: str) -> list[float | None]:
+    if not (isinstance(value, list) and len(value) == 3):
+        raise Unusable(f"{where} is three sizes [x, y, z] in mm; write null for an axis the requirement leaves free.")
+    return [None if v is None else _spec_number(v, where) for v in value]
+
+
+def _read_spec(path: Path) -> list[dict]:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        raise Unusable(f"{path}: {exc}") from exc
+    items = data.get("requirements") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        raise Unusable(f'{path}: expected {{"requirements": [{{"id": "R1", "body": "base", "size": [160, 120, null]}}]}}.')
+    seen = set()
+    for index, item in enumerate(items):
+        where = f"requirements[{index}]"
+        if not isinstance(item, dict):
+            raise Unusable(f"{where} is an object.")
+        unknown = set(item) - SPEC_KEYS
+        if unknown:
+            raise Unusable(f"{where}: unknown key(s) {sorted(unknown)}; use {sorted(SPEC_KEYS - {'note'})}.")
+        rid = item.get("id")
+        if not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", rid) or rid in seen:
+            raise Unusable(f"{where}.id is a short unique name, like R3.")
+        seen.add(rid)
+        if (item.get("assembly") is True) == isinstance(item.get("body"), str):
+            raise Unusable(f'{where} ({rid}): name one "body", or set "assembly": true for all bodies together.')
+        if not set(item) & {"size", "min_size", "max_size", "shells", "closed", "volume_mm3", "max_mass_g"}:
+            raise Unusable(f"{where} ({rid}) checks nothing: give size, min_size, max_size, shells, closed, volume_mm3 or max_mass_g.")
+        if item.get("assembly") is True and set(item) & {"shells", "closed", "volume_mm3"}:
+            raise Unusable(f"{where} ({rid}): shells, closed and volume_mm3 belong to one body.")
+    return items
+
+
+def _spec_lines(item: dict, report: dict) -> list[tuple[bool, str]]:
+    """(passed, text) per check of one requirement, against the bodies as report.json measured them."""
+    rid = item["id"]
+    bodies = {n: i for n, i in report.get("bodies", {}).items()}
+    if item.get("assembly"):
+        good = [i for i in bodies.values() if "error" not in i]
+        if not good or len(good) != len(bodies):
+            return [(False, f"{rid} assembly: a body did not render, so the assembly is not measured")]
+        lo = [min(i["min_mm"][k] for i in good) for k in range(3)]
+        hi = [max(i["max_mm"][k] for i in good) for k in range(3)]
+        name, info = "assembly", {"size_mm": [_r(top - bottom, 2) for bottom, top in zip(lo, hi)], "solid_mass_g_pla": _r(sum(i.get("solid_mass_g_pla", 0) for i in good), 1)}
+    else:
+        name = item["body"]
+        info = bodies.get(name)
+        if info is None:
+            return [(False, f"{rid} {name}: no such body; bodies are {sorted(bodies)}")]
+        if "error" in info:
+            return [(False, f"{rid} {name}: the body did not render ({info['error'][:120]})")]
+    out = []
+    size = info["size_mm"]
+    tolerance = _spec_number(item.get("tolerance", 0.5), f"{rid}.tolerance")
+    for key, test, want in (
+        ("size", lambda got, v: abs(got - v) <= tolerance, lambda v: f"{v:g} ± {tolerance:g}"),
+        ("min_size", lambda got, v: got >= v - 1e-6, lambda v: f"at least {v:g}"),
+        ("max_size", lambda got, v: got <= v + 1e-6, lambda v: f"at most {v:g}"),
+    ):
+        if key in item:
+            for axis, value in zip("xyz", _spec_triple(item[key], f"{rid}.{key}")):
+                if value is not None:
+                    passed = test(size["xyz".index(axis)], value)
+                    out.append((passed, f"{rid} {name} {axis} {size['xyz'.index(axis)]:g} mm (want {want(value)})"))
+    if "shells" in item:
+        want = int(_spec_number(item["shells"], f"{rid}.shells"))
+        out.append((info.get("shells") == want, f"{rid} {name} {info.get('shells')} shell(s) (want {want})"))
+    if "closed" in item:
+        closed = "volume_mm3" in info
+        out.append((closed == bool(item["closed"]), f"{rid} {name} {'a closed solid' if closed else 'NOT A CLOSED SOLID'} (want {'closed' if item['closed'] else 'open'})"))
+    if "volume_mm3" in item:
+        lo, hi = (_spec_number(v, f"{rid}.volume_mm3") for v in item["volume_mm3"]) if isinstance(item["volume_mm3"], list) and len(item["volume_mm3"]) == 2 else (None, None)
+        if lo is None:
+            raise Unusable(f"{rid}.volume_mm3 is [least, most] in mm3.")
+        got = info.get("volume_mm3")
+        out.append((got is not None and lo <= got <= hi, f"{rid} {name} vol {got if got is not None else 'unknown'} mm3 (want {lo:g} to {hi:g})"))
+    if "max_mass_g" in item:
+        most = _spec_number(item["max_mass_g"], f"{rid}.max_mass_g")
+        got = info.get("solid_mass_g_pla")
+        out.append((got is not None and got <= most, f"{rid} {name} ~{got if got is not None else 'unknown'} g solid PLA (want at most {most:g}; the slicer's grams at 15% infill are lower)"))
+    return out
+
+
+def cmd_spec(args) -> int:
+    version = _version_root(Path(args.path))
+    report = _load_report(version)
+    items = _read_spec(Path(args.spec).resolve())
+    lines = [(item, passed, text) for item in items for passed, text in _spec_lines(item, report)]
+    failed = sorted({item["id"] for item, passed, _ in lines if not passed})
+    _write_json(version / "spec.json", {"version": version.name, "spec_file": args.spec, "results": [{"id": i["id"], "passed": p, "line": t} for i, p, t in lines], "failed": failed})
+    print(f"{version.name}: {len(items)} requirements, {len(lines)} checks, sizes as modelled (assembled), against {args.spec}")
+    for _, passed, text in lines:
+        print(f"  {'SPEC OK  ' if passed else 'SPEC FAIL'} {text}")
+    print(f"  PASS: every requirement holds on the model ({len(items)})" if not failed else f"  FAIL: {', '.join(failed)} do not hold: fix the model, not the spec")
+    return 1 if failed else 0
+
+
+# ---------------------------------------------------------------- section
+
+
+def _ring_moments(points) -> tuple[float, float, float, float, float]:
+    """Signed area, first moments and second moments (about the u and v axes through 0) of one closed ring."""
+    area = su = sv = iuu = ivv = 0.0
+    count = len(points)
+    for k in range(count - 1 if points[0] == points[-1] else count):
+        (u0, v0), (u1, v1) = points[k], points[(k + 1) % count]
+        cross = u0 * v1 - u1 * v0
+        area += cross / 2
+        su += (u0 + u1) * cross / 6
+        sv += (v0 + v1) * cross / 6
+        iuu += (v0 * v0 + v0 * v1 + v1 * v1) * cross / 12  # about the u axis: the integral of v squared
+        ivv += (u0 * u0 + u0 * u1 + u1 * u1) * cross / 12  # about the v axis: the integral of u squared
+    return area, su, sv, iuu, ivv
+
+
+def _section_properties(rings) -> dict:
+    """Area, centroid and second moments of a region given as (points, is_hole) rings, in plane coordinates (u, v)."""
+    total = [0.0] * 5
+    for points, hole in rings:
+        values = _ring_moments(points)
+        sign = -1.0 if hole else 1.0
+        # Each ring counts by its magnitude: outer rings add, holes subtract, whatever way round they are drawn.
+        direction = 1.0 if values[0] >= 0 else -1.0
+        total = [t + sign * direction * v for t, v in zip(total, values)]
+    area, su, sv, iuu, ivv = total
+    if area <= 1e-9:
+        return {"area_mm2": 0.0}
+    cu, cv = su / area, sv / area
+    every = [p for points, _ in rings for p in points]
+    i_u = iuu - area * cv * cv
+    i_v = ivv - area * cu * cu
+    c_u = max(abs(v - cv) for _, v in every)  # the farthest fibre from the u axis is a distance in v
+    c_v = max(abs(u - cu) for u, _ in every)
+    return {"area_mm2": area, "centroid": (cu, cv), "I_u": i_u, "c_u": c_u, "I_v": i_v, "c_v": c_v}
+
+
+def _section_regions(mesh, axis: str, value: float):
+    """The cut of one body as shapely polygons with holes, in the plane's (u, v) coordinates."""
+    np, trimesh = _lazy_imports()
+    try:
+        from shapely.geometry import MultiLineString, Polygon
+        from shapely.ops import polygonize, unary_union
+    except ImportError as exc:  # pragma: no cover - the image provides shapely
+        raise Unusable("shapely is not installed here; it is in the CAD sandbox image.") from exc
+    u, v, normal = SECTION_AXES[axis]
+    origin = [0.0, 0.0, 0.0]
+    origin["xyz".index(axis)] = value
+    lines = trimesh.intersections.mesh_plane(mesh, plane_normal=normal, plane_origin=origin)
+    if len(lines) == 0:
+        return []
+    faces = list(polygonize(unary_union(MultiLineString([[tuple(p) for p in s] for s in lines[:, :, [u, v]].round(4)]))))
+    # Each closed loop is the outside of exactly one face; material is where an odd number of loops overlap.
+    region = None
+    for face in faces:
+        loop = Polygon(face.exterior)
+        region = loop if region is None else region.symmetric_difference(loop)
+    if region is None or region.is_empty:
+        return []
+    return [p for p in getattr(region, "geoms", [region]) if p.area > 1e-6]
+
+
+def _hole_text(hole) -> str:
+    from shapely.geometry import Polygon
+
+    shape = Polygon(hole)
+    cu, cv = shape.centroid.x, shape.centroid.y
+    roundness = 4 * math.pi * shape.area / shape.length**2 if shape.length else 0
+    if roundness >= 0.9:
+        return f"d{2 * math.sqrt(shape.area / math.pi):.2f} at ({cu:.1f}, {cv:.1f})"
+    box = shape.minimum_rotated_rectangle.exterior.coords
+    sides = sorted({_r(math.dist(box[k], box[k + 1]), 1) for k in range(2)}, reverse=True)
+    return f"{' x '.join(f'{s:g}' for s in sides)} slot at ({cu:.1f}, {cv:.1f})"
+
+
+def cmd_section(args) -> int:
+    version = _version_dir(Path(args.path))
+    meshes = _load_meshes(version)
+    wanted = [b.strip() for b in args.bodies.split(",")] if args.bodies else list(meshes)
+    missing = [b for b in wanted if b not in meshes]
+    if missing:
+        raise Unusable(f"no body {missing}; bodies are {list(meshes)}.")
+    specs = _parse_sections(args.at, {n: meshes[n] for n in wanted})
+    out = []
+    print(f"{_label(version)}: sections, mm; I is the second moment of area about an axis through the centroid, Z = I / c the section modulus (stress = M / Z)")
+    for axis, value in specs:
+        u, v, _ = SECTION_AXES[axis]
+        un, vn = "xyz"[u], "xyz"[v]
+        for name in wanted:
+            regions = _section_regions(meshes[name], axis, value)
+            if not regions:
+                print(f"  {name} @ {axis}={value:g}: cuts nothing")
+                out.append({"plane": f"{axis}={value:g}", "body": name, "cut": False})
+                continue
+            rings = [(list(p.exterior.coords), False) for p in regions] + [(list(h.coords), True) for p in regions for h in p.interiors]
+            props = _section_properties(rings)
+            holes = [_hole_text(h) for p in regions for h in p.interiors]
+            cu, cv = props["centroid"]
+            pieces = f", {len(regions)} separate regions" if len(regions) > 1 else ""
+            print(
+                f"  {name} @ {axis}={value:g}: area {props['area_mm2']:.1f} mm2, centroid ({un} {cu:.2f}, {vn} {cv:.2f}){pieces}; "
+                f"about {un}: I {props['I_u']:.1f} mm4, c {props['c_u']:.2f}, Z {props['I_u'] / props['c_u']:.1f} mm3; "
+                f"about {vn}: I {props['I_v']:.1f} mm4, c {props['c_v']:.2f}, Z {props['I_v'] / props['c_v']:.1f} mm3"
+                + (f"; {len(holes)} hole(s): {', '.join(holes[:8])}" + (f" and {len(holes) - 8} more" if len(holes) > 8 else "") if holes else "")
+            )
+            out.append(
+                {
+                    "plane": f"{axis}={value:g}", "body": name, "cut": True, "regions": len(regions), "area_mm2": _r(props["area_mm2"], 2),
+                    "centroid_mm": {un: _r(cu, 3), vn: _r(cv, 3)},
+                    f"about_{un}": {"I_mm4": _r(props["I_u"], 2), "c_mm": _r(props["c_u"], 3), "Z_mm3": _r(props["I_u"] / props["c_u"], 2)},
+                    f"about_{vn}": {"I_mm4": _r(props["I_v"], 2), "c_mm": _r(props["c_v"], 3), "Z_mm3": _r(props["I_v"] / props["c_v"], 2)},
+                    "holes": holes,
+                }
+            )  # fmt: skip
+    _write_json(version / "section.json", {"version": _label(version), "sections": out})
+    return 0
+
+
+# ---------------------------------------------------------------- calc
+
+# Design values for printed parts, along the layers: strength.md's table, which a test keeps equal to this one.
+# Tensile is the low end of the page's range, E in MPa. The strains are the snap limits for an arm bent a few times
+# and one opened again and again; a flexure that bends in use takes the repeated one.
+MATERIALS = {
+    "PLA": {"tensile": 40.0, "shear": 25.0, "E": 2400.0, "snap_once": 0.02, "snap_repeated": 0.012},
+    "PETG": {"tensile": 35.0, "shear": 22.0, "E": 2000.0, "snap_once": 0.035, "snap_repeated": 0.021},
+    "ABS": {"tensile": 30.0, "shear": 20.0, "E": 2000.0, "snap_once": 0.018, "snap_repeated": 0.011},
+    "ASA": {"tensile": 30.0, "shear": 20.0, "E": 2000.0, "snap_once": 0.018, "snap_repeated": 0.011},
+}
+CALC_NEEDS = {
+    "beam": ("force", "length"),
+    "snap": ("length", "thick", "width", "deflect"),
+    "pin": ("force", "diameter"),
+    "flex": ("thick", "bend", "length"),
+}
+
+
+def _calc_pair(text: str | None, flag: str, count: int) -> list[float]:
+    try:
+        values = [float(v) for v in text.split(",")]
+    except (AttributeError, ValueError):
+        values = []
+    if len(values) != count or not all(math.isfinite(v) and v > 0 for v in values):
+        raise Unusable(f"{flag} takes {count} positive number(s) in mm" + (", like 10,4 (width, then height in the direction of the load)." if count == 2 else "."))
+    return values
+
+
+def _verdict(lines: list[str], factor: float, target: float, what: str) -> int:
+    for line in lines:
+        print(f"  {line}")
+    passed = factor >= target
+    print(f"  {'PASS' if passed else 'FAIL'}: {what} safety factor {factor:.2f} {'>=' if passed else '<'} {target:g}")
+    return 0 if passed else 1
+
+
+def cmd_calc(args) -> int:
+    missing = [f"--{name}" for name in CALC_NEEDS[args.kind] if getattr(args, name) is None]
+    if missing:
+        raise Unusable(f"calc {args.kind} needs {', '.join(missing)}.")
+    for name in ("force", "length", "thick", "width", "deflect", "diameter", "bearing", "bend"):
+        value = getattr(args, name)
+        if value is not None and not (math.isfinite(value) and value > 0):
+            raise Unusable(f"--{name} must be a positive number.")
+    material = MATERIALS[args.material]
+    strength = material["tensile"] / (2 if args.across else 1)
+    layers = "across the layers (half strength)" if args.across else "along the layers"
+    target = 10.0 if args.fatigue else (5.0 if args.cycled else 3.0)
+    if args.kind == "beam" and sum(v is not None for v in (args.rect, args.rod, args.inertia)) != 1:
+        raise Unusable("calc beam takes one section: --rect B,H, --rod D, or --inertia I with --fibre c from cadkit.py section.")
+    print(f"calc {args.kind}: {args.material} {layers}, strength.md's values; an estimate for a part never printed, as every figure here")
+    if args.kind == "beam":
+        if args.rect is not None:
+            b, h = _calc_pair(args.rect, "--rect", 2)
+            inertia, fibre, shape = b * h**3 / 12, h / 2, f"I = b h^3 / 12 = {b:g} x {h:g}^3 / 12"
+        elif args.rod is not None:
+            (d,) = _calc_pair(args.rod, "--rod", 1)
+            inertia, fibre, shape = math.pi * d**4 / 64, d / 2, f"I = pi d^4 / 64, d {d:g}"
+        else:
+            if args.fibre is None or not (math.isfinite(args.inertia) and args.inertia > 0 and math.isfinite(args.fibre) and args.fibre > 0):
+                raise Unusable("--inertia takes I in mm4 and --fibre the distance c in mm, both from cadkit.py section.")
+            inertia, fibre, shape = args.inertia, args.fibre, "I from cadkit.py section"
+        moment = args.force * args.length
+        stress = moment * fibre / inertia
+        deflection = args.force * args.length**3 / (3 * material["E"] * inertia)
+        lines = [
+            f"cantilever {args.length:g} mm, end load {args.force:g} N: M = F L = {moment:.1f} N mm",
+            f"{shape} = {inertia:.2f} mm4; c = {fibre:.3g} mm",
+            f"stress = M c / I = {stress:.2f} MPa against {strength:g} MPa",
+            f"deflection at the end = F L^3 / (3 E I) = {deflection:.3f} mm (E {material['E'] / 1000:g} GPa)",
+        ]
+        return _verdict(lines, strength / stress, target, "bending")
+    if args.kind == "snap":
+        factor = 0.92 if args.taper else 1.5
+        strain = factor * args.deflect * args.thick / args.length**2
+        limit = material["snap_repeated" if args.cycled else "snap_once"] / (2 if args.across else 1)
+        force = args.width * args.thick**2 * material["E"] * strain / (6 * args.length)
+        mu, lead = args.friction, math.radians(args.lead_angle)
+        if not (0 <= mu < 1 and 0 < args.lead_angle < 90) or mu * math.tan(lead) >= 1:
+            raise Unusable("--friction is 0 to 1 and --lead-angle 0 to 90 degrees, with friction x tan(angle) under 1.")
+        push = force * (mu + math.tan(lead)) / (1 - mu * math.tan(lead))
+        lines = [
+            f"arm {args.length:g} long, {args.thick:g} thick, {args.width:g} wide, hook {args.deflect:g} deep{', tapered to half at the tip' if args.taper else ''}",
+            f"strain = {factor:g} y h / L^2 = {strain * 100:.2f} % against {limit * 100:g} % ({'many snaps' if args.cycled else 'snapped a few times'})",
+            f"force to bend the arm P = b h^2 E e / (6 L) = {force:.2f} N",
+            f"force to push it home W = P (mu + tan a) / (1 - mu tan a) = {push:.2f} N (mu {mu:g}, lead-in {args.lead_angle:g} deg); a 90 deg return face does not let go",
+        ]
+        for line in lines:
+            print(f"  {line}")
+        passed = strain <= limit
+        print(f"  {'PASS' if passed else 'FAIL'}: strain {strain * 100:.2f} % {'<=' if passed else '>'} {limit * 100:g} %" + ("" if passed else ": lengthen the arm, thin it, taper it or make the hook shallower"))
+        return 0 if passed else 1
+    if args.kind == "pin":
+        if args.planes not in (1, 2):
+            raise Unusable("--planes is 1 (single shear) or 2 (a pin held on both sides).")
+        lines, worst = [], math.inf
+        area = args.planes * math.pi * args.diameter**2 / 4
+        if args.steel:
+            lines.append("steel pin: its own shear is not the limit here")
+        else:
+            tau = args.force / area
+            shear = material["shear"] / (2 if args.across else 1)
+            worst = min(worst, shear / tau)
+            lines.append(f"shear = F / (n pi d^2 / 4) = {args.force:g} / ({args.planes} x pi x {args.diameter:g}^2 / 4) = {tau:.2f} MPa against {shear:g} MPa (factor {shear / tau:.2f})")
+        if args.bearing is not None:
+            bearing = args.force / (args.diameter * args.bearing)
+            worst = min(worst, strength / bearing)
+            lines.append(f"bearing on the printed hole = F / (d t) = {bearing:.2f} MPa against {strength:g} MPa (factor {strength / bearing:.2f})")
+        if worst == math.inf:
+            raise Unusable("a steel pin needs --bearing T, the wall length it bears on, to check anything.")
+        return _verdict(lines, worst, target, "the pin's")
+    # flex
+    theta = math.radians(args.bend)
+    strain = args.thick * theta / (2 * args.length)
+    limit = material["snap_repeated"] / (2 if args.across else 1)
+    shortest = args.thick * theta / (2 * limit)
+    for line in (
+        f"blade {args.thick:g} thick and {args.length:g} long, bent {args.bend:g} deg ({theta:.3f} rad)",
+        f"surface strain = h theta / (2 L) = {strain * 100:.2f} % against {limit * 100:g} %",
+        f"shortest blade that stays elastic: L = h theta / (2 e) = {shortest:.1f} mm",
+    ):
+        print(f"  {line}")
+    passed = strain <= limit
+    print(f"  {'PASS' if passed else 'FAIL'}: strain {strain * 100:.2f} % {'<=' if passed else '>'} {limit * 100:g} %")
+    return 0 if passed else 1
+
+
+# ---------------------------------------------------------------- orient
+
+
+def _openscad_angles(rotation) -> list[float]:
+    """rotate([a, b, c]) angles, in degrees, whose matrix Rz(c) Ry(b) Rx(a) is *rotation* (3x3)."""
+    r = [[float(rotation[i][j]) for j in range(3)] for i in range(3)]
+    sb = max(-1.0, min(1.0, -r[2][0]))
+    if abs(sb) > 1 - 1e-9:
+        # Looking straight along Y: only a + c or a - c is fixed, so take c = 0.
+        a, b, c = math.atan2(-r[1][2], r[1][1]), math.copysign(math.pi / 2, sb), 0.0
+    else:
+        a, b, c = math.atan2(r[2][1], r[2][2]), math.asin(sb), math.atan2(r[1][0], r[0][0])
+    out = []
+    for angle in (a, b, c):
+        degrees = math.degrees(angle)
+        snapped = round(degrees / 90) * 90
+        degrees = float(snapped) if abs(degrees - snapped) < 0.05 else round(degrees, 1)
+        out.append(0.0 if degrees == 0 else degrees)
+    return out
+
+
+def _orientation_score(mesh, args) -> dict:
+    np, _ = _lazy_imports()
+    regions, contact = _overhang_regions(mesh, args.overhang, 0.0)
+    unsupported = 0.0
+    for region in regions:
+        if region["kind"] == "bridge" and (region["span_mm"] or 0) <= args.max_bridge:
+            continue
+        if _narrow(region, args.narrow):
+            continue
+        unsupported += region["area_mm2"]
+    height = float(mesh.bounds[1][2] - mesh.bounds[0][2])
+    return {"contact_mm2": _r(contact, 1), "unsupported_mm2": _r(unsupported, 1), "height_mm": _r(height, 2)}
+
+
+def cmd_orient(args) -> int:
+    np, trimesh = _lazy_imports()
+    version = _version_root(Path(args.path))
+    meshes = _load_meshes(version)
+    if args.body not in meshes:
+        raise Unusable(f"no body {args.body!r}; bodies are {list(meshes)}.")
+    if not 1 <= args.top <= 10:
+        raise Unusable("--top is 1 to 10.")
+    mesh = meshes[args.body]
+    hull = mesh.convex_hull
+    # Each flat face of the hull is a way the body can rest on the bed; the six axis directions are always tried.
+    normals = [hull.facets_normal[i] for i in np.argsort(-hull.facets_area)[:24]] if len(hull.facets) else []
+    normals = [*[np.array(n, dtype=float) for n in ((0, 0, -1), (0, 0, 1), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0))], *normals]
+    seen, rows = [], []
+    for normal in normals:
+        normal = normal / np.linalg.norm(normal)
+        turn = trimesh.geometry.align_vectors(normal, [0, 0, -1])
+        angles = _openscad_angles(turn[:3, :3])
+        key = tuple(angles)
+        if key in seen:
+            continue
+        seen.append(key)
+        # Rebuild the matrix from the angles as OpenSCAD will read them, so the line printed is the line measured.
+        rotation = _step_matrix({"rotate": angles}, "orient")
+        placed = mesh.copy()
+        placed.apply_transform(rotation)
+        lo = placed.bounds[0]
+        shift = [-float(lo[0]), -float(lo[1]), -float(lo[2])]
+        placed.apply_translation(shift)
+        row = {"rotate": angles, "translate": [_r(v, 2) + 0.0 for v in shift], **_orientation_score(placed, args)}
+        rows.append(row)
+    rows.sort(key=lambda r: (r["unsupported_mm2"], -r["contact_mm2"], r["height_mm"]))
+    now = None
+    printed = version / "print" / "report.json"
+    if printed.is_file():
+        layout = _read_json(printed) or {}
+        info = layout.get("bodies", {}).get(args.body)
+        if info and "error" not in info:
+            now = _orientation_score(trimesh.load(version / "print" / info["file"], force="mesh", process=True), args)
+    _write_json(version / f"orient-{args.body}.json", {"version": version.name, "body": args.body, "candidates": rows, "now": now})
+    fmt = lambda v: ", ".join(f"{x:g}" for x in v)  # noqa: E731
+    print(f"{version.name} {args.body}: {len(rows)} resting faces tried, best {min(args.top, len(rows))} first (overhang {args.overhang:g} deg, bridges up to {args.max_bridge:g} mm)")
+    for index, row in enumerate(rows[: args.top], start=1):
+        print(f"  {index}. rotate([{fmt(row['rotate'])}]): bed contact {row['contact_mm2']:g} mm2, unsupported {row['unsupported_mm2']:g} mm2, height {row['height_mm']:g} mm")
+        print(f'     else if (name == "{args.body}") translate([{fmt(row["translate"])}]) rotate([{fmt(row["rotate"])}]) children();')
+    if now:
+        print(f"  now (print/{args.body}): bed contact {now['contact_mm2']:g} mm2, unsupported {now['unsupported_mm2']:g} mm2, height {now['height_mm']:g} mm")
+    print("  The translate puts the body's corner at the bed origin: move x and y so each body stays 5 mm from the others, keep z, then render --print-layout and run print.")
+    return 0
+
+
+# ---------------------------------------------------------------- check --stability
+
+
+def _parse_loads(items: list[str], bodies: list[str]) -> list[dict]:
+    loads = []
+    for text in items:
+        match = re.fullmatch(r"(?:([A-Za-z0-9_-]{1,40})@)?(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?):(\d+(?:\.\d+)?)", text.strip())
+        if not match:
+            raise Unusable(f"--load {text!r}: write x,y,z:N where the load acts, as assembled, like 0,40,120:24.5, or body@x,y,z:N to move it with a body.")
+        body, x, y, z, newtons = match.groups()
+        if body is not None and body not in bodies:
+            raise Unusable(f"--load {text!r}: no body {body!r}; bodies are {bodies}.")
+        loads.append({"body": body, "at": [float(x), float(y), float(z)], "N": float(newtons)})
+    return loads
+
+
+def _stability_state(meshes: dict, matrices: dict, loads: list[dict], np):
+    """(margin mm, tip angle deg, centre of mass) for the bodies placed by *matrices*, gravity along -z."""
+    from shapely.geometry import MultiPoint, Point
+
+    weights, centres, points = [], [], []
+    for name, mesh in meshes.items():
+        m = matrices[name]
+        vertices = mesh.vertices @ m[:3, :3].T + m[:3, 3]
+        points.append(vertices)
+        if mesh.is_volume:
+            weights.append(mesh.volume / 1000 * PLA_DENSITY_G_CM3 * 9.81 / 1000)  # newtons
+            centres.append(m[:3, :3] @ mesh.center_mass + m[:3, 3])
+    for load in loads:
+        at = np.asarray(load["at"], dtype=float)
+        if load["body"] is not None:
+            m = matrices[load["body"]]
+            at = m[:3, :3] @ at + m[:3, 3]
+        weights.append(load["N"])
+        centres.append(at)
+    every = np.vstack(points)
+    ground = float(every[:, 2].min())
+    feet = every[every[:, 2] <= ground + 0.2][:, :2]
+    footprint = MultiPoint([tuple(p) for p in feet]).convex_hull
+    total = float(sum(weights))
+    centre = sum(w * c for w, c in zip(weights, centres)) / total
+    spot = Point(float(centre[0]), float(centre[1]))
+    edge = footprint.exterior.distance(spot) if footprint.geom_type == "Polygon" else footprint.distance(spot)
+    inside = footprint.geom_type == "Polygon" and footprint.contains(spot)
+    margin = edge if inside else -edge
+    height = max(float(centre[2]) - ground, 1e-6)
+    return margin, math.degrees(math.atan2(margin, height)), [_r(v, 2) for v in centre]
+
+
+def _stability(args, version: Path, meshes: dict) -> int:
+    np, _ = _lazy_imports()
+    bodies = list(meshes)
+    poses = _read_poses(Path(args.poses).resolve() if args.poses else None, bodies)
+    loads = _parse_loads(args.load, bodies)
+    rows = []
+    for pose in poses["poses"]:
+        for label, matrices in _pose_states(pose, bodies):
+            margin, angle, centre = _stability_state(meshes, matrices, loads, np)
+            rows.append({"pose": pose["name"], "state": label, "margin_mm": _r(margin, 2), "tip_angle_deg": _r(angle, 1), "centre_of_mass_mm": centre})
+    _write_json(version / "stability.json", {"version": version.name, "loads": loads, "results": rows})
+    tipped = [r for r in rows if r["margin_mm"] < 0]
+    worst = min(rows, key=lambda r: r["margin_mm"])
+    weight = sum(load["N"] for load in loads)
+    print(f"{_label(version)}: stability in {len(rows)} states, solid PLA bodies" + (f" and {len(loads)} load(s), {weight:g} N" if loads else "") + ", gravity along -z")
+    for row in tipped[:10]:
+        print(f"  TIPS at [{row['state']}]: the centre of mass ({row['centre_of_mass_mm'][0]:g}, {row['centre_of_mass_mm'][1]:g}) is {-row['margin_mm']:g} mm outside the footprint")
+    if worst["margin_mm"] >= 0:
+        print(f"  smallest margin: {worst['margin_mm']:g} mm at [{worst['state']}]; it tips when tilted {worst['tip_angle_deg']:g} deg toward that edge")
+    print("  PASS: stands in every state" if not tipped else f"  FAIL: tips in {len(tipped)} states")
+    return 1 if tipped else 0
+
+
+def cmd_check_all(args) -> int:
+    """check, and with --stability the tipping check in the same poses; a single body skips the clash part."""
+    if not args.stability:
+        if args.load:
+            raise Unusable("--load goes with --stability.")
+        return cmd_check(args)
+    version = _version_dir(Path(args.path))
+    meshes = _load_meshes(version)
+    code = cmd_check(args) if len(meshes) > 1 else 0
+    return max(code, _stability(args, version, meshes))
+
+
 # ---------------------------------------------------------------- main
 
 
@@ -2153,13 +2763,15 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("--timeout", type=int, default=600, help="seconds per body")
     render.add_argument("--clearance", type=float, default=0.3, help="report gaps below this, mm")
     render.add_argument("--print-layout", action="store_true", help='also render each body with layout="print" into <version>/print')
-    render.set_defaults(run=cmd_render)
+    render.set_defaults(run=cmd_render_checked)
 
     check = sub.add_parser("check", help="overlap and clearance of the bodies in each pose and sweep")
     check.add_argument("path", help="a version folder, or a design folder for its newest version")
     check.add_argument("--poses", help="poses JSON; without it, the bodies as modelled")
     check.add_argument("--clearance", type=float, default=0.3, help="flag gaps below this, mm")
-    check.set_defaults(run=cmd_check)
+    check.add_argument("--stability", action="store_true", help="also whether the assembly tips over, in every pose state (gravity along -z)")
+    check.add_argument("--load", action="append", default=[], help="with --stability: x,y,z:N, or body@x,y,z:N to move with a body; repeatable")
+    check.set_defaults(run=cmd_check_all)
 
     views = sub.add_parser("views", help="shaded render and cross-sections as PNG")
     views.add_argument("path")
@@ -2219,6 +2831,51 @@ def main(argv: list[str] | None = None) -> int:
     compare.add_argument("--tolerance", type=float, default=1.0, help="PASS below this symmetric difference, percent of A's volume")
     compare.add_argument("--samples", type=int, default=2000, help="points sampled on each surface for the deviation")
     compare.set_defaults(run=cmd_compare)
+
+    spec = sub.add_parser("spec", help="whether each body's measured size, shells and mass meet the numbered requirements")
+    spec.add_argument("path", help="a version folder, or a design folder for its newest version")
+    spec.add_argument("--spec", required=True, help='requirements JSON: {"requirements": [{"id": "R1", "body": "base", "size": [160, 120, null]}]}')
+    spec.set_defaults(run=cmd_spec)
+
+    section = sub.add_parser("section", help="area, centroid, second moment and section modulus of each body's cut, and its holes")
+    section.add_argument("path")
+    section.add_argument("--at", help="planes like z=5,y=0 (default: the middle of each axis)")
+    section.add_argument("--bodies", help="comma-separated bodies (default: all)")
+    section.set_defaults(run=cmd_section)
+
+    calc = sub.add_parser("calc", help="the hand checks of strength.md, worked out: beam, snap, pin, flex")
+    calc.add_argument("kind", choices=sorted(CALC_NEEDS))
+    calc.add_argument("--material", choices=sorted(MATERIALS), default="PLA")
+    calc.add_argument("--force", type=float, help="N")
+    calc.add_argument("--length", type=float, help="mm: the beam's span, the snap arm's or the blade's length")
+    calc.add_argument("--rect", help="beam section B,H in mm, H in the direction of the load")
+    calc.add_argument("--rod", help="beam section: a round rod's diameter, mm")
+    calc.add_argument("--inertia", type=float, help="beam section: I in mm4, from cadkit.py section")
+    calc.add_argument("--fibre", type=float, help="with --inertia: c, the farthest fibre, mm")
+    calc.add_argument("--thick", type=float, help="mm: the snap arm's or the blade's thickness, in the direction it bends")
+    calc.add_argument("--width", type=float, help="mm: the snap arm's width")
+    calc.add_argument("--deflect", type=float, help="mm: how far the snap arm bends, the hook's depth")
+    calc.add_argument("--taper", action="store_true", help="the snap arm tapers to half its thickness at the tip")
+    calc.add_argument("--lead-angle", type=float, default=30.0, help="degrees: the snap hook's lead-in")
+    calc.add_argument("--friction", type=float, default=0.4, help="printed on printed, 0.3 to 0.5")
+    calc.add_argument("--diameter", type=float, help="mm: the pin's diameter")
+    calc.add_argument("--planes", type=int, default=1, help="1: single shear; 2: a pin held on both sides")
+    calc.add_argument("--bearing", type=float, help="mm: the wall length the pin bears on")
+    calc.add_argument("--steel", action="store_true", help="a steel pin: check only the printed hole's bearing")
+    calc.add_argument("--bend", type=float, help="degrees the blade bends")
+    calc.add_argument("--across", action="store_true", help="the load pulls the layers apart: half strength")
+    calc.add_argument("--cycled", action="store_true", help="held for months, hit, cycled or warm: safety factor 5, and the repeated strain limits")
+    calc.add_argument("--fatigue", action="store_true", help="over about a million cycles (a gear tooth, a vibrating mount): safety factor 10")
+    calc.set_defaults(run=cmd_calc)
+
+    orient = sub.add_parser("orient", help="ranked ways to lay one body on the bed, with the place() line for each")
+    orient.add_argument("path")
+    orient.add_argument("--body", required=True)
+    orient.add_argument("--top", type=int, default=3, help="how many to show, 1 to 10")
+    orient.add_argument("--overhang", type=float, default=45.0, help="steepest printable overhang, degrees from vertical")
+    orient.add_argument("--max-bridge", type=float, default=15.0, help="longest flat bridge, mm")
+    orient.add_argument("--narrow", type=float, default=6.0, help="overhang strips this narrow and under 1.5 mm tall print anyway, mm")
+    orient.set_defaults(run=cmd_orient)
 
     args = parser.parse_args(argv)
     try:

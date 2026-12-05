@@ -37,6 +37,38 @@ cadkit's answers means.
   why in the report.
 - Cover every slot, both ends of each swing, the sweep between them, and the
   paths of assembly: a part dropped in, lifted out, slid along its rail.
+- Take every pivot, translation and sweep range from a variable the model
+  `echo()`es, so a size change shows as a pose to update: compare the echo
+  lines in `report.json` with `poses.json` after each change.
+- Prove the poses can fail: run `study` with the fit's clearance variable set
+  below zero, such as `--param pin_gap=-0.3` (zero only touches and reads as
+  `tight`). Its row must show clashes in the poses that use the fit; when it
+  shows none, `poses.json` never moves that fit. Read the row, not the exit
+  status, which counts any passing value.
+
+## spec.json
+
+The requirements that can be measured on the model, numbered as you numbered
+them for the user:
+
+```json
+{
+  "requirements": [
+    {"id": "R1", "body": "base", "size": [160, 120, null], "tolerance": 0.5},
+    {"id": "R2", "body": "rest", "shells": 1, "closed": true},
+    {"id": "R3", "assembly": true, "max_size": [180, 140, 200], "max_mass_g": 120},
+    {"id": "R4", "body": "strut", "min_size": [null, 8, null], "volume_mm3": [2000, 6000]}
+  ]
+}
+```
+
+- Each requirement names one `body`, or `"assembly": true` for every body
+  together, and checks any of: `size` (within `tolerance`, 0.5 mm unless
+  given), `min_size`, `max_size` (x, y, z in mm as the bodies sit assembled;
+  `null` leaves an axis free), `shells`, `closed`, `volume_mm3` as
+  [least, most], and `max_mass_g` (solid PLA, so above the slicer's grams).
+- Write it from the requirements before the first render and change it only
+  when the user changes a requirement.
 
 ## Reading the answers
 
@@ -52,6 +84,28 @@ cadkit's answers means.
   value; check the `if (part == ...)` line and the name in `BODIES`.
 - `render took longer than ...`: lower `$fn`, or replace `minkowski` and large
   `hull` calls.
+- `since v3: base unchanged; rest 60 x 44 x 16 mm (was 60 x 40 x 16), vol +1200
+  mm3`: each body against the version before. A body you did not mean to
+  change that changed, or one you changed that did not, is the next thing to
+  read.
+- `the edit did not land`: `model.scad` and the `-D` values are byte for byte
+  the last version's. Read the file again before you edit it.
+- `DEFECT: N OpenSCAD warning(s)`: exit 1, because OpenSCAD went on without
+  part of the model. `Ignoring unknown module`, `variable` or `function` is a
+  name it skipped (a typo, a module defined after a typo'd brace, a Python
+  habit); `Mixing 2D and 3D` and `Ignoring 2D child object` drop a 2D shape
+  from the body; `was assigned on line N but was overwritten` lost the first
+  value of a variable set twice; `undefined operation` is an expression it
+  could not compute; `not specified as parameter` is an argument the module
+  does not take (`cylinder(diameter = 5)`).
+- A failed `assert()` is an `ERROR: Assertion ... failed` line; the body is
+  then empty, so render reports it as `top level object is empty`.
+
+`spec`
+
+- `SPEC OK` / `SPEC FAIL R3 rest z 90 mm (want 85 ± 0.5)`: one line per
+  checked value, sizes as the bodies sit assembled. Fix the model until every
+  line is OK, and copy the lines into the report's checks by numbers.
 
 `check`
 
@@ -63,6 +117,14 @@ cadkit's answers means.
 - `smallest gap`: the tightest pair over every state. Compare it with the gap
   you designed.
 - `PASS` / `FAIL`: whether any state overlaps.
+- With `--stability`, the bodies count as solid PLA and gravity runs along -z
+  of the model as drawn. `--load 0,40,120:24.5` adds 24.5 N at that point;
+  `--load rest@0,40,120:24.5` moves the point with the body `rest` in every
+  pose. A line
+  `TIPS at [state]: the centre of mass (x, y) is D mm outside the footprint`
+  fails the check; `smallest margin` is the closest the centre comes to an
+  edge of the footprint, and the tilt that would tip it. Under about
+  10 mm, or 10 degrees, a nudge tips it: widen the base or move the mass.
 
 `print`
 
@@ -113,6 +175,24 @@ cadkit's answers means.
   column per value at one scale; `--section z=5` picks its plane.
 - `assigns no <name> at the top level`: `-D` only overrides a top-level
   assignment, so every value may render the same model.
+
+`orient`
+
+- One line per way to lay the body down, best first: `bed contact`, the
+  `unsupported` area left after bridges and narrow strips, and the height;
+  `now` is the print layout you wrote. Under each, the `place()` line to paste:
+  its `translate` puts the body's corner at the origin, so move x and y to keep
+  5 mm from the other bodies, render with `--print-layout` and run `print`.
+  The ranking knows nothing of loads: a body whose load would then pull the
+  layers apart takes the next line (`references/strength.md`).
+
+`section`
+
+- Per body and plane: the area, the centroid, and about each in-plane axis the
+  second moment `I`, the farthest fibre `c` and `Z = I / c`, so the bending
+  stress is M / Z; then the holes, each with its diameter and centre, or a
+  slot's sides. A load along y bends the section about x. `cuts nothing`: the
+  plane misses that body.
 
 `testpiece`
 

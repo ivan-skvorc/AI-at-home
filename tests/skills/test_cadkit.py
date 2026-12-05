@@ -891,3 +891,270 @@ def test_non_finite_pose_numbers_cannot_pass_a_check(tmp_path):
             for pose in poses["poses"]:
                 if pose.get("sweep"):
                     cadkit._sweep_values(pose["sweep"], "test")
+
+
+# ---------------------------------------------------------------- the arithmetic cadkit does for the model (offline)
+
+#: Warnings OpenSCAD 2021.01 printed for real files: each exits 0, yet the model is not what the file says.
+DEFECTS = [
+    "WARNING: x was assigned on line 2 but was overwritten in file t.scad, line 3",
+    "WARNING: Ignoring unknown function 'bar' in file t.scad, line 8",
+    "WARNING: Ignoring unknown variable 'y' in file t.scad, line 4",
+    "WARNING: Ignoring unknown module 'foo' in file t.scad, line 5",
+    "WARNING: Mixing 2D and 3D objects is not supported in file d.scad, line 6",
+    "WARNING: Ignoring 2D child object for 3D operation in file d.scad, line 6",
+    "WARNING: undefined operation (string + number) in file u.scad, line 1",
+    "WARNING: variable diameter not specified as parameter in file c.scad, line 1",
+]
+
+
+@pytest.mark.parametrize("line", DEFECTS)
+def test_the_warnings_that_mean_a_defect_are_recognised(line):
+    assert cadkit.DEFECT_WARNING.search(line)
+
+
+@pytest.mark.parametrize("line", ["DEPRECATED: The assign() module will be removed in future releases.", "WARNING: Normalized tree is growing past 200000 elements. Aborting normalization."])
+def test_warnings_that_do_not_change_the_shape_are_not_defects(line):
+    assert not cadkit.DEFECT_WARNING.search(line)
+
+
+def _version(tmp_path, name, bodies, source="cube(1);", defines=()):
+    folder = tmp_path / "design" / name
+    folder.mkdir(parents=True)
+    (folder / "model.scad").write_text(source)
+    (folder / "report.json").write_text(json.dumps({"version": name, "defines": list(defines), "bodies": bodies}))
+    return folder
+
+
+BOX = {"file": "a.stl", "size_mm": [10, 20, 30], "min_mm": [0, 0, 0], "max_mm": [10, 20, 30], "shells": 1, "volume_mm3": 6000, "solid_mass_g_pla": 7.4}
+
+
+def test_a_render_says_what_changed_since_the_version_before(tmp_path):
+    old = _version(tmp_path, "v1", {"a": BOX, "b": BOX, "gone": BOX})
+    taller = {**BOX, "size_mm": [10, 20, 31], "max_mm": [10, 20, 31], "volume_mm3": 6200}
+    new = _version(tmp_path, "v2", {"a": BOX, "b": taller, "c": BOX}, source="cube(2);")
+    changes = cadkit._render_changes(new, json.loads((new / "report.json").read_text()), old)
+    assert changes["previous"] == "v1" and not changes["same_source"]
+    assert changes["bodies"] == {"a": "unchanged", "b": "10 x 20 x 31 mm (was 10 x 20 x 30), vol +200 mm3", "c": "new", "gone": "gone"}
+    # The same file and the same -D values: the edit never reached model.scad.
+    again = _version(tmp_path, "v3", {"a": BOX}, source="cube(2);")
+    assert cadkit._render_changes(again, json.loads((again / "report.json").read_text()), new)["same_source"]
+    other_define = _version(tmp_path, "v4", {"a": BOX}, source="cube(2);", defines=["r=3"])
+    assert not cadkit._render_changes(other_define, json.loads((other_define / "report.json").read_text()), again)["same_source"]
+    assert cadkit._render_changes(old, {}, None) == {}
+
+
+def _spec(tmp_path, requirements) -> Path:
+    path = tmp_path / "spec.json"
+    path.write_text(json.dumps({"requirements": requirements}))
+    return path
+
+
+def test_spec_checks_each_requirement_against_the_measured_bodies(tmp_path, capsys):
+    version = _version(tmp_path, "v1", {"a": BOX, "b": {**BOX, "min_mm": [12, 0, 0], "max_mm": [22, 20, 30], "shells": 2}})
+    spec = _spec(
+        tmp_path,
+        [
+            {"id": "R1", "body": "a", "size": [10.4, 20, None]},
+            {"id": "R2", "body": "b", "shells": 1},
+            {"id": "R3", "assembly": True, "max_size": [25, 20, 30], "max_mass_g": 20},
+            {"id": "R4", "body": "a", "volume_mm3": [5000, 7000], "closed": True},
+        ],
+    )
+    code, out, _ = run(capsys, "spec", version, "--spec", spec)
+    assert code == 1, out
+    assert "SPEC OK   R1 a x 10 mm (want 10.4 ± 0.5)" in out and "SPEC FAIL R2 b 2 shell(s) (want 1)" in out
+    assert "SPEC OK   R3 assembly x 22 mm (want at most 25)" in out and "SPEC OK   R3 assembly ~14.8 g solid PLA" in out
+    assert "SPEC OK   R4 a vol 6000 mm3 (want 5000 to 7000)" in out and "FAIL: R2 do not hold" in out
+    assert json.loads((version / "spec.json").read_text())["failed"] == ["R2"]
+    # Out of tolerance on one axis is a FAIL; a body the spec names that does not exist is one too.
+    spec = _spec(tmp_path, [{"id": "R1", "body": "a", "size": [None, None, 29], "tolerance": 0.2}, {"id": "R2", "body": "lid", "shells": 1}])
+    code, out, _ = run(capsys, "spec", version, "--spec", spec)
+    assert code == 1 and "SPEC FAIL R1 a z 30 mm (want 29 ± 0.2)" in out and "SPEC FAIL R2 lid: no such body" in out
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "R1", "body": "a", "min_size": [5, 5, 5]}]))
+    assert code == 0 and "PASS: every requirement holds" in out
+
+
+@pytest.mark.parametrize(
+    ("requirements", "message"),
+    [
+        ([], "expected"),
+        ([{"id": "R1", "body": "a"}], "checks nothing"),
+        ([{"id": "R1", "body": "a", "assembly": True, "shells": 1}], "name one"),
+        ([{"id": "R1", "body": "a", "size": [1, 2]}], "three sizes"),
+        ([{"id": "R1", "body": "a", "shells": 1}, {"id": "R1", "body": "a", "shells": 1}], "unique"),
+        ([{"id": "R1", "body": "a", "colour": "red"}], "unknown key"),
+        ([{"id": "R1", "assembly": True, "shells": 1}], "belong to one body"),
+    ],
+)
+def test_a_malformed_spec_is_refused(tmp_path, capsys, requirements, message):
+    version = _version(tmp_path, "v1", {"a": BOX})
+    code, out, err = run(capsys, "spec", version, "--spec", _spec(tmp_path, requirements))
+    assert code == 2 and message in err, err
+
+
+def test_section_properties_match_the_textbook_for_a_plate_with_a_hole():
+    # A 20 x 30 rectangle (u by v) with a 4 x 6 rectangular hole at its centre, drawn either way round.
+    outer = [(0, 0), (20, 0), (20, 30), (0, 30), (0, 0)]
+    hole = [(8, 12), (8, 18), (12, 18), (12, 12), (8, 12)]
+    props = cadkit._section_properties([(outer, False), (hole, True)])
+    assert props["area_mm2"] == pytest.approx(600 - 24)
+    assert props["centroid"] == pytest.approx((10, 15))
+    assert props["I_u"] == pytest.approx(20 * 30**3 / 12 - 4 * 6**3 / 12)  # about the u axis: v is the depth
+    assert props["I_v"] == pytest.approx(30 * 20**3 / 12 - 6 * 4**3 / 12)
+    assert (props["c_u"], props["c_v"]) == pytest.approx((15, 10))
+    assert cadkit._section_properties([(list(reversed(outer)), False)])["area_mm2"] == pytest.approx(600)
+
+
+@pytest.mark.parametrize(
+    ("argv", "lines", "code"),
+    [
+        (["beam", "--force", "24.5", "--length", "40", "--rect", "10,4"], ["M = F L = 980.0 N mm", "53.33 mm4", "stress = M c / I = 36.75 MPa against 40 MPa", "= 4.083 mm (E 2.4 GPa)", "FAIL: bending safety factor 1.09 < 3"], 1),
+        (["beam", "--force", "2", "--length", "40", "--rod", "8", "--material", "PETG"], ["stress = M c / I = 1.59 MPa against 35 MPa", "PASS: bending safety factor 21.99 >= 3"], 0),
+        (["beam", "--force", "2", "--length", "40", "--inertia", "53.33", "--fibre", "2", "--across", "--cycled"], ["against 20 MPa", "PASS: bending safety factor 6.67 >= 5"], 0),
+        (
+            ["snap", "--length", "15", "--thick", "1.6", "--width", "6", "--deflect", "1", "--material", "PETG", "--taper"],
+            ["strain = 0.92 y h / L^2 = 0.65 %", "P = b h^2 E e / (6 L) = 2.23 N", "= 2.84 N (mu 0.4, lead-in 30 deg)", "PASS"],
+            0,
+        ),
+        (["snap", "--length", "8", "--thick", "2", "--width", "6", "--deflect", "1.5"], ["strain = 1.5 y h / L^2 = 7.03 % against 2 %", "FAIL: strain 7.03 % > 2 %"], 1),
+        (
+            ["pin", "--force", "100", "--diameter", "3", "--planes", "2", "--bearing", "4"],
+            ["shear = F / (n pi d^2 / 4) = 100 / (2 x pi x 3^2 / 4) = 7.07 MPa against 25 MPa", "bearing on the printed hole = F / (d t) = 8.33 MPa", "PASS: the pin's safety factor 3.53 >= 3"],
+            0,
+        ),
+        (["flex", "--thick", "0.8", "--bend", "30", "--length", "10"], ["= 2.09 % against 1.2 %", "L = h theta / (2 e) = 17.5 mm", "FAIL"], 1),
+        (["flex", "--thick", "0.8", "--bend", "30", "--length", "10", "--material", "PETG"], ["= 2.09 % against 2.1 %", "PASS"], 0),
+        (["beam", "--force", "5", "--length", "40", "--rect", "10,4", "--fatigue"], ["FAIL: bending safety factor 5.33 < 10"], 1),
+    ],
+)
+def test_calc_shows_its_working_and_judges_it(capsys, argv, lines, code):
+    got, out, err = run(capsys, "calc", *argv)
+    assert got == code, out + err
+    for line in lines:
+        assert line in out, out
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["beam", "--force", "2", "--length", "40"], "one section"),
+        (["beam", "--force", "2", "--length", "40", "--rect", "10,4", "--rod", "3"], "one section"),
+        (["beam", "--force", "2", "--rect", "10,4"], "needs --length"),
+        (["beam", "--force", "-2", "--length", "40", "--rect", "10,4"], "positive"),
+        (["beam", "--force", "2", "--length", "40", "--rect", "10"], "--rect takes 2"),
+        (["snap", "--length", "8", "--thick", "2", "--width", "6", "--deflect", "1", "--friction", "1.5"], "--friction"),
+        (["pin", "--force", "10", "--diameter", "3", "--steel"], "needs --bearing"),
+        (["pin", "--force", "10", "--diameter", "3", "--planes", "3"], "--planes"),
+    ],
+)
+def test_calc_refuses_what_it_cannot_work_out(capsys, argv, message):
+    code, out, err = run(capsys, "calc", *argv)
+    assert code == 2 and message in err, err
+
+
+def test_orientation_angles_read_back_as_the_same_turn(numpy_only):
+    import numpy as np
+
+    rng = np.random.default_rng(3)
+    turns = [cadkit._rotation(rng.normal(size=3), float(rng.uniform(-180, 180))) for _ in range(40)]
+    turns += [cadkit._step_matrix({"rotate": r}, "t") for r in ([0, 90, 0], [30, -90, 0], [90, 0, 0], [180, 0, 180], [0, 0, 0])]
+    for turn in turns:
+        angles = cadkit._openscad_angles(turn[:3, :3])
+        assert np.allclose(cadkit._step_matrix({"rotate": angles}, "t")[:3, :3], turn[:3, :3], atol=2e-3), angles
+    assert cadkit._openscad_angles(cadkit._step_matrix({"rotate": [90, 0, 0]}, "t")[:3, :3]) == [90, 0, 0]
+
+
+@pytest.mark.parametrize(("text", "load"), [("0,40,120:24.5", {"body": None, "at": [0, 40, 120], "N": 24.5}), ("lid@-5,0,2.5:3", {"body": "lid", "at": [-5, 0, 2.5], "N": 3})])
+def test_a_load_is_a_point_and_a_force(text, load):
+    assert cadkit._parse_loads([text], ["lid", "base"]) == [load]
+
+
+@pytest.mark.parametrize(("text", "message"), [("0,40:24", "x,y,z:N"), ("0,0,0:-3", "x,y,z:N"), ("arm@0,0,0:3", "no body")])
+def test_a_malformed_load_is_refused(text, message):
+    with pytest.raises(cadkit.Unusable, match=message):
+        cadkit._parse_loads([text], ["lid", "base"])
+
+
+# ---------------------------------------------------------------- the arithmetic, end to end
+
+
+@needs_cad
+def test_render_says_what_changed_and_fails_on_a_warning_that_is_a_defect(tmp_path, capsys):
+    design, code, out, _ = render(capsys, tmp_path, TWO_BOXES)
+    assert code == 0 and "since" not in out
+    _, code, out, _ = render(capsys, tmp_path, TWO_BOXES)
+    assert code == 0 and "WARNING: model.scad and the -D values are the same as v1: the edit did not land" in out
+    _, code, out, _ = render(capsys, tmp_path, TWO_BOXES.replace("gap = 0.5;", "gap = 1;"))
+    assert code == 0 and "since v2: a unchanged; b vol" not in out and "since v2: a unchanged; b unchanged" in out
+    _, code, out, _ = render(capsys, tmp_path, TWO_BOXES.replace('cube([10, 20, 30]);\nif (part == "b"', 'cube([10, 20, 31]);\nif (part == "b"'))
+    assert code == 0 and "a 10 x 20 x 31 mm (was 10 x 20 x 30), vol +200 mm3; b unchanged" in out
+    _, code, out, _ = render(capsys, tmp_path, TWO_BOXES + "\nwidth = 3;\nwidth = 4;\nfoo();\n")
+    assert code == 1 and "DEFECT: 4 OpenSCAD warning(s)" in out
+    report = json.loads((design / "v5" / "report.json").read_text())
+    assert len(report["defect_warnings"]) == 4 and report["since"]["previous"] == "v4"
+
+
+@needs_cad
+def test_section_measures_the_cut_of_each_body(tmp_path, capsys):
+    holed = TWO_BOXES.replace('place("a") cube([10, 20, 30]);', 'place("a") difference() { cube([10, 20, 30]); translate([5, 10, -1]) cylinder(d = 4, h = 32, $fn = 64); }')
+    design, code, out, _ = render(capsys, tmp_path, holed)
+    assert code == 0, out
+    code, out, _ = run(capsys, "section", design, "--at", "x=15,z=10")
+    assert code == 0, out
+    # b cut across x: 20 wide in y, 30 deep in z.
+    assert "b @ x=15: area 600.0 mm2, centroid (y 10.00, z 15.00); about y: I 45000.0 mm4, c 15.00, Z 3000.0 mm3; about z: I 20000.0 mm4, c 10.00, Z 2000.0 mm3" in out
+    assert "a @ x=15: cuts nothing" in out
+    line = next(line for line in out.splitlines() if line.strip().startswith("a @ z=10"))
+    assert "1 hole(s): d4.00 at (5.0, 10.0)" in line and "area 187.5 mm2" in line
+    saved = json.loads((design / "v1" / "section.json").read_text())["sections"]
+    assert {(s["plane"], s["body"], s["cut"]) for s in saved} == {("x=15", "a", False), ("x=15", "b", True), ("z=10", "a", True), ("z=10", "b", True)}
+
+
+# An L: a post with an arm out at the top, a ledge when it stands as drawn.
+ELL = """
+part = "all";
+layout = "assembled";
+BODIES = ["ell"];
+PLACE
+if (part == "ell" || part == "all") place("ell") union() { cube([10, 10, 40]); translate([0, 0, 36]) cube([30, 10, 4]); }
+"""
+
+
+@needs_cad
+def test_orient_finds_a_flat_way_down_and_its_line_prints_clean(tmp_path, capsys):
+    design, code, out, _ = render(capsys, tmp_path, ELL.replace("PLACE", "module place(name) { children(); }"), "--print-layout")
+    code, out, _ = run(capsys, "print", design / "v1" / "print")
+    assert code == 1 and "PROBLEM" in out  # standing as drawn, the arm is a ledge
+    code, out, _ = run(capsys, "orient", design, "--body", "ell")
+    assert code == 0, out
+    first = out.splitlines()[1]
+    assert "unsupported 0 mm2" in first and "bed contact 480 mm2" in first, out
+    branch = out.splitlines()[2].strip()
+    assert branch.startswith('else if (name == "ell") translate([') and branch.endswith("children();")
+    assert "now (print/ell): bed contact 100 mm2" in out
+    # Pasted into place() as printed, the body lies flat and print passes.
+    pasted = 'module place(name) { if (layout != "print") children(); ' + branch + " }"
+    design, code, out, _ = render(capsys, tmp_path, ELL.replace("PLACE", pasted), "--print-layout")
+    assert code == 0, out
+    code, out, _ = run(capsys, "print", design / "v2" / "print")
+    assert code == 0, out
+    assert json.loads((design / "v1" / "orient-ell.json").read_text())["candidates"][0]["unsupported_mm2"] == 0
+
+
+@needs_cad
+def test_stability_finds_the_pose_and_the_load_that_tip_it(tmp_path, capsys):
+    design, code, out, _ = render(capsys, tmp_path, TWO_BOXES)
+    code, out, _ = run(capsys, "check", design, "--stability")
+    assert code == 0 and "PASS: stands in every state" in out and "smallest margin: 10 mm at [assembled]" in out
+    code, out, _ = run(capsys, "check", design, "--stability", "--load", "60,10,30:50")
+    assert code == 1 and "TIPS at [assembled]" in out and "FAIL: tips in 1 states" in out
+    # A load on a body moves with it: b stacked on a and slid out past a's edge tips the pair.
+    stacked = {"name": "b out", "place": {"b": [{"translate": [-10.5, 0, 31]}]}, "sweep": {"body": "b", "direction": [1, 0, 0], "from": 0, "to": 40, "steps": 5}}
+    lift = poses(tmp_path, {"poses": [stacked]})
+    code, out, _ = run(capsys, "check", design, "--poses", lift, "--stability", "--load", "b@15,10,30:40")
+    assert code == 1 and "TIPS at [b out @ 40 mm]" in out and "TIPS at [b out @ 0 mm]" not in out
+    stability = json.loads((design / "v1" / "stability.json").read_text())
+    assert len(stability["results"]) == 5 and stability["loads"][0]["body"] == "b"
+    code, _, err = run(capsys, "check", design, "--load", "0,0,0:1")
+    assert code == 2 and "--load goes with --stability" in err

@@ -9,14 +9,26 @@ Typical values for printed parts, along the layers. Across layers (pulling
 layers apart) take half. The filament's own data sheet wins when the user
 names one.
 
-| Material | Tensile strength | Shear (about 0.6 x tensile) | Young's modulus | Softens near |
-| --- | --- | --- | --- | --- |
-| PLA | 40-50 MPa | 25 MPa | 3.0 GPa | 55 C |
-| PETG | 35-45 MPa | 22 MPa | 2.0 GPa | 75 C |
-| ABS / ASA | 30-40 MPa | 20 MPa | 2.0 GPa | 95 C |
+| Material | Tensile strength | Shear (about 0.6 x tensile) | Young's modulus | Softens near | Snap strain, once / repeated |
+| --- | --- | --- | --- | --- | --- |
+| PLA | 40-50 MPa | 25 MPa | 2.4 GPa | 55 C | 2 % / 1.2 % |
+| PETG | 35-45 MPa | 22 MPa | 2.0 GPa | 75 C | 3.5 % / 2.1 % |
+| ABS / ASA | 30-40 MPa | 20 MPa | 2.0 GPa | 95 C | 1.8 % / 1.1 % |
 
-Use a safety factor of at least 3 on these for a printed part under a steady
-load, and 5 where it is hit, cycled or warm (a car, a window).
+"Softens near" is the heat deflection temperature (ISO 75, 0.45 MPa) from the
+makers' data sheets. A loaded part stays about 20 C below it: PLA bends in a
+car or behind a sunny window; take PETG there, and ASA outdoors. Printed PLA
+yields at about 3 % strain and PETG at about 5 %; a snap that flexes once may
+reach about 70 % of that, one opened again and again 60 % of the once value.
+
+Safety factors on these values:
+
+- 3 for a steady load over days or weeks;
+- 5 for a steady load held for months (plastic creeps: it keeps bending, and
+  can break below its short-term strength), and where the part is hit, cycled
+  thousands of times or warm;
+- 10 for more than about a million cycles (a gear tooth, a vibrating mount):
+  printed PLA's design fatigue limit is near 10 % of its tensile strength.
 
 ## Forces
 
@@ -44,11 +56,49 @@ load, and 5 where it is hit, cycled or warm (a car, a window).
   across h: I = b h^3 / 12, c = h / 2, so sigma = 6 M / (b h^2). Round rod:
   sigma = 32 M / (pi d^3).
 - Cantilever deflection: delta = F L^3 / (3 E I).
-- A snap fit flexes safely while the strain stays under about 2 % for PLA and
-  4 % for PETG: strain = 1.5 x delta x h / L^2 for a straight arm.
+- Snap-fit arm of length L, root thickness h, width b, hook depth y: the
+  strain at the root is e = 1.5 y h / L^2 for a straight arm, and
+  e = 0.92 y h / L^2 for an arm tapering to h / 2 at the tip, which bends
+  1.6 x as far for the same strain. Keep e under the snap strain in the table
+  (repeated when the user opens it often). The force to deflect it is
+  P = b h^2 E e / (6 L); pushing it home over a lead face at angle a with
+  friction mu takes W = P (mu + tan a) / (1 - mu tan a), 1.27 P at 30 degrees
+  and mu 0.4. Pulling it off uses the same formula with the return face's
+  angle: a return face at 90 degrees, or steeper than about 70 at mu 0.4,
+  never releases; 35 to 45 degrees releases with a firm pull. Print the arm
+  lying flat, so it bends along the layers.
 - Layer direction: a load that pulls layers apart takes half the strength.
   Turn the body in the print layout so the load runs along the layers, or
   thicken it.
+
+## When a factor comes out tight
+
+Change the print before the shape when the factor is close to 3:
+
+- 4 perimeters (about 1.6 mm of wall) before more infill: in bending and
+  torsion the outer walls carry the load. Then 40 to 60 % infill and 5 top and
+  bottom layers; 100 % for a gear or a cycled part.
+- Lay the body so the load runs along the layers.
+- PETG or ASA instead of PLA for a steady, warm or outdoor load.
+- With low infill, count only the walls: take the section as a tube of the
+  wall thickness.
+
+## Doing the arithmetic with cadkit
+
+`cadkit.py calc` does this arithmetic for one load case, with the limits of
+this page:
+
+- `cadkit.py calc beam --force N --length L (--rect B,H | --rod D) [--material PLA|PETG|ABS|ASA] [--across] [--cycled | --fatigue]`
+- `cadkit.py calc snap --length L --thick H --width B --deflect Y [--taper] [--lead-angle 30] [--friction 0.4] [--material M] [--cycled]`
+- `cadkit.py calc pin --force N --diameter D [--planes 1|2] [--bearing T] [--steel] [--material M] [--cycled]`
+- `cadkit.py calc flex --thick H --bend DEG --length L [--material M] [--cycled]`
+
+`--across` is a load that pulls layers apart. The safety factor it asks for is
+3, 5 with `--cycled` and 10 with `--fatigue`, as above. `--steel` is a steel pin
+in a printed hole: only the bearing on the hole is checked. For
+the real cross-section of a body, `cadkit.py section <version path> --at z=5,y=0 [--bodies a,b]`
+gives its area, centroid, I and section modulus Z per plane; then
+sigma = M / Z.
 
 ## What to report
 

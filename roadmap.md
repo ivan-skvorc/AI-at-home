@@ -217,6 +217,13 @@ Open items, one line each. The full orchestrator prompts follow.
 - **75. Local first, cloud on a failed check** — a delegation starts on a local model and
   moves to a cloud model only on a deterministic failure signal.
 
+- **76. CAD checks that need more geometry** — floating bodies, sealed cavities, the first
+  layer, gears and screws that bind while they turn, loose fits and misaligned bores.
+- **77. CAD parts the tool writes for the model** — hardware holes, fit coupons, threads and
+  gears as tested OpenSCAD text, plus a robustness pass and an attempt ledger.
+- **78. CAD print and strength by tools that need new programs** — the parse pass inside
+  render, per-body slicing with supports, loads across layers and an optional FEA.
+
 **Suggested order for 19–25.** Voice first (19), since it is the one missing modality and it
 closes a live privacy leak. Then the injection boundary (23), *before* anything widens the
 surface it defends. Then the two that make local models worth preferring rather than
@@ -254,9 +261,13 @@ cacheable prefix is not listed because it already ships (`DynamicContextMiddlewa
 the system prompt static; `claude_provider.py` sets cache breakpoints and the usage store
 counts cached tokens).
 
-**69** can start any time, in its own order: the shared skill pass first, and before any
-teacher run is recorded for distillation; then the model signal, the selector and the
-bench, each its own pull request. Item 37 should take the same model signal rather than
+**Suggested order for 76–78** (from the 2026-12-05 CAD pass, FORK.md §61). 76 first: its
+checks are offline and catch defects that pass today. 77 next, starting with the hardware
+generator, which removes the commonest miscount. 78 last: each part needs a new waiver or
+an image change. Every one lands as two pull requests, the waiver preapproval first.
+
+**69**'s shared skill pass landed (FORK.md §61). Next, in order: the model signal, the
+selector and the bench, each its own pull request. Item 37 should take the same model signal rather than
 add a second one.
 
 ---
@@ -1872,10 +1883,10 @@ tools is named without that prefix.
   non-inferiority. A verdict goes stale when the variant text or the model changes.
   Ordinary runs are shown as advisory evidence and never change routing. Prompt to Bench's
   `run_bench.py` stays an outside probe, run from its own clone.
-- **Phases, each its own pull request.** The shared skill pass; the model signal; the
-  variants, selector and record; the bench; then extras measured one at a time (tool
-  parity, a numeric eye check for text-only models, a design-state line, a design-run tool
-  subset). The collection, this item and the design doc are done.
+- **Phases, each its own pull request.** The shared skill pass (landed, FORK.md §61);
+  the model signal; the variants, selector and record; the bench; then extras measured one
+  at a time (tool parity, a design-state line, a design-run tool subset). The numeric eye
+  check for text-only models landed with the skill pass as `cadkit.py section`. The collection, this item and the design doc are done.
 - **What it costs every request.** A request that is not a design run: 0 tokens, as the CAD
   rule above requires. `standard` adds 0. `compact` and `extended` add an estimated 110–310
   fixed tokens to a design run, with the card under 600 characters, which leaves Ultra at
@@ -2081,6 +2092,105 @@ context; spend caps count both attempts; the subagent card shows both models.
 **Done when** — a `coder` delegation whose acceptance check fails on the local model is
 retried once on the cloud model and its card names both; one that passes locally never
 reaches the cloud.
+
+---
+
+## 76. CAD checks that need more geometry
+
+**Goal** — `cadkit.py check` and `render` catch the defects that pass every clash test
+today: a body that floats, a cavity sealed inside a body, a fit whose first layer squashes
+shut, gears and screws that bind only while they turn, a fit that rattles, and bores that
+do not line up across bodies.
+
+**Why it fits** — A research pass on 2026-12-05 over published CAD agents (CADSmith, the
+CADTests evaluation, FunCAD-Harness, AgentsCAD; FORK.md §61) found that the gains come from
+deterministic checks the model reads, not from more prompt. Each check below is one the
+model is asked to do by eye or by hand today. They were left out of §61 because each needs
+its own review: a floating-body rule must tell a lid lifted in a pose from one drawn in the
+air, and a coupled sweep changes the poses format.
+
+**Depends on** — nothing shipped. Every cadkit change follows the waiver order in §61: keep
+the three `subprocess.run` lines where they are, merge a manifest-only change that
+preapproves the new file hash, then the change.
+
+**Scope**
+
+- **Floating bodies.** Per pose state, a contact graph of bodies within the clearance plus
+  a ground node; a body not connected to the ground is `FLOATING`, unless a new `free` key
+  in `poses.json` lists it.
+- **Sealed cavities and captive parts.** A render line for an inner void (it prints as
+  infill) and a print line for a body enclosed in another's cavity (print in place:
+  confirm it is meant).
+- **First layer.** On the print layout, a hole or a mating edge identical at z = 0.1 and
+  z = 0.5 has no chamfer, so the squashed first layer closes it by about 0.2 mm.
+- **Coupled sweeps.** A sweep that drives several motions from one value (two gears at
+  `-z1/z2`, a screw that advances `lead` per turn, a four-bar linkage), sampled 8 to 12
+  steps per tooth pitch; the expected gap of a meshing pair is about `0.94 x` the
+  backlash, not the backlash.
+- **Loose fits and stops.** A capture probe that prints `LOOSE` when a lid or socket has
+  more play than its clearance (report proposal 6), and a stop finder that sweeps a joint
+  until first contact (proposal 8).
+- **Bores.** Holes merged into bores across planes, compared with the `fdm.md` hardware
+  table (an M3 clearance hole modelled at 3.0 is a defect), and coaxial alignment of
+  bores across bodies (proposal 7).
+- **Poses from the model.** Pose values written as model variable names, resolved
+  through one echo pass (proposal 9), and a located diff between two versions: the
+  regions added and removed, not only the sizes `since` shows.
+
+**Key files** — `skills/public/cad-modeling/scripts/cadkit.py`,
+`references/checks.md`, `tests/skills/test_cadkit.py`, `test_cad_modeling.py`,
+`.github/skill-review-waivers.v1.json`, `docker/sandbox-cad/smoke.sh`.
+
+**Done when** — each check has an end-to-end test with a model that fails it and one that
+passes, `smoke.sh` runs it in the image, and the skill's pages quote only what cadkit
+prints.
+
+## 77. CAD parts the tool writes for the model
+
+**Goal** — Hardware features, fit coupons, threads and gears come from cadkit as tested
+OpenSCAD text the model pastes into its own file, instead of being derived by the model
+each time.
+
+**Why it fits** — The models get across-corners sizes, teardrops and thread profiles
+wrong in ways the checks catch only after a render. A generator moves the derivation into
+code that a test pins against `fdm.md` and `elements.md`. The text is pasted, so the "only
+files you wrote" rule still holds. BOSL2 is not in the image and includes are refused.
+
+**Depends on** — nothing shipped; the waiver order in §61.
+
+**Scope** — `cadkit.py hardware M3 --kind clearance|tap|insert|nut-trap|counterbore
+--axis z|x` (a teardrop when the axis lies along the bed), with one table pinned equal to
+`fdm.md`'s; `cadkit.py coupon`, which writes and renders the fit-test coupon `fdm.md`
+describes (variants, notches, the part's orientation); library-free ISO metric thread and
+involute gear modules, each rendered in the end-to-end tests; a robustness pass that
+renders each parameter in the report's parameter table at plus and minus 10% and names the
+ones that break a render, a shell count or a check; and an attempt ledger that counts the
+same failing check across versions and says when to build the feature another way.
+
+**Done when** — every generated snippet renders, `check` proves a generated nut and bolt or
+gear pair, and a test ties each table to its page.
+
+## 78. CAD print and strength by tools that need new programs
+
+**Goal** — The parse pass, per-body grams and supports, a load's direction across the
+layers and a real stress field, where today the model runs the parse itself, the slicer
+sees the whole plate and strength is a hand calculation.
+
+**Why it fits** — Son et al. (*Self-Improving CAD Generation Agents with FEA as Feedback*,
+2026) and CADEngBench judge parts by engineering behaviour. Each of these needs either a
+new `subprocess` call in cadkit, so a new waiver, or a new program in the CAD image.
+
+**Depends on** — the waiver order in §61; an image change for the solver.
+
+**Scope** — `render` runs the parse pass itself and refuses to make a version on a parse
+error (report proposal 1); `print --slice` per body, and once more with supports for each
+body's support grams; `print --load body=x,y,z`, which recovers each body's print rotation
+and says when a load runs across the layers; a dimensioned drawing per body in `guide.pdf`;
+and an optional `fea` command (gmsh and CalculiX in `docker/sandbox-cad`), always printed
+beside `calc`'s hand figure.
+
+**Done when** — each runs in `smoke.sh` inside the image, the image size change is stated,
+and `fea` agrees with `calc` within 15% on a cantilever.
 
 ---
 
