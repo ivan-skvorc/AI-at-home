@@ -41,6 +41,7 @@
       "line": 427,
       "evidence": "subprocess.run",
       "file_sha256": "sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4",
+      "preapproved_file_sha256s": ["sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4"],
       "reason": "openscad --help to detect the Manifold backend: fixed executable from shutil.which, an argv list, shell=False, a 30 s timeout.",
       "expires_on": "2027-02-28"
     },
@@ -52,6 +53,7 @@
       "line": 509,
       "evidence": "subprocess.run",
       "file_sha256": "sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4",
+      "preapproved_file_sha256s": ["sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4"],
       "reason": "openscad renders one body: fixed executable from shutil.which, an argv list, shell=False, a timeout; the body name, -D defines and paths are validated first; runs only in the per-thread sandbox container.",
       "expires_on": "2027-02-28"
     },
@@ -63,6 +65,7 @@
       "line": 977,
       "evidence": "subprocess.run",
       "file_sha256": "sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4",
+      "preapproved_file_sha256s": ["sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4"],
       "reason": "prusa-slicer slices the print layout: fixed executable from shutil.which, an argv list of fixed flags and the version's own STL paths, shell=False, a 600 s timeout; runs only in the per-thread sandbox container.",
       "expires_on": "2027-02-28"
     }
