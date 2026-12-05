@@ -20,6 +20,8 @@ code as it is now.
 
 ## 1. Find the checks (one call)
 
+The two scripts are `scripts/detect_checks.py` and `scripts/digest_output.py`.
+
 ```bash
 python3 /mnt/skills/public/verification-before-completion/scripts/detect_checks.py /mnt/user-data/workspace/myrepo
 ```
