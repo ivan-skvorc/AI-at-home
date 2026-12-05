@@ -208,15 +208,13 @@ Open items, one line each. The full orchestrator prompts follow.
   result becomes a one-line pointer to its saved output; summarisation runs later, or not.
 - **71. Skills found by search on a small window** — past a count, a 32K request carries a
   search over each skill's whole text instead of every skill's name.
-- **72. A request prefix that stays byte-identical** — static prompt, tools and skill index
-  first, everything that changes after; cache breakpoints for the providers that bill them.
-- **73. Checks that run themselves after an edit** — the repository's own linter or type
+- **72. Checks that run themselves after an edit** — the repository's own linter or type
   checker runs on the files an edit touched, and its first errors ride the tool result.
-- **74. MCP tools as code in the sandbox** — the agent calls MCP tools from a script and
+- **73. MCP tools as code in the sandbox** — the agent calls MCP tools from a script and
   filters the data there, so a 10,000-row answer reaches the model as five rows.
-- **75. Skills induced from runs that passed** — a repeated procedure is proposed as a skill
+- **74. Skills induced from runs that passed** — a repeated procedure is proposed as a skill
   with a script and its test, and saved only when the test passes.
-- **76. Local first, cloud on a failed check** — a delegation starts on a local model and
+- **75. Local first, cloud on a failed check** — a delegation starts on a local model and
   moves to a cloud model only on a deterministic failure signal.
 
 **Suggested order for 19–25.** Voice first (19), since it is the one missing modality and it
@@ -248,11 +246,13 @@ useful without it. 67 once FrontalRobotomy's runtime exists (its items 21, 22, 2
 68 last, and only if FrontalRobotomy's item 34 shows that a small model drafting and a big
 one cleaning up saves anything.
 
-**Suggested order for 70–76** (from the 2026-12-05 survey of how harnesses move work off
+**Suggested order for 70–75** (from the 2026-12-05 survey of how harnesses move work off
 the model, FORK.md §60). 70 first: the cheapest and the best-measured, and it helps every
-32K run. 72 next, since it is mostly measuring and every later item changes the prefix. 73
-before 76, whose escalation signal it provides. 71 once the skill count grows past what the
-index can carry. 74 and 75 are larger and wait for a need.
+32K run. 72 before 75, whose escalation signal it provides. 71 once the skill count grows
+past what the index can carry. 73 and 74 are larger and wait for a need. A stable,
+cacheable prefix is not listed because it already ships (`DynamicContextMiddleware` keeps
+the system prompt static; `claude_provider.py` sets cache breakpoints and the usage store
+counts cached tokens).
 
 **69** can start any time, in its own order: the shared skill pass first, and before any
 teacher run is recorded for distillation; then the model signal, the selector and the
@@ -1982,34 +1982,7 @@ the recall table passes; large windows are unchanged.
 
 ---
 
-## 72. A request prefix that stays byte-identical
-
-**Goal** — The part of every request that does not change within a thread (system prompt,
-tool schemas, skill index) is byte-identical from turn to turn and comes first; what changes
-(date, memory, to-dos, durable context) comes after it. Anthropic requests carry cache
-breakpoints after the tools, the system prompt and the last turn.
-
-**Why it fits** — A cache read costs 0.1× input on Anthropic (platform.claude.com prompt
-caching docs); OpenAI and DeepSeek discount cached prefixes automatically; Ollama reuses a
-loaded model's shared prefix (not verified against Ollama's docs). A timestamp early in the
-prompt forfeits all of it silently.
-
-**Depends on** — nothing; 71 changes the prefix, so land this first and test 71 against it.
-
-**Scope** — a test that builds two consecutive requests of one thread and asserts the static
-prefix is identical; move dynamic sections after it; add breakpoints for providers whose
-adapter supports them; report cached tokens in the usage dashboard where the provider
-returns them.
-
-**Key files** — `agents/lead_agent/prompt.py`, `system_message_coalescing_middleware.py`,
-`dynamic_context_middleware.py`, the Anthropic model adapter, `token_usage_middleware.py`.
-
-**Done when** — the prefix test passes in every composer mode; a two-turn Anthropic run
-reports cache reads on its second request.
-
----
-
-## 73. Checks that run themselves after an edit
+## 72. Checks that run themselves after an edit
 
 **Goal** — After a successful edit, the repository's own fast check (linter or type checker)
 runs on the touched files and its first errors are appended to the tool result, the way an
@@ -2037,7 +2010,7 @@ killed at the time box.
 
 ---
 
-## 74. MCP tools as code in the sandbox
+## 73. MCP tools as code in the sandbox
 
 **Goal** — The agent can call configured MCP tools from a script in the sandbox, so it can
 filter, join and loop over their results there and return only what matters.
@@ -2062,7 +2035,7 @@ the script exactly as it fails directly.
 
 ---
 
-## 75. Skills induced from runs that passed
+## 74. Skills induced from runs that passed
 
 **Goal** — When the same multi-step procedure succeeds more than once, the agent proposes a
 skill with a script and a test for it, and the skill is saved only when its test passes.
@@ -2086,7 +2059,7 @@ procedure repeated twice yields a proposal whose test runs green in the sandbox.
 
 ---
 
-## 76. Local first, cloud on a failed check
+## 75. Local first, cloud on a failed check
 
 **Goal** — A delegation of a kind marked for it starts on a local model and is retried once
 on a cloud model when a deterministic signal says the local attempt failed: its tool calls
@@ -2097,7 +2070,7 @@ RouteLLM reported up to 85% lower cost at 95% of GPT-4 quality on MT-Bench
 (github.com/lm-sys/RouteLLM); this cascade needs no router model, because the subagent
 acceptance checks (`acceptance_checks.py`) already decide success in code.
 
-**Depends on** — item 66 (a model per kind), and 73 for the check signal on coding kinds.
+**Depends on** — item 66 (a model per kind), and 72 for the check signal on coding kinds.
 
 **Scope** — a per-kind `escalate_to` model; the retry gets the local attempt's report as
 context; spend caps count both attempts; the subagent card shows both models.

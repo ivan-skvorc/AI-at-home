@@ -1262,8 +1262,10 @@ built-in one (Settings → Subagents marks the built-in as the conflict).
 Four coding skills ship with them. `repo-map` and
 `verification-before-completion` hand the model a script's result instead of
 a dozen turns of reading: a ranked, token-budgeted outline of a repository;
-the repository's own check commands; and a digest of a long test log that
-never calls a failing or unrecognised run a pass. `writing-plans` and
+the repository's own check commands; and a digest of a long test log whose
+verdict comes from the command's exit status, never calling an unrecognised
+run a pass. **`coder` and `reviewer` need the container sandbox to run
+commands**; on the stock local sandbox they are listed as having no shell. `writing-plans` and
 `receiving-code-review` cover planning a multi-file change and acting on
 review comments. Each delegating request pays about 80 tokens for the four
 kinds' descriptions, inside the 32K budget. Details: the

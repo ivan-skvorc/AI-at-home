@@ -38,15 +38,17 @@ when both are listed: it carries the project's flags.
 ## 2. Run them, keep the log out of the context
 
 ```bash
-cd /mnt/user-data/workspace/myrepo && make test > /tmp/check.log 2>&1; echo "exit $?"
+cd /mnt/user-data/workspace/myrepo && make test > /tmp/check.log 2>&1; echo "__EXIT=$?" >> /tmp/check.log
 python3 /mnt/skills/public/verification-before-completion/scripts/digest_output.py /tmp/check.log
 ```
 
-The digest prints the summary counts, failing test names, the first line of
-each kind of error and the log's last lines, within 60 lines
-(`--max-lines`). Exit 0 means the log shows a pass and no failure; exit 1 means
-a failure or no recognisable result, which is not a pass. Read the full log
-with `read_file` line ranges only around a failure the digest points at.
+Always append the `__EXIT=` line: the command's own exit status decides the
+verdict, because no pattern list knows every tool's way of failing. The digest
+prints the summary counts, failing test names, the first line of each kind of
+error and the log's last lines, within 60 lines (`--max-lines`). Exit 0 means
+the run passed; exit 1 means it failed, or that the log has neither an exit
+status nor a result the digest recognises, which is not a pass. Read the full
+log with `read_file` line ranges only around a failure the digest points at.
 
 Run the fastest check first (format, lint, type-check), then the tests for
 the files you changed, then the full suite if the change is broad.

@@ -68,17 +68,30 @@ def _node(root: Path, found: dict[str, list[str]]) -> None:
             break
 
 
-def _targets(text: str, pattern: str) -> set[str]:
-    return set(re.findall(pattern, text, re.MULTILINE))
+# A rule line: one or more names before a single colon (not `:=` or `::=`).
+_MAKE_RULE = re.compile(r"^([A-Za-z0-9_.%/ -]+?)\s*:(?![:=])", re.MULTILINE)
+_JUST_RECIPE = re.compile(r"^@?([A-Za-z0-9_-]+)(?:\s+[^:\n]*)?:(?!=)", re.MULTILINE)
+
+
+def _make_targets(text: str) -> set[str]:
+    return {name for group in _MAKE_RULE.findall(text) for name in group.split()}
+
+
+def _just_targets(text: str) -> set[str]:
+    return set(_JUST_RECIPE.findall(text))
+
+
+def _first_file(root: Path, names: tuple[str, ...]) -> Path | None:
+    return next((root / name for name in names if (root / name).is_file()), None)
 
 
 def _make(root: Path, found: dict[str, list[str]]) -> None:
-    for filename, tool, pattern in (("Makefile", "make", r"^([A-Za-z0-9_.:-]+?):(?!=)"), ("justfile", "just", r"^@?([A-Za-z0-9_-]+)(?:\s+[^:]*)?:(?!=)")):
-        path = root / filename
-        if not path.is_file():
+    for names, tool, parse in ((("GNUmakefile", "makefile", "Makefile"), "make", _make_targets), (("justfile", "Justfile", ".justfile"), "just", _just_targets)):
+        path = _first_file(root, names)
+        if path is None:
             continue
         try:
-            targets = _targets(path.read_text(encoding="utf-8", errors="replace"), pattern)
+            targets = parse(path.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
         for kind in KINDS:
@@ -125,7 +138,8 @@ def _rust_go(root: Path, found: dict[str, list[str]]) -> None:
         _add(found, "lint", "cargo clippy --all-targets -- -D warnings")
         _add(found, "test", "cargo test")
     if (root / "go.mod").is_file():
-        _add(found, "format", "gofmt -l .")
+        # `gofmt -l` lists files and always exits 0; the test makes a listing fail.
+        _add(found, "format", 'test -z "$(gofmt -l .)"')
         _add(found, "lint", "go vet ./...")
         _add(found, "test", "go test ./...")
         _add(found, "build", "go build ./...")

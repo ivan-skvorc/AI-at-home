@@ -125,7 +125,8 @@ class FileInfo:
 def _python_defs(text: str) -> list[tuple[int, str, str]]:
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        # Generated files can nest past the parser's recursion limit.
         return []
     out: list[tuple[int, str, str]] = []
 

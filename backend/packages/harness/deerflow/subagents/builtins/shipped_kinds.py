@@ -26,6 +26,12 @@ Deployment-configured mounts may exist at other absolute paths; use them when th
 </working_directory>"""
 
 _NO_NESTING = ["task", "ask_clarification", "present_files"]
+
+# Kinds whose promise needs `bash`. On a sandbox without a shell (the stock local
+# sandbox has host bash off) they still run with the rest of their tools, and the
+# lead's subagent list says they cannot run commands
+# (``lead_agent/prompt.py::_build_available_subagents_description``).
+NEEDS_SHELL = frozenset({"reviewer", "coder"})
 _READ_TOOLS = ["ls", "read_file", "glob", "grep"]
 
 READER_CONFIG = SubagentConfig(
@@ -100,6 +106,7 @@ reasoning. Give it the diff or the paths and what the change is meant to do.""",
 - Run the project's own tests, linters or type checks when they exist; a failing check outranks any opinion.
 - Report a finding only with a concrete failure: the input or state, and the wrong result. No style nits unless asked.
 - `bash` is for reading and checking (git, test runners, linters). Never edit, stage, commit or push.
+- Without `bash` among your tools, review by reading and list the checks you could not run.
 </method>
 
 <output_format>
@@ -128,6 +135,7 @@ and the command that proves it works. Not for open-ended exploration; use reader
 - Touch only the files the task gives you; if the change needs others, say so instead of widening scope.
 - Edit with `str_replace` for existing files; `write_file` for new ones, in parts when long.
 - Run the verification command the task names (or the project's tests for the files you changed) after the last edit. Do not report success without a passing run.
+- Without `bash` among your tools, make the change, report it as unverified, and name the command the caller should run.
 - Follow the repository's own conventions; read a neighbouring file before writing a new one.
 </method>
 

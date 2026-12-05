@@ -140,6 +140,13 @@ def test_usage_errors_exit_2_with_the_reason(tmp_path, capsys, args, message):
     assert message in capsys.readouterr().err
 
 
+def test_a_generated_file_too_deep_to_parse_is_skipped_not_fatal(tmp_path, capsys):
+    (tmp_path / "gen.py").write_text("X = " + "+".join(['"a"'] * 20000) + "\n")
+    (tmp_path / "other.py").write_text("def kept():\n    pass\n")
+    assert _load("repo_map").main([str(tmp_path)]) == 0
+    assert "def kept()" in capsys.readouterr().out
+
+
 def test_a_folder_without_source_exits_2(tmp_path, capsys):
     (tmp_path / "notes.txt").write_text("hello")
     assert _load("repo_map").main([str(tmp_path)]) == 2
@@ -173,6 +180,18 @@ def test_rust_and_go_get_their_toolchains_checks(tmp_path):
     (tmp_path / "go.mod").write_text("module x\n")
     checks = detect.detect(tmp_path)
     assert "cargo test" in checks["test"] and "go test ./..." in checks["test"]
+    # `gofmt -l` alone exits 0 with unformatted files; the check must be able to fail.
+    assert 'test -z "$(gofmt -l .)"' in checks["format"]
+    assert "gofmt -l ." not in checks["format"]
+
+
+def test_multi_target_rules_and_a_capitalised_justfile_are_read(tmp_path):
+    detect = _load("detect_checks")
+    (tmp_path / "Makefile").write_text(".PHONY: lint test\nlint test: deps\n\techo\nOUT ::= x\n")
+    (tmp_path / "Justfile").write_text("build target='x':\n  cargo build\n")
+    checks = detect.detect(tmp_path)
+    assert checks["lint"] == ["make lint"] and checks["test"] == ["make test"]
+    assert checks["build"] == ["just build"]
 
 
 def test_no_checks_exits_1_and_points_at_the_readme(tmp_path, capsys):
@@ -199,6 +218,19 @@ PYTEST_FAIL = "\n".join(["collected 40 items", *(f"tests/test_x.py::test_{n} PAS
         ("src/a.ts(3,1): error TS2304: Cannot find name 'x'.\nFound 1 error in 1 file.", True),
         ("thread 'main' panicked at src/main.rs:2:5", True),
         ("Building...\nDone.", True),  # no recognisable result is not a pass
+        # Failure shapes the first review found read as a pass after an earlier pass line.
+        ("\x1b[31m\x1b[1m1 failed\x1b[0m, 3 passed in 1.0s", True),
+        ("Tests: 5 passed, 5 total\nJest: coverage threshold for branches (80%) not met: 61%\n ELIFECYCLE  Test failed.", True),
+        ("Success: no issues found in 40 source files\nsrc/app.ts(3,7): error TS2322: x\nmake: *** [Makefile:4: check] Error 2", True),
+        ("test result: ok. 3 passed; 0 failed\nerror: could not compile `foo` (lib) due to 1 previous error", True),
+        ("ok 1 - a\nnot ok 2 - b\n# fail 1", True),
+        ("=== 10 passed in 1.2s ===\n1 file would be reformatted", True),
+        ("npm ERR! code ELIFECYCLE", True),
+        # The appended exit status decides, whatever the text looks like.
+        ("custom tool output\n__EXIT=0", False),
+        ("=== 3 passed in 0.10s ===\n__EXIT=1", True),
+        ("=== 3 passed in 0.10s ===\n__EXIT=0", False),
+        ("1 failed\n__EXIT=0", True),  # a failure line still counts
     ],
 )
 def test_the_digest_never_calls_a_failing_or_unknown_run_a_pass(log, failed):
@@ -216,6 +248,19 @@ def test_a_long_failing_log_shrinks_to_its_failure(tmp_path, capsys):
     assert "FAILED tests/test_x.py::test_bad" in out
     assert "1 failed, 39 passed" in out
     assert "test_150 PASSED" not in out
+
+
+def test_the_digest_stays_within_max_lines_when_sections_are_cut(tmp_path, capsys):
+    digest_output = _load("digest_output")
+    log = "\n".join([*(f"FAILED tests/test_{n}.py::test_x - AssertionError" for n in range(40)), *(f"E   ValueError: case {chr(65 + n % 26)}{n}" for n in range(40)), "=== 40 failed in 2s ==="])
+    text, failed = digest_output.digest(log, max_lines=20)
+    assert failed and len(text.splitlines()) <= 20
+
+
+def test_the_skill_appends_the_exit_status_the_digest_reads():
+    text = (PUBLIC / "verification-before-completion" / "SKILL.md").read_text(encoding="utf-8")
+    assert 'echo "__EXIT=$?" >> /tmp/check.log' in text
+    assert _load("digest_output").EXIT_MARKER.search("__EXIT=3")
 
 
 def test_digest_usage_errors_exit_2(tmp_path, capsys):

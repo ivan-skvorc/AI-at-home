@@ -120,9 +120,11 @@ Both only read files; they start no processes and touch no network.
   which prints the repository's own format, lint, type-check, test and build
   commands from its Makefile, justfile, `package.json`, `pyproject.toml`,
   `Cargo.toml` or `go.mod`, and `scripts/digest_output.py <log>`, which reduces
-  a long run to its counts, failing tests and first errors. The digest exits
-  1 when the log shows a failure **or no result it recognises**: an unknown
-  run is never reported as a pass.
+  a long run to its counts, failing tests and first errors. The skill appends
+  the command's exit status to the log (`__EXIT=<code>`), and that status
+  decides the verdict; without it the digest reads the text and exits 1 on a
+  failure it recognises **or on no result it recognises**, so an unknown run
+  is not reported as a pass.
 
 ## Subagent kinds
 
@@ -138,6 +140,12 @@ with its own tools. All of them run on the lead's model unless you set one
 | `planner` | Same as `reader` | A step-by-step plan with files, risks and checks |
 | `reviewer` | Read, search and `bash` for checks; **no file writes** | An independent review of a change, with tests run |
 | `coder` | File tools and `bash` | One bounded change that owns its files and runs its tests |
+
+`reviewer` and `coder` need `bash` to run anything. On a sandbox without a
+shell (the stock local sandbox, where host bash is off) they still run with
+their other tools, the agent's list of kinds says "No shell in this run", and
+`coder` reports its change as unverified. Turn on the container sandbox
+(`make sandbox-enable MODE=container`) for them to run tests.
 
 **Your own agent keeps its name.** If `config.yaml` (`subagents.custom_agents`)
 or Settings → Subagents already defines a `reader`, `planner`, `reviewer` or

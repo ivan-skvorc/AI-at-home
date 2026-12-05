@@ -80,13 +80,15 @@ def test_a_fresh_install_lists_every_kind_once(monkeypatch):
 
 def test_an_installs_config_definition_keeps_a_kind_name(monkeypatch):
     monkeypatch.setattr(registry, "_managed_definitions", lambda **_: [])
-    config = SubagentsAppConfig(custom_agents={"coder": CustomSubagentConfig(description="Our coder", system_prompt="House rules.", max_turns=7)})
+    # Global defaults that rewrite built-ins, so the assertion below can fail.
+    config = SubagentsAppConfig(max_turns=99, timeout_seconds=111, custom_agents={"coder": CustomSubagentConfig(description="Our coder", system_prompt="House rules.", max_turns=7, timeout_seconds=42)})
 
     resolved = registry.get_subagent_config("coder", app_config=config)
 
     assert resolved.system_prompt == "House rules."
     # It is the install's definition, so the global built-in defaults do not rewrite it.
-    assert resolved.max_turns == 7
+    assert (resolved.max_turns, resolved.timeout_seconds) == (7, 42)
+    assert registry.get_subagent_config("planner", app_config=config).max_turns == 99, "the global default still reaches a kind that did not yield"
     assert registry.get_subagent_names(app_config=config).count("coder") == 1
 
 
@@ -156,3 +158,29 @@ async def test_an_admin_can_replace_a_kind_but_not_an_upstream_builtin(gateway):
     with pytest.raises(HTTPException) as excinfo:
         await router.create_managed_subagent(_admin(), router.ManagedSubagentCreateRequest(name="bash", description="Ours", system_prompt="No."))
     assert excinfo.value.status_code == 409
+
+
+def _lead_line(name: str, *, bash_available: bool) -> str:
+    from deerflow.agents.lead_agent.prompt import _build_available_subagents_description
+
+    block = _build_available_subagents_description([name], bash_available)
+    return next(line for line in block.splitlines() if line.startswith(f"- **{name}**"))
+
+
+@pytest.mark.parametrize("name", ["coder", "reviewer"])
+def test_a_kind_that_needs_a_shell_says_so_when_none_is_bound(monkeypatch, name):
+    monkeypatch.setattr(registry, "_managed_definitions", lambda **_: [])
+    monkeypatch.setattr(registry, "_resolve_subagents_app_config", lambda app_config=None: SubagentsAppConfig())
+
+    assert "No shell in this run" in _lead_line(name, bash_available=False)
+    assert "No shell" not in _lead_line(name, bash_available=True)
+    assert "Without `bash` among your tools" in BUILTIN_SUBAGENTS[name].system_prompt
+
+
+def test_read_only_kinds_and_an_installs_own_definition_get_no_shell_line(monkeypatch):
+    monkeypatch.setattr(registry, "_managed_definitions", lambda **_: [])
+    custom = SubagentsAppConfig(custom_agents={"coder": CustomSubagentConfig(description="Our coder", system_prompt="House rules.")})
+    monkeypatch.setattr(registry, "_resolve_subagents_app_config", lambda app_config=None: custom)
+
+    assert "No shell" not in _lead_line("reader", bash_available=False)
+    assert _lead_line("coder", bash_available=False) == "- **coder**: Our coder"

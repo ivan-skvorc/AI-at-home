@@ -7782,6 +7782,13 @@ Load-bearing:
   `write_file`/`str_replace`. A prompt that says "do not edit" is a request;
   `_filter_tools` is a fact. `reviewer` can still change files through `bash`,
   which its prompt forbids; the allowlist only removes the easy path.
+- **`coder` and `reviewer` need `bash` and do not hide without it** (`NEEDS_SHELL`).
+  The stock local sandbox has host bash off, and a subagent inherits the lead's
+  tool groups, so both silently lose the shell there. They stay listed, because
+  editing or reading is still useful, but the lead's line gains "No shell in
+  this run: cannot run commands", and their prompts say to report unverified
+  work instead of claiming a run. Only the built-in definition gets the
+  suffix; an install's own `coder` says what it says.
 - **`model: inherit` on every kind**, so an install that sets nothing runs
   every delegation on the model it used before. Per-kind models are item 66.
 - **A kind yields its name.** `YIELDING_BUILTINS` lists the four;
@@ -7793,8 +7800,8 @@ Load-bearing:
   create a managed definition under a kind's name to replace it.
 - **Each kind's first description line is model-visible on every delegating
   request.** The four lines cost about 80 tokens of the 32K context-fit
-  check; with the four skills below, Double Plus Ultracode went from 216 to
-  115 tokens of headroom. The lines are pinned at ≤ 25 tokens each. Pay any
+  check; with the four skills below and the no-shell suffix the stock config
+  gets, Double Plus Ultracode went from 216 to 94 tokens of headroom. The lines are pinned at ≤ 25 tokens each. Pay any
   growth back rather than raising the allowance (§55).
 
 **Four offload skills** (`skills/public/`), original text after the practices
@@ -7807,22 +7814,28 @@ they name, enabled by default like every public skill:
   turns, sized for a 32K model.
 - `verification-before-completion` — `detect_checks.py` reads Makefile,
   justfile, package.json (runner from the lockfile), pyproject, Cargo and
-  go.mod and prints the project's own check commands; `digest_output.py`
-  reduces a long log to counts, failing names and first errors, and **exits 1
-  on no recognisable result**, because a digest that calls an unknown run a
-  pass is worse than none.
+  go.mod and prints the project's own check commands (`gofmt` wrapped in
+  `test -z`, because `gofmt -l` always exits 0); `digest_output.py` reduces a
+  long log to counts, failing names and first errors. **The command's exit
+  status, appended as `__EXIT=<code>`, decides the verdict**: the first review
+  of this change found a dozen failure shapes (make, npm `ELIFECYCLE`, bare
+  `error TS…`, TAP, colour codes inside the counts) that a pattern list read as
+  a pass. The patterns now cover those, and without a status the digest still
+  exits 1 on no recognisable result, because a digest that calls an unknown
+  run a pass is worse than none.
 - `writing-plans` and `receiving-code-review` — prose: a plan file of small
   verified steps that can be handed to `coder` subagents, and checking review
   feedback against the code before acting on it.
 
 The scripts import no `subprocess`, sockets or HTTP (the skill scanner rates a
 Python subprocess an error, §55) and only read files. The research's other
-techniques need core changes and are roadmap items 70–76.
+techniques need core changes and are roadmap items 70–75.
 
 Pinned by `backend/tests/test_shipped_subagent_kinds.py` (tool promises,
 inherit, yielding to config and enabled managed definitions, upstream two keep
 their names, the Settings conflict flags, line length) and
 `tests/skills/test_offload_skills.py` (map ranking, focus, budget and exit
-codes; check detection; the digest never calls a failing or unknown run a
-pass; no process or network imports). No checklist row: both run in CI and
+codes; check detection; the digest's verdict on each failure shape, the exit
+status outranking the text; no process or network imports), and
+`test_shipped_subagent_kinds.py`'s no-shell line on the stock sandbox. No checklist row: both run in CI and
 fail loudly, and the token cost is inside the context-fit critical check.
