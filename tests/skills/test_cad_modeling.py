@@ -370,6 +370,10 @@ QUOTED = [
     "not listed",
     "too loose",
     "too tight",
+    "inscribed, outline not round",
+    "already matched to listed hole",
+    "is not a closed solid",
+    "past check's",
 ]
 
 

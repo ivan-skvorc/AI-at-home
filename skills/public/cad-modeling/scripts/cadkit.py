@@ -488,7 +488,7 @@ def _overlaps(meshes: dict, matrices: dict | None, ignore: list, tolerance: floa
             continue
         search = max(clearance * 4, 2.0)
         gap = solids[a].min_gap(solids[b], search)
-        gaps.append({"pair": [a, b], "min_gap_mm": _r(gap, 3) if gap < search else None, "tight": bool(gap < clearance)})
+        gaps.append({"pair": [a, b], "min_gap_mm": _r(gap, 3) if gap < search else None, "tight": bool(gap < clearance), "search_mm": _r(search, 3)})
     return clashes, gaps
 
 
@@ -2271,11 +2271,11 @@ def cmd_render_checked(args) -> int:
 
 SPEC_KEYS = {
     "id", "body", "assembly", "pair", "size", "tolerance", "min_size", "max_size", "shells", "closed", "volume_mm3", "max_mass_g",
-    "through_holes", "holes", "at", "exact", "gap", "pose", "note",
+    "through_holes", "holes", "at", "exact", "hole_tolerance", "gap", "pose", "note",
 }  # fmt: skip
 SPEC_CHECKS = {"size", "min_size", "max_size", "shells", "closed", "volume_mm3", "max_mass_g", "through_holes", "holes", "gap"}
 #: What one body has and the assembly or a pair does not.
-SPEC_BODY_ONLY = {"shells", "closed", "volume_mm3", "through_holes", "holes", "at", "exact"}
+SPEC_BODY_ONLY = {"shells", "closed", "volume_mm3", "through_holes", "holes", "at", "exact", "hole_tolerance"}
 
 
 def _spec_number(value, where: str) -> float:
@@ -2330,7 +2330,7 @@ def _spec_lines(item: dict, report: dict, version: Path | None = None, cache: di
     rid = item["id"]
     cache = {} if cache is None else cache
     if "pair" in item:
-        return _spec_gap_lines(item, report, version)
+        return _spec_gap_lines(item, report, version, cache)
     bodies = {n: i for n, i in report.get("bodies", {}).items()}
     if item.get("assembly"):
         # The assembly is what gets made: a ref_ body stands for a real object and counts in no size or mass.
@@ -2379,6 +2379,7 @@ def _spec_lines(item: dict, report: dict, version: Path | None = None, cache: di
         out.append((got is not None and got <= most, f"{rid} {name} ~{got if got is not None else 'unknown'} g solid PLA (want at most {most:g}; the slicer's grams at 15% infill are lower)"))
     if "through_holes" in item:
         out.append(_spec_through_holes(item, name, info, version, cache))
+    # holes take hole_tolerance, never the size's tolerance: 0.5 mm on a size would let a d3 hole pass as d3.4.
     if "holes" in item:
         out += _spec_hole_lines(item, name, info, version, cache)
     return out
@@ -2486,9 +2487,24 @@ def _corners(points: list) -> list:
     return ring
 
 
+def _inscribed_circle(shape) -> tuple[tuple[float, float], float]:
+    """The centre and radius of the largest circle inside a polygon, to 0.0001 of its size."""
+    try:
+        from shapely import maximum_inscribed_circle  # shapely 2.1, as the CAD image pins it
+    except ImportError:  # pragma: no cover - an older shapely: the same centre by the pole of inaccessibility
+        from shapely.ops import polylabel
+
+        point = polylabel(shape, tolerance=max(shape.length, 1e-6) * 1e-4)
+        return (round(point.x, 3) + 0.0, round(point.y, 3) + 0.0), shape.exterior.distance(point)
+    lo_x, lo_y, hi_x, hi_y = shape.bounds
+    line = maximum_inscribed_circle(shape, tolerance=max(hi_x - lo_x, hi_y - lo_y, 1e-6) * 1e-4)
+    (x, y), _ = line.coords
+    return (round(x, 3) + 0.0, round(y, 3) + 0.0), line.length
+
+
 def _hole_facts(hole) -> dict:
     """A hole as OpenSCAD drew it: its centre and the d in the file (a circle of $fn sides, a polygon with its width
-    across flats, a round outline of about that d), or a slot's sides and no d."""
+    across flats, the largest circle inside any other round outline), or a slot's sides and no d."""
     from shapely.geometry import Polygon
 
     shape = Polygon(hole)
@@ -2502,20 +2518,26 @@ def _hole_facts(hole) -> dict:
         return {"kind": "polygon", "d": 2 * max(reach), "sides": len(corners), "flats": 2 * max(reach) * math.cos(math.pi / len(corners)), "centre": centre}
     roundness = 4 * math.pi * shape.area / shape.length**2 if shape.length else 0
     if roundness >= 0.9:
-        return {"kind": "about", "d": 2 * math.sqrt(shape.area / math.pi), "centre": centre}
+        # Round but not a regular polygon (a teardrop, a circle with a flat): the largest circle inside it is the pin
+        # it takes, and fdm.md's teardrop of d 8 reads d7.98 at the circle's centre, not d8.26 at the outline's.
+        inner, radius = _inscribed_circle(shape)
+        return {"kind": "inscribed", "d": 2 * radius, "centre": inner}
     box = shape.minimum_rotated_rectangle.exterior.coords
     return {"kind": "slot", "d": None, "slot": sorted((_r(math.dist(box[k], box[k + 1]), 1) for k in range(2)), reverse=True), "centre": centre}
 
 
 def _hole_text(hole) -> str:
-    facts = _hole_facts(hole)
+    return _facts_text(_hole_facts(hole))
+
+
+def _facts_text(facts: dict) -> str:
     at = f"at ({facts['centre'][0]:.1f}, {facts['centre'][1]:.1f})"
     if facts["kind"] == "round":
         return f"d{facts['d']:.2f} {at}"
     if facts["kind"] == "polygon":
         return f"d{facts['d']:.2f} {facts['sides']}-sided, {facts['flats']:.2f} across flats, {at}"
-    if facts["kind"] == "about":
-        return f"about d{facts['d']:.2f} {at}"
+    if facts["kind"] == "inscribed":
+        return f"d{facts['d']:.2f} inscribed, outline not round, {at}"
     return f"{' x '.join(f'{s:g}' for s in facts['slot'])} slot {at}"
 
 
@@ -2949,11 +2971,12 @@ def _shell_genus(shell) -> int | None:
 
 
 def _shell_facts(mesh, shells) -> dict:
-    """A body's through-holes (the genus of its closed surface, summed over its shells) and, when it is in pieces,
-    each shell's volume and box, largest first: a negative volume is a sealed void, an open shell has none."""
+    """A body's through-holes (the genus of its closed surface, summed over its outer shells) and, when it is in
+    pieces, each shell's volume and box, largest first: a negative volume is a sealed void, an open shell has none."""
     facts = {}
     if mesh.is_watertight and all(shell.is_watertight for shell in shells):
-        genus = [_shell_genus(shell) for shell in shells]
+        # A void faces inward (negative volume): a ring-shaped channel sealed inside is genus 1 but no hole through.
+        genus = [_shell_genus(shell) for shell in shells if shell.volume > 0]
         if None not in genus:
             facts["through_holes"] = int(sum(genus))
     if len(shells) > 1:
@@ -3000,6 +3023,13 @@ def _spec_plane(text, where: str) -> tuple[str, float]:
 def _check_spec_extras(item: dict, where: str) -> None:
     """The keys of a hole, through-hole or gap requirement, checked before anything is measured."""
     rid = item["id"]
+    for key in ("tolerance", "hole_tolerance"):
+        if key in item and _spec_number(item[key], f"{rid}.{key}") < 0:
+            raise Unusable(f"{where} ({rid}).{key} is 0 or more, in mm.")
+    if "tolerance" in item and "size" not in item:
+        raise Unusable(f'{where} ({rid}).tolerance is the allowance on "size"; holes take "hole_tolerance" ({HOLE_TOLERANCE_MM:g} mm unless given).')
+    if "hole_tolerance" in item and "holes" not in item:
+        raise Unusable(f'{where} ({rid}).hole_tolerance goes with "holes".')
     if "through_holes" in item:
         count = item["through_holes"]
         if isinstance(count, bool) or not isinstance(count, int) or count < 0:
@@ -3042,8 +3072,47 @@ def _spec_mesh(version: Path | None, name: str, info: dict, cache: dict):
         if version is None or not isinstance(info.get("file"), str):
             raise Unusable(f"{name}: no mesh to measure the holes of.")
         _, trimesh = _lazy_imports()
-        cache[name] = trimesh.load(version / info["file"], force="mesh", process=True)
+        path = version / info["file"]
+        try:
+            mesh = trimesh.load(path, force="mesh", process=True)
+        except (OSError, ValueError) as exc:  # a missing file is a ValueError in trimesh
+            raise Unusable(f"{path}: {name}'s mesh cannot be read ({exc}); render the model again.") from exc
+        if len(getattr(mesh, "faces", [])) == 0:
+            raise Unusable(f"{path}: {name}'s mesh is empty or not an STL; render the model again.")
+        cache[name] = mesh
     return cache[name]
+
+
+def _match_holes(listed: list[dict], found: list[dict], tolerance: float) -> dict[int, int]:
+    """Listed hole -> found hole, one to one and as many as can match, whatever order the list is in: the holes with a
+    centre pick first, then those by size alone, each the closest that fits, and a later one may move an earlier one to
+    another hole that also fits it (an augmenting path), so two listed holes never claim one found hole."""
+
+    def off(k: int, j: int) -> float:
+        centre = listed[k].get("centre")
+        return math.dist(found[j]["centre"], centre) if centre else 0.0
+
+    def size(k: int, j: int) -> float:
+        return abs(found[j]["d"] - float(listed[k]["d"]))
+
+    def fit(k: int, j: int) -> bool:
+        return found[j]["d"] is not None and size(k, j) <= tolerance + 1e-6 and off(k, j) <= tolerance + 1e-6
+
+    fits = {k: sorted((j for j in range(len(found)) if fit(k, j)), key=lambda j: (off(k, j), size(k, j))) for k in range(len(listed))}
+    owner: dict[int, int] = {}
+
+    def claim(k: int, seen: set) -> bool:
+        for j in fits[k]:
+            if j not in seen:
+                seen.add(j)
+                if j not in owner or claim(owner[j], seen):
+                    owner[j] = k
+                    return True
+        return False
+
+    for k in sorted(range(len(listed)), key=lambda k: "centre" not in listed[k]):
+        claim(k, set())
+    return {k: j for j, k in owner.items()}
 
 
 def _spec_hole_lines(item: dict, name: str, info: dict, version: Path | None, cache: dict) -> list[tuple[bool, str]]:
@@ -3051,35 +3120,32 @@ def _spec_hole_lines(item: dict, name: str, info: dict, version: Path | None, ca
     rid = item["id"]
     axis, value = _spec_plane(item["at"], f"{rid}.at")
     plane = f"{axis}={value:g}"
-    tolerance = _spec_number(item.get("tolerance", HOLE_TOLERANCE_MM), f"{rid}.tolerance")
+    tolerance = _spec_number(item.get("hole_tolerance", HOLE_TOLERANCE_MM), f"{rid}.hole_tolerance")
+    within = f"within {tolerance:g} mm"
     regions = _section_regions(_spec_mesh(version, name, info, cache), axis, value)
     if not regions:
         return [(False, f"{rid} {name} @ {plane}: the plane cuts nothing of the body, so no hole is found")]
-    found = [(_hole_facts(h), _hole_text(h)) for p in regions for h in p.interiors]
-    used, out = set(), []
-    for hole in item["holes"]:
-        d = float(hole["d"])
-        centre = hole.get("centre")
+    found = [_hole_facts(h) for p in regions for h in p.interiors]
+    texts = [_facts_text(facts) for facts in found]
+    listed = item["holes"]
+    matched = _match_holes(listed, found, tolerance)
+    owner = {j: k for k, j in matched.items()}
+    out = []
+    for k, hole in enumerate(listed):
+        d, centre = float(hole["d"]), hole.get("centre")
         want = f"hole d{d:g}" + (f" at ({centre[0]:g}, {centre[1]:g})" if centre else "")
-
-        def off(facts):
-            return math.dist(facts["centre"], centre) if centre else 0.0
-
-        fits = [i for i, (facts, _) in enumerate(found) if i not in used and facts["d"] is not None and abs(facts["d"] - d) <= tolerance + 1e-6 and off(facts) <= tolerance + 1e-6]
-        if fits:
-            best = min(fits, key=lambda i: (off(found[i][0]), abs(found[i][0]["d"] - d)))
-            used.add(best)
-            out.append((True, f"{rid} {name} {want} @ {plane}: {found[best][1]}"))
+        if k in matched:
+            out.append((True, f"{rid} {name} {want} @ {plane}: {texts[matched[k]]} ({within})"))
             continue
-        near = sorted(range(len(found)), key=lambda i: (off(found[i][0]), abs((found[i][0]["d"] or 0) - d)))
-        hint = f"nearest {found[near[0]][1]}" if near else "the cut has no hole"
+        near = sorted(range(len(found)), key=lambda j: (math.dist(found[j]["centre"], centre) if centre else 0.0, abs((found[j]["d"] or 0) - d)))
+        hint = "the cut has no hole" if not near else f"nearest {texts[near[0]]}" + (f", already matched to listed hole {owner[near[0]] + 1}" if near[0] in owner else "")
         out.append((False, f"{rid} {name} {want} @ {plane}: none within {tolerance:g} mm ({hint})"))
     if item.get("exact"):
-        sizes = [float(hole["d"]) for hole in item["holes"]]
-        extra = [text for i, (facts, text) in enumerate(found) if i not in used and facts["d"] is not None and any(abs(facts["d"] - d) <= tolerance + 1e-6 for d in sizes)]
-        out += [(False, f"{rid} {name} extra hole {text} @ {plane}: not listed") for text in extra]
+        sizes = [float(hole["d"]) for hole in listed]
+        extra = [texts[j] for j, facts in enumerate(found) if j not in owner and facts["d"] is not None and any(abs(facts["d"] - d) <= tolerance + 1e-6 for d in sizes)]
+        out += [(False, f"{rid} {name} extra hole {text} @ {plane}: not listed (a listed d {within})") for text in extra]
         if not extra:
-            out.append((True, f"{rid} {name} no other hole of a listed d @ {plane}"))
+            out.append((True, f"{rid} {name} no other hole of a listed d @ {plane} ({within})"))
     return out
 
 
@@ -3094,8 +3160,30 @@ def _spec_through_holes(item: dict, name: str, info: dict, version: Path | None,
     return (got == want, f"{rid} {name} {got} through-hole(s) (want {want})")
 
 
-def _spec_gap_lines(item: dict, report: dict, version: Path | None) -> list[tuple[bool, str]]:
-    """The smallest gap of a pair against its allowed range: as modelled from report.json, or over a pose's states from check.json."""
+GAP_MARGIN_MM = 0.05
+
+
+def _pair_unmeasured(name: str, info: dict) -> str | None:
+    """Why no gap to this body is measured, read from report.json; None when it is a closed solid."""
+    if "error" in info:
+        return f"{name} did not render ({str(info['error'])[:120]})"
+    if "volume_mm3" not in info:
+        return f"{name} is not a closed solid, so no gap to it is measured"
+    return None
+
+
+def _spec_measure_gap(version: Path | None, bodies: dict, a: str, b: str, most: float, cache: dict) -> float | None:
+    """The pair's smallest gap as modelled, searched to just past the range's top; None when it is farther than that."""
+    first, second = (_to_manifold(n, _spec_mesh(version, n, bodies[n], cache)) for n in (a, b))
+    search = most + GAP_MARGIN_MM
+    gap = first.min_gap(second, search)
+    return _r(gap, 3) if gap < search else None
+
+
+def _spec_gap_lines(item: dict, report: dict, version: Path | None, cache: dict | None = None) -> list[tuple[bool, str]]:
+    """The smallest gap of a pair against its allowed range: as modelled from report.json, or over a pose's states from
+    check.json. A gap past the search that recorded it is too loose only when the search reached the range's top."""
+    cache = {} if cache is None else cache
     rid, (a, b) = item["id"], item["pair"]
     least, most = (float(v) for v in item["gap"])
     want = f"want {least:g} to {most:g}"
@@ -3103,12 +3191,14 @@ def _spec_gap_lines(item: dict, report: dict, version: Path | None) -> list[tupl
     missing = [n for n in (a, b) if n not in bodies]
     if missing:
         return [(False, f"{rid} {a} / {b}: no body {missing[0]}; bodies are {sorted(bodies)}")]
-    pose = item.get("pose")
+    for name in (a, b):
+        problem = _pair_unmeasured(name, bodies[name])
+        if problem:
+            return [(False, f"{rid} {a} / {b} gap not measured: {problem} ({want})")]
+    pose, check = item.get("pose"), None
     if pose is None:
         assembled = report.get("assembled")
-        if not isinstance(assembled, dict):
-            return [(False, f"{rid} {a} / {b} gap not measured as modelled: both must render as closed solids ({want})")]
-        states = [("as modelled", assembled.get("clashes", []), assembled.get("gaps", []))]
+        states = [("as modelled", assembled.get("clashes", []), assembled.get("gaps", []))] if isinstance(assembled, dict) else []
         label = "as modelled"
     else:
         check = _read_json(version / "check.json") if version is not None else None
@@ -3120,7 +3210,7 @@ def _spec_gap_lines(item: dict, report: dict, version: Path | None) -> list[tupl
             return [(False, f"{rid} {a} / {b}: no pose {pose!r} in check.json; its poses are {names}")]
         states = [(r.get("state"), r.get("clashes", []), r.get("gaps", [])) for r in results]
         label = pose
-    pair, clash, smallest, measured = {a, b}, None, None, False
+    pair, clash, smallest, measured, reach = {a, b}, None, None, False, None
     for state, clashes, gaps in states:
         for c in clashes:
             if isinstance(c, dict) and set(c.get("pair", [])) == pair and (clash is None or c.get("overlap_mm3", 0) > clash[0].get("overlap_mm3", 0)):
@@ -3128,14 +3218,28 @@ def _spec_gap_lines(item: dict, report: dict, version: Path | None) -> list[tupl
         for g in gaps:
             if isinstance(g, dict) and set(g.get("pair", [])) == pair:
                 measured = True
+                if isinstance(g.get("search_mm"), (int, float)):
+                    reach = float(g["search_mm"]) if reach is None else min(reach, float(g["search_mm"]))
                 if isinstance(g.get("min_gap_mm"), (int, float)) and (smallest is None or g["min_gap_mm"] < smallest[0]):
                     smallest = (float(g["min_gap_mm"]), state)
     if clash:
         return [(False, f"{rid} {a} / {b} overlap {clash[0].get('overlap_mm3')} mm3 at [{clash[1]}] (want a gap of {least:g} to {most:g})")]
-    if not measured:
+    if pose is not None and not measured:
         return [(False, f"{rid} {a} / {b} gap not measured at [{label}]: the pair is under ignore in poses.json ({want})")]
+    if smallest is None and pose is None:
+        # Farther than render's search (2 mm, or 4 x --clearance), or a version without the gaps: spec looks itself.
+        gap = _spec_measure_gap(version, bodies, a, b, most, cache)
+        if gap is None:
+            return [(False, f"{rid} {a} / {b} gap over {most + GAP_MARGIN_MM:g} mm at [{label}] ({want}): too loose")]
+        smallest = (gap, label)
     if smallest is None:
-        return [(False, f"{rid} {a} / {b} gap at [{label}] is farther than the search reaches (2 mm, or 4 x --clearance): too loose to measure ({want})")]
+        if reach is None:  # a check.json written before check recorded its search
+            reach = max(4 * float(check.get("clearance_mm") or 0), 2.0)
+        if reach >= most:
+            return [(False, f"{rid} {a} / {b} gap over {reach:g} mm at [{label}] ({want}): too loose")]
+        clearance = math.ceil((most + GAP_MARGIN_MM) / 4 * 100) / 100
+        poses = f" --poses {check['poses_file']}" if isinstance(check.get("poses_file"), str) else ""
+        return [(False, f"{rid} {a} / {b} gap at [{label}] is past check's {reach:g} mm search, short of {most:g}: run cadkit.py check {version}{poses} --clearance {clearance:g} (it searches 4 x the clearance), then spec again ({want})")]
     gap, state = smallest
     passed = least - 1e-6 <= gap <= most + 1e-6
     verdict = "" if passed else (": too tight" if gap < least else ": too loose")

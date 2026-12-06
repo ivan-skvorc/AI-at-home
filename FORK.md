@@ -8064,12 +8064,16 @@ which now renders the worked example in the image.
 
 **What.** `spec.json` gains three checks. `through_holes: N` compares a body's
 through-hole count, which `render` now records per body as the genus of each
-closed shell from its Euler characteristic. `holes` with `at` (and optionally
-`exact`, `tolerance`) cuts the body there with `section`'s hole finder and
-matches each listed hole by `d` and centre; with `exact`, an unlisted hole of a
-listed `d` fails too. `pair` with `gap: [least, most]` and an optional `pose`
+closed outer shell from its Euler characteristic (a sealed void counts none).
+`holes` with `at` (and optionally `exact`, `hole_tolerance`) cuts the body
+there with `section`'s hole finder and matches each listed hole to its own
+found hole by `d` and centre, whatever the list's order; a teardrop or other
+non-regular round outline reads as its largest inscribed circle. With `exact`,
+an unlisted hole of a listed `d` fails too. `pair` with `gap: [least, most]` and an optional `pose`
 reads the pair's smallest gap from `report.json` or `check.json` and fails when
-it is too tight *or* too loose. A body named `ref_<name>` stands for a real
+it is too tight *or* too loose; past the 2 mm search that recorded it, `spec`
+measures an as-modelled gap itself and, for a pose, names the `check
+--clearance` to rerun. A body named `ref_<name>` stands for a real
 object the part must fit: `check`, `views`, `section` and `spec` treat it as a
 body, while `print`, `export`, `guide`, `orient`, `testpiece`, the stability
 weight and the assembly mass leave it out, and `render` marks it `reference,
@@ -8097,4 +8101,11 @@ requirements refused, references left out of the zip, manifest and mass; end to
 end: genus of a plate, a cross-drilled block, a ring and a hollow box, and a
 reference body through every command), `test_cad_modeling.py` (the new keys,
 messages and the `ref_` prefix the pages name) and `test_cad_worked_example.py`
-(the knob renders as quoted and `spec` catches a bore through its top).
+(the knob renders as quoted and `spec` catches a bore through its top). An
+adversarial review on OpenSCAD 2021.01 then found seven faults: hole matching
+that hung on list order, a teardrop read as `about d8.26`, a gap inside the
+range failed as too loose past the search, `tolerance` shared by sizes and
+holes, a sealed ring channel counted as a through-hole, an open body blamed on
+`ignore`, and an unreadable STL raising a traceback. Each fix has a test that
+fails on the code before it, the last end to end on one model with all four
+shapes.

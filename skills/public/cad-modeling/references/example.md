@@ -154,7 +154,7 @@ if (part == "knob" || part == "all") knob();
 ```text
   knob: 36 x 36 x 16 mm, vol 11990.7 mm3, ~14.9 g solid PLA, 1868 triangles
   SPEC OK   R1 knob 0 through-hole(s) (want 0)
-  SPEC OK   R2 knob hole d6.3 at (0, 0) @ z=8: d6.30 at (0.0, 0.0)
+  SPEC OK   R2 knob hole d6.3 at (0, 0) @ z=8: d6.30 at (0.0, 0.0) (within 0.2 mm)
 ```
 
 Broken: the bore through the top (`-D cap_t=-1`). It now cuts 2 mm more, so

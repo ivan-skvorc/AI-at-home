@@ -59,7 +59,7 @@ them for the user:
     {"id": "R3", "assembly": true, "max_size": [180, 140, 200], "max_mass_g": 120},
     {"id": "R4", "body": "strut", "min_size": [null, 8, null], "volume_mm3": [2000, 6000]},
     {"id": "R5", "body": "base", "through_holes": 4},
-    {"id": "R6", "body": "base", "at": "z=3", "holes": [{"d": 3.4, "centre": [8, 8]}, {"d": 3.4}], "exact": true},
+    {"id": "R6", "body": "base", "at": "z=3", "holes": [{"d": 3.4, "centre": [8, 8]}, {"d": 3.4}], "exact": true, "hole_tolerance": 0.2},
     {"id": "R7", "pair": ["strut", "base"], "pose": "strut in slot 4", "gap": [0.2, 0.35]}
   ]
 }
@@ -67,21 +67,25 @@ them for the user:
 
 - Each requirement names one `body`, or `"assembly": true` for every body
   that is made (a `ref_` body counts in no size or mass), and checks any of:
-  `size` (within `tolerance`, 0.5 mm unless given), `min_size`, `max_size`
+  `size` (within `tolerance`, 0.5 mm unless given, 0 or more), `min_size`, `max_size`
   (x, y, z in mm as the bodies sit assembled; `null` leaves an axis free),
   `shells`, `closed`, `volume_mm3` as [least, most], and `max_mass_g` (solid
   PLA, so above the slicer's grams).
 - `through_holes`: the holes that go right through the body, counted from its
   closed surface (its genus): a blind hole adds none, two holes that cross
-  count three. A missing or an extra one fails.
-- `holes` at one plane (`at`): each hole listed is matched to a hole the plane
-  cuts by its `d` (the file's, as `section` prints it) and, when given, its
-  `centre` in the plane's two axes, within `tolerance` (0.2 mm unless given).
-  `exact` fails an unlisted hole of a listed `d` too. Put the plane where it
-  cuts every hole, not through a rib that hides one.
+  count three, a sealed cavity (even a ring-shaped one) none. A missing or an
+  extra one fails.
+- `holes` at one plane (`at`): each hole listed is matched to its own hole the
+  plane cuts, by its `d` (the file's, as `section` prints it) and, when given,
+  its `centre` in the plane's two axes, within `hole_tolerance` (0.2 mm unless
+  given), not the sizes' `tolerance`. The order of the list does not matter. `exact` fails an unlisted hole of a listed `d` too. Put the plane
+  where it cuts every hole, not through a rib that hides one.
 - `pair` with `gap` [least, most] in mm: the smallest gap between the two, as
   modelled, or over every state of `pose` in the last `check`. A gap looser
   than `most` fails as one tighter than `least` does: a lid that rattles too.
+  `check` and `render` measure gaps out to 2 mm, or 4 x `--clearance`; past
+  that, `spec` measures an as-modelled gap itself up to `most`, and for a pose
+  it names the `check --clearance` to run again.
 - Write it from the requirements before the first render and change it only
   when the user changes a requirement.
 
@@ -133,9 +137,13 @@ them for the user:
   checked value, sizes as the bodies sit assembled. Fix the model until every
   line is OK, and copy the lines into the report's checks by numbers.
 - `hole d3.4 at (8, 8) @ z=3: none within 0.2 mm (nearest ...)`: that hole is
-  missing, moved or the wrong size; `extra hole ... not listed` is one too
-  many. `1 through-hole(s) (want 0)`: a blind hole cut through. `gap 0.5 mm at
-  [seated] (want 0.2 to 0.35): too loose`, or `too tight`.
+  missing, moved or the wrong size, or `already matched to listed hole 1`:
+  the list names one hole twice. `extra hole ... not listed` is one too many.
+  Each hole line ends with the tolerance it used (`within 0.2 mm`).
+  `1 through-hole(s) (want 0)`: a hole meant to be blind goes through. `gap
+  0.5 mm at [seated] (want 0.2 to 0.35): too loose`, or `too tight`; `gap not
+  measured: clip is not a closed solid` names the body to fix first, and `is
+  past check's 2 mm search` gives the `check` to run again.
 
 `check`
 
@@ -233,8 +241,10 @@ them for the user:
 - Per body and plane: the area, the centroid, and about each in-plane axis the
   second moment `I`, the farthest fibre `c` and `Z = I / c`, so the bending
   stress is M / Z; then the holes, each with its centre and its diameter as
-  the file's `d` (`6-sided, 5.50 across flats` for a nut trap; `about d` when
-  it is not a regular polygon), or a slot's sides. A load along y bends the
+  the file's `d` (`6-sided, 5.50 across flats` for a nut trap; `d7.98
+  inscribed, outline not round` for a teardrop or any round outline that is
+  not a regular polygon: the largest circle inside, the pin it takes), or a
+  slot's sides. A load along y bends the
   section about x. `cuts nothing`: the plane misses that body; `the cut does
   not close`: the body is not a closed solid.
 
