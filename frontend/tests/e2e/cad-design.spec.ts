@@ -13,6 +13,7 @@ import {
   FOLDER,
   mockCadDesign,
   mockModels,
+  mockNow,
   RENDER_COMMAND,
   STAND,
   TEXT_ANSWER,
@@ -761,7 +762,7 @@ test("a run on the older version on screen links what it wrote there and names a
   const tree = backend.trees.get(bracket.thread_id)!;
   const fresh = () => ({
     body: Buffer.from("PK"),
-    modified: new Date().toISOString(),
+    modified: mockNow(),
   });
   for (const name of [
     "v1/design.zip",
@@ -819,7 +820,7 @@ test("a run that only exported the newest version gets a plain note with its fil
   for (const name of ["design-v1.zip", "bodies.3mf"])
     tree.set(`${FOLDER}/v1/${name}`, {
       body: Buffer.from("PK"),
-      modified: new Date().toISOString(),
+      modified: mockNow(),
     });
   backend.stopReason = "model_length_capped";
   backend.holdRun = false;
