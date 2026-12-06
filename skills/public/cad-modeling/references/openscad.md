@@ -13,8 +13,10 @@ layout = "assembled";    // cadkit sets "print" for the print layout
 BODIES = ["base", "rest", "strut"];
 $fn = 48;                // 32-48 while designing; 64-96 for the final export
 
-// Sizes
-base_l = 160; base_w = 120; base_t = 6;
+// Sizes; a user's size carries its range [least:step:most]
+base_l = 160;            // [120:10:240]
+base_w = 120; base_t = 6;
+slots = 4;               // [1:1:8] a count
 pin_d = 5;               // steel pin through rest and strut
 // Clearances (per side)
 pin_gap = 0.25;          // a pin that turns
@@ -23,6 +25,8 @@ slide_gap = 0.3;         // a part that slides
 // Derived sizes, written once
 hole_d = pin_d + 2 * pin_gap;
 assert(hole_d > pin_d, "the pin needs a gap");  // fails the render, not the print
+assert(base_l >= 120 && base_l <= 240, "base_l is 120 to 240");
+assert(slots == floor(slots) && slots >= 1 && slots <= 8, "slots is a whole number, 1 to 8");
 echo(hole_d = hole_d);   // lands in report.json
 
 module base()  { /* drawn where it sits in use */ }
@@ -54,6 +58,16 @@ if (part == "strut" || part == "all") place("strut") strut();
 - One `assert()` per relation that must hold, one `echo()` per derived size a
   pose needs. A failed assert prints `ERROR: Assertion '(hole_d > pin_d)'
   failed: "the pin needs a gap"`; at the top level it empties every body.
+- A user's size carries its range, `// [least:step:most]` (the Customizer's
+  form), and an `assert()` that holds it. A count is a whole number, 1 or more;
+  derive it with `floor()`. With `n = 0`, `[for (i = [0 : n - 1])]` gives -1
+  and 0 and a `DEPRECATED` line; `n = 2.5` gives a row off centre.
+- One module per thing the user names (`usb_cut()`, `mount_holes()`), so
+  "move the port 3 mm" changes one variable.
+- A body named `ref_<name>` stands for a real object the part must fit: the
+  tablet a stand holds, a screw, a plug, room for a finger or a cable. `check`,
+  `views`, `section` and `spec` take it as a body, so the fit is checked;
+  `print`, `export`, `guide`, `orient`, `testpiece` and the masses leave it out.
 
 ## OpenSCAD is not Python
 
@@ -134,13 +148,11 @@ render.
   or deep. Text on the face that lies on the bed is cut, not raised, one or
   two layers (0.2 to 0.4 mm) deep, and drawn through `mirror([1, 0, 0])` so it
   reads right from below.
-- **Threads.** Model a printed thread as a stack of `linear_extrude` with
-  `twist`, or as a polyhedron; give it at least 0.3 mm of clearance on the
-  flank per side, and check the nut and screw as two bodies in `check`.
+- **Threads.** Model one as `linear_extrude` with `twist`, or a polyhedron,
+  with the clearance `elements.md` gives; check nut and screw as two bodies.
 
 ## What OpenSCAD cannot give you
 
-The output is a mesh. Fillets are approximated with `$fn` facets, holes are
-polygons, and the STEP that `cadkit.py export --step` writes is faceted: good
-for checking fit in a CAD program, not for editing features there. Say so when
-you deliver a STEP.
+The output is a mesh: round faces are `$fn` facets, and the STEP that
+`cadkit.py export --step` writes is faceted, good for checking fit and not for
+editing. Say so when you deliver a STEP.

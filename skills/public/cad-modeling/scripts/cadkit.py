@@ -449,7 +449,7 @@ def _measure(mesh) -> dict:
         info["volume_mm3"] = _r(mesh.volume, 1)
         info["solid_mass_g_pla"] = _r(mesh.volume / 1000 * PLA_DENSITY_G_CM3, 1)
         info["center_of_mass_mm"] = [_r(v, 2) for v in mesh.center_mass]
-    return info
+    return {**info, **_shell_facts(mesh, shells)}
 
 
 def _assembly_glb(meshes: dict, target: Path) -> None:
@@ -532,9 +532,9 @@ def _print_bodies(report: dict) -> None:
             print(f"  {name}: ERROR {info['error']}")
             continue
         size = " x ".join(f"{v:g}" for v in info["size_mm"])
-        extra = f"vol {info['volume_mm3']:g} mm3, ~{info['solid_mass_g_pla']:g} g solid PLA" if "volume_mm3" in info else "NOT A CLOSED SOLID (volume unknown)"
+        extra = _volume_text(name, info)
         shells = "" if info["shells"] == 1 else f", {info['shells']} separate shells"
-        print(f"  {name}: {size} mm, {extra}{shells}, {info['triangles']} triangles")
+        print(f"  {name}: {size} mm, {extra}{shells}, {info['triangles']} triangles" + _shell_lines(info))
 
 
 def cmd_render(args) -> int:
@@ -563,7 +563,7 @@ def cmd_render(args) -> int:
     if args.print_layout:
         folder = version / "print"
         folder.mkdir()
-        layout = {"version": f"{version.name}/print", **_render_set(exe, flags, source_path, folder, bodies, [*args.define, 'layout="print"'], args.timeout)}
+        layout = {"version": f"{version.name}/print", **_render_set(exe, flags, source_path, folder, _made_names(bodies), [*args.define, 'layout="print"'], args.timeout)}
         _write_json(folder / "report.json", layout)
     _write_json(version / "report.json", report)
 
@@ -1004,7 +1004,8 @@ def cmd_print(args) -> int:
         print(f"  note: {version.name} has no print layout, so the bodies are checked where they sit in the assembly. Render with --print-layout to check them laid out for the bed.")
     label = _label(version)
     report = _load_report(version)
-    meshes = _load_meshes(version)
+    every = _load_meshes(version)
+    meshes = _made(every, version)
     bed = _parse_bed(args.bed)
     lo = np.min([m.bounds[0] for m in meshes.values()], axis=0)
     hi = np.max([m.bounds[1] for m in meshes.values()], axis=0)
@@ -1042,9 +1043,12 @@ def cmd_print(args) -> int:
     # A slicer warning (low bed adhesion, "consider enabling supports") is a print problem like ours.
     problems += [f"slicer says: {warning}" for warning in sliced.get("warnings", [])]
     out = {"version": label, "bed_mm": bed, "overhang_deg": args.overhang, "min_wall_mm": args.min_wall, "layout_mm": [_r(v, 2) for v in size], "bodies": bodies, "gaps": gaps, "slicer": sliced, "problems": problems}
+    out["references"] = [n for n in every if n not in meshes]
     _write_json(version / "print.json", out)
 
     print(f"{label}: print layout {size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} mm on a {args.bed} mm bed")
+    if len(every) > len(meshes):
+        print(f"  references, not printed: {', '.join(n for n in every if n not in meshes)}")
     for name, info in bodies.items():
         regions = info["regions"]
         worst = f", largest {regions[0]['kind']} {regions[0]['area_mm2']} mm2 at z {regions[0]['z_mm'][0]}..{regions[0]['z_mm'][1]}" if regions else ""
@@ -1361,10 +1365,10 @@ def _proven(version: Path, body: str) -> dict | None:
 def _zip_candidates(version: Path) -> list[str]:
     """Names, relative to the version folder, of what a delivery holds, in order."""
     report = _load_report(version)
-    rendered = {n: i for n, i in report.get("bodies", {}).items() if isinstance(i, dict) and "error" not in i and isinstance(i.get("file"), str)}
+    rendered = {n: i for n, i in report.get("bodies", {}).items() if isinstance(i, dict) and "error" not in i and isinstance(i.get("file"), str) and not _is_ref(n)}
     layout = _read_json(version / "print" / "report.json")
     if layout and isinstance(layout.get("bodies"), dict):
-        meshes = [f"print/{i['file']}" for i in layout["bodies"].values() if isinstance(i, dict) and "error" not in i and isinstance(i.get("file"), str)]
+        meshes = [f"print/{i['file']}" for n, i in layout["bodies"].items() if isinstance(i, dict) and "error" not in i and isinstance(i.get("file"), str) and not _is_ref(n)]
     else:
         meshes = [i["file"] for i in rendered.values()]
     steps = [f"{n}.step" for n in rendered] + [f"{n}-cq.step" for n in rendered if _proven(version, n)]
@@ -1397,7 +1401,7 @@ def _zip_members(version: Path) -> list[tuple[Path, str]]:
 
 def _manifest(version: Path, members: list[tuple[Path, str]], verified: list[dict]) -> dict:
     report = _load_report(version)
-    bodies = {n: {k: i.get(k) for k in ("size_mm", "volume_mm3", "solid_mass_g_pla")} for n, i in report.get("bodies", {}).items() if isinstance(i, dict) and "error" not in i}
+    bodies = {n: {k: i.get(k) for k in ("size_mm", "volume_mm3", "solid_mass_g_pla")} for n, i in report.get("bodies", {}).items() if isinstance(i, dict) and "error" not in i and not _is_ref(n)}
     printed = _read_json(version / "print" / "print.json") or _read_json(version / "print.json")
     check = _read_json(version / "check.json")
     problems = [p for p in (printed or {}).get("problems", []) if isinstance(p, str)]
@@ -1409,6 +1413,7 @@ def _manifest(version: Path, members: list[tuple[Path, str]], verified: list[dic
         "date_utc": _utc_now(),
         "made_by": "cadkit.py export --zip",
         "bodies": bodies,
+        "references": [n for n in report.get("bodies", {}) if _is_ref(n)],
         "editable_step": editable,
         "print": None if printed is None else {"checked": printed.get("version"), "bed_mm": printed.get("bed_mm"), "settings": slicer.get("settings"), "filament_g": slicer.get("filament_g"), "time": slicer.get("time")},
         "checks": {
@@ -1453,7 +1458,8 @@ def cmd_export(args) -> int:
     version = _version_root(Path(args.path))
     if not (args.step or args.threemf or args.zip):
         raise Unusable("choose --step, --3mf, --zip or several.")
-    meshes = _load_meshes(version)
+    every = _load_meshes(version)
+    meshes = _made(every, version)
     written = []
     if args.step:
         for name, mesh in meshes.items():
@@ -1475,8 +1481,8 @@ def cmd_export(args) -> int:
     verified = []
     for sub in ("", "print", "test"):
         layout = _read_json(version / sub / "report.json")
-        for info in (layout or {}).get("bodies", {}).values():
-            if isinstance(info, dict) and "error" not in info and isinstance(info.get("file"), str) and ARCNAME.fullmatch(f"{sub}/{info['file']}".lstrip("/")):
+        for name, info in (layout or {}).get("bodies", {}).items():
+            if isinstance(info, dict) and "error" not in info and isinstance(info.get("file"), str) and ARCNAME.fullmatch(f"{sub}/{info['file']}".lstrip("/")) and not _is_ref(name):
                 verified.append(_verify_stl(version / sub / info["file"], info, f"{sub}/{info['file']}".lstrip("/")))
     for name, mesh in meshes.items():
         path = version / f"{name}.step"
@@ -1498,6 +1504,8 @@ def cmd_export(args) -> int:
     _write_json(version / "export.json", {"version": version.name, "written": written, "verified": verified, "zip": zipped, "mismatches": len(failed)})
 
     print(f"{version.name}: wrote {', '.join(written) or 'nothing'} in {version}")
+    if len(every) > len(meshes):
+        print(f"  references, not exported: {', '.join(n for n in every if n not in meshes)}")
     good = [v["file"] for v in verified if v["ok"]] + ([zipped["file"]] if zipped and zipped["ok"] else [])
     if good:
         print(f"  read back as written: {', '.join(good[:12])}" + (f" and {len(good) - 12} more" if len(good) > 12 else ""))
@@ -1685,11 +1693,12 @@ def cmd_guide(args) -> int:
     version = _version_root(Path(args.path))
     steps, steps_cut = _read_steps(Path(args.steps).resolve()) if args.steps else (None, False)
     report = _load_report(version)
-    meshes = _load_meshes(version)
+    every = _load_meshes(version)
+    meshes = _made(every, version)
     colours = _colours(report)
     layout_report = _read_json(version / "print" / "report.json")
     try:
-        layout = _load_meshes(version / "print") if layout_report else {}
+        layout = {n: m for n, m in _load_meshes(version / "print").items() if not _is_ref(n)} if layout_report else {}
     except Unusable:
         layout = {}
     printed = _read_json(version / "print" / "print.json") or _read_json(version / "print.json")
@@ -1709,6 +1718,8 @@ def cmd_guide(args) -> int:
         notes.append(f"steps.md was cut to {MAX_STEPS} steps of at most {MAX_STEP_CHARS} characters")
     if not layout:
         notes.append("no print layout: each body page shows the body as assembled")
+    if len(every) > len(meshes):
+        notes.append(f"references left out of the guide, not made: {', '.join(n for n in every if n not in meshes)}")
 
     target = version / "guide.pdf"
     partial = version / ".guide.pdf.partial"
@@ -1730,6 +1741,8 @@ def cmd_guide(args) -> int:
             # Parts: one row per body; the slicer's grams are for the whole plate.
             rows = []
             for name, info in report.get("bodies", {}).items():
+                if _is_ref(name):
+                    continue
                 if not isinstance(info, dict) or "error" in info:
                     rows.append([name, "render error", "", ""])
                     continue
@@ -1990,10 +2003,12 @@ def cmd_testpiece(args) -> int:
     unknown = [n for n in named if n not in meshes]
     if unknown:
         raise Unusable(f"no body {unknown[0]!r} in {version.name}; its bodies are {', '.join(meshes)}.")
+    if any(_is_ref(n) for n in named):
+        raise Unusable(f"{next(n for n in named if _is_ref(n))} is a reference ({REF_PREFIX}...): it is never printed, so it has no test piece.")
     where = _fmt_box(lo, hi)
     box = m3d.Manifold.cube([hi[i] - lo[i] for i in range(3)]).translate(lo)
     pieces, missed = {}, []
-    for name in named or list(meshes):
+    for name in named or list(_made(meshes, version)):
         solid = _to_manifold(name, meshes[name])
         piece = solid ^ box
         if piece.is_empty() or piece.volume() < 1e-6:
@@ -2254,7 +2269,13 @@ def cmd_render_checked(args) -> int:
 # ---------------------------------------------------------------- spec
 
 
-SPEC_KEYS = {"id", "body", "assembly", "size", "tolerance", "min_size", "max_size", "shells", "closed", "volume_mm3", "max_mass_g", "note"}
+SPEC_KEYS = {
+    "id", "body", "assembly", "pair", "size", "tolerance", "min_size", "max_size", "shells", "closed", "volume_mm3", "max_mass_g",
+    "through_holes", "holes", "at", "exact", "gap", "pose", "note",
+}  # fmt: skip
+SPEC_CHECKS = {"size", "min_size", "max_size", "shells", "closed", "volume_mm3", "max_mass_g", "through_holes", "holes", "gap"}
+#: What one body has and the assembly or a pair does not.
+SPEC_BODY_ONLY = {"shells", "closed", "volume_mm3", "through_holes", "holes", "at", "exact"}
 
 
 def _spec_number(value, where: str) -> float:
@@ -2289,22 +2310,33 @@ def _read_spec(path: Path) -> list[dict]:
         if not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", rid) or rid in seen:
             raise Unusable(f"{where}.id is a short unique name, like R3.")
         seen.add(rid)
-        if (item.get("assembly") is True) == isinstance(item.get("body"), str):
-            raise Unusable(f'{where} ({rid}): name one "body", or set "assembly": true for all bodies together.')
-        if not set(item) & {"size", "min_size", "max_size", "shells", "closed", "volume_mm3", "max_mass_g"}:
-            raise Unusable(f"{where} ({rid}) checks nothing: give size, min_size, max_size, shells, closed, volume_mm3 or max_mass_g.")
-        if item.get("assembly") is True and set(item) & {"shells", "closed", "volume_mm3"}:
-            raise Unusable(f"{where} ({rid}): shells, closed and volume_mm3 belong to one body.")
+        if [item.get("assembly") is True, isinstance(item.get("body"), str), "pair" in item].count(True) != 1:
+            raise Unusable(f'{where} ({rid}): name one "body", set "assembly": true for all bodies together, or give a "pair" of bodies.')
+        if not set(item) & SPEC_CHECKS:
+            raise Unusable(f"{where} ({rid}) checks nothing: give {', '.join(sorted(SPEC_CHECKS))}.")
+        if not isinstance(item.get("body"), str) and set(item) & SPEC_BODY_ONLY:
+            raise Unusable(f"{where} ({rid}): {', '.join(sorted(set(item) & SPEC_BODY_ONLY))} belong to one body.")
+        if ("pair" in item) != ("gap" in item) or ("pose" in item and "pair" not in item):
+            raise Unusable(f'{where} ({rid}): a "gap" and its "pose" go with a "pair" of bodies, like "pair": ["lid", "box"], "gap": [0.2, 0.35].')
+        if "pair" in item and set(item) & {"size", "min_size", "max_size", "max_mass_g"}:
+            raise Unusable(f"{where} ({rid}): a pair checks its gap only; give sizes on a body or the assembly.")
+        _check_spec_extras(item, where)
     return items
 
 
-def _spec_lines(item: dict, report: dict) -> list[tuple[bool, str]]:
-    """(passed, text) per check of one requirement, against the bodies as report.json measured them."""
+def _spec_lines(item: dict, report: dict, version: Path | None = None, cache: dict | None = None) -> list[tuple[bool, str]]:
+    """(passed, text) per check of one requirement, against the bodies as report.json measured them; holes from the
+    body's mesh, a pair's gap from report.json as modelled or from check.json for a pose."""
     rid = item["id"]
+    cache = {} if cache is None else cache
+    if "pair" in item:
+        return _spec_gap_lines(item, report, version)
     bodies = {n: i for n, i in report.get("bodies", {}).items()}
     if item.get("assembly"):
-        good = [i for i in bodies.values() if "error" not in i]
-        if not good or len(good) != len(bodies):
+        # The assembly is what gets made: a ref_ body stands for a real object and counts in no size or mass.
+        made = {n: i for n, i in bodies.items() if not _is_ref(n)}
+        good = [i for i in made.values() if "error" not in i]
+        if not good or len(good) != len(made):
             return [(False, f"{rid} assembly: a body did not render, so the assembly is not measured")]
         lo = [min(i["min_mm"][k] for i in good) for k in range(3)]
         hi = [max(i["max_mm"][k] for i in good) for k in range(3)]
@@ -2345,6 +2377,10 @@ def _spec_lines(item: dict, report: dict) -> list[tuple[bool, str]]:
         most = _spec_number(item["max_mass_g"], f"{rid}.max_mass_g")
         got = info.get("solid_mass_g_pla")
         out.append((got is not None and got <= most, f"{rid} {name} ~{got if got is not None else 'unknown'} g solid PLA (want at most {most:g}; the slicer's grams at 15% infill are lower)"))
+    if "through_holes" in item:
+        out.append(_spec_through_holes(item, name, info, version, cache))
+    if "holes" in item:
+        out += _spec_hole_lines(item, name, info, version, cache)
     return out
 
 
@@ -2352,7 +2388,8 @@ def cmd_spec(args) -> int:
     version = _version_root(Path(args.path))
     report = _load_report(version)
     items = _read_spec(Path(args.spec).resolve())
-    lines = [(item, passed, text) for item in items for passed, text in _spec_lines(item, report)]
+    cache: dict = {}
+    lines = [(item, passed, text) for item in items for passed, text in _spec_lines(item, report, version, cache)]
     failed = sorted({item["id"] for item, passed, _ in lines if not passed})
     _write_json(version / "spec.json", {"version": version.name, "spec_file": args.spec, "results": [{"id": i["id"], "passed": p, "line": t} for i, p, t in lines], "failed": failed})
     print(f"{version.name}: {len(items)} requirements, {len(lines)} checks, sizes as modelled (assembled), against {args.spec}")
@@ -2449,26 +2486,37 @@ def _corners(points: list) -> list:
     return ring
 
 
-def _hole_text(hole) -> str:
-    """A hole as OpenSCAD drew it: a circle of $fn sides by the d in the file, a polygon with its width across flats, or a slot."""
+def _hole_facts(hole) -> dict:
+    """A hole as OpenSCAD drew it: its centre and the d in the file (a circle of $fn sides, a polygon with its width
+    across flats, a round outline of about that d), or a slot's sides and no d."""
     from shapely.geometry import Polygon
 
     shape = Polygon(hole)
-    cu, cv = round(shape.centroid.x, 3) + 0.0, round(shape.centroid.y, 3) + 0.0
+    centre = (round(shape.centroid.x, 3) + 0.0, round(shape.centroid.y, 3) + 0.0)
     corners = _corners(list(shape.exterior.coords)[:-1])
-    reach = [math.dist(p, (cu, cv)) for p in corners]
+    reach = [math.dist(p, centre) for p in corners]
     if len(corners) >= 5 and max(reach) - min(reach) <= 0.02 * max(reach):
         # A regular polygon: cylinder(d = D, $fn = N) puts its corners on the circle of diameter D.
         if len(corners) > 12:
-            return f"d{2 * max(reach):.2f} at ({cu:.1f}, {cv:.1f})"
-        flats = 2 * max(reach) * math.cos(math.pi / len(corners))
-        return f"d{2 * max(reach):.2f} {len(corners)}-sided, {flats:.2f} across flats, at ({cu:.1f}, {cv:.1f})"
+            return {"kind": "round", "d": 2 * max(reach), "centre": centre}
+        return {"kind": "polygon", "d": 2 * max(reach), "sides": len(corners), "flats": 2 * max(reach) * math.cos(math.pi / len(corners)), "centre": centre}
     roundness = 4 * math.pi * shape.area / shape.length**2 if shape.length else 0
     if roundness >= 0.9:
-        return f"about d{2 * math.sqrt(shape.area / math.pi):.2f} at ({cu:.1f}, {cv:.1f})"
+        return {"kind": "about", "d": 2 * math.sqrt(shape.area / math.pi), "centre": centre}
     box = shape.minimum_rotated_rectangle.exterior.coords
-    sides = sorted((_r(math.dist(box[k], box[k + 1]), 1) for k in range(2)), reverse=True)
-    return f"{' x '.join(f'{s:g}' for s in sides)} slot at ({cu:.1f}, {cv:.1f})"
+    return {"kind": "slot", "d": None, "slot": sorted((_r(math.dist(box[k], box[k + 1]), 1) for k in range(2)), reverse=True), "centre": centre}
+
+
+def _hole_text(hole) -> str:
+    facts = _hole_facts(hole)
+    at = f"at ({facts['centre'][0]:.1f}, {facts['centre'][1]:.1f})"
+    if facts["kind"] == "round":
+        return f"d{facts['d']:.2f} {at}"
+    if facts["kind"] == "polygon":
+        return f"d{facts['d']:.2f} {facts['sides']}-sided, {facts['flats']:.2f} across flats, {at}"
+    if facts["kind"] == "about":
+        return f"about d{facts['d']:.2f} {at}"
+    return f"{' x '.join(f'{s:g}' for s in facts['slot'])} slot {at}"
 
 
 def cmd_section(args) -> int:
@@ -2695,6 +2743,8 @@ def cmd_orient(args) -> int:
     meshes = _load_meshes(version)
     if args.body not in meshes:
         raise Unusable(f"no body {args.body!r}; bodies are {list(meshes)}.")
+    if _is_ref(args.body):
+        raise Unusable(f"{args.body} is a reference ({REF_PREFIX}...): it stands for a real object and is never printed, so it has no way down.")
     if not 1 <= args.top <= 10:
         raise Unusable("--top is 1 to 10.")
     mesh = meshes[args.body]
@@ -2809,7 +2859,9 @@ MIN_TIP_ANGLE_DEG = 5.0
 def _stability(args, version: Path, meshes: dict) -> int:
     np, _ = _lazy_imports()
     bodies = list(meshes)
-    unweighed = [name for name, mesh in meshes.items() if not mesh.is_volume]
+    # A reference is a real object of its own weight, not PLA: give that weight with --load ref_<name>@x,y,z:N.
+    weighed = _made(meshes, version)
+    unweighed = [name for name, mesh in weighed.items() if not mesh.is_volume]
     if unweighed:
         # An open mesh has no volume, so no weight: leaving it out would judge a different object.
         print(f"{_label(version)}: stability not checked: {', '.join(unweighed)} is not a closed solid, so its weight and centre of mass are unknown; fix the render first")
@@ -2819,7 +2871,7 @@ def _stability(args, version: Path, meshes: dict) -> int:
     rows = []
     for pose in poses["poses"]:
         for label, matrices in _pose_states(pose, bodies):
-            margin, angle, centre, area = _stability_state(meshes, matrices, loads, np)
+            margin, angle, centre, area = _stability_state(weighed, matrices, loads, np)
             rows.append({"pose": pose["name"], "state": label, "margin_mm": _r(margin, 2), "tip_angle_deg": _r(angle, 1), "centre_of_mass_mm": centre, "footprint_mm2": _r(area, 1)})
     _write_json(version / "stability.json", {"version": version.name, "loads": loads, "results": rows})
     # Under 5 degrees of tilt a nudge knocks it over: a faceted ball or roller stands on one narrow facet.
@@ -2850,6 +2902,244 @@ def cmd_check_all(args) -> int:
     meshes = _load_meshes(version)
     code = cmd_check(args) if len(meshes) > 1 else 0
     return max(code, _stability(args, version, meshes))
+
+
+# ---------------------------------------------------------------- reference bodies and shells
+
+# A body named ref_<name> stands for a real object the part must fit (the tablet a stand holds, a screw, a plug, room
+# for a finger or a cable): render, check, views, section and spec treat it as a body; print, export, guide, orient,
+# testpiece and every mass, gram and time leave it out, because nobody makes it.
+REF_PREFIX = "ref_"
+MAX_SHELLS_SHOWN = 4
+MAX_SHELLS_KEPT = 10
+
+
+def _is_ref(name: str) -> bool:
+    return name.startswith(REF_PREFIX)
+
+
+def _made_names(names: list[str]) -> list[str]:
+    """The bodies that are made, in order; every name when each one is a reference, so a render still draws something."""
+    return [name for name in names if not _is_ref(name)] or names
+
+
+def _made(meshes: dict, version: Path) -> dict:
+    """The bodies that are made: the references left out."""
+    made = {name: mesh for name, mesh in meshes.items() if not _is_ref(name)}
+    if not made:
+        raise Unusable(f"every body in {_label(version)} is a reference ({REF_PREFIX}...): nothing in it is made, printed or exported.")
+    return made
+
+
+def _volume_text(name: str, info: dict) -> str:
+    """What the render summary says of a body's volume: its solid PLA mass, or that it is a reference and not made."""
+    if "volume_mm3" not in info:
+        return "NOT A CLOSED SOLID (volume unknown)" + (", reference, not printed" if _is_ref(name) else "")
+    if _is_ref(name):
+        return f"vol {info['volume_mm3']:g} mm3, reference, not printed"
+    return f"vol {info['volume_mm3']:g} mm3, ~{info['solid_mass_g_pla']:g} g solid PLA"
+
+
+def _shell_genus(shell) -> int | None:
+    """The genus of one closed shell from its Euler characteristic V - E + F = 2 - 2g; None when the surface is not one closed manifold."""
+    np, _ = _lazy_imports()
+    chi = len(np.unique(shell.faces)) - len(shell.edges_unique) + len(shell.faces)
+    # A pinched vertex or a surface touching itself gives an odd or negative count: no hole count is honest then.
+    return None if chi > 2 or (2 - chi) % 2 else (2 - chi) // 2
+
+
+def _shell_facts(mesh, shells) -> dict:
+    """A body's through-holes (the genus of its closed surface, summed over its shells) and, when it is in pieces,
+    each shell's volume and box, largest first: a negative volume is a sealed void, an open shell has none."""
+    facts = {}
+    if mesh.is_watertight and all(shell.is_watertight for shell in shells):
+        genus = [_shell_genus(shell) for shell in shells]
+        if None not in genus:
+            facts["through_holes"] = int(sum(genus))
+    if len(shells) > 1:
+        listed = []
+        for shell in shells:
+            lo, hi = shell.bounds
+            volume = float(shell.volume) if shell.is_watertight else None
+            listed.append({"volume_mm3": None if volume is None else _r(volume, 1), "min_mm": [_r(v, 2) for v in lo], "max_mm": [_r(v, 2) for v in hi], "box_mm3": float((hi - lo).prod())})
+        listed.sort(key=lambda s: (-abs(s["volume_mm3"]) if s["volume_mm3"] is not None else 0.0, -s["box_mm3"]))
+        facts["shell_list"] = [{k: v for k, v in s.items() if k != "box_mm3"} for s in listed[:MAX_SHELLS_KEPT]]
+    return facts
+
+
+def _shell_lines(info: dict) -> str:
+    """The render summary's lines under a body in pieces: where each shell is, largest first, so the stray one can be found."""
+    listed = [s for s in info.get("shell_list") or [] if isinstance(s, dict)]
+    if len(listed) < 2:
+        return ""
+    texts = []
+    for shell in listed[:MAX_SHELLS_SHOWN]:
+        volume = shell.get("volume_mm3")
+        kind = "open shell" if volume is None else (f"void {-volume:g} mm3" if volume < 0 else f"{volume:g} mm3")
+        texts.append(f"{kind} at {_fmt_box(shell['min_mm'], shell['max_mm'])}")
+    more = int(info.get("shells", len(listed))) - len(texts)
+    lines = "\n    shells, largest first: " + "; ".join(texts[:2])
+    if len(texts) > 2:
+        lines += "\n      " + "; ".join(texts[2:])
+    return lines + (f"; and {more} more" if more > 0 else "")
+
+
+# ---------------------------------------------------------------- spec: holes, through-holes and gaps
+
+HOLE_TOLERANCE_MM = 0.2
+PLANE = re.compile(r"\s*([xyz])\s*=\s*(-?\d+(?:\.\d+)?)\s*")
+
+
+def _spec_plane(text, where: str) -> tuple[str, float]:
+    match = PLANE.fullmatch(text) if isinstance(text, str) else None
+    if not match:
+        raise Unusable(f'{where} is one plane, like "z=3".')
+    return match.group(1), float(match.group(2))
+
+
+def _check_spec_extras(item: dict, where: str) -> None:
+    """The keys of a hole, through-hole or gap requirement, checked before anything is measured."""
+    rid = item["id"]
+    if "through_holes" in item:
+        count = item["through_holes"]
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise Unusable(f"{where} ({rid}).through_holes is a whole number, 0 or more.")
+    if ("holes" in item) != ("at" in item):
+        raise Unusable(f'{where} ({rid}): holes go with the plane they are cut by, "at": "z=3".')
+    if "exact" in item and ("holes" not in item or not isinstance(item["exact"], bool)):
+        raise Unusable(f"{where} ({rid}).exact is true or false, beside holes.")
+    if "holes" in item:
+        _spec_plane(item["at"], f"{where} ({rid}).at")
+        holes = item["holes"]
+        if not isinstance(holes, list) or not holes:
+            raise Unusable(f'{where} ({rid}).holes is a list like [{{"d": 3.4, "centre": [32, 17]}}].')
+        for hole in holes:
+            if not isinstance(hole, dict) or set(hole) - {"d", "centre"} or "d" not in hole:
+                raise Unusable(f'{where} ({rid}).holes: each hole is {{"d": 3.4}}, with "centre": [u, v] in the plane\'s two axes if its place matters.')
+            if _spec_number(hole["d"], f"{rid}.holes.d") <= 0:
+                raise Unusable(f"{where} ({rid}).holes.d must be more than 0.")
+            if "centre" in hole and not (isinstance(hole["centre"], list) and len(hole["centre"]) == 2):
+                raise Unusable(f"{where} ({rid}).holes.centre is two numbers, the plane's two axes in the order section prints them.")
+            for value in hole.get("centre", []):
+                _spec_number(value, f"{rid}.holes.centre")
+    if "pair" in item:
+        pair = item["pair"]
+        if not (isinstance(pair, list) and len(pair) == 2 and all(isinstance(b, str) for b in pair) and pair[0] != pair[1]):
+            raise Unusable(f'{where} ({rid}).pair is two different bodies, like ["lid", "box"].')
+        gap = item.get("gap")
+        if not (isinstance(gap, list) and len(gap) == 2):
+            raise Unusable(f'{where} ({rid}): a pair takes its allowed gap as [least, most] in mm, like "gap": [0.2, 0.35].')
+        least, most = (_spec_number(v, f"{rid}.gap") for v in gap)
+        if least < 0 or most < least:
+            raise Unusable(f"{where} ({rid}).gap is [least, most], 0 <= least <= most.")
+        if "pose" in item and (not isinstance(item["pose"], str) or not item["pose"]):
+            raise Unusable(f"{where} ({rid}).pose is the name of a pose in poses.json.")
+
+
+def _spec_mesh(version: Path | None, name: str, info: dict, cache: dict):
+    """A body's mesh for a requirement that needs more than report.json: loaded once per spec run."""
+    if name not in cache:
+        if version is None or not isinstance(info.get("file"), str):
+            raise Unusable(f"{name}: no mesh to measure the holes of.")
+        _, trimesh = _lazy_imports()
+        cache[name] = trimesh.load(version / info["file"], force="mesh", process=True)
+    return cache[name]
+
+
+def _spec_hole_lines(item: dict, name: str, info: dict, version: Path | None, cache: dict) -> list[tuple[bool, str]]:
+    """Each listed hole matched by its d, and its centre when given, to a hole the plane cuts; with exact, no other of a listed d."""
+    rid = item["id"]
+    axis, value = _spec_plane(item["at"], f"{rid}.at")
+    plane = f"{axis}={value:g}"
+    tolerance = _spec_number(item.get("tolerance", HOLE_TOLERANCE_MM), f"{rid}.tolerance")
+    regions = _section_regions(_spec_mesh(version, name, info, cache), axis, value)
+    if not regions:
+        return [(False, f"{rid} {name} @ {plane}: the plane cuts nothing of the body, so no hole is found")]
+    found = [(_hole_facts(h), _hole_text(h)) for p in regions for h in p.interiors]
+    used, out = set(), []
+    for hole in item["holes"]:
+        d = float(hole["d"])
+        centre = hole.get("centre")
+        want = f"hole d{d:g}" + (f" at ({centre[0]:g}, {centre[1]:g})" if centre else "")
+
+        def off(facts):
+            return math.dist(facts["centre"], centre) if centre else 0.0
+
+        fits = [i for i, (facts, _) in enumerate(found) if i not in used and facts["d"] is not None and abs(facts["d"] - d) <= tolerance + 1e-6 and off(facts) <= tolerance + 1e-6]
+        if fits:
+            best = min(fits, key=lambda i: (off(found[i][0]), abs(found[i][0]["d"] - d)))
+            used.add(best)
+            out.append((True, f"{rid} {name} {want} @ {plane}: {found[best][1]}"))
+            continue
+        near = sorted(range(len(found)), key=lambda i: (off(found[i][0]), abs((found[i][0]["d"] or 0) - d)))
+        hint = f"nearest {found[near[0]][1]}" if near else "the cut has no hole"
+        out.append((False, f"{rid} {name} {want} @ {plane}: none within {tolerance:g} mm ({hint})"))
+    if item.get("exact"):
+        sizes = [float(hole["d"]) for hole in item["holes"]]
+        extra = [text for i, (facts, text) in enumerate(found) if i not in used and facts["d"] is not None and any(abs(facts["d"] - d) <= tolerance + 1e-6 for d in sizes)]
+        out += [(False, f"{rid} {name} extra hole {text} @ {plane}: not listed") for text in extra]
+        if not extra:
+            out.append((True, f"{rid} {name} no other hole of a listed d @ {plane}"))
+    return out
+
+
+def _spec_through_holes(item: dict, name: str, info: dict, version: Path | None, cache: dict) -> tuple[bool, str]:
+    rid, want = item["id"], int(item["through_holes"])
+    got = info.get("through_holes")
+    if got is None and "volume_mm3" in info and version is not None:
+        mesh = _spec_mesh(version, name, info, cache)  # a version rendered before cadkit counted them
+        got = _shell_facts(mesh, mesh.split(only_watertight=False)).get("through_holes")
+    if got is None:
+        return (False, f"{rid} {name} through-holes not counted: the body is not a closed solid, or its surface touches itself (want {want})")
+    return (got == want, f"{rid} {name} {got} through-hole(s) (want {want})")
+
+
+def _spec_gap_lines(item: dict, report: dict, version: Path | None) -> list[tuple[bool, str]]:
+    """The smallest gap of a pair against its allowed range: as modelled from report.json, or over a pose's states from check.json."""
+    rid, (a, b) = item["id"], item["pair"]
+    least, most = (float(v) for v in item["gap"])
+    want = f"want {least:g} to {most:g}"
+    bodies = report.get("bodies", {})
+    missing = [n for n in (a, b) if n not in bodies]
+    if missing:
+        return [(False, f"{rid} {a} / {b}: no body {missing[0]}; bodies are {sorted(bodies)}")]
+    pose = item.get("pose")
+    if pose is None:
+        assembled = report.get("assembled")
+        if not isinstance(assembled, dict):
+            return [(False, f"{rid} {a} / {b} gap not measured as modelled: both must render as closed solids ({want})")]
+        states = [("as modelled", assembled.get("clashes", []), assembled.get("gaps", []))]
+        label = "as modelled"
+    else:
+        check = _read_json(version / "check.json") if version is not None else None
+        if not check:
+            return [(False, f"{rid} {a} / {b} at [{pose}]: no check.json in this version; run cadkit.py check with --poses first")]
+        results = [r for r in check.get("results", []) if isinstance(r, dict) and r.get("pose") == pose]
+        if not results:
+            names = sorted({str(r.get("pose")) for r in check.get("results", []) if isinstance(r, dict)})
+            return [(False, f"{rid} {a} / {b}: no pose {pose!r} in check.json; its poses are {names}")]
+        states = [(r.get("state"), r.get("clashes", []), r.get("gaps", [])) for r in results]
+        label = pose
+    pair, clash, smallest, measured = {a, b}, None, None, False
+    for state, clashes, gaps in states:
+        for c in clashes:
+            if isinstance(c, dict) and set(c.get("pair", [])) == pair and (clash is None or c.get("overlap_mm3", 0) > clash[0].get("overlap_mm3", 0)):
+                clash = (c, state)
+        for g in gaps:
+            if isinstance(g, dict) and set(g.get("pair", [])) == pair:
+                measured = True
+                if isinstance(g.get("min_gap_mm"), (int, float)) and (smallest is None or g["min_gap_mm"] < smallest[0]):
+                    smallest = (float(g["min_gap_mm"]), state)
+    if clash:
+        return [(False, f"{rid} {a} / {b} overlap {clash[0].get('overlap_mm3')} mm3 at [{clash[1]}] (want a gap of {least:g} to {most:g})")]
+    if not measured:
+        return [(False, f"{rid} {a} / {b} gap not measured at [{label}]: the pair is under ignore in poses.json ({want})")]
+    if smallest is None:
+        return [(False, f"{rid} {a} / {b} gap at [{label}] is farther than the search reaches (2 mm, or 4 x --clearance): too loose to measure ({want})")]
+    gap, state = smallest
+    passed = least - 1e-6 <= gap <= most + 1e-6
+    verdict = "" if passed else (": too tight" if gap < least else ": too loose")
+    return [(passed, f"{rid} {a} / {b} gap {gap:g} mm at [{state}] ({want}){verdict}")]
 
 
 # ---------------------------------------------------------------- main

@@ -1,7 +1,8 @@
 """The cad-modeling worked example and the CadQuery page run as written.
 
 references/example.md quotes a model, its poses, the cadkit commands and the
-lines cadkit prints; references/cadquery.md quotes a CadQuery template that
+lines cadkit prints, then a round part (a knob) with its spec.json and the
+spec lines it gets; references/cadquery.md quotes a CadQuery template that
 rebuilds the example's lid. A page whose model no longer renders, or that
 quotes a line cadkit no longer prints, teaches the model a wrong answer to
 expect. The offline tests read the pages and cadkit's source; the end-to-end
@@ -16,6 +17,7 @@ import argparse
 import ast
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -60,9 +62,18 @@ def _blocks(path: Path, language: str) -> list[str]:
     return re.findall(rf"```{language}\n(.*?)```", _read(path), flags=re.DOTALL)
 
 
-def _quoted_lines(path: Path) -> list[str]:
-    """The lines a page quotes as cadkit's output: every line of its text blocks."""
-    return [line.rstrip() for block in _blocks(path, "text") for line in block.splitlines() if line.strip()]
+#: Where example.md's round part starts: the box's lines come before it, the knob's after.
+ROUND = "## A round part"
+
+
+def _quoted_lines(path: Path, part: str | None = None) -> list[str]:
+    """The lines a page quotes as cadkit's output: every line of its text blocks, or those of example.md's box or knob."""
+    text = _read(path)
+    if part is not None:
+        box, knob = text.split(ROUND, 1)
+        text = box if part == "box" else knob
+    blocks = re.findall(r"```text\n(.*?)```", text, flags=re.DOTALL)
+    return [line.rstrip() for block in blocks for line in block.splitlines() if line.strip()]
 
 
 def _cadkit_commands(path: Path) -> list[list[str]]:
@@ -102,8 +113,8 @@ PARSER = _parser()
 
 
 def test_the_example_holds_one_model_one_poses_file_and_the_loop_on_absolute_paths():
-    (model,) = _blocks(EXAMPLE, "openscad")
-    (poses,) = _blocks(EXAMPLE, "json")
+    model, _knob = _blocks(EXAMPLE, "openscad")
+    poses, _spec = _blocks(EXAMPLE, "json")
     bodies = cadkit._bodies_of(model, None)
     assert bodies == ["box", "lid"]
     assert set(re.findall(r'part == "([^"]+)"', model)) - {"all"} == set(bodies)
@@ -127,6 +138,19 @@ def test_the_poses_are_ones_cadkit_accepts(tmp_path):
     path.write_text(_blocks(EXAMPLE, "json")[0])
     poses = cadkit._read_poses(path, ["box", "lid"])
     assert poses["poses"][1]["sweep"]["steps"] == 11
+
+
+def test_the_round_example_is_turned_and_its_spec_counts_its_holes(tmp_path):
+    """Every example a box taught a model to build round flanges as boxes; one round example fixed it (FORK.md §61)."""
+    knob = _blocks(EXAMPLE, "openscad")[1]
+    assert cadkit._bodies_of(knob, None) == ["knob"]
+    assert "rotate_extrude()" in knob and "cylinder(" in knob and "cube(" not in knob
+    # Its sizes carry their ranges and its count is held whole, as openscad.md teaches.
+    assert re.search(r"^flutes = \d+;\s*// \[\d+:1:\d+\]", knob, flags=re.MULTILINE) and "flutes == floor(flutes)" in knob
+    path = tmp_path / "spec.json"
+    path.write_text(_blocks(EXAMPLE, "json")[1])
+    items = cadkit._read_spec(path)
+    assert {key for item in items for key in item} >= {"through_holes", "holes", "at", "exact"}
 
 
 @pytest.mark.parametrize("page", [EXAMPLE, CADQUERY], ids=lambda path: path.name)
@@ -204,8 +228,30 @@ def test_the_example_renders_checks_and_breaks_as_the_page_says(tmp_path, capsys
     assert code == 2 and "Assertion '(slip > 0)' failed" in out, out
     outputs.append(out)
     answers = _normal("\n".join(outputs), tmp_path)
-    for line in _quoted_lines(EXAMPLE):
+    for line in _quoted_lines(EXAMPLE, "box"):
         assert _normal(line, tmp_path) in answers, f"example.md quotes a line cadkit did not print: {line}"
+
+
+@needs_cad
+def test_the_round_example_renders_and_spec_catches_the_bore_through_the_top(tmp_path, capsys):
+    work = tmp_path / "workspace" / "knob"
+    work.mkdir(parents=True)
+    (work / "model.scad").write_text(_blocks(EXAMPLE, "openscad")[1])
+    (work / "spec.json").write_text(_blocks(EXAMPLE, "json")[1])
+    design = tmp_path / "outputs" / "knob"
+    outputs = []
+    for define, render_code, spec_code in (([], 0, 0), (["-D", "cap_t=-1"], 0, 1)):
+        code, out = _run(capsys, "render", work / "model.scad", "--design", design, *define)
+        assert code == render_code, out
+        outputs.append(out)
+        code, out = _run(capsys, "spec", design, "--spec", work / "spec.json")
+        assert code == spec_code, out
+        outputs.append(out)
+    answers = "\n".join(outputs)
+    for line in _quoted_lines(EXAMPLE, "knob"):
+        assert line in answers, f"example.md quotes a line cadkit did not print: {line}"
+    # The page's arithmetic: a 6.3 mm bore through 2 mm more takes pi d^2 t / 4.
+    assert f"vol -{math.pi * 6.3**2 * 2 / 4:.1f} mm3" in answers
 
 
 @needs_cad
