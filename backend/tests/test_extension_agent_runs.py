@@ -143,6 +143,7 @@ async def runtime(host, monkeypatch, tmp_path):
     from deerflow_extension_api.agent_runs import AGENT_RUNS_CONTEXT_KEY
     from langchain_core.messages import AIMessage
     from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.config import get_config
     from langgraph.graph import MessagesState
     from langgraph.runtime import Runtime
     from langgraph.store.memory import InMemoryStore
@@ -169,6 +170,8 @@ async def runtime(host, monkeypatch, tmp_path):
     set_app_config(AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}}))
     entered = asyncio.Event()
     handles = []
+    #: Set by a test to end a run that answers "hold".
+    state.release_hold = asyncio.Event()
 
     async def answer(state: MessagesState, runtime: Runtime):
         handles.append(runtime.context.get(AGENT_RUNS_CONTEXT_KEY))
@@ -176,8 +179,14 @@ async def runtime(host, monkeypatch, tmp_path):
         if prompt == "wait":
             entered.set()
             await asyncio.Event().wait()
+        if prompt == "hold":
+            entered.set()
+            await request.app.state.release_hold.wait()
         if prompt == "approve":
             prompt = interrupt({"question": "Continue?"})
+        if prompt == "steps":
+            # The step budget LangGraph runs this invocation with.
+            prompt = f"steps={get_config().get('recursion_limit')}"
         if prompt.startswith("write:"):
             # A model that writes an output and never calls present_files.
             from deerflow.config.paths import get_paths
@@ -523,6 +532,94 @@ async def test_start_rejects_stream_modes_outside_the_extension_subset(runtime, 
         await runs.start(thread_id=thread, input={"messages": []}, stream_mode=stream_mode)
     assert rejected.value.status_code == 422
     admit.assert_not_called()
+
+
+async def _steps(runs, thread, run):
+    """The step budget the run's graph ran with, as its answer reports it."""
+    done = await runs.wait(thread_id=thread, run_id=run.run_id, timeout=5)
+    assert done.status == "success", done
+    return (await runs.get_state(thread_id=thread))["values"]["messages"][-1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_start_asks_for_a_step_budget_that_admission_treats_as_a_chat_runs(runtime):
+    """API 0.2.18: ``recursion_limit`` is the run's config, so the chat's clamp and the Double Plus Ultracode lift apply."""
+    from deerflow.config.run_limit_overrides import UNLIMITED_STEPS
+
+    runs, state, _, _, _ = runtime
+    runs = runs.for_plugin("designs-fixture")
+    thread = await runs.create_thread(thread_id="step-budget")
+    steps = {"messages": [{"role": "user", "content": "steps"}]}
+    # None keeps the host default (config.yaml's recursion_limit, 250 here).
+    assert await _steps(runs, thread, await runs.start(thread_id=thread, input=steps)) == "answer:steps=250"
+    asked = await runs.start(thread_id=thread, input=steps, recursion_limit=1000)
+    assert await _steps(runs, thread, asked) == "answer:steps=1000"
+    # The admitted request keeps it as a chat run's: in config, not in context.
+    record = await state.run_store.get(asked.run_id)
+    assert record["kwargs"]["config"] == {"recursion_limit": 1000}
+    # Above max_recursion_limit (1000 here) it is clamped, as a chat's is.
+    assert await _steps(runs, thread, await runs.start(thread_id=thread, input=steps, recursion_limit=5000)) == "answer:steps=1000"
+    # Double Plus Ultracode runs until done, whatever was asked.
+    unlimited = await runs.start(thread_id=thread, input=steps, context={"mode": "double_ultracode"}, recursion_limit=1000)
+    assert await _steps(runs, thread, unlimited) == f"answer:steps={UNLIMITED_STEPS}"
+
+
+@pytest.mark.asyncio
+async def test_a_resume_runs_on_its_own_step_budget_and_a_queued_input_on_its_runs(runtime):
+    """LangGraph keeps no step budget in the checkpoint; the host hands a run's to the input queued behind it.
+
+    A resume is a new invocation: without ``recursion_limit`` it gets the host
+    default, not what its ``start`` asked for, so it asks again, as the chat
+    does. A queued input that ``dispatch_input`` starts after its run (here the
+    worker's automatic dispatch, through the handle) runs on that run's budget.
+    """
+    import asyncio
+
+    runs, state, _, entered, _ = runtime
+    thread = await runs.create_thread(thread_id="step-budget-resume")
+    approve = {"messages": [{"role": "user", "content": "approve"}]}
+    paused = await runs.start(thread_id=thread, input=approve, recursion_limit=1000)
+    assert (await runs.wait(thread_id=thread, run_id=paused.run_id, timeout=5)).status == "waiting_for_input"
+    assert await _steps(runs, thread, await runs.resume(thread_id=thread, resume="steps")) == "answer:steps=250"
+    paused = await runs.start(thread_id=thread, input=approve, recursion_limit=1000)
+    assert (await runs.wait(thread_id=thread, run_id=paused.run_id, timeout=5)).status == "waiting_for_input"
+    assert await _steps(runs, thread, await runs.resume(thread_id=thread, resume="steps", recursion_limit=1000)) == "answer:steps=1000"
+
+    held = await runs.start(thread_id=thread, input={"messages": [{"role": "user", "content": "hold"}]}, recursion_limit=700)
+    await asyncio.wait_for(entered.wait(), 5)
+    await runs.send_input(thread_id=thread, run_id=held.run_id, text="steps", mode="queue", request_id="queued-steps")
+    state.release_hold.set()
+    assert (await runs.wait(thread_id=thread, run_id=held.run_id, timeout=5)).status == "success"
+    for _ in range(100):
+        items = (await runs.list_inputs(thread_id=thread))["items"]
+        if items and items[0].get("run_id"):
+            break
+        await asyncio.sleep(0.05)
+    (queued,) = items
+    assert queued["status"] == "applied"
+    dispatched = await runs.get(thread_id=thread, run_id=queued["run_id"])
+    assert await _steps(runs, thread, dispatched) == "answer:steps=700"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recursion_limit", [True, False, 0, -1, 100_001, 1.5, "1000", 2**63])
+async def test_a_step_budget_outside_1_to_100000_is_refused_before_admission(runtime, monkeypatch, recursion_limit):
+    runs, _, _, _, _ = runtime
+    thread = await runs.create_thread(thread_id="step-budget-bad")
+    admit = AsyncMock()
+    monkeypatch.setattr("app.gateway.routers.thread_runs.create_run", admit)
+    for operation in (
+        runs.start(thread_id=thread, input={"messages": []}, recursion_limit=recursion_limit),
+        runs.resume(thread_id=thread, resume="yes", recursion_limit=recursion_limit),
+    ):
+        with pytest.raises(AgentRunError) as rejected:
+            await operation
+        assert rejected.value.status_code == 422
+    admit.assert_not_called()
+    # The bounds themselves are accepted.
+    for allowed in (1, 100_000):
+        await runs.start(thread_id=thread, input={"messages": []}, recursion_limit=allowed)
+    assert [call.args[1].config for call in admit.await_args_list] == [{"recursion_limit": 1}, {"recursion_limit": 100_000}]
 
 
 @pytest.mark.asyncio

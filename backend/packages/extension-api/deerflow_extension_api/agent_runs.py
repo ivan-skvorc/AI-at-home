@@ -242,6 +242,7 @@ class AgentRuns(Protocol):
         execution_fence: ExecutionFence | None = None,
         artifact_imports: list[dict[str, Any]] | None = None,
         stream_mode: list[str] | None = None,
+        recursion_limit: int | None = None,
     ) -> AgentRun:
         """Start or continue the thread's Agent with ordinary run admission.
 
@@ -258,11 +259,29 @@ class AgentRuns(Protocol):
         a non-empty list of distinct values from "values", "messages-tuple",
         "updates" and "custom". None keeps the host default ("values"); any
         other value raises AgentRunError(422) before admission.
+
+        recursion_limit (API 0.2.18) is the run's step budget, the LangGraph
+        recursion limit a browser chat sends as ``config.recursion_limit``: an
+        int from 1 to 100000, never a bool. The host passes it as the run's
+        config, never through ``context``, so it gets a chat run's rules: it is
+        clamped to the operator's ``max_recursion_limit``, and a Double Plus
+        Ultracode run (``context["mode"] == "double_ultracode"``) has no step
+        limit whatever it asks. None keeps the host default (``recursion_limit``
+        in config.yaml, or its Settings → Run limits replacement). Any other
+        value raises AgentRunError(422) before admission. A queued input that
+        ``dispatch_input`` starts after this run asks for the same budget.
         """
         ...
 
-    async def resume(self, *, thread_id: str, resume: Any, idempotency_key: str | None = None) -> AgentRun:
-        """Submit an explicit interrupt response; never approve automatically."""
+    async def resume(self, *, thread_id: str, resume: Any, idempotency_key: str | None = None, recursion_limit: int | None = None) -> AgentRun:
+        """Submit an explicit interrupt response; never approve automatically.
+
+        recursion_limit (API 0.2.18) is the resumed run's step budget, with
+        ``start``'s rules. LangGraph takes each invocation's budget from that
+        invocation's config and keeps none in the checkpoint, so a resume never
+        inherits what its ``start`` asked for: pass the same value again, as the
+        chat does. None keeps the host default.
+        """
         ...
 
     async def get(self, *, thread_id: str, run_id: str) -> AgentRun:

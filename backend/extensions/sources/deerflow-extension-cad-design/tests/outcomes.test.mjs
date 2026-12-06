@@ -454,52 +454,79 @@ test("a failed run's notice gives the host's reason under its line, and after th
   for (const locale of ["en-US", "zh-CN"]) {
     const t = strings(locale).runEnded;
     // The host's whole message (worker.py _recursion_capped_message): its
-    // closing sentence is said once, in the page's language.
+    // opening sentence is the notice's own line, which takes the limit it
+    // names, and its closing sentence is said once, in the page's language.
     const cause =
-      "The run stopped at its step limit (recursion_limit=250) before finishing.";
+      "The run stopped at its step limit (recursion_limit=1000) before finishing.";
     const capped = `${cause} Send a message to continue.`;
     const step = {
       status: "error",
       error: capped,
       stopReason: "recursion_capped",
     };
+    const reached = t.cappedAt(1000);
     // Not "The run failed.": it reached the limit, and kept the version it made.
     assert.deepEqual(
       runEndedLines({ ...step, made: true }, t),
-      [t.capped, cause, t.kept],
+      [reached, t.kept],
       locale,
     );
     // No version made: nothing said to be kept, only the way on.
     for (const made of [false, undefined])
       assert.deepEqual(
         runEndedLines({ ...step, made }, t),
-        [t.capped, cause, t.continue],
+        [reached, t.continue],
         locale,
       );
-    // Outputs it left unpresented stay in the host's words.
-    const listed = `${cause} Created but not presented: /mnt/user-data/outputs/notes.md.`;
+    // Outputs it left unpresented stay in the host's words, a line of their own.
+    const listed =
+      "Created but not presented: /mnt/user-data/outputs/notes.md and 2 more.";
     assert.deepEqual(
       runEndedLines(
-        { ...step, error: `${listed} Send a message to continue.` },
+        { ...step, error: `${cause} ${listed} Send a message to continue.` },
         t,
       ),
-      [t.capped, listed, t.continue],
+      [reached, listed, t.continue],
+    );
+    // A host message that names no limit: the plain line, nothing repeated.
+    assert.deepEqual(
+      runEndedLines(
+        {
+          ...step,
+          error:
+            "The run stopped at its step limit before finishing. Send a message to continue.",
+        },
+        t,
+      ),
+      [t.capped, t.continue],
+    );
+    // A reason in other words (another host) stays under the plain line.
+    assert.deepEqual(
+      runEndedLines({ ...step, error: "Recursion limit of 25 reached" }, t),
+      [t.capped, "Recursion limit of 25 reached", t.continue],
     );
     // Without the host's reason the way on is still said.
     assert.deepEqual(
       runEndedLines({ status: "error", stopReason: "recursion_capped" }, t),
       [t.capped, t.continue],
     );
-    // Said once: the host's English sentence is gone in either language.
+    // Said once: the limit, and the host's English closing sentence, which is
+    // gone in either language.
     for (const lines of [
       runEndedLines({ ...step, made: true }, t),
       runEndedLines(step, t),
-    ])
+    ]) {
       assert.equal(
         lines.filter((line) => line.includes("Send a message")).length,
         locale === "en-US" ? 1 : 0,
         locale,
       );
+      assert.equal(
+        lines.filter((line) => /step limit|步数上限/.test(line)).length,
+        1,
+        locale,
+      );
+    }
     // Any other failure: the reason as the host wrote it, nothing more.
     const delivery =
       "Artifact delivery incomplete: no produced output artifact was presented";

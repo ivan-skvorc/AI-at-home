@@ -342,8 +342,26 @@ def test_runtime_api_version_matches_the_installed_contract_package():
     """Every additive contract slice bumps both gates together."""
     from importlib.metadata import version
 
-    assert API_VERSION == "0.2.17"
+    assert API_VERSION == "0.2.18"
     assert API_VERSION == version("deerflow-extension-api")
+
+
+def test_start_and_resume_take_an_optional_step_budget():
+    """API 0.2.18 adds ``recursion_limit`` to ``start`` and ``resume``: keyword-only, None by default, so 0.2.17 callers keep working.
+
+    The contract cannot import the host, so its docstring states the bound the
+    Gateway checks, which is the bound Settings → Run limits accepts.
+    """
+    from deerflow_extension_api import AgentRuns
+
+    from app.gateway.extension_agent_runs import EXTENSION_RECURSION_LIMIT_MAX, _BoundAgentRuns
+    from deerflow.config.run_limit_overrides import _MAX_STEPS
+
+    for method in (AgentRuns.start, AgentRuns.resume, _BoundAgentRuns.start, _BoundAgentRuns.resume):
+        parameter = inspect.signature(method).parameters["recursion_limit"]
+        assert (parameter.kind, parameter.default) == (inspect.Parameter.KEYWORD_ONLY, None), method.__qualname__
+    assert EXTENSION_RECURSION_LIMIT_MAX == _MAX_STEPS == 100_000
+    assert "from 1 to 100000" in " ".join(AgentRuns.start.__doc__.split())
 
 
 def test_agent_run_error_is_an_optional_trailing_field():

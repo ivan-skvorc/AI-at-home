@@ -221,14 +221,18 @@ files.
   such as "Artifact delivery incomplete: no produced output artifact was
   presented".
 - **A step-limit stop is not a failure.** A run the step limit stopped keeps
-  what it rendered, so its notice opens with "The run reached its step limit
-  before it finished." instead, then DeerFlow's reason ("The run stopped at
-  its step limit (recursion_limit=250) before finishing."), then how to go
-  on: that what it rendered is kept, when it made a version, and that a
-  message continues where it stopped. The page says that last sentence in
-  your language in place of DeerFlow's "Send a message to continue.", so it
-  appears once. When the run stopped before it made a version, the preview's
-  banner says so and the notice does not claim anything was kept.
+  what it rendered, so its notice opens with one line, "The run reached its
+  step limit (1000 steps) before it finished.", which takes the limit from
+  DeerFlow's own reason ("The run stopped at its step limit
+  (recursion_limit=1000) before finishing.") instead of repeating it. Any
+  files the run created but never presented follow as DeerFlow listed them,
+  then how to go on: that what it rendered is kept, when it made a version,
+  and that a message continues where it stopped. The page says that last
+  sentence in your language in place of DeerFlow's "Send a message to
+  continue.", so it appears once. When the run stopped before it made a
+  version, the preview's banner says so and the notice does not claim
+  anything was kept. How many steps a run gets is
+  [below](#each-design-keeps-its-model).
 - **The notice belongs to a run the page followed**; a design opened after
   its run ended shows the banner above, not the notice.
 - **A failed render is reported as one.** When a turn should have made a
@@ -265,6 +269,15 @@ on the model you picked for another one.
 - **The Gateway still decides.** Model access, the mode rules and the subagent
   limits apply as in the chat, and a model that is no longer configured falls
   back as in the chat.
+- **The same steps as the chat.** The modes are the chat's, and so is the
+  number of steps a run may take (each model turn and each round of tool calls
+  is a step): 1000. Design runs used to get 250, the default for runs that do
+  not ask for a number, so a complex design stopped at its step limit where
+  the same mode in the chat went on. The server's `max_recursion_limit` (1000
+  by default) caps it as it caps the chat's; **Steps for background runs** in
+  Settings → Run limits sets the number for runs that ask for none, so it
+  changes neither chats nor designs. Double Plus Ultracode has no step limit
+  here either and runs until it is done; only a spending cap stops it.
 
 ## The whole conversation
 

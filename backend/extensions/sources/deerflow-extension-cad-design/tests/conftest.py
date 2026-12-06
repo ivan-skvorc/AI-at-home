@@ -53,11 +53,11 @@ class FakeRuns:
             raise AgentRunError(*self.delete_refuse)
         self.deleted.append(thread_id)
 
-    async def start(self, *, thread_id, input, context=None, idempotency_key=None, execution_fence=None, artifact_imports=None, stream_mode=None):
+    async def start(self, *, thread_id, input, context=None, idempotency_key=None, execution_fence=None, artifact_imports=None, stream_mode=None, recursion_limit=None):
         if self.refuse:
             raise AgentRunError(*self.refuse)
         run_id = f"run-{len(self.started) + 1}"
-        self.started.append({"thread_id": thread_id, "input": input, "context": context, "stream_mode": stream_mode, "run_id": run_id})
+        self.started.append({"thread_id": thread_id, "input": input, "context": context, "stream_mode": stream_mode, "recursion_limit": recursion_limit, "run_id": run_id})
         return AgentRun(thread_id=thread_id, run_id=run_id, status="pending")
 
     async def get(self, *, thread_id, run_id):

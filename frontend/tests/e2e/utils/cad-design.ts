@@ -313,13 +313,21 @@ class Unavailable extends Error {}
 let counter = 0;
 /** The store's ids: 32 lowercase hex. */
 const hexId = () => (++counter).toString(16).padStart(32, "0");
-const now = () => new Date().toISOString();
+// The mock's clock runs ahead by one second at every prompt. Listings and the
+// store both cut times to the second, and a real run's previous version is
+// written seconds before the next prompt; here a version and the next run's
+// start can share a second, which would read as that run's version.
+let clockAhead = 0;
+const now = () => new Date(Date.now() + clockAhead).toISOString();
+/** The mock's clock, for a file a test writes as a run's own. */
+export const mockNow = now;
 /** The store's times (store.py now()): UTC to the second. */
 const stamp = () => now().replace(/\.\d{3}Z$/, "Z");
 /** A listing's times (thread_files.py _modified_at): UTC to the second, with an offset. */
 const listedTime = (iso: string) => iso.replace(/\.\d{3}Z$/, "+00:00");
 /** Seeded versions are an hour old: no run of the test made them. */
-const anHourAgo = () => new Date(Date.now() - 3_600_000).toISOString();
+const anHourAgo = () =>
+  new Date(Date.now() + clockAhead - 3_600_000).toISOString();
 
 /** Two models for the composer controls: one with thinking and effort, one without. */
 export const MODELS = [
@@ -621,7 +629,9 @@ export class DesignBackend {
         const design = this.design(payload);
         const runId = `run-${hexId().slice(-8)}`;
         design.run_id = runId;
-        // Read before the run starts, so no file of the run is older.
+        // Read before the run starts, so no file of the run is older, and a
+        // second after every file an earlier run wrote.
+        clockAhead += 1000;
         design.lastRun = { id: runId, started_at: stamp() };
         // Recorded once the run is admitted, and only when the page sent a context.
         if (payload.context !== undefined)

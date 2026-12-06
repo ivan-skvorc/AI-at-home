@@ -43,7 +43,12 @@ API 0.2.17 `start(context={SURFACE_PRESENTED_PATHS_CONTEXT_KEY: [...]})` names u
 to eight output folders the page shows the user itself (such as
 `/mnt/user-data/outputs/design`), so a run whose model wrote files there without
 calling `present_files` is not failed for it, and `AgentRun.error` carries the
-host's reason when a run does fail, for the page to show.
+host's reason when a run does fail, for the page to show. Since extension API
+0.2.18 `start(recursion_limit=...)` and `resume(recursion_limit=...)` ask for
+the run's step budget the way the web chat does (an int from 1 to 100000,
+anything else a 422): a page that starts the chat's modes passes the chat's
+1000, or its runs stop at the host default of 250. The host clamps it to
+`max_recursion_limit`, and Double Plus Ultracode runs have no step limit.
 
 The browser contribution API is experimental. `BrowserModule(code=...)` remains the
 self-contained transport; `BrowserAssets(root=...)` adds manifest-listed resources

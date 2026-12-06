@@ -74,7 +74,7 @@ subscription and managed models are named at run time, so a name table would nee
 for every new entry. The extensions guide's answer to "the hooks cannot express it" is a
 generic, additive contract field, and the CAD logic stays in the extension.
 
-Add `AgentBuildContext.model: ModelTraits` (extension API 0.2.17 → 0.2.18): a frozen
+Add `AgentBuildContext.model: ModelTraits` (extension API 0.2.18 → 0.2.19): a frozen
 dataclass beside `HostPolicySnapshot`, every field defaulted, so an older host reads as
 "unknown".
 
@@ -336,7 +336,7 @@ which is the proof of 0 fixed tokens.
 ### Phase 2: the model signal (0 tokens)
 
 `ModelTraits` as above. Tests: `ModelTraits` defaults to unknown; an `AgentBuildContext`
-built without `model` still constructs; `API_VERSION` is 0.2.17; `project_model_traits` on
+built without `model` still constructs; `API_VERSION` is 0.2.19; `project_model_traits` on
 fixtures for the six cloud entries, a synced `gpt-oss:120b` at 32,768 (local, no vision,
 small, compaction 10,118), `qwen3.8:27b` at a fixture window of 102,400 (not small, compaction 32,000; its real sized window is *unverified*), a
 `subscription-chatgpt-*` copy (no vision), `supports_tools: false`, and a hand entry

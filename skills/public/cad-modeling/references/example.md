@@ -106,3 +106,61 @@ A value that breaks an `assert()` (`-D slip=-0.3`) exits 2:
 ```
 
 For an editable STEP of the lid, see `cadquery.md`.
+
+## A round part: a knob
+
+Build a round body round, never from boxes: draw its profile at x >= 0 and
+`rotate_extrude()` it, and cut round features with `cylinder`. The bore is
+blind, so the top stays closed, and `spec` counts that:
+
+```openscad
+// Knob for a 6 mm round shaft, v1: first draft
+part = "all";
+layout = "assembled";
+BODIES = ["knob"];
+$fn = 64;
+
+grip_d = 30;    // [20:2:40] grip diameter
+grip_h = 16;    // [10:1:24]
+flutes = 12;    // [6:1:24] grooves round the grip, a count
+skirt_d = 36; skirt_t = 3;  // the flange at the bottom
+shaft_d = 6; fit = 0.15;    // fit: gap per side on the shaft
+cap_t = 2;      // the bore stops this far under the top
+
+bore_d = shaft_d + 2 * fit;
+assert(grip_d >= 20 && grip_d <= 40, "grip_d is 20 to 40");
+assert(flutes == floor(flutes) && flutes >= 6 && flutes <= 24, "flutes is a whole number, 6 to 24");
+assert(skirt_d > grip_d && grip_d - bore_d >= 8, "skirt wider than the grip, walls of 4 mm round the bore");
+echo(bore_d = bore_d);
+
+module knob() difference() {
+  // Profile in x >= 0, turned about z: skirt, a 45 degree step, the grip.
+  rotate_extrude() polygon([[0, 0], [skirt_d / 2, 0], [skirt_d / 2, skirt_t], [grip_d / 2, skirt_t + (skirt_d - grip_d) / 2], [grip_d / 2, grip_h], [0, grip_h]]);
+  for (i = [0 : flutes - 1]) rotate([0, 0, i * 360 / flutes])
+    translate([grip_d / 2 + 1, 0, skirt_t + 4]) cylinder(d = 4, h = grip_h);
+  translate([0, 0, -1]) cylinder(d = bore_d, h = grip_h - cap_t + 1);  // blind, from below
+}
+
+if (part == "knob" || part == "all") knob();
+```
+
+```json
+{"requirements": [
+  {"id": "R1", "body": "knob", "size": [36, 36, 16], "through_holes": 0},
+  {"id": "R2", "body": "knob", "at": "z=8", "holes": [{"d": 6.3, "centre": [0, 0]}], "exact": true}
+]}
+```
+
+```text
+  knob: 36 x 36 x 16 mm, vol 11990.7 mm3, ~14.9 g solid PLA, 1868 triangles
+  SPEC OK   R1 knob 0 through-hole(s) (want 0)
+  SPEC OK   R2 knob hole d6.3 at (0, 0) @ z=8: d6.30 at (0.0, 0.0) (within 0.2 mm)
+```
+
+Broken: the bore through the top (`-D cap_t=-1`). It now cuts 2 mm more, so
+the volume falls by pi x 6.3^2 x 2 / 4 = 62.3 mm3 before the render says so:
+
+```text
+  since v1: knob reshaped inside the same box (centre of mass z -0.04 mm), vol -62.3 mm3
+  SPEC FAIL R1 knob 1 through-hole(s) (want 0)
+```

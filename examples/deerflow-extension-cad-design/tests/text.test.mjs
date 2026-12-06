@@ -87,4 +87,12 @@ test("a failed run's lines and the step limit's way on exist in both languages",
   assert.doesNotMatch(zh.continue, /保留/);
   for (const key of ["capped", "kept", "continue"])
     assert.notEqual(zh[key], en[key], key);
+  // The same line with the limit the host's reason names.
+  assert.equal(
+    en.cappedAt(1000),
+    "The run reached its step limit (1000 steps) before it finished.",
+  );
+  assert.doesNotMatch(en.cappedAt(1000), /fail/i);
+  assert.match(zh.cappedAt(1000), /步数上限（1000 步）/);
+  assert.notEqual(zh.cappedAt(1000), en.cappedAt(1000));
 });

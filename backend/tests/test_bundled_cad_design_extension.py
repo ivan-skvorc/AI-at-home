@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import shutil
 import tomllib
 from pathlib import Path
@@ -102,6 +103,44 @@ def test_the_backend_installs_it_from_the_snapshot_on_every_host():
 def test_a_pull_that_changes_only_the_bundle_rebuilds_the_installed_copy():
     project = tomllib.loads((SNAPSHOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert project["tool"]["uv"]["cache-keys"] == [{"file": "pyproject.toml"}, {"file": "deerflow_extension_cad_design/**/*"}]
+
+
+def test_a_design_run_asks_for_the_chats_step_budget():
+    """``DESIGN_RUN_STEPS`` is the frontend's ``THREAD_RUN_RECURSION_LIMIT``: a mode gets as many steps on the Designs page as in the chat."""
+    from deerflow_extension_cad_design.actions import DESIGN_RUN_STEPS
+
+    hooks = (REPO_ROOT / "frontend" / "src" / "core" / "threads" / "hooks.ts").read_text(encoding="utf-8")
+    (chat,) = re.findall(r"^export const THREAD_RUN_RECURSION_LIMIT = ([0-9_]+);$", hooks, flags=re.MULTILINE)
+    assert DESIGN_RUN_STEPS == int(chat.replace("_", ""))
+
+
+def _js_regex(source: str, name: str) -> re.Pattern[str]:
+    """A regex literal the page declares (``const NAME =\n  /.../;``), compiled with Python's ``re``."""
+    (literal,) = re.findall(rf"const {name} =\s*/(.+)/;$", source, flags=re.MULTILINE)
+    return re.compile(literal)
+
+
+def test_the_notice_folds_the_workers_step_limit_sentence_into_its_own_line():
+    """``ui/outcomes.js`` matches the messages ``_recursion_capped_message`` writes.
+
+    The notice says the host's opening sentence in its own line, with the
+    limit, and its closing sentence in the page's language; a reworded worker
+    message would show both twice.
+    """
+    from deerflow.runtime.runs.worker import _recursion_capped_message
+
+    source = (EXAMPLE / "ui" / "outcomes.js").read_text(encoding="utf-8")
+    capped, continue_ = _js_regex(source, "HOST_CAPPED"), _js_regex(source, "HOST_CONTINUE")
+    unpresented = {"produced_paths": ["/mnt/user-data/outputs/notes.md"], "matched_paths": []}
+    for limit, delivery, number, rest in (
+        (1000, None, "1000", ""),
+        (250, unpresented, "250", "Created but not presented: /mnt/user-data/outputs/notes.md."),
+        (None, None, None, ""),
+    ):
+        reason = continue_.sub("", _recursion_capped_message(limit, delivery))
+        sentence = capped.match(reason)
+        assert sentence, reason
+        assert (sentence.group(1), reason[sentence.end() :]) == (number, rest)
 
 
 def test_the_shipped_record_loads_with_its_page_middleware_and_sandbox_service(tmp_path, monkeypatch):

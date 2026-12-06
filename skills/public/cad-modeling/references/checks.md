@@ -57,16 +57,38 @@ them for the user:
     {"id": "R1", "body": "base", "size": [160, 120, null], "tolerance": 0.5},
     {"id": "R2", "body": "rest", "shells": 1, "closed": true},
     {"id": "R3", "assembly": true, "max_size": [180, 140, 200], "max_mass_g": 120},
-    {"id": "R4", "body": "strut", "min_size": [null, 8, null], "volume_mm3": [2000, 6000]}
+    {"id": "R4", "body": "strut", "min_size": [null, 8, null], "volume_mm3": [2000, 6000]},
+    {"id": "R5", "body": "base", "through_holes": 4},
+    {"id": "R6", "body": "base", "at": "z=3", "holes": [{"d": 3.4, "centre": [8, 8]}, {"d": 3.4}], "exact": true, "hole_tolerance": 0.2},
+    {"id": "R7", "pair": ["strut", "base"], "pose": "strut in slot 4", "gap": [0.2, 0.35]}
   ]
 }
 ```
 
 - Each requirement names one `body`, or `"assembly": true` for every body
-  together, and checks any of: `size` (within `tolerance`, 0.5 mm unless
-  given), `min_size`, `max_size` (x, y, z in mm as the bodies sit assembled;
-  `null` leaves an axis free), `shells`, `closed`, `volume_mm3` as
-  [least, most], and `max_mass_g` (solid PLA, so above the slicer's grams).
+  that is made (a `ref_` body counts in no size or mass), and checks any of:
+  `size` (within `tolerance`, 0.5 mm unless given, 0 or more), `min_size`,
+  `max_size` (x, y, z in mm as the bodies sit assembled; `null` leaves an axis
+  free), `shells`, `closed`, `volume_mm3` as [least, most], and `max_mass_g`
+  (solid PLA, so above the slicer's grams).
+- `through_holes`: the holes that go right through the body, counted from its
+  closed surface (its genus): a blind hole adds none, two holes that cross
+  count three, a sealed cavity (even a ring-shaped one) none. A missing or an
+  extra one fails.
+- `holes` at one plane (`at`): each hole listed is matched to its own hole the
+  plane cuts, by its `d` (the file's, as `section` prints it) and, when given,
+  its `centre` in the plane's two axes, within `hole_tolerance` (0.2 mm unless
+  given), not the sizes' `tolerance`. A teardrop or a D takes any `d` from its
+  `inscribed` d to its `round` d, centred on the round one, the file's axis.
+  The order of the list does not matter. `exact` fails an unlisted hole of a
+  listed `d` too. Put the plane where it cuts every hole, not through a rib
+  that hides one.
+- `pair` with `gap` [least, most] in mm: the smallest gap between the two, as
+  modelled, or over every state of `pose` in the last `check`. A gap looser
+  than `most` fails as one tighter than `least` does: a lid that rattles too.
+  `check` and `render` measure gaps out to 2 mm, or 4 x `--clearance`; past
+  that, `spec` measures an as-modelled gap itself up to `most`, and for a pose
+  it names the `check --clearance` to run again.
 - Write it from the requirements before the first render and change it only
   when the user changes a requirement.
 
@@ -79,16 +101,22 @@ them for the user:
 - `NOT A CLOSED SOLID`: the mesh has holes or loose faces; see the habits in
   `openscad.md` (cut through, join with overlap, no 2D left over).
 - `N separate shells`: the body is in pieces. Fine for a body that is meant to
-  be a set, a defect otherwise.
+  be a set, a defect otherwise. `shells, largest first` under it gives each
+  one's volume and box (`void` for a sealed cavity): the small one is the
+  stray piece to join or delete.
+- `reference, not printed`: a `ref_` body (`openscad.md`).
 - `ERROR ... top level object is empty`: nothing is drawn for that `part`
   value; check the `if (part == ...)` line and the name in `BODIES`.
 - `render took longer than ...`: lower `$fn`, or replace `minkowski` and large
   `hull` calls.
 - `since v3: base unchanged; rest 60 x 44 x 16 mm (was 60 x 40 x 16), vol +1200
   mm3`: each body against the version before (`moved z +0.7 mm` when only its
-  place changed). A body you did not mean to
+  place changed; `reshaped inside the same box (centre of mass x -0.32 mm)`
+  when a hole, slot or boss inside it moved). A body you did not mean to
   change that changed, or one you changed that did not, is the next thing to
-  read.
+  read. Say the volume change you expect before the render: a hole of `d`
+  through `t` removes about pi d^2 t / 4. `vol +0` means the cut missed; a cut
+  that adds volume sits in a `union()`, outside the `difference()`.
 - `the edit did not land`: `model.scad`, the `-D` values and every body are
   the last version's. Read the file again before you edit it.
 - `DEFECT: N OpenSCAD warning(s)`, each listed under it once, `print/` for the
@@ -102,12 +130,23 @@ them for the user:
   does not take (`cylinder(diameter = 5)`).
 - A failed `assert()` is an `ERROR: Assertion ... failed` line; the body is
   then empty, so render reports it as `top level object is empty`.
+- `DEPRECATED: Using ranges of the form [begin:end] with begin value greater
+  than the end value`: a count below 1 ran `[0 : n - 1]` backwards (-1 and 0
+  for `n = 0`). Hold counts at 1 or more (`openscad.md`).
 
 `spec`
 
 - `SPEC OK` / `SPEC FAIL R3 rest z 90 mm (want 85 ± 0.5)`: one line per
   checked value, sizes as the bodies sit assembled. Fix the model until every
   line is OK, and copy the lines into the report's checks by numbers.
+- `hole d3.4 at (8, 8) @ z=3: none within 0.2 mm (nearest ...)`: that hole is
+  missing, moved or the wrong size, or `already matched to listed hole 1`:
+  the list names one hole twice. `extra hole ... not listed` is one too many.
+  Each hole line ends with the tolerance it used (`within 0.2 mm`).
+  `1 through-hole(s) (want 0)`: a hole meant to be blind goes through. `gap
+  0.5 mm at [seated] (want 0.2 to 0.35): too loose`, or `too tight`; `gap not
+  measured: clip is not a closed solid` names the body to fix first, and `is
+  past check's 2 mm search` gives the `check` to run again.
 
 `check`
 
@@ -119,6 +158,10 @@ them for the user:
 - `smallest gap`: the tightest pair over every state. Compare it with the gap
   you designed.
 - `PASS` / `FAIL`: whether any state overlaps.
+- A `ref_` body is checked like any other: a clash with it is the part not
+  fitting the real object. `--stability` weighs only the bodies that are made;
+  give a reference's weight as a load that moves with it,
+  `--load ref_tablet@x,y,z:N`.
 - With `--stability`, the bodies count as solid PLA and gravity runs along -z
   of the model as drawn. `--load 0,40,120:24.5` adds 24.5 N at that point;
   `--load rest@0,40,120:24.5` moves the point with the body `rest` in every
@@ -150,6 +193,8 @@ them for the user:
 - `slicer says:` the slicer's own warning, such as low bed adhesion or a
   suggestion to enable supports, with the files it names. Treat it like any
   other problem.
+- `references, not printed`: the `ref_` bodies, left out here as in `export`
+  and `guide`; the print layout does not draw them.
 
 `export`
 
@@ -181,6 +226,8 @@ them for the user:
   column per value at one scale; `--section z=5` picks its plane.
 - `assigns no <name> at the top level`: `-D` only overrides a top-level
   assignment, so every value may render the same model.
+- Before delivery, run `study --param name=lo,hi` at both ends of each range
+  you hand over: every row must pass, and the report gives that range.
 
 `orient`
 
@@ -197,10 +244,13 @@ them for the user:
 - Per body and plane: the area, the centroid, and about each in-plane axis the
   second moment `I`, the farthest fibre `c` and `Z = I / c`, so the bending
   stress is M / Z; then the holes, each with its centre and its diameter as
-  the file's `d` (`6-sided, 5.50 across flats` for a nut trap; `about d` when
-  it is not a regular polygon), or a slot's sides. A load along y bends the
-  section about x. `cuts nothing`: the plane misses that body; `the cut does
-  not close`: the body is not a closed solid.
+  the file's `d` (`6-sided, 5.50 across flats` for a nut trap; `d7.77
+  inscribed, d8.00 round, outline not round` for a teardrop, a D or any round
+  outline that is not a regular polygon: the largest circle inside, the pin
+  it takes, then the circle its arcs lie on, the file's `d`, at its centre),
+  or a slot's sides. A load along y bends the section about x.
+  `cuts nothing`: the plane misses that body; `the cut does not close`: the
+  body is not a closed solid.
 
 `testpiece`
 

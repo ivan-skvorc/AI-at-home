@@ -52,8 +52,8 @@ tablet), what moves and how far, what it must fit. When it fits a real product,
 take its sizes from one `web_search` and `web_fetch`, and put the source in a
 comment beside the variable; list every other size as an assumption. Write the
 measurable ones to `/mnt/user-data/workspace/<design>/spec.json`
-(`references/checks.md`). Mark what cannot be checked here (real strength, the
-fit to a real object) as not checked.
+(`references/checks.md`). Draw a real object it must fit as a `ref_` body, so
+the fit is checked; mark real strength as not checked.
 
 For anything that moves or carries a load, settle the concept by numbers before
 any code: the force on each link, the travel, whether it tips. Offer two or
@@ -154,13 +154,14 @@ force, stress and safety factor with `cadkit.py calc beam --force 24.5 --length
 
 ## Step 7: Fix and render again
 
-Say the cause in one sentence, change that, and run steps 3 to 6 again. Keep a
-log: version, what changed, which check drove it. Keep every size in the top
-block, so a fix is one edit. Fix the geometry, never the check: add no `ignore`
-pair and loosen no flag unless a requirement sets the value, and say so. Count
-attempts per failing check: after the third version fails the same check, stop,
-show the line and the three changes, and ask. A real print the user reports
-outranks every model check: change the clearance it names and say so.
+Say the cause in one sentence and the volume change you expect, change that,
+and run steps 3 to 6 again. Keep a log: version, what changed, which check
+drove it. Keep every size in the top block, so a fix is one edit. Fix the
+geometry, never the check: add no `ignore` pair and loosen no flag unless a
+requirement sets the value, and say so. Count attempts per failing check: after
+the third version fails the same check, stop, show the line and the three
+changes, and ask. A real print the user reports outranks every model check:
+change the clearance it names and say so.
 
 ## Step 8: Deliver
 
@@ -187,6 +188,7 @@ the 3MF, the STEP, `model.scad` and the two view images. Then report:
   sweeps checked, clashes found and fixed, the smallest gap.
 - **Checks by eye**: what the sections and the render showed.
 - **Print and strength**: grams and time, overhangs, loads and safety factors.
-- **Parameters**: the five to eight variables the user may change.
+- **Parameters**: the five to eight variables the user may change, with the
+  range `study` passed.
 - **Limit**: every figure is a check on the model, not on a print. Ask for the
   print's result; it decides the next clearance.

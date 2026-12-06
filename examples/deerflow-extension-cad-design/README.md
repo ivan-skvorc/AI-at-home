@@ -73,12 +73,20 @@ each version's bodies in 3D, its view images, its checks and its files.
   host's reason as plain text (`run_status.error`, the text the chat shows),
   for example "Artifact delivery incomplete: no produced output artifact was
   presented". A step-limit stop (`recursion_capped`) is not headlined as a
-  failure: "The run reached its step limit before it finished.", the host's
-  reason without its closing "Send a message to continue.", then the page's
-  own way on in the page's language, which says what the run rendered is
-  kept only when it made a version (`ui/outcomes.js` `runEndedLines`).
-  Reopening a design whose run already ended shows the banner, not this
-  notice.
+  failure: one line says it, with the limit the host's reason names ("The
+  run reached its step limit (1000 steps) before it finished."), so the
+  host's own sentence and its closing "Send a message to continue." are not
+  repeated; the rest of its reason (the files it created but never
+  presented) follows as it was written, then the page's own way on in the
+  page's language, which says what the run rendered is kept only when it made
+  a version (`ui/outcomes.js` `runEndedLines`). Reopening a design whose run
+  already ended shows the banner, not this notice.
+- **The chat's step budget.** `prompt` asks for the 1000 steps the chat
+  asks for (`DESIGN_RUN_STEPS`, the frontend's `THREAD_RUN_RECURSION_LIMIT`;
+  extension API 0.2.18), not the host default of runs that ask for none
+  (`recursion_limit`, 250). The host clamps it to its `max_recursion_limit`
+  and lifts it for Double Plus Ultracode, as it does a chat run's, so a mode
+  gets as many steps here as in the chat.
 - **A render is delivered by the page.** Every design run names
   `/mnt/user-data/outputs/design` as a folder the page shows the user itself
   (extension API 0.2.17), so the host's delivery check, which fails a run that
@@ -189,15 +197,16 @@ whether its log is `detailed`), `rename_design`, `delete_design`,
 `restore_design`, `purge_design` (the log too), `messages` (a page
 of the conversation, each tool call as its id, name and one bounded line of
 its arguments, with `has_more`, `next_before_seq` and `source`),
-`prompt` (a design run, which names the design folder as shown by the page),
+`prompt` (a design run, which names the design folder as shown by the page
+and asks for the chat's step budget),
 `run_status` (`status`, the host's `stop_reason` for a run it capped, the
 host's `error` for a failed run, cut at 2,000 characters, the run's
 `started_at` when it is the design's last run, and `log_full` once it
 ended), `cancel`, `set_detailed`, `library`, `trace_runs`, `export_run`
 (one run as the record `cad-design.trace/1`) and `clear_trace`. It needs
-extension API 0.2.17 (`HostPolicySnapshot.sandbox_container`,
+extension API 0.2.18 (`HostPolicySnapshot.sandbox_container`,
 `AgentRuns.list_messages`, `SURFACE_PRESENTED_PATHS_CONTEXT_KEY`,
-`AgentRun.error`).
+`AgentRun.error`, `AgentRuns.start(recursion_limit=...)`).
 
 Configuration (`plugins:` record `cad-design` in `config.yaml`):
 

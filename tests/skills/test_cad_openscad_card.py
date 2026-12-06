@@ -142,5 +142,23 @@ def test_lettering_rules_are_stroke_widths_that_fit_the_fdm_page():
     assert "mirror([1, 0, 0])" in FLAT and "bed is cut, not raised" in FLAT
 
 
+def test_a_users_size_carries_its_range_and_an_assert_that_holds_it():
+    """A range in the Customizer's form on the variable's line, and an assert at its bounds; a count also whole."""
+    block = _template()
+    ranged = re.findall(r"^(\w+) = ([\d.]+);\s*// \[([\d.]+):([\d.]+):([\d.]+)\]", block, flags=re.MULTILINE)
+    assert len(ranged) >= 2
+    asserts = re.findall(r"^assert\((.+?), \"", block, flags=re.MULTILINE)
+    for name, value, least, step, most in ranged:
+        assert float(least) <= float(value) <= float(most) and float(step) > 0, name
+        held = [a for a in asserts if f"{name} >= {least}" in a and f"{name} <= {most}" in a]
+        assert held, f"no assert holds {name} in [{least}, {most}]"
+        if step == "1" and float(least) >= 1:
+            # A count: n = 0 runs [0 : -1] as -1 and 0, n = 2.5 an off-centre row.
+            assert f"{name} == floor({name})" in held[0], name
+    assert "`[for (i = [0 : n - 1])]` gives -1 and 0 and a `DEPRECATED` line; `n = 2.5` gives a row off centre" in FLAT
+    assert "A body named `ref_<name>` stands for a real object the part must fit" in FLAT
+
+
 def test_the_page_stays_small_enough_for_a_small_window():
-    assert len(PAGE.encode("utf-8")) < 7500
+    # 8.5 KB since the parameter ranges, the count rule and the reference bodies (FORK.md §61); it loads at Step 2 only.
+    assert len(PAGE.encode("utf-8")) < 8500

@@ -358,6 +358,23 @@ QUOTED = [
     "bed contact",
     "unsupported",
     "cuts nothing",
+    "shells, largest first",
+    "reference, not printed",
+    "references, not printed",
+    "reshaped inside the same box (centre of mass",
+    "DEPRECATED",
+    "through-hole(s) (want",
+    "none within",
+    "nearest ",
+    "extra hole",
+    "not listed",
+    "too loose",
+    "too tight",
+    "outline not round",
+    " round, ",
+    "already matched to listed hole",
+    "is not a closed solid",
+    "past check's",
 ]
 
 
@@ -365,6 +382,33 @@ QUOTED = [
 def test_a_message_the_pages_quote_is_one_cadkit_gives(phrase):
     assert any(phrase in _read(SKILL / page) for page in PAGES), "no page quotes it any more: drop it from QUOTED"
     assert phrase in _read(CADKIT), "cadkit no longer says this: reword the page"
+
+
+def test_the_spec_example_is_one_cadkit_accepts_and_names_every_key(tmp_path):
+    """checks.md's spec.json is the one place the model learns the keys: each is cadkit's, and each is explained."""
+    page = _read(SKILL / "references" / "checks.md")
+    example = re.findall(r"```json\n(.*?)```", page, flags=re.DOTALL)[1]
+    path = tmp_path / "spec.json"
+    path.write_text(example)
+    items = cadkit._read_spec(path)
+    used = {key for item in items for key in item}
+    assert used == cadkit.SPEC_KEYS - {"note"}, "the example shows every key cadkit takes"
+    section = page.split("## spec.json", 1)[1].split("## Reading the answers", 1)[0]
+    for key in used - {"id"}:
+        assert f"`{key}`" in section or f'`"{key}"' in section, key
+    # Its pose is one the poses example on the same page has.
+    poses = json.loads(re.findall(r"```json\n(.*?)```", page, flags=re.DOTALL)[0])
+    assert {item["pose"] for item in items if "pose" in item} <= {pose["name"] for pose in poses["poses"]}
+    assert cadkit.HOLE_TOLERANCE_MM == 0.2 and "(0.2 mm unless given)" in " ".join(section.split())
+
+
+def test_the_pages_name_the_reference_prefix_cadkit_reads():
+    # A body the pages call a reference must be one cadkit leaves out of print, export and the masses.
+    assert cadkit.REF_PREFIX == "ref_" and cadkit._is_ref("ref_tablet") and not cadkit._is_ref("tablet_ref")
+    for page in ("SKILL.md", "references/openscad.md", "references/checks.md"):
+        assert "`ref_" in _read(SKILL / page), page
+    assert "`--load ref_tablet@x,y,z:N`" in " ".join(_read(SKILL / "references" / "checks.md").split())
+    assert cadkit._parse_loads(["ref_tablet@0,40,120:4.9"], ["base", "ref_tablet"])[0]["body"] == "ref_tablet"
 
 
 def test_the_print_defaults_fdm_md_states_are_cadkits():

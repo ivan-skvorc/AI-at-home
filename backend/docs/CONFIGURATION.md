@@ -156,7 +156,10 @@ in progress keeps the values it started with.
 
 Gateway runs use the top-level `recursion_limit` as their LangGraph super-step
 budget when the request does not include an explicit value. It defaults to
-`100`; raise it for deployments whose normal tasks need longer agent loops.
+`250` in `config.example.yaml`; raise it for deployments whose normal tasks need
+longer agent loops. The web chat always sends `1000`, and the CAD Designs page
+asks for the same through `AgentRuns.start(recursion_limit=...)` (extension API
+0.2.18), so neither uses this default.
 Valid request values take precedence, while invalid values fall back to the
 configured default. `max_recursion_limit` (default `1000`) caps both sources to
 limit runaway LLM cost. Both settings are read per run, so changes apply to the

@@ -1392,3 +1392,528 @@ def test_section_names_each_hole_as_the_file_drew_it(tmp_path, capsys):
         code == 0
         and ("5 hole(s): d3.00 5-sided, 2.43 across flats, at (5.0, 10.0), d6.35 6-sided, 5.50 across flats, at (15.0, 10.0), 5 x 5 slot at (27.5, 10.0), d10.00 8-sided, 9.24 across flats, at (35.0, 10.0), d8.00 at (47.0, 10.0)") in out
     ), out
+
+
+# ---------------------------------------------------------------- holes, gaps, references and shells (FORK.md §61)
+
+
+def _fake_shell(faces, volume, box):
+    """A closed shell as trimesh would give it, from its triangles: what the genus and the shell list read."""
+    import numpy as np
+
+    faces = np.asarray(faces, dtype=np.int64)
+    edges = np.unique(np.sort(faces[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), axis=1), axis=0)
+    return types.SimpleNamespace(faces=faces, edges_unique=edges, is_watertight=True, volume=volume, bounds=np.asarray(box, dtype=float))
+
+
+TETRA_FACES = [(0, 1, 2), (0, 3, 1), (0, 2, 3), (1, 3, 2)]
+
+
+def _torus_faces(n: int, m: int) -> list[tuple[int, int, int]]:
+    """A quad grid wrapped round both ways, two triangles a quad: V = nm, E = 3nm, F = 2nm, so V - E + F = 0."""
+    faces = []
+    for i in range(n):
+        for j in range(m):
+            a, b, c, d = i * m + j, i * m + (j + 1) % m, (i + 1) % n * m + (j + 1) % m, (i + 1) % n * m + j
+            faces += [(a, b, c), (a, c, d)]
+    return faces
+
+
+def test_through_holes_are_the_genus_of_each_closed_shell_summed(numpy_only):
+    whole = types.SimpleNamespace(is_watertight=True)
+    tetra = _fake_shell(TETRA_FACES, 10.0, [[0, 0, 0], [1, 1, 1]])
+    ring = _fake_shell(_torus_faces(6, 4), 200.0, [[0, 0, 0], [10, 10, 2]])
+    assert cadkit._shell_genus(tetra) == 0 and cadkit._shell_genus(ring) == 1
+    assert cadkit._shell_facts(whole, [ring, tetra, ring])["through_holes"] == 2
+    # Two tetrahedra sharing one corner, read as one shell: V - E + F = 3, so no hole count is honest.
+    pinched = _fake_shell(TETRA_FACES + [(0, 4, 5), (0, 6, 4), (0, 5, 6), (4, 6, 5)], 20.0, [[0, 0, 0], [2, 2, 2]])
+    assert cadkit._shell_genus(pinched) is None and "through_holes" not in cadkit._shell_facts(whole, [pinched])
+    # An open body is not counted at all.
+    assert "through_holes" not in cadkit._shell_facts(types.SimpleNamespace(is_watertight=False), [tetra])
+
+
+def test_a_body_in_pieces_says_where_each_shell_is_largest_first(numpy_only):
+    whole = types.SimpleNamespace(is_watertight=True)
+    plate = _fake_shell(TETRA_FACES, 6000.0, [[0, 0, 0], [60, 40, 8]])
+    stray = _fake_shell(TETRA_FACES, 27.0, [[70, 0, 6], [73, 3, 9]])
+    void = _fake_shell(TETRA_FACES, -216.0, [[2, 2, 2], [8, 8, 8]])
+    info = {"shells": 3, **cadkit._shell_facts(whole, [stray, void, plate])}
+    assert cadkit._shell_lines(info) == ("\n    shells, largest first: 6000 mm3 at x 0.0..60.0 y 0.0..40.0 z 0.0..8.0; void 216 mm3 at x 2.0..8.0 y 2.0..8.0 z 2.0..8.0\n      27 mm3 at x 70.0..73.0 y 0.0..3.0 z 6.0..9.0")
+    # At most four on two lines, the rest counted; one shell says nothing.
+    many = {"shells": 6, **cadkit._shell_facts(whole, [stray] * 6)}
+    assert cadkit._shell_lines(many).count(" mm3 at ") == 4 and cadkit._shell_lines(many).endswith("; and 2 more")
+    assert cadkit._shell_lines({"shells": 1, **cadkit._shell_facts(whole, [plate])}) == ""
+
+
+def test_a_reference_body_is_drawn_and_checked_but_never_made():
+    assert cadkit._made_names(["base", "ref_tablet", "lid"]) == ["base", "lid"]
+    # Every body a reference, or a file without BODIES: the render still draws what it has.
+    assert cadkit._made_names(["ref_a"]) == ["ref_a"] and cadkit._made_names([]) == []
+    info = {"volume_mm3": 1000.0, "solid_mass_g_pla": 1.2}
+    assert cadkit._volume_text("ref_tablet", info) == "vol 1000 mm3, reference, not printed"
+    assert cadkit._volume_text("base", info) == "vol 1000 mm3, ~1.2 g solid PLA"
+    with pytest.raises(cadkit.Unusable, match="every body in v1 is a reference"):
+        cadkit._made({"ref_a": object()}, Path("v1"))
+
+
+def test_the_zip_and_its_manifest_leave_a_reference_out(tmp_path):
+    version = _delivery(tmp_path)
+    tablet = {"file": "ref_tablet.stl", "size_mm": [250, 180, 7], "volume_mm3": 300000.0, "solid_mass_g_pla": 372.0, "triangles": 12}
+    for report in (version / "report.json", version / "print" / "report.json"):
+        data = json.loads(report.read_text())
+        data["bodies"]["ref_tablet"] = tablet
+        report.write_text(json.dumps(data))
+    for name in ("ref_tablet.stl", "print/ref_tablet.stl", "ref_tablet.step"):
+        (version / name).write_bytes(b"a tablet")
+    members = cadkit._zip_members(version)
+    assert [arcname for _, arcname in members if "ref_" in arcname] == []
+    manifest = cadkit._manifest(version, members, [])
+    assert list(manifest["bodies"]) == ["base"] and manifest["references"] == ["ref_tablet"]
+
+
+def test_spec_leaves_a_reference_out_of_the_assembly(tmp_path, capsys):
+    tablet = {**BOX, "size_mm": [250, 180, 7], "min_mm": [-100, 0, 0], "max_mm": [150, 180, 7], "solid_mass_g_pla": 372.0}
+    version = _version(tmp_path, "v1", {"a": BOX, "ref_tablet": tablet})
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "R1", "assembly": True, "max_size": [20, 20, 40], "max_mass_g": 10}]))
+    assert code == 0 and "SPEC OK   R1 assembly x 10 mm (want at most 20)" in out and "SPEC OK   R1 assembly ~7.4 g solid PLA" in out, out
+    # A reference is still a body a requirement can name, so its modelled size can be checked against the product's.
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "R2", "body": "ref_tablet", "size": [250, 180, 7]}]))
+    assert code == 0, out
+
+
+def test_spec_counts_through_holes_from_the_render(tmp_path, capsys):
+    open_plate = {k: v for k, v in BOX.items() if k not in ("volume_mm3", "solid_mass_g_pla")}
+    version = _version(tmp_path, "v1", {"plate": {**BOX, "through_holes": 4}, "open": open_plate})
+    spec = _spec(tmp_path, [{"id": "R1", "body": "plate", "through_holes": 4}, {"id": "R2", "body": "plate", "through_holes": 3}, {"id": "R3", "body": "open", "through_holes": 0}])
+    code, out, _ = run(capsys, "spec", version, "--spec", spec)
+    assert code == 1, out
+    assert "SPEC OK   R1 plate 4 through-hole(s) (want 4)" in out and "SPEC FAIL R2 plate 4 through-hole(s) (want 3)" in out
+    assert "SPEC FAIL R3 open through-holes not counted: the body is not a closed solid" in out
+
+
+def test_spec_holds_a_gap_in_its_range_as_modelled_and_over_a_pose(tmp_path, capsys):
+    version = _version(tmp_path, "v1", {"box": BOX, "lid": BOX, "pin": BOX})
+    report = json.loads((version / "report.json").read_text())
+    report["assembled"] = {"clashes": [], "gaps": [{"pair": ["box", "lid"], "min_gap_mm": 0.25, "tight": True, "search_mm": 2.0}]}
+    (version / "report.json").write_text(json.dumps(report))
+    results = [
+        {"pose": "lift", "state": "lift @ 0 mm", "clashes": [], "gaps": [{"pair": ["box", "lid"], "min_gap_mm": 0.6, "tight": False}]},
+        {"pose": "lift", "state": "lift @ 5 mm", "clashes": [], "gaps": [{"pair": ["box", "lid"], "min_gap_mm": 0.4, "tight": False}]},
+        {"pose": "jam", "state": "jam", "clashes": [{"pair": ["lid", "box"], "overlap_mm3": 3.5, "where": "x 0.0..1.0"}], "gaps": []},
+        {"pose": "glued", "state": "glued", "clashes": [], "gaps": []},
+        {"pose": "far", "state": "far", "clashes": [], "gaps": [{"pair": ["box", "pin"], "min_gap_mm": None, "tight": False, "search_mm": 2.0}]},
+    ]
+    (version / "check.json").write_text(json.dumps({"clearance_mm": 0.3, "results": results}))
+    pair = {"pair": ["lid", "box"]}
+    requirements = [
+        {"id": "G1", **pair, "gap": [0.2, 0.35]},
+        {"id": "G2", **pair, "gap": [0.1, 0.2]},
+        {"id": "G3", **pair, "gap": [0.3, 0.5]},
+        {"id": "G4", **pair, "pose": "lift", "gap": [0.2, 0.5]},
+        {"id": "G5", **pair, "pose": "jam", "gap": [0.2, 0.5]},
+        {"id": "G6", **pair, "pose": "open", "gap": [0.2, 0.5]},
+        {"id": "G7", "pair": ["box", "pin"], "pose": "far", "gap": [0.2, 0.5]},
+        {"id": "G8", **pair, "pose": "glued", "gap": [0, 0.1]},
+    ]
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, requirements))
+    assert code == 1, out
+    # As modelled, from report.json: inside the range, looser than it, tighter than it.
+    assert "SPEC OK   G1 lid / box gap 0.25 mm at [as modelled] (want 0.2 to 0.35)" in out
+    assert "SPEC FAIL G2 lid / box gap 0.25 mm at [as modelled] (want 0.1 to 0.2): too loose" in out
+    assert "SPEC FAIL G3 lid / box gap 0.25 mm at [as modelled] (want 0.3 to 0.5): too tight" in out
+    # Over a pose, from check.json: the smallest gap of every state, and an overlap is no gap at all.
+    assert "SPEC OK   G4 lid / box gap 0.4 mm at [lift @ 5 mm] (want 0.2 to 0.5)" in out
+    assert "SPEC FAIL G5 lid / box overlap 3.5 mm3 at [jam] (want a gap of 0.2 to 0.5)" in out
+    assert "SPEC FAIL G6 lid / box: no pose 'open' in check.json; its poses are ['far', 'glued', 'jam', 'lift']" in out
+    assert "SPEC FAIL G7 box / pin gap over 2 mm at [far] (want 0.2 to 0.5): too loose" in out
+    assert "SPEC FAIL G8 lid / box gap not measured at [glued]: the pair is under ignore" in out
+    (version / "check.json").unlink()
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [requirements[3]]))
+    assert code == 1 and "no check.json in this version; run cadkit.py check with --poses first" in out
+
+
+def test_spec_matches_each_listed_hole_by_its_d_and_centre(tmp_path, capsys, monkeypatch):
+    pytest.importorskip("shapely")
+    from shapely.geometry import Polygon
+
+    def circle(d, at, sides=32):
+        return [(at[0] + d / 2 * math.cos(2 * math.pi * k / sides), at[1] + d / 2 * math.sin(2 * math.pi * k / sides)) for k in range(sides)]
+
+    holes = [circle(3.4, (8, 8)), circle(3.4, (52, 8)), circle(3.4, (8, 32)), circle(3.0, (52, 32)), circle(10, (30, 20))]
+    cuts, planes = [Polygon([(0, 0), (60, 0), (60, 40), (0, 40)], holes=holes)], []
+    monkeypatch.setattr(cadkit, "_spec_mesh", lambda version, name, info, cache: "the plate's mesh")
+    monkeypatch.setattr(cadkit, "_section_regions", lambda mesh, axis, value: planes.append((mesh, axis, value)) or cuts)
+    version = _version(tmp_path, "v1", {"plate": BOX})
+    listed = [{"d": 3.4, "centre": [8, 8]}, {"d": 3.4, "centre": [52, 8]}, {"d": 3.4, "centre": [8, 32]}, {"d": 3.4, "centre": [52, 32]}]
+    spec = _spec(tmp_path, [{"id": "R6", "body": "plate", "at": "z=3", "holes": listed}, {"id": "R7", "body": "plate", "at": "z = 3", "holes": [{"d": 3.4}, {"d": 3.4}], "exact": True}])
+    code, out, _ = run(capsys, "spec", version, "--spec", spec)
+    assert code == 1 and planes == [("the plate's mesh", "z", 3.0)] * 2, out
+    assert "SPEC OK   R6 plate hole d3.4 at (8, 8) @ z=3: d3.40 at (8.0, 8.0)" in out
+    # The fourth is drawn 0.4 mm small: named, with the hole found nearest to where it belongs.
+    assert "SPEC FAIL R6 plate hole d3.4 at (52, 32) @ z=3: none within 0.2 mm (nearest d3.00 at (52.0, 32.0))" in out
+    # Two listed by size alone take two of the three that size; the third is one too many, the d10 no concern of R7.
+    assert out.count("SPEC OK   R7 plate hole d3.4 @ z=3") == 2 and "SPEC FAIL R7 plate extra hole d3.40 at (8.0, 32.0) @ z=3: not listed" in out
+    assert "d10" not in out and json.loads((version / "spec.json").read_text())["failed"] == ["R6", "R7"]
+    cuts.clear()
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "R6", "body": "plate", "at": "z=30", "holes": listed[:1]}]))
+    assert code == 1 and "SPEC FAIL R6 plate @ z=30: the plane cuts nothing of the body, so no hole is found" in out
+
+
+@pytest.mark.parametrize(
+    ("requirement", "message"),
+    [
+        ({"id": "R1", "body": "a", "through_holes": -1}, "whole number"),
+        ({"id": "R1", "body": "a", "through_holes": 1.5}, "whole number"),
+        ({"id": "R1", "body": "a", "holes": [{"d": 3}]}, '"at": "z=3"'),
+        ({"id": "R1", "body": "a", "at": "z=3", "holes": []}, "holes is a list"),
+        ({"id": "R1", "body": "a", "at": "z=3", "holes": [{"d": 3, "at": [1, 2]}]}, "each hole is"),
+        ({"id": "R1", "body": "a", "at": "z=3", "holes": [{"d": 0}]}, "more than 0"),
+        ({"id": "R1", "body": "a", "at": "z=3", "holes": [{"d": 3, "centre": [1]}]}, "centre is two numbers"),
+        ({"id": "R1", "body": "a", "at": "w=3", "holes": [{"d": 3}]}, "is one plane"),
+        ({"id": "R1", "body": "a", "exact": True, "shells": 1}, "beside holes"),
+        ({"id": "R1", "pair": ["a", "a"], "gap": [0.1, 0.2]}, "two different bodies"),
+        ({"id": "R1", "pair": ["a", "b"], "gap": [0.3, 0.2]}, "least <= most"),
+        ({"id": "R1", "pair": ["a", "b"], "gap": 0.2}, "[least, most]"),
+        ({"id": "R1", "pair": ["a", "b"]}, "checks nothing"),
+        ({"id": "R1", "body": "a", "gap": [0.1, 0.2]}, 'go with a "pair"'),
+        ({"id": "R1", "pair": ["a", "b"], "gap": [0.1, 0.2], "size": [1, 1, 1]}, "checks its gap only"),
+        ({"id": "R1", "pair": ["a", "b"], "gap": [0.1, 0.2], "body": "a"}, "name one"),
+        ({"id": "R1", "assembly": True, "through_holes": 1}, "through_holes belong to one body"),
+        ({"id": "R1", "body": "a", "size": [1, 1, 1], "tolerance": -0.1}, "tolerance is 0 or more"),
+        ({"id": "R1", "body": "a", "at": "z=3", "holes": [{"d": 3}], "hole_tolerance": -1}, "hole_tolerance is 0 or more"),
+        ({"id": "R1", "body": "a", "at": "z=3", "holes": [{"d": 3}], "tolerance": 0.5}, 'holes take "hole_tolerance"'),
+        ({"id": "R1", "body": "a", "shells": 1, "hole_tolerance": 0.3}, 'hole_tolerance goes with "holes"'),
+    ],
+)
+def test_a_malformed_hole_or_gap_requirement_is_refused(tmp_path, capsys, requirement, message):
+    version = _version(tmp_path, "v1", {"a": BOX})
+    code, out, err = run(capsys, "spec", version, "--spec", _spec(tmp_path, [requirement]))
+    assert code == 2 and message in err, err
+
+
+# A plate with two holes through and one blind, a block with two that cross, a ring, a box with a sealed cavity,
+# and a lid with a stray cube beside it.
+TOPOLOGY = """
+part = "all";
+BODIES = ["plate", "cross", "ring", "hollow", "lid"];
+$fn = 24;
+if (part == "plate" || part == "all") difference() { cube([40, 20, 6]);
+  translate([10, 10, -1]) cylinder(d = 4, h = 8); translate([20, 10, -1]) cylinder(d = 4, h = 8); translate([30, 10, 2]) cylinder(d = 4, h = 8); }
+if (part == "cross" || part == "all") translate([50, 0, 0]) difference() { cube(20);
+  translate([10, 10, -1]) cylinder(d = 6, h = 22); translate([-1, 10, 10]) rotate([0, 90, 0]) cylinder(d = 6, h = 22); }
+if (part == "ring" || part == "all") translate([90, 10, 2]) rotate_extrude() translate([6, 0]) circle(r = 2);
+if (part == "hollow" || part == "all") translate([0, 30, 0]) difference() { cube(10); translate([2, 2, 2]) cube(6); }
+if (part == "lid" || part == "all") translate([0, 50, 0]) { cube([30, 20, 2]); translate([40, 0, 0]) cube(3); }
+"""
+
+
+@needs_cad
+def test_render_counts_through_holes_and_says_where_each_shell_is(tmp_path, capsys):
+    design, code, out, err = render(capsys, tmp_path, TOPOLOGY)
+    assert code == 0, out + err
+    report = json.loads((design / "v1" / "report.json").read_text())
+    assert {name: body["through_holes"] for name, body in report["bodies"].items()} == {"plate": 2, "cross": 3, "ring": 1, "hollow": 0, "lid": 0}
+    assert "lid: 43 x 20 x 3 mm, vol 1227 mm3, ~1.5 g solid PLA, 2 separate shells, 24 triangles\n    shells, largest first: 1200 mm3 at x 0.0..30.0 y 50.0..70.0 z 0.0..2.0; 27 mm3 at x 40.0..43.0 y 50.0..53.0 z 0.0..3.0\n" in out, out
+    assert "shells, largest first: 1000 mm3 at x 0.0..10.0 y 30.0..40.0 z 0.0..10.0; void 216 mm3 at x 2.0..8.0 y 32.0..38.0 z 2.0..8.0" in out, out
+    # The blind hole is no through-hole; a plane through it finds it, one below it does not.
+    two = [{"d": 4, "centre": [10, 10]}, {"d": 4, "centre": [20, 10]}]
+    spec = _spec(tmp_path, [{"id": "R1", "body": "plate", "through_holes": 2}, {"id": "R2", "body": "plate", "at": "z=1", "holes": two, "exact": True}, {"id": "R3", "body": "plate", "at": "z=4", "holes": two, "exact": True}])
+    code, out, _ = run(capsys, "spec", design, "--spec", spec)
+    assert code == 1 and "SPEC OK   R1 plate 2 through-hole(s) (want 2)" in out and "SPEC OK   R2 plate no other hole of a listed d @ z=1" in out, out
+    assert "SPEC FAIL R3 plate extra hole d4.00 at (30.0, 10.0) @ z=4: not listed" in out and "FAIL: R3 do not hold" in out
+    # A version rendered before cadkit counted them is counted from its mesh.
+    for body in report["bodies"].values():
+        body.pop("through_holes")
+    (design / "v1" / "report.json").write_text(json.dumps(report))
+    code, out, _ = run(capsys, "spec", design, "--spec", _spec(tmp_path, [{"id": "R4", "body": "cross", "through_holes": 3}]))
+    assert code == 0, out
+
+
+# A plate, and a tablet resting 0.3 mm above it that overhangs it far to -x: weighed as PLA, it would tip the plate.
+WITH_TABLET = """
+part = "all";
+layout = "assembled";
+BODIES = ["stand", "ref_tablet"];
+if (part == "stand" || part == "all") cube([40, 40, 5]);
+if (part == "ref_tablet" || part == "all") translate([-60, 0, 5.3]) cube([100, 40, 8]);
+"""
+
+
+@needs_cad
+def test_a_reference_body_is_checked_but_never_printed_exported_or_weighed(tmp_path, capsys):
+    pytest.importorskip("lxml")
+    pytest.importorskip("matplotlib")
+    design, code, out, err = render(capsys, tmp_path, WITH_TABLET, "--print-layout")
+    assert code == 0, out + err
+    version = design / "v1"
+    assert "  ref_tablet: 100 x 40 x 8 mm, vol 32000 mm3, reference, not printed, 12 triangles" in out
+    assert (version / "ref_tablet.stl").is_file() and sorted(p.name for p in (version / "print").glob("*.stl")) == ["stand.stl"]
+    # check measures it like any body, and the tipping check leaves its weight out.
+    lifted = poses(tmp_path, {"poses": [{"name": "seated"}, {"name": "lifted", "place": {"ref_tablet": [{"translate": [0, 0, 1]}]}}]})
+    code, out, _ = run(capsys, "check", design, "--poses", lifted, "--clearance", "0.2", "--stability")
+    assert code == 0 and "smallest gap: 0.3 mm, stand / ref_tablet at [seated]" in out and "PASS: stands in every state" in out, out
+    # Its weight given as a load on it tips the stand, as the real tablet would.
+    code, out, _ = run(capsys, "check", design, "--stability", "--load", "ref_tablet@-50,20,13:5")
+    assert code == 1 and "TIPS at [assembled]" in out, out
+    requirements = [
+        {"id": "R1", "assembly": True, "max_size": [40, 40, 5], "max_mass_g": 10},
+        {"id": "R2", "pair": ["ref_tablet", "stand"], "gap": [0.2, 0.35]},
+        {"id": "R3", "pair": ["ref_tablet", "stand"], "pose": "lifted", "gap": [0.2, 0.35]},
+    ]
+    # The --load run above wrote check.json without the poses; R3 reads the lifted pose from it.
+    run(capsys, "check", design, "--poses", lifted, "--clearance", "0.2")
+    code, out, _ = run(capsys, "spec", design, "--spec", _spec(tmp_path, requirements))
+    assert "SPEC OK   R1 assembly ~9.9 g solid PLA" in out and "SPEC OK   R2 ref_tablet / stand gap 0.3 mm at [as modelled]" in out, out
+    assert code == 1 and "SPEC FAIL R3 ref_tablet / stand gap 1.3 mm at [lifted] (want 0.2 to 0.35): too loose" in out, out
+    code, out, _ = run(capsys, "print", design)
+    assert code == 0 and list(json.loads((version / "print" / "print.json").read_text())["bodies"]) == ["stand"], out
+    # Without a print layout, print checks the bodies as assembled and names the reference it left out.
+    shutil.rmtree(version / "print")
+    code, out, _ = run(capsys, "print", design)
+    assert code == 0 and "references, not printed: ref_tablet" in out, out
+    code, out, err = run(capsys, "export", design, "--3mf", "--zip")
+    assert code == 0 and "references, not exported: ref_tablet" in out, out + err
+    with zipfile.ZipFile(version / "design-v1.zip") as archive:
+        assert not [name for name in archive.namelist() if "ref_" in name]
+        assert json.loads(archive.read("manifest.json"))["references"] == ["ref_tablet"]
+    code, out, err = run(capsys, "guide", design)
+    assert code == 0 and "references left out of the guide, not made: ref_tablet" in out, out + err
+    code, _, err = run(capsys, "orient", design, "--body", "ref_tablet")
+    assert code == 2 and "is a reference" in err
+    code, _, err = run(capsys, "testpiece", design, "--box", "0,0,0,20,20,8", "--bodies", "ref_tablet")
+    assert code == 2 and "is a reference" in err
+    code, out, _ = run(capsys, "testpiece", design, "--box=-10,0,0,20,20,8")
+    assert code == 0 and "1 piece cut" in out and "ref_tablet" not in out, out
+
+
+# ---------------------------------------------------------------- holes and gaps, after review (FORK.md §61)
+
+
+def _ring(d, at, sides=32):
+    return [(at[0] + d / 2 * math.cos(2 * math.pi * k / sides), at[1] + d / 2 * math.sin(2 * math.pi * k / sides)) for k in range(sides)]
+
+
+def _plate_cut(monkeypatch, holes):
+    """section's cut of a 60 x 40 plate with these holes, wherever spec cuts it, without a mesh."""
+    pytest.importorskip("shapely")
+    from shapely.geometry import Polygon
+
+    monkeypatch.setattr(cadkit, "_spec_mesh", lambda version, name, info, cache: "the plate's mesh")
+    monkeypatch.setattr(cadkit, "_section_regions", lambda mesh, axis, value: [Polygon([(0, 0), (60, 0), (60, 40), (0, 40)], holes=holes)])
+
+
+def test_hole_matching_does_not_depend_on_the_order_of_the_list(tmp_path, capsys, monkeypatch):
+    _plate_cut(monkeypatch, [_ring(3.4, (8, 8)), _ring(3.4, (52, 8))])
+    version = _version(tmp_path, "v1", {"plate": BOX})
+    by_size, at_8 = {"d": 3.4}, {"d": 3.4, "centre": [8, 8]}
+    requirements = [{"id": "R1", "body": "plate", "at": "z=3", "holes": [by_size, at_8], "exact": True}, {"id": "R2", "body": "plate", "at": "z=3", "holes": [at_8, by_size], "exact": True}]
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, requirements))
+    assert code == 0, out
+    for rid in ("R1", "R2"):
+        assert f"SPEC OK   {rid} plate hole d3.4 at (8, 8) @ z=3: d3.40 at (8.0, 8.0) (within 0.2 mm)" in out
+        assert f"SPEC OK   {rid} plate hole d3.4 @ z=3: d3.40 at (52.0, 8.0) (within 0.2 mm)" in out
+    # One hole listed twice: the second finds it taken, and says so rather than point at the hole it lost to.
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "R3", "body": "plate", "at": "z=3", "holes": [at_8, at_8]}]))
+    assert code == 1 and out.count("SPEC OK   R3") == 1, out
+    assert "SPEC FAIL R3 plate hole d3.4 at (8, 8) @ z=3: none within 0.2 mm (nearest d3.40 at (8.0, 8.0), already matched to listed hole 1)" in out
+
+
+def test_holes_keep_their_own_tolerance_whatever_the_size_allows(tmp_path, capsys, monkeypatch):
+    _plate_cut(monkeypatch, [_ring(3.4, (8, 8))])
+    version = _version(tmp_path, "v1", {"plate": {**BOX, "size_mm": [60, 40, 6]}})
+    sized = {"id": "R1", "body": "plate", "size": [60, 40, 6], "tolerance": 0.5, "at": "z=3", "holes": [{"d": 3.0, "centre": [8, 8]}]}
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [sized]))
+    assert code == 1 and "SPEC OK   R1 plate x 60 mm (want 60 ± 0.5)" in out, out
+    assert "SPEC FAIL R1 plate hole d3 at (8, 8) @ z=3: none within 0.2 mm (nearest d3.40 at (8.0, 8.0))" in out
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{**sized, "hole_tolerance": 0.5}]))
+    assert code == 0 and "SPEC OK   R1 plate hole d3 at (8, 8) @ z=3: d3.40 at (8.0, 8.0) (within 0.5 mm)" in out, out
+
+
+def test_a_teardrop_hole_reads_as_the_circle_inside_it():
+    pytest.importorskip("shapely")
+    from shapely.geometry import MultiPoint
+
+    r, sides = 4, 48
+    circle = _ring(2 * r, (0, 0), sides)
+    # fdm.md's hull() { circle(r); rotate(45) square(r); }: the square turned onto its corner, its point at r * sqrt 2.
+    square = [(0, 0), (r * math.cos(math.pi / 4), r * math.sin(math.pi / 4)), (0, r * math.sqrt(2)), (-r * math.cos(math.pi / 4), r * math.sin(math.pi / 4))]
+    outline = list(MultiPoint([(15 + x, 10 + y) for x, y in circle + square]).convex_hull.exterior.coords)
+    facts = cadkit._hole_facts(outline)
+    # The circle's own inscribed d at the circle's centre: the pin the hole takes, not an outline as round as its area.
+    assert facts["kind"] == "inscribed" and facts["d"] == pytest.approx(2 * r * math.cos(math.pi / sides), abs=0.005)
+    assert facts["centre"] == pytest.approx((15, 10), abs=0.01)
+    assert facts["round_d"] == pytest.approx(2 * r, abs=0.001)
+    assert cadkit._hole_text(outline) == "d7.98 inscribed, d8.00 round, outline not round, at (15.0, 10.0)"
+
+
+def test_a_sealed_ring_shaped_cavity_is_no_through_hole(numpy_only):
+    whole = types.SimpleNamespace(is_watertight=True)
+    block = _fake_shell(TETRA_FACES, 19000.0, [[-20, -20, -6], [20, 20, 6]])
+    channel = _fake_shell(_torus_faces(6, 4), -500.0, [[-12, -12, -2], [12, 12, 2]])
+    assert cadkit._shell_genus(channel) == 1 and cadkit._shell_facts(whole, [block, channel])["through_holes"] == 0
+    # The same ring as a body of its own, a doughnut, is a hole through.
+    doughnut = _fake_shell(_torus_faces(6, 4), 500.0, [[30, 30, 0], [54, 54, 4]])
+    assert cadkit._shell_facts(whole, [block, doughnut])["through_holes"] == 1
+
+
+def test_a_gap_past_checks_search_is_too_loose_only_when_the_search_reached_the_range(tmp_path, capsys):
+    version = _version(tmp_path, "v1", {"stand": BOX, "ref_tablet": BOX})
+    far = {"pair": ["stand", "ref_tablet"], "min_gap_mm": None, "tight": False, "search_mm": 2.0}
+    results = [{"pose": "seated", "state": "seated", "clashes": [], "gaps": [far]}]
+    (version / "check.json").write_text(json.dumps({"poses_file": "poses.json", "clearance_mm": 0.3, "results": results}))
+    loose = {"id": "G1", "pair": ["ref_tablet", "stand"], "pose": "seated", "gap": [0.5, 1.5]}
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [loose, {**loose, "id": "G2", "gap": [0.5, 3]}]))
+    assert code == 1 and "SPEC FAIL G1 ref_tablet / stand gap over 2 mm at [seated] (want 0.5 to 1.5): too loose" in out, out
+    # Past 2 mm, but perhaps short of 3: no verdict, and the check that would measure it.
+    line = next(line for line in out.splitlines() if " G2 " in line)
+    assert f"G2 ref_tablet / stand gap at [seated] is past check's 2 mm search, short of 3: run cadkit.py check {version} --poses poses.json --clearance 0.77" in line
+    assert "too loose" not in line
+    # A check.json from before check recorded its search: 4 x its clearance, and at least 2 mm.
+    del far["search_mm"]
+    (version / "check.json").write_text(json.dumps({"poses_file": None, "clearance_mm": 1.0, "results": results}))
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{**loose, "gap": [0.5, 3]}]))
+    assert code == 1 and "SPEC FAIL G1 ref_tablet / stand gap over 4 mm at [seated] (want 0.5 to 3): too loose" in out, out
+
+
+def test_an_unmeasured_pair_names_the_body_that_cannot_be_measured(tmp_path, capsys):
+    clip = {k: v for k, v in BOX.items() if k not in ("volume_mm3", "solid_mass_g_pla")}
+    broken = {"error": "ERROR: Parser error in file model.scad, line 3", "file": "lid.stl"}
+    version = _version(tmp_path, "v1", {"box": BOX, "clip": clip, "lid": broken})
+    report = json.loads((version / "report.json").read_text())
+    report["assembled"] = {"clashes": [], "gaps": []}
+    (version / "report.json").write_text(json.dumps(report))
+    requirements = [{"id": "G1", "pair": ["clip", "box"], "gap": [0.2, 0.4]}, {"id": "G2", "pair": ["box", "lid"], "pose": "seated", "gap": [0.2, 0.4]}]
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, requirements))
+    assert code == 1 and "ignore" not in out, out
+    assert "SPEC FAIL G1 clip / box gap not measured: clip is not a closed solid, so no gap to it is measured (want 0.2 to 0.4)" in out
+    assert "SPEC FAIL G2 box / lid gap not measured: lid did not render (ERROR: Parser error in file model.scad, line 3) (want 0.2 to 0.4)" in out
+
+
+def test_spec_refuses_a_mesh_it_cannot_read_and_names_its_path(tmp_path, capsys):
+    pytest.importorskip("trimesh")
+    version = _version(tmp_path, "v1", {"plate": {**BOX, "file": "plate.stl"}})
+    holes = _spec(tmp_path, [{"id": "R1", "body": "plate", "at": "z=3", "holes": [{"d": 3}]}])
+    code, out, err = run(capsys, "spec", version, "--spec", holes)
+    assert code == 2 and f"{version / 'plate.stl'}: plate's mesh cannot be read" in err, out + err
+    (version / "plate.stl").write_text("not an STL")
+    code, out, err = run(capsys, "spec", version, "--spec", holes)
+    assert code == 2 and "plate's mesh is empty or not an STL; render the model again" in err, out + err
+    # A version rendered before render counted through-holes is counted from the same mesh, refused the same way.
+    code, _, err = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "R2", "body": "plate", "through_holes": 0}]))
+    assert code == 2 and "not an STL" in err
+
+
+# A block with a ring-shaped channel sealed inside, a block with fdm.md's teardrop through it, a stand with a slot that
+# holds a tablet with 2.5 mm of play on every side, and a tray over a box drawn without its top (an open shell).
+REVIEWED = """
+part = "all";
+BODIES = ["channel", "block", "stand", "ref_tablet", "tray", "clip"];
+$fn = 48;
+module teardrop(r) hull() { circle(r); rotate(45) square(r); }
+if (part == "channel" || part == "all") translate([20, -40, 6]) difference() { cube([40, 40, 12], center = true);
+  rotate_extrude($fn = 24) translate([10, 0]) circle(r = 2, $fn = 24); }
+if (part == "block" || part == "all") difference() { cube([30, 20, 20]);
+  translate([15, -1, 10]) rotate([-90, 0, 0]) rotate([0, 0, 180]) linear_extrude(22) teardrop(4); }
+if (part == "stand" || part == "all") translate([50, 0, 0]) difference() { cube([40, 30, 20]); translate([-1, 9, 5]) cube([42, 12, 20]); }
+if (part == "ref_tablet" || part == "all") translate([55, 11.5, 7.5]) cube([30, 7, 40]);
+if (part == "tray" || part == "all") translate([0, 40, 5]) cube([20, 20, 10]);
+if (part == "clip" || part == "all") translate([0, 40, 0]) polyhedron(
+  points = [[0, 0, 0], [20, 0, 0], [20, 20, 0], [0, 20, 0], [0, 0, 4.7], [20, 0, 4.7], [20, 20, 4.7], [0, 20, 4.7]],
+  faces = [[0, 1, 2, 3], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]]);
+"""
+
+
+@needs_cad
+def test_spec_on_a_channel_a_teardrop_a_loose_fit_and_an_open_body(tmp_path, capsys):
+    pytest.importorskip("shapely")
+    design, code, out, err = render(capsys, tmp_path, REVIEWED)
+    assert code == 1 and "not closed solids: clip" in out, out + err
+    bodies = json.loads((design / "v1" / "report.json").read_text())["bodies"]
+    assert (bodies["channel"]["through_holes"], bodies["block"]["through_holes"]) == (0, 1)
+    code, out, _ = run(capsys, "section", design, "--at", "y=10", "--bodies", "block")
+    assert code == 0 and "1 hole(s): d7.98 inscribed, d8.00 round, outline not round, at (15.0, 10.0)" in out, out
+    requirements = [
+        {"id": "T1", "body": "channel", "through_holes": 0},
+        {"id": "H1", "body": "block", "at": "y=10", "holes": [{"d": 8, "centre": [15, 10]}], "exact": True},
+        {"id": "G1", "pair": ["ref_tablet", "stand"], "gap": [0.5, 3]},
+        {"id": "G2", "pair": ["clip", "tray"], "gap": [0.2, 0.4]},
+    ]
+    code, out, _ = run(capsys, "spec", design, "--spec", _spec(tmp_path, requirements))
+    assert "SPEC OK   T1 channel 0 through-hole(s) (want 0)" in out, out
+    assert "SPEC OK   H1 block hole d8 at (15, 10) @ y=10: d7.98 inscribed, d8.00 round, outline not round, at (15.0, 10.0) (within 0.2 mm)" in out
+    # 2.5 mm is past render's 2 mm search: spec measures it, to the range's top.
+    assert "SPEC OK   G1 ref_tablet / stand gap 2.5 mm at [as modelled] (want 0.5 to 3)" in out
+    assert code == 1 and "SPEC FAIL G2 clip / tray gap not measured: clip is not a closed solid" in out
+    assert json.loads((design / "v1" / "spec.json").read_text())["failed"] == ["G2"]
+
+
+# ---------------------------------------------------------------- holes that are not regular polygons, after review (FORK.md §61)
+
+
+def _teardrop(r, sides, at):
+    """fdm.md's hull() { circle(r); rotate(45) square(r); } with `sides` on the circle, point up, centred at `at`."""
+    from shapely.geometry import MultiPoint
+
+    corner = r * math.cos(math.pi / 4)
+    square = [(0, 0), (corner, corner), (0, r * math.sqrt(2)), (-corner, corner)]
+    return list(MultiPoint([(at[0] + x, at[1] + y) for x, y in _ring(2 * r, (0, 0), sides) + square]).convex_hull.exterior.coords)
+
+
+def _d_hole(d, sides, at, flat):
+    """circle(d) with the part below `flat` mm above its lowest point cut away: the hole for a D-shaft."""
+    from shapely.geometry import Polygon, box
+
+    circle = Polygon(_ring(d, at, sides))
+    return list(circle.difference(box(at[0] - d, at[1] - d, at[0] + d, at[1] - d / 2 + flat)).exterior.coords)
+
+
+def test_a_teardrop_or_a_d_reads_the_files_d_at_its_axis_at_any_fn(tmp_path, capsys, monkeypatch):
+    pytest.importorskip("shapely")
+    # No $fn: OpenSCAD draws circle(4) with 13 sides, so the circle inside the teardrop is only d7.77.
+    default = _teardrop(4, 13, (10, 10))
+    shaft = _d_hole(5, 48, (30, 10), 0.5)
+    assert cadkit._hole_text(default) == "d7.77 inscribed, d8.00 round, outline not round, at (10.0, 10.0)"
+    # The circle inside the D sits 0.25 mm off the shaft's axis; the arcs keep it.
+    assert cadkit._hole_facts(shaft)["inscribed_centre"] == pytest.approx((30, 10.25), abs=0.01)
+    assert cadkit._hole_text(shaft) == "d4.49 inscribed, d5.00 round, outline not round, at (30.0, 10.0)"
+    # Five sides is a teardrop still, not a slot; an ellipse has no arcs to read a round d from.
+    assert cadkit._hole_text(_teardrop(4, 5, (0, 0))) == "d6.77 inscribed, d8.00 round, outline not round, at (0.0, 0.0)"
+    ellipse = [(4 * math.cos(2 * math.pi * k / 48), 3.2 * math.sin(2 * math.pi * k / 48)) for k in range(48)]
+    assert cadkit._hole_facts(ellipse)["round_d"] is None and cadkit._hole_text(ellipse) == "d6.39 inscribed, outline not round, at (0.0, 0.0)"
+    _plate_cut(monkeypatch, [default, shaft])
+    version = _version(tmp_path, "v1", {"block": BOX})
+    holes = [{"d": 8, "centre": [10, 10]}, {"d": 5, "centre": [30, 10]}, {"d": 7.6, "centre": [10, 10]}, {"d": 5.3, "centre": [30, 10]}]
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "R1", "body": "block", "at": "y=10", "holes": holes[:2], "exact": True}]))
+    assert code == 0, out
+    assert "SPEC OK   R1 block hole d8 at (10, 10) @ y=10: d7.77 inscribed, d8.00 round, outline not round, at (10.0, 10.0) (within 0.2 mm)" in out
+    assert "SPEC OK   R1 block hole d5 at (30, 10) @ y=10: d4.49 inscribed, d5.00 round, outline not round, at (30.0, 10.0) (within 0.2 mm)" in out
+    # Any d from the circle inside less the tolerance to the round d plus it: d7.6 fits the teardrop, d5.3 is past the D.
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "R2", "body": "block", "at": "y=10", "holes": holes[2:]}]))
+    assert code == 1 and "SPEC OK   R2 block hole d7.6 at (10, 10)" in out, out
+    assert "SPEC FAIL R2 block hole d5.3 at (30, 10) @ y=10: none within 0.2 mm (nearest d4.49 inscribed, d5.00 round" in out
+
+
+# fdm.md's teardrop with no $fn line, and the hole for a 5 mm D-shaft with a 0.5 mm flat, both along y.
+TEARDROP_AND_D = """
+part = "all";
+BODIES = ["block"];
+module teardrop(r) hull() { circle(r); rotate(45) square(r); }
+if (part == "block" || part == "all") difference() {
+  cube([40, 20, 20]);
+  translate([10, -1, 10]) rotate([-90, 0, 0]) rotate([0, 0, 180]) linear_extrude(22) teardrop(4);
+  translate([30, -1, 10]) rotate([-90, 0, 0]) linear_extrude(22) difference() { circle(d = 5, $fn = 48); translate([-3, 2, 0]) square([6, 3]); }
+}
+"""
+
+
+@needs_cad
+def test_spec_finds_the_files_d_in_a_default_teardrop_and_a_d_hole(tmp_path, capsys):
+    pytest.importorskip("shapely")
+    design, code, out, err = render(capsys, tmp_path, TEARDROP_AND_D)
+    assert code == 0, out + err
+    code, out, _ = run(capsys, "section", design, "--at", "y=10")
+    holes = "d7.77 inscribed, d8.00 round, outline not round, at (10.0, 10.0), d4.49 inscribed, d5.00 round, outline not round, at (30.0, 10.0)"
+    assert code == 0 and f"2 hole(s): {holes}" in out, out
+    requirement = {"id": "R1", "body": "block", "at": "y=10", "holes": [{"d": 8, "centre": [10, 10]}, {"d": 5, "centre": [30, 10]}], "exact": True}
+    code, out, _ = run(capsys, "spec", design, "--spec", _spec(tmp_path, [requirement]))
+    assert code == 0 and out.count("SPEC OK   R1") == 3, out

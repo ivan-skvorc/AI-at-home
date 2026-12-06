@@ -58,6 +58,21 @@ def _stream_modes(value) -> list[str] | None:
     return modes
 
 
+#: The largest step budget an extension may ask for (API 0.2.18), the bound
+#: Settings → Run limits accepts. Admission then clamps it to
+#: ``max_recursion_limit`` as it clamps a browser chat's.
+EXTENSION_RECURSION_LIMIT_MAX = 100_000
+
+
+def _recursion_limit(value) -> int | None:
+    if value is None:
+        return None
+    # bool is an int subclass and is refused, as the Gateway's clamp refuses it.
+    if type(value) is not int or not 1 <= value <= EXTENSION_RECURSION_LIMIT_MAX:
+        raise AgentRunError(422, f"recursion_limit must be an integer from 1 to {EXTENSION_RECURSION_LIMIT_MAX}")
+    return value
+
+
 def _view(response) -> AgentRun:
     """Project a run response or record; ``error`` is the host's failure reason (API 0.2.17)."""
     return AgentRun(response.thread_id, response.run_id, response.status, response.assistant_id, response.stop_reason, getattr(response, "error", None))
@@ -309,7 +324,7 @@ class _BoundAgentRuns:
             applied, conflicts, skipped = await asyncio.to_thread(merge_workspace, self._user_id, thread_id, into_thread_id, dict(base.files))
         return WorkspaceMerge(applied=tuple(applied), conflicts=tuple(conflicts), skipped=tuple(skipped))
 
-    async def _start(self, *, thread_id, input=None, resume=None, context=None, idempotency_key=None, execution_fence=None, artifact_imports=None, stream_mode=None):
+    async def _start(self, *, thread_id, input=None, resume=None, context=None, idempotency_key=None, execution_fence=None, artifact_imports=None, stream_mode=None, recursion_limit=None):
         from app.gateway.extension_artifacts import validate_import_receipts
         from app.gateway.routers.thread_runs import create_run
         from app.gateway.run_models import RunCreateRequest
@@ -323,6 +338,12 @@ class _BoundAgentRuns:
         run_context = _json_object(context)
         command = _json_object({"resume": resume}) if resume is not None else None
         stream_modes = _stream_modes(stream_mode)
+        # The run's step budget (API 0.2.18) travels as the run's config, as a
+        # browser chat's does, so build_run_config clamps it to
+        # max_recursion_limit and Double Plus Ultracode lifts it. The stored
+        # request config also hands it to a queued input dispatched after the run.
+        steps = _recursion_limit(recursion_limit)
+        run_config = {"recursion_limit": steps} if steps is not None else None
         imports = _json_object({"items": artifact_imports})["items"] if artifact_imports is not None else None
         if imports is not None:
             if self._plugin_namespace is None or resume is not None:
@@ -348,12 +369,14 @@ class _BoundAgentRuns:
                     raise AgentRunError(503, "Fenced Agent admission requires run heartbeats and a cross-process stream bridge")
                 request.state.extension_execution_fence = execution_fence
             assistant_id = await resolve_thread_assistant_id(request, thread_id, fail_closed=True)
-            body = RunCreateRequest(assistant_id=assistant_id, input=run_input, command=command, context=run_context, stream_mode=stream_modes, on_disconnect="continue")
+            body = RunCreateRequest(assistant_id=assistant_id, input=run_input, command=command, context=run_context, config=run_config, stream_mode=stream_modes, on_disconnect="continue")
             response = await create_run(thread_id, body, request, idempotency_key=f"extension:{self._plugin_namespace or ''}:{idempotency_key}" if idempotency_key is not None else None)
             return _view(response)
 
-    async def start(self, *, thread_id, input, context=None, idempotency_key=None, execution_fence=None, artifact_imports=None, stream_mode=None) -> AgentRun:
-        return await self._start(thread_id=thread_id, input=input, context=context, idempotency_key=idempotency_key, execution_fence=execution_fence, artifact_imports=artifact_imports, stream_mode=stream_mode)
+    async def start(self, *, thread_id, input, context=None, idempotency_key=None, execution_fence=None, artifact_imports=None, stream_mode=None, recursion_limit=None) -> AgentRun:
+        return await self._start(
+            thread_id=thread_id, input=input, context=context, idempotency_key=idempotency_key, execution_fence=execution_fence, artifact_imports=artifact_imports, stream_mode=stream_mode, recursion_limit=recursion_limit
+        )
 
     async def start_batch_followup(self, *, thread_id, batch_id, input, context, config, execution_fence, goal_wakeup=None):
         """Native single follow-up; the existing SQL admission fences cancellation."""
@@ -377,10 +400,11 @@ class _BoundAgentRuns:
             record = await start_run(body, thread_id, request, idempotency_key=batch_continuation_key(batch_id), require_existing_thread=True)
             return _view(record)
 
-    async def resume(self, *, thread_id, resume, idempotency_key=None) -> AgentRun:
+    async def resume(self, *, thread_id, resume, idempotency_key=None, recursion_limit=None) -> AgentRun:
         if resume is None:
             raise AgentRunError(422, "An explicit interrupt response is required")
-        return await self._start(thread_id=thread_id, resume=resume, idempotency_key=idempotency_key)
+        # LangGraph keeps no step budget in the checkpoint: a resume runs on its own.
+        return await self._start(thread_id=thread_id, resume=resume, idempotency_key=idempotency_key, recursion_limit=recursion_limit)
 
     async def get(self, *, thread_id, run_id) -> AgentRun:
         from app.gateway.routers.thread_runs import get_run
