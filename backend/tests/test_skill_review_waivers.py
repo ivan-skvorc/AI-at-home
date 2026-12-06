@@ -113,8 +113,16 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
     cad = [waiver for waiver in parsed.waivers if waiver.package == "skills/public/cad-modeling"]
     assert [(waiver.path, waiver.line) for waiver in cad] == [("scripts/cadkit.py", 427), ("scripts/cadkit.py", 509), ("scripts/cadkit.py", 977)]
     assert {waiver.file_sha256 for waiver in cad} == {"sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4"}
-    # The cadkit pass (FORK.md §61) is preapproved here, before the pull request that changes the file.
-    assert all(waiver.preapproved_file_sha256s == ("sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4",) for waiver in cad)
+    # Each cadkit pass (FORK.md §61) is preapproved here, before the pull request that changes the file:
+    # the shared skill pass, then holes, gaps and reference bodies.
+    assert all(
+        waiver.preapproved_file_sha256s
+        == (
+            "sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4",
+            "sha256:4b9614a7afe8d8141da7a63b69c55fa59fb1c127261b7ab7c14b2593ad0368dd",
+        )
+        for waiver in cad
+    )
 
 
 def test_committed_waivers_match_current_error_findings() -> None:
