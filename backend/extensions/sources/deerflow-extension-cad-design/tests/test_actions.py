@@ -4,7 +4,7 @@ import pytest
 from conftest import action_context
 from deerflow_extension_api import SURFACE_PRESENTED_PATHS_CONTEXT_KEY, AgentRunError, ExtensionRuntimeDeps, HostPolicySnapshot
 
-from deerflow_extension_cad_design.actions import ACTIONS, MAX_ERROR_CHARS, MAX_MESSAGE_CHARS, MAX_SUMMARY_CHARS, MAX_TOOL_CHARS, Designs, HostSandbox, simplify_messages, summarize_args
+from deerflow_extension_cad_design.actions import ACTIONS, DESIGN_RUN_STEPS, MAX_ERROR_CHARS, MAX_MESSAGE_CHARS, MAX_SUMMARY_CHARS, MAX_TOOL_CHARS, Designs, HostSandbox, simplify_messages, summarize_args
 
 FOLDER = "/mnt/user-data/outputs/design"
 #: What every design run tells the host about the page: it shows the design folder itself.
@@ -148,6 +148,8 @@ async def test_prompt_starts_a_streaming_design_run_with_the_chosen_run_context(
     assert answer == {"run_id": "run-1", "thread_id": "thread-1"}
     started = runs.started[0]
     assert started["stream_mode"] == ["values", "messages-tuple"]
+    # The chat's step budget (API 0.2.18), not the host default a run that asks for none gets.
+    assert started["recursion_limit"] == DESIGN_RUN_STEPS
     assert started["input"] == {"messages": [{"role": "user", "content": "make it taller"}]}
     assert started["context"] == {**ULTRA, "plugin_options": {"cad-design": {"design_id": design["id"]}}, **SHOWN}
     assert designs.store.get_design("alice", design["id"])["run_id"] == "run-1"

@@ -48,13 +48,25 @@ export const MAX_REASON = 2000;
 const HOST_CONTINUE = /\s*Send a message to continue\.$/;
 
 /**
+ * The sentence the host opens every step-limit error with (the worker's
+ * `_recursion_capped_message`), and the limit it names when it names one. The
+ * notice's own line says the same, so the sentence is folded into it, its
+ * number included; anything after it (the outputs the run left unpresented)
+ * stays a line of its own. backend/tests/test_bundled_cad_design_extension.py
+ * matches it against the worker's real messages.
+ */
+export const HOST_CAPPED =
+  /^The run stopped at its step limit(?: \(recursion_limit=(\d{1,10})\))? before finishing\.\s*/;
+
+/**
  * The design notice's lines for a run that ended with `status`, from
  * run_status: [] for one that neither failed nor was stopped. A failed run's
  * line is followed by the host's reason (`error`, the text the chat shows),
  * for the page to show as text, never as markup. A run the step limit stopped
- * did not fail: its line says it reached the limit, then how to go on, and
- * that what it rendered is kept only when it `made` a version. `t` is the
- * locale's `runEnded` strings.
+ * did not fail: its line says it reached the limit, and how many steps that
+ * was when the host's reason says, then the rest of that reason, then how to
+ * go on, and that what it rendered is kept only when it `made` a version.
+ * `t` is the locale's `runEnded` strings.
  */
 export function runEndedLines(
   { status, error = null, stopReason = null, made = false },
@@ -63,9 +75,17 @@ export function runEndedLines(
   if (status === "interrupted") return [t.interrupted];
   if (status !== "error") return [];
   const capped = stopReason === "recursion_capped";
-  const lines = [capped ? t.capped : t.error];
+  let headline = capped ? t.capped : t.error;
   let reason = typeof error === "string" ? error.trim() : "";
-  if (capped) reason = reason.replace(HOST_CONTINUE, "");
+  if (capped) {
+    reason = reason.replace(HOST_CONTINUE, "");
+    const sentence = HOST_CAPPED.exec(reason);
+    if (sentence) {
+      if (sentence[1]) headline = t.cappedAt(Number(sentence[1]));
+      reason = reason.slice(sentence[0].length);
+    }
+  }
+  const lines = [headline];
   if (reason)
     lines.push(
       reason.length > MAX_REASON ? `${reason.slice(0, MAX_REASON)}...` : reason,

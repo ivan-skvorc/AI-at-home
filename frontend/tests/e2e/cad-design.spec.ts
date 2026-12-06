@@ -568,11 +568,19 @@ test("reopening a design after its run ended says it made no version and why the
 /** The open design's notice under its bar (not the preview pane's banner). */
 const designNotice = (page: Page) =>
   page.locator(".design:not([hidden]) > .notice[role=status]");
-/** The step limit's error as the host words it, then as the notice shows it (its closing sentence said by the page). */
+/**
+ * The step limit's error as the host words it for a design run, which asks
+ * for the chat's 1000 steps, then the one line the notice makes of it: the
+ * host's sentence, with its limit, is the notice's own line, and its closing
+ * sentence is said by the page.
+ */
 const STEP_LIMIT_CAUSE =
-  "The run stopped at its step limit (recursion_limit=250) before finishing.";
+  "The run stopped at its step limit (recursion_limit=1000) before finishing.";
 const STEP_LIMIT = `${STEP_LIMIT_CAUSE} Send a message to continue.`;
-const CAPPED = "The run reached its step limit before it finished.";
+const CAPPED =
+  "The run reached its step limit (1000 steps) before it finished.";
+const startsWith = (text: string) =>
+  new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
 const KEPT =
   "What it rendered so far is kept. Send a message to continue where it stopped.";
 const GO_ON = "Send a message to continue where it stopped.";
@@ -590,13 +598,15 @@ test("a run the step limit stopped keeps its version and says why, in the host's
   await send(page);
   await expect(prompt(page)).toBeEnabled();
 
-  // Not "The run failed.": the limit, the host's reason under it, what is
-  // kept and the way on, which is said once.
+  // Not "The run failed.": one line says it reached the limit and how far,
+  // then what is kept and the way on; the host's own sentences are not
+  // repeated under it.
   const notice = designNotice(page);
   await expect(notice).toBeVisible();
-  await expect(notice).toContainText(new RegExp(`^${CAPPED}`));
+  await expect(notice).toContainText(startsWith(CAPPED));
   await expect(notice).not.toContainText("The run failed.");
-  await expect(notice.locator(".line")).toHaveText([STEP_LIMIT_CAUSE, KEPT]);
+  await expect(notice.locator(".line")).toHaveText([KEPT]);
+  await expect(notice).not.toContainText("The run stopped at its step limit");
   await expect(notice.getByText(/Send a message/)).toHaveCount(1);
   // What it rendered stays on screen: v1, with no banner saying otherwise.
   await expect(page.getByRole("combobox", { name: "Version" })).toHaveValue(
@@ -613,8 +623,8 @@ test("a run the step limit stopped keeps its version and says why, in the host's
   await prompt(page).fill("Add a fillet");
   await send(page);
   await expect(prompt(page)).toBeEnabled();
-  await expect(notice).toContainText(new RegExp(`^${CAPPED}`));
-  await expect(notice.locator(".line")).toHaveText([STEP_LIMIT_CAUSE, GO_ON]);
+  await expect(notice).toContainText(startsWith(CAPPED));
+  await expect(notice.locator(".line")).toHaveText([GO_ON]);
   await expect(notice.getByText(/kept/)).toHaveCount(0);
   await expect(outcome(page).getByText(STILL_V1)).toBeVisible();
   backend.render = true;

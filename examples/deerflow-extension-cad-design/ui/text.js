@@ -247,13 +247,16 @@ const EN = {
       "Another account signed in on this browser, so this page no longer follows the run. Reload the page.",
   },
   // A failed run's notice: this line, then the host's reason under it. A
-  // step-limit stop (recursion_capped) is not a failure: `capped`, the reason,
+  // step-limit stop (recursion_capped) is not a failure: `cappedAt` with the
+  // limit the host's reason names (else `capped`), the rest of that reason,
   // then `kept` when the run made a version, else `continue`
   // (outcomes.js runEndedLines).
   runEnded: {
     error: "The run failed.",
     interrupted: "The run was stopped.",
     capped: "The run reached its step limit before it finished.",
+    cappedAt: (steps) =>
+      `The run reached its step limit (${steps} steps) before it finished.`,
     kept: "What it rendered so far is kept. Send a message to continue where it stopped.",
     continue: "Send a message to continue where it stopped.",
   },
@@ -445,6 +448,7 @@ const ZH = {
     error: "运行失败。",
     interrupted: "运行已停止。",
     capped: "运行在完成之前达到了步数上限。",
+    cappedAt: (steps) => `运行在完成之前达到了步数上限（${steps} 步）。`,
     kept: "它到目前为止渲染的内容都已保留。发送一条消息，让它从停下的地方继续。",
     continue: "发送一条消息，让它从停下的地方继续。",
   },

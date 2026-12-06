@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-05, level 1, "The CAD skill's cadkit checks requirements, tipping, sections, loads and print orientation; the shared skill pass"
+Synced by change cycle: 2026-12-06, level 1, "CAD spec checks holes and pair gaps, reference bodies, located shells; design runs get the chat's step budget; more collected CAD skills"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

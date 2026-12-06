@@ -100,6 +100,26 @@ capabilities or interpret the revision as cross-process recovery authority.
   `resume` and a queued `send_input` do not carry it. An older host drops
   the key with the other context keys it does not know, so declare
   `@extension(api="0.2.17")` when the run's verdict depends on it.
+- `start(..., recursion_limit=None)` (API 0.2.18) is the run's step budget,
+  the LangGraph recursion limit the web chat sends as `config.recursion_limit`
+  (1000, `THREAD_RUN_RECURSION_LIMIT` in `frontend/src/core/threads/hooks.ts`).
+  Without it a run gets the host default, `recursion_limit` in `config.yaml`
+  (250) or its Settings → Run limits replacement, so a page that starts the
+  same modes as the chat stops at a quarter of the chat's steps. Pass an
+  integer from 1 to 100000; `bool`, any other type and any other value raise
+  `AgentRunError(422)` before admission. The host sends it as the run's
+  config, never its context, so it gets a chat run's rules: admission clamps
+  it to `max_recursion_limit`, the Settings → Run limits step limit (which
+  only applies to runs that ask for none) does not change it, and a Double
+  Plus Ultracode run (`context["mode"] == "double_ultracode"`) has no step
+  limit whatever it asks. The run record keeps the request, so a queued input
+  that `dispatch_input` starts after the run asks for the same budget.
+  `resume(..., recursion_limit=None)` takes the same argument: LangGraph
+  reads each invocation's budget from that invocation's config and keeps
+  none in the checkpoint, so a resumed run gets the host default unless the
+  resume asks again, as the chat's does. Declare `@extension(api="0.2.18")`
+  when you pass it, because an older host's `start` and `resume` reject the
+  keyword.
 - `get(thread_id, run_id)` returns an `AgentRun` with IDs, status, originating
   assistant, stop reason and, since API 0.2.17, `error`: the error the host
   recorded on the run, set when it ended with status `error` (for example the
@@ -146,9 +166,10 @@ capabilities or interpret the revision as cross-process recovery authority.
   restart, and a host without a SQL database answers 503, as the chat's own
   page route does. Declare `@extension(api="0.2.16")`, or look the method up
   with `getattr` so an older host keeps working.
-- `resume(thread_id, resume, idempotency_key=None)` submits an explicit LangGraph
-  interrupt response through ordinary admission. It never decides whether a
-  pending action should be approved.
+- `resume(thread_id, resume, idempotency_key=None, recursion_limit=None)`
+  submits an explicit LangGraph interrupt response through ordinary admission.
+  It never decides whether a pending action should be approved. A resume is a
+  new invocation with its own step budget (`recursion_limit`, above).
 - `cancel(thread_id, run_id)` requests the normal interrupt action and preserves
   checkpoints. A remote worker may acknowledge before cancellation completes;
   use `wait`/`get` to observe the final status.

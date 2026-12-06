@@ -67,7 +67,8 @@ HOST_BASH_TOOL = "tools:\n  - name: bash\n    group: bash\n    use: deerflow.san
 #: config.example.yaml's read_file entry, for a run that reads the cad-modeling skill first.
 READ_FILE_TOOL = "  - name: read_file\n    group: file:read\n    use: deerflow.sandbox.tools:read_file_tool\n"
 
-#: Every model call of the test: the bound tool names and the system message's text.
+#: Every model call of the test: the bound tool names, the system message's text and
+#: the step budget (``recursion_limit``) LangGraph runs the call's graph with.
 CALLS: list[dict[str, Any]] = []
 #: The answers a test scripts, one per model call, oldest first; empty answers "Done.".
 SCRIPT: list[AIMessage] = []
@@ -93,8 +94,10 @@ class RecordingModel(BaseChatModel):
         return self.model_copy(update={"bound": [_name(tool) for tool in tools]})
 
     def _respond(self, messages: list[BaseMessage]) -> ChatResult:
+        from langgraph.config import get_config
+
         system = next((message.content for message in messages if isinstance(message, SystemMessage)), "")
-        CALLS.append({"tools": list(self.bound), "system": system if isinstance(system, str) else str(system)})
+        CALLS.append({"tools": list(self.bound), "system": system if isinstance(system, str) else str(system), "steps": get_config().get("recursion_limit")})
         return ChatResult(generations=[ChatGeneration(message=SCRIPT.pop(0) if SCRIPT else AIMessage(content="Done."))])
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
@@ -504,6 +507,24 @@ def test_an_ordinary_chat_never_receives_the_design_brief(client, forged):
         assert _plugin_tools(call) == []
         assert "## Design page" not in call["system"]
         assert "per-thread CAD container" not in call["system"]
+
+
+def test_a_design_run_gets_the_chats_step_budget(client):
+    """A design run asks for the chat's 1000 steps (API 0.2.18), where a run that asks for none gets 250.
+
+    An owner's complex design stopped at "recursion_limit=250" while the same
+    mode in the chat gets 1000. Double Plus Ultracode runs until done here too.
+    """
+    from deerflow_extension_cad_design.actions import DESIGN_RUN_STEPS
+
+    from deerflow.config.run_limit_overrides import UNLIMITED_STEPS
+
+    design = _action(client, "create_design", {"title": "Block"})["design"]
+    for mode in ("flash", "double_ultracode"):
+        started = _action(client, "prompt", {"design_id": design["id"], "text": "A plate", "context": {**FLASH, "mode": mode}})
+        assert _settle(client, design["id"], started["run_id"]) == "success"
+    _chat(client, {})
+    assert [call["steps"] for call in CALLS] == [DESIGN_RUN_STEPS, UNLIMITED_STEPS, 250]
 
 
 def test_the_ultracode_brief_reaches_the_model(client):

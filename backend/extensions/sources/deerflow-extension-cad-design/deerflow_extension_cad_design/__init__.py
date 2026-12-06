@@ -57,12 +57,13 @@ def resolve_config(config: Mapping[str, Any]) -> dict[str, Any]:
     return resolved
 
 
+# 0.2.18 lets a design run ask for the chat's step budget (AgentRuns.start(recursion_limit=...));
 # 0.2.17 lets a run name the design folder as shown by the page (so a render without
 # present_files is no failed delivery) and says why a run failed (AgentRun.error);
 # 0.2.16 is the first API with AgentRuns.list_messages, the durable conversation feed;
 # 0.2.15 says whether runs have per-thread containers, and 0.2.14 added
 # AgentRuns.start(stream_mode=...) and delete_thread, which this also uses.
-@extension(api="0.2.17", name="cad-design")
+@extension(api="0.2.18", name="cad-design")
 def install(registry: ExtensionRegistry, config: Mapping[str, Any]) -> None:
     resolved = resolve_config(config)
     store = Store(resolved["storage_path"])

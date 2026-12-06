@@ -12,7 +12,9 @@ containers at all (``HostPolicySnapshot.sandbox_container``, API 0.2.15).
 A design run names the design folder as one the page shows the user itself
 (``SURFACE_PRESENTED_PATHS_CONTEXT_KEY``, API 0.2.17), so the host does not
 fail a run that rendered a version without calling ``present_files``, and
-``run_status`` passes on why a failed run failed (``AgentRun.error``).
+``run_status`` passes on why a failed run failed (``AgentRun.error``). It asks
+for the chat's step budget (``DESIGN_RUN_STEPS``, API 0.2.18), which the host
+clamps as it clamps a chat run's.
 
 The conversation comes from the thread's durable message feed
 (``AgentRuns.list_messages``, API 0.2.16), page by page, never from the
@@ -43,6 +45,11 @@ from .traces import Traces
 
 ACTIVE = frozenset({"pending", "running"})
 STREAM_MODE = ["values", "messages-tuple"]
+#: A design run's step budget: the chat's, ``THREAD_RUN_RECURSION_LIMIT`` in the
+#: host's frontend/src/core/threads/hooks.ts, so a mode gets as many steps here as
+#: in the chat (backend/tests/test_bundled_cad_design_extension.py ties the two).
+#: The host clamps it to its max_recursion_limit; Double Plus Ultracode has no limit.
+DESIGN_RUN_STEPS = 1000
 MAX_PROMPT_CHARS = 8000
 #: The most messages one page of the conversation asks the host for (its own bound), and
 #: the default. The whole history is never capped: the page asks for older pages.
@@ -512,6 +519,7 @@ class Designs:
             input={"messages": [{"role": "user", "content": text}]},
             context=run_context,
             stream_mode=list(STREAM_MODE),
+            recursion_limit=DESIGN_RUN_STEPS,
         )
         choice = design_choice(run_context) if raw_context is not None else None
         await self._call(self.store.set_run, owner, design_id, run.run_id, choice=choice, started_at=started_at)
