@@ -1,5 +1,6 @@
 {
   "generated": "2026-12-01",
+  "updated": "2026-12-06: solidcraft, thegyam-cad-agent, openscad-cad-skills, pthompson-openscad-skill, cadsmith and openscad-part-design vendored; six more upstreams listed by link only. See README.md.",
   "source_report": "report.md in this folder: the research report of 2026-12-01. Lines 1-324 are committed unchanged, so every report.md:N citation here points at the line it names; the closing session lines after them (a scratch-folder pointer and a note to the research agent's caller) were cut, see README.md",
   "repo_license": "MIT (repository LICENSE:1-3, README.md:100 and 2266-2268). report.md:20 calls the fork AGPL; that does not match the repository. Vendored folders keep their own license beside them, as skills/public/* already do (FORK.md:6156-6158).",
   "token_method": "approx_tokens = ceil(characters / 4); the same rule as the report's figures (e.g. openscad-mcp SKILL.md 15,441 B -> ~3.9K, report.md:19). Not a real tokenizer count.",
@@ -569,6 +570,582 @@
       ]
     },
     {
+      "name": "solidcraft",
+      "upstream_url": "https://github.com/tangency-labs/solidcraft",
+      "commit": "73af38a98a4942934a17dae122b1163a33d93758",
+      "commit_date": "2026-12-06T15:00:51+00:00",
+      "license_spdx": "MIT OR Apache-2.0",
+      "vendored": true,
+      "notice": "NOTICE.md",
+      "total_approx_tokens": 38076,
+      "instruction_kind": "Seven agent skills (SKILL.md with frontmatter) with reference pages and an index README, for SolidCraft's MCP server and solidcraft-cli",
+      "cad_language": "SolidCraft's own JSON command API (sketch, solid, sheet, joint and motion commands sent through batch/execute); no CAD script language",
+      "target_models": "Claude Code and any MCP client, plus SolidCraft's in-app chat through its skill_reference tool (skills/README.md:1-8,37-51). No model named, no local-model mention.",
+      "report_verdict": "Ideas adopted in the 2026-12-06 skill pass. Not in report.md, which predates this upstream's addition.",
+      "notes": [
+        "Dual licensed MIT OR Apache-2.0 at the recipient's option (LICENSE-MIT, LICENSE-APACHE; NOTICE:1-4). Upstream's NOTICE is staged unchanged, as Apache-2.0 section 4(d) asks.",
+        "LICENSE-BRAND (LicenseRef-SolidCraft-Brand) covers only the SolidCraft name, logo, app icon, brand kit and interface icon artwork (LICENSE-BRAND section 1); the MIT and Apache grants give no right to use them as a mark. None of that material is staged, so LICENSE-BRAND is not either. The name appears only where the texts refer to SolidCraft, which LICENSE-BRAND section 2(c) allows.",
+        "The skills drive SolidCraft's MCP tools and solidcraft-cli (batch, measure, body_topology, parameters.change, ...); the fork has neither, so as written they work only with SolidCraft. Version targets: modelling skills for SolidCraft 0.8 and later, mechanisms for main after 0.11.1, reporting for 0.18 and later, sheet metal for an unmerged branch (skills/README.md:32).",
+        "Ideas adopted in the 2026-12-06 skill pass: parameter ranges tested at both ends (skills/solidcraft-checking/SKILL.md:25 writes each parameter's allowed range in its comment; :27 walks every driving parameter to both ends of its range and back, checking volume and centre of mass at each end; :34 checks every distance expression over the whole range); whole-number counts (skills/solidcraft-checking/SKILL.md:25 'whole number, 4 or more' and :35, a fractional count is refused, so pass round(n) and use the same rounded value wherever the count positions something); expected volume change (skills/solidcraft-editing/SKILL.md:46-50: predict the total volume change of a batch, measure once, and a cut or chamfer that leaves the volume unchanged has missed; also skills/solidcraft-modeling/SKILL.md:21,53).",
+        "Not staged: skills/solidcraft-checking/scripts/ and skills/solidcraft-checking/templates/test_design.py (code), and .agents/skills/ (contributor skills for SolidCraft's own code). The clone was shallow and blob-filtered; every staged file was checked against its HEAD blob."
+      ],
+      "files": [
+        {
+          "path": "skills/README.md",
+          "upstream_path": "skills/README.md",
+          "bytes": 6305,
+          "approx_tokens": 1576,
+          "sha256": "d6bc8790cf34fdeefcb6548c145626dc9f7f44ba0de1bd754a29ef4ddd9535d0",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-modeling/SKILL.md",
+          "upstream_path": "skills/solidcraft-modeling/SKILL.md",
+          "bytes": 9725,
+          "approx_tokens": 2432,
+          "sha256": "ffd970d746d4494b2223fc134dd86385de3d3f8a4d7fede24b3829d7bbae4790",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-modeling/reference.md",
+          "upstream_path": "skills/solidcraft-modeling/reference.md",
+          "bytes": 26383,
+          "approx_tokens": 6591,
+          "sha256": "122d9ace97e4fcd70bdbec39e8fd3555676a8a88fe5d130464979551ff18dfd3",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-editing/SKILL.md",
+          "upstream_path": "skills/solidcraft-editing/SKILL.md",
+          "bytes": 6477,
+          "approx_tokens": 1619,
+          "sha256": "3f812fbf07c3696928f42045e3b4072a5e079a19905c268893f520515cf0b28c",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-checking/SKILL.md",
+          "upstream_path": "skills/solidcraft-checking/SKILL.md",
+          "bytes": 10619,
+          "approx_tokens": 2655,
+          "sha256": "58e7f671c3e3949fe5e0ecdaecd3f6d43c00cc89fe6d453cf543183302db40e3",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-checking/reference/porting.md",
+          "upstream_path": "skills/solidcraft-checking/reference/porting.md",
+          "bytes": 1819,
+          "approx_tokens": 455,
+          "sha256": "c82ce29b7f683ea654b2548b5c48537efade5b9fa1f79cfbbaa9d61614ef645d",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-mechanisms/SKILL.md",
+          "upstream_path": "skills/solidcraft-mechanisms/SKILL.md",
+          "bytes": 14766,
+          "approx_tokens": 3690,
+          "sha256": "5b656cf75b7e0125a2f9a10c5b83bd3fefaebf32074a2e5d05ce004475e6f1e0",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-mechanisms/reference.md",
+          "upstream_path": "skills/solidcraft-mechanisms/reference.md",
+          "bytes": 29804,
+          "approx_tokens": 7447,
+          "sha256": "d74dbee0041abd7f7699bf111d72dd7236a6b94c9d57cd309172e69c361d8c97",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-sheetmetal/SKILL.md",
+          "upstream_path": "skills/solidcraft-sheetmetal/SKILL.md",
+          "bytes": 3598,
+          "approx_tokens": 900,
+          "sha256": "1ac33e2b6047941f863024293fbf29bfdc92ebf637475afa59626bfdd7d187a0",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-sheetmetal/reference.md",
+          "upstream_path": "skills/solidcraft-sheetmetal/reference.md",
+          "bytes": 30182,
+          "approx_tokens": 7523,
+          "sha256": "c3e5639756c7d818b3c414512218e8a43b5f0f64dceee2969337e4ee2a42eb6c",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-reporting/SKILL.md",
+          "upstream_path": "skills/solidcraft-reporting/SKILL.md",
+          "bytes": 7127,
+          "approx_tokens": 1780,
+          "sha256": "abef83a1bef19d4a1538825a3db371924c35200d640c2af58374a8c4792d6cdb",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-reporting/reference/report-template.md",
+          "upstream_path": "skills/solidcraft-reporting/reference/report-template.md",
+          "bytes": 2069,
+          "approx_tokens": 513,
+          "sha256": "574e61a003322ef8778584c207085933f670a13524f2b548832340d1e28ec1c8",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "skills/solidcraft-plugins/SKILL.md",
+          "upstream_path": "skills/solidcraft-plugins/SKILL.md",
+          "bytes": 3577,
+          "approx_tokens": 895,
+          "sha256": "853a6a08d352dff3ef0087bce1df3364193505c8d1567ae2e94d1d338b68b68a",
+          "how": "unmodified copy"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "LICENSE-MIT",
+          "upstream_path": "LICENSE-MIT",
+          "bytes": 1080,
+          "sha256": "1a26c1e94401d5d221896c74dd1c58d227edc64516da95aaac6f675567c8af63"
+        },
+        {
+          "path": "LICENSE-APACHE",
+          "upstream_path": "LICENSE-APACHE",
+          "bytes": 10174,
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+        },
+        {
+          "path": "NOTICE",
+          "upstream_path": "NOTICE",
+          "bytes": 2862,
+          "sha256": "ae5dd323836a3a0f5bcad42ad0ad54525c0e1570bfb94c800726c12730aef288"
+        }
+      ]
+    },
+    {
+      "name": "thegyam-cad-agent",
+      "upstream_url": "https://github.com/TheGyam/cad-agent",
+      "commit": "48c768feeb40ebc7ffc8921f2e3f571553a9f709",
+      "commit_date": "2026-11-27T19:50:03+01:00",
+      "license_spdx": "MIT",
+      "vendored": true,
+      "notice": "NOTICE.md",
+      "total_approx_tokens": 10112,
+      "instruction_kind": "System prompt and a hand-written CadQuery guide with tested examples (three versions), hard-coded in the agent's Python source, plus the benchmark README that measures them",
+      "cad_language": "CadQuery 2.x (Python), one solid per part",
+      "target_models": "openai/gpt-oss-120b on Groq at temperature 1.0, through any OpenAI-compatible API (README.md:51-53,112-118; agent/llm.py:1-10). The only model tested (README.md:358-359).",
+      "report_verdict": "Ideas adopted in the 2026-12-06 skill pass. Not in report.md, which predates this upstream's addition.",
+      "notes": [
+        "The best local-model evidence found: an open-weight model, 30 benchmark specs and three 12-part held-out sets written after each guide, paired exact McNemar tests (README.md:115-150,251-341). Guide v1, about 500 tokens (README.md:247-248; prompt_chars above is guide v1 alone, SYSTEM adds 789 characters), raised the pass rate from 59% to 76% (p = 0.003) and first-attempt passes from 13% to 39% (README.md:122-147); on new parts from 47% to 75% (p = 0.013, README.md:257-267).",
+        "A wrong hole count was the most frequent remaining failure, with and without the guide (README.md:157-161,210-215).",
+        "Round worked example: guide v1's four box examples turned round flanges into square blocks (README.md:271-281). Guide v2 added one round-part note and one tested round-flange example (agent/loop.py:85-101) and passed 81% against 53% unhelped (p = 0.006), 6 of 6 round-flange spec-runs against 1 of 6 for v1 (README.md:283-306).",
+        "Memory did not help: two versions of self-written lessons scored 47% against 59% without help, not significant (README.md:136-141), and wrong lessons passed the shape filter (README.md:189-202).",
+        "Longer prompts went with more rejected tool calls: 4 or more lessons raised malformed tool calls from 5% to 21-32% (README.md:171-179); the guide raised them to 12-14% (README.md:245-249); guide v3's two extra notes cost about a third more tokens and the model ignored them (README.md:315-341).",
+        "Ideas adopted in the 2026-12-06 skill pass: hole requirements in spec.json (the spec's typed holes list, README.md:85-97, checked for count, diameter, position, depth and direction, README.md:57-62); shell locations in render output (the separate-solids hint, agent/checker.py:95-105, quoted in extracts/feedback-and-hints.md; enclosure_03 passed after the hint listed where its five solids were, README.md:223-224); a round worked example (agent/loop.py:85-101; README.md:271-306).",
+        "README.md's image links point at results/ PNGs that are not staged. AGENTS.md and CLAUDE.md are contributor guidance for the agent's own code and are not staged."
+      ],
+      "files": [
+        {
+          "path": "README.md",
+          "upstream_path": "README.md",
+          "bytes": 22829,
+          "approx_tokens": 5588,
+          "sha256": "cf64847c7176bb5cb8baf39c75cdb220933d02e65e77496a8c739d3c12bf83b5",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "extracts/cadquery-guide.md",
+          "upstream_path": "agent/loop.py:21-127",
+          "bytes": 11936,
+          "approx_tokens": 2984,
+          "sha256": "e1f7eceaead6ae28da2da3bea4e2c211a262cb8a6a99114d1eb7cfab022b9a9f",
+          "how": "extract: string literals decoded and joined as the code joins them, source lines quoted verbatim",
+          "prompt_chars": 2070,
+          "prompt_approx_tokens": 518
+        },
+        {
+          "path": "extracts/feedback-and-hints.md",
+          "upstream_path": "agent/llm.py:17-32, agent/loop.py:141-156, agent/checker.py:95-105,267-275",
+          "bytes": 6159,
+          "approx_tokens": 1540,
+          "sha256": "367819fdde35e28d1b6351bea85a6aaef1d86effceb3368bcd8fb53201908d0f",
+          "how": "extract: templates decoded with {...} placeholders, source lines quoted verbatim"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "LICENSE",
+          "upstream_path": "LICENSE",
+          "bytes": 1064,
+          "sha256": "551a3571c1c6be7fe452c0c0a9d4f9602b28220472d12f87cb78c2951db72622"
+        }
+      ]
+    },
+    {
+      "name": "openscad-cad-skills",
+      "upstream_url": "https://github.com/Altern92/openscad-cad-skills",
+      "commit": "8d1a6a0d00c7a7e50516d36b3c386c89e684528e",
+      "commit_date": "2026-12-04T06:07:52+02:00",
+      "license_spdx": "MIT",
+      "vendored": true,
+      "notice": "NOTICE.md",
+      "total_approx_tokens": 93729,
+      "instruction_kind": "Three Claude Code skills (SKILL.md with frontmatter: openscad-cad, openscad-organic, scad-modeler) with 18 reference pages and a routing page, driving the upstream checker scripts",
+      "cad_language": "OpenSCAD (BOSL2)",
+      "target_models": "Claude Code (README.md:10,64); its agent evaluation used a Claude Sonnet subagent (bench/AGENT_EVAL_2026-11-01.md:3-6). No local-model run.",
+      "report_verdict": "Ideas adopted in the 2026-12-06 skill pass. Not in report.md, which predates this upstream's addition.",
+      "notes": [
+        "Frozen: README.md:3-8 says the Python version is no longer developed and points to its Rust successor, Altern92/scad-rust, which is not reviewed here.",
+        "The skills call about 36 check_*.py scripts and validate_scad.sh behind a 26-rule gate (README.md:51-56), none of them staged; as written they work only with the upstream scripts and their Python environment.",
+        "Self-reported measures: 35/35 planted defects caught, 0/9 false alarms, 15/15 agent tasks (README.md:51-56).",
+        "Large: the staged pages total about 94K tokens, and scad-modeler/references/validation.md alone is 107,710 B. Read for ideas; far over a 32K window.",
+        "Ideas adopted in the 2026-12-06 skill pass: hole requirements (openscad-cad/SKILL.md:113-117 declares EXPECTED_THROUGH_HOLES and EXPECTED_HOLE x, y, z, axis, diameter beside EXPECTED_BBOX); a gap range per pair (scad-modeler/SKILL.md:90 and scad-modeler/references/validation.md:826-829: a stack-up chain carries min_gap_mm and max_gap_mm and fails when the gap leaves [min, max]). It also backs the expected-volume idea: openscad-cad/SKILL.md:117,121-122 (a wrong hole changes the volume while the bbox stays right).",
+        "Not staged: templates/*.md and examples/gear_reduction/*.md (templates and a worked example tied to the scripts), the JSON and YAML data files, and the bench/, docs/, scripts/ and .claude-plugin/ folders."
+      ],
+      "files": [
+        {
+          "path": "openscad-cad/SKILL.md",
+          "upstream_path": "openscad-cad/SKILL.md",
+          "bytes": 9747,
+          "approx_tokens": 2429,
+          "sha256": "63024ff7a77f090ef87812040561967d674aa0aef2ca8c22e418dc98e02ea43f",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad-cad/references/confidence-tiers.md",
+          "upstream_path": "openscad-cad/references/confidence-tiers.md",
+          "bytes": 10459,
+          "approx_tokens": 2596,
+          "sha256": "9156767bb9bd5e40e461cd03bf9a82728031d353297bb24dbf74090441a01d32",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad-cad/references/gridfinity-params.md",
+          "upstream_path": "openscad-cad/references/gridfinity-params.md",
+          "bytes": 3484,
+          "approx_tokens": 867,
+          "sha256": "76c0a5467fa79555a3ead5f0b75f3ad2571267aa3c2485a62099f7bee30ceccb",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad-cad/references/tolerances.md",
+          "upstream_path": "openscad-cad/references/tolerances.md",
+          "bytes": 18788,
+          "approx_tokens": 4643,
+          "sha256": "a1c251772aa197dba9cddd0ef9e67d30f37ffc8937fd2ee3930f20ad93acb412",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad-cad/references/workflow_details.md",
+          "upstream_path": "openscad-cad/references/workflow_details.md",
+          "bytes": 25247,
+          "approx_tokens": 6270,
+          "sha256": "1267c149f040a0278b740aa6ef88de7909d6efeb6d513a2ce795cd032574b933",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad-organic/SKILL.md",
+          "upstream_path": "openscad-organic/SKILL.md",
+          "bytes": 5785,
+          "approx_tokens": 1437,
+          "sha256": "b7f6a936240bca38ba3cbe6d72ecd43ff750383bc85b45fee706f6bfcb31dbaf",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad-organic/references/miniature-tolerances.md",
+          "upstream_path": "openscad-organic/references/miniature-tolerances.md",
+          "bytes": 1204,
+          "approx_tokens": 300,
+          "sha256": "cf806afdff215a575f4d281d773c6680f3937b97c9c4219583976e9f983ccc47",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/SKILL.md",
+          "upstream_path": "scad-modeler/SKILL.md",
+          "bytes": 22486,
+          "approx_tokens": 5609,
+          "sha256": "251afbf2a5a3b972affd26fd3d4eb0f10d3a9b1d705ab351620e7c202b3ff103",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/change_propagation.md",
+          "upstream_path": "scad-modeler/references/change_propagation.md",
+          "bytes": 7889,
+          "approx_tokens": 1945,
+          "sha256": "d96fcf5de874ff0cd7cdf21cd0c29c145b7716597848e2357453c3fb50964120",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/design_constraints.md",
+          "upstream_path": "scad-modeler/references/design_constraints.md",
+          "bytes": 11504,
+          "approx_tokens": 2835,
+          "sha256": "6fdb448cc5132de83983f24fef68ef4ac8fe20c630b7d107788e3ae20462af09",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/examples.md",
+          "upstream_path": "scad-modeler/references/examples.md",
+          "bytes": 5319,
+          "approx_tokens": 1321,
+          "sha256": "d1c1908c718edbbbf0e22bbca10666883a850df308cb20c1cee9e0f5fe3e03a0",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/hardware.md",
+          "upstream_path": "scad-modeler/references/hardware.md",
+          "bytes": 6478,
+          "approx_tokens": 1616,
+          "sha256": "10ed795d583cf82db66871ba3334c3807a31713a9cc7ddfb2c80927046fcd4bd",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/intake_and_analysis.md",
+          "upstream_path": "scad-modeler/references/intake_and_analysis.md",
+          "bytes": 8884,
+          "approx_tokens": 2203,
+          "sha256": "319a9d3a648c982844fa30bce69b6d5683654a4fba483e9226e5615844d2a563",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/mechanics_and_motion_planning.md",
+          "upstream_path": "scad-modeler/references/mechanics_and_motion_planning.md",
+          "bytes": 17746,
+          "approx_tokens": 4392,
+          "sha256": "5c416755bc38de18a62df20b33fe636458cf11c45d9ac8036b269a9b030565f2",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/planning.md",
+          "upstream_path": "scad-modeler/references/planning.md",
+          "bytes": 8601,
+          "approx_tokens": 2135,
+          "sha256": "3a70f16c59ddc16e0f03c2241d63b3109587a857b264fbcf5c05e9b57e763ada",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/rules_enforcement.md",
+          "upstream_path": "scad-modeler/references/rules_enforcement.md",
+          "bytes": 11688,
+          "approx_tokens": 2900,
+          "sha256": "0029bd55c20f6618b92f7aae1b14de675fb5e21025eaa47983ff1d7acff4a91b",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/setup-notes.md",
+          "upstream_path": "scad-modeler/references/setup-notes.md",
+          "bytes": 23899,
+          "approx_tokens": 5946,
+          "sha256": "f2e107ad9d73a87bf3554c24c53892af247ab0272869eacd0df91316d6f7776c",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/validation.md",
+          "upstream_path": "scad-modeler/references/validation.md",
+          "bytes": 107710,
+          "approx_tokens": 26805,
+          "sha256": "7e52ae214c2ea2a0fb5a693302eac82211b418d57bf8b9449d4d34829e7d2c90",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/validation_decision_tree.md",
+          "upstream_path": "scad-modeler/references/validation_decision_tree.md",
+          "bytes": 11151,
+          "approx_tokens": 2774,
+          "sha256": "73f95481e8160671fd6492e61e40cc558af1fee1f07bf6d2310a739d12b2fdcb",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "scad-modeler/references/workflow_details.md",
+          "upstream_path": "scad-modeler/references/workflow_details.md",
+          "bytes": 57376,
+          "approx_tokens": 14251,
+          "sha256": "cc6751f1fb2ded408ca2355be2a823c70e4288b1e1e1da77bce864e73f28355c",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "references/retrieval.md",
+          "upstream_path": "references/retrieval.md",
+          "bytes": 1841,
+          "approx_tokens": 455,
+          "sha256": "ba073ed3c3db0a8ae582938507a81e42206ea6f7b04625e16314c94a68cae09a",
+          "how": "unmodified copy"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "LICENSE",
+          "upstream_path": "LICENSE",
+          "bytes": 1073,
+          "sha256": "8457089622ceda152cb252d733c02209319ab5a269e09193ba6066601557d6a4"
+        }
+      ]
+    },
+    {
+      "name": "pthompson-openscad-skill",
+      "upstream_url": "https://github.com/pthompson8594/openscad-skill",
+      "commit": "bda21f810b1b1398250f313a83f1ea10188e6f5b",
+      "commit_date": "2026-12-04T03:45:02-06:00",
+      "license_spdx": "MIT",
+      "vendored": true,
+      "notice": "NOTICE.md",
+      "total_approx_tokens": 10223,
+      "instruction_kind": "Claude skill (SKILL.md with frontmatter) and a syntax cheatsheet, driving bundled render, assembly, drawing and scan-to-CAD scripts",
+      "cad_language": "OpenSCAD (2025 with Manifold; its own fits, hardware and loft libraries)",
+      "target_models": "Claude apps with code execution and Claude Code (README.md:5,12-13,44-49). No local-model mention.",
+      "report_verdict": "Ideas adopted in the 2026-12-06 skill pass. Not in report.md, which predates this upstream's addition.",
+      "notes": [
+        "README.md:75-82: MIT; versions up to 2.8.2 were released under MIT-0. The staged copies are from the pinned commit, under MIT.",
+        "SKILL.md drives scripts/ (render.sh, asm.py, scan2cad.py and others) and lib/*.scad, none of them staged, and tells the agent to run setup.sh, which installs OpenSCAD (SKILL.md:12). It is 38,297 B (about 9.6K tokens) on its own.",
+        "Numbers before pixels: verify with the bbox, volume and watertight lines every export prints; each viewed image costs about 1K tokens (SKILL.md:16-17).",
+        "Ideas adopted in the 2026-12-06 skill pass: ref_ keep-out bodies (openscad/SKILL.md:137: hw_ ids are bought or reference parts, shown and clash-checked, never printed or cut); a gap range per pair (openscad/SKILL.md:129,142: checks rows name a pair with >=, <= or == and a tolerance, and the gap is signed). Its PIECES flag, which counts each made part's separate solids (openscad/SKILL.md:137), backs the shell-count idea."
+      ],
+      "files": [
+        {
+          "path": "openscad/SKILL.md",
+          "upstream_path": "openscad/SKILL.md",
+          "bytes": 38297,
+          "approx_tokens": 9518,
+          "sha256": "cc6ad41e2e981c2916ef448e3610b6733ab23c493c313f2b8c4f2137af381f52",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad/reference/cheatsheet.md",
+          "upstream_path": "openscad/reference/cheatsheet.md",
+          "bytes": 2818,
+          "approx_tokens": 705,
+          "sha256": "c4cb5ed178ee5b6b6f7ab5d013a6094858f849f5606e5964e43ad632ec518dd5",
+          "how": "unmodified copy"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "LICENSE",
+          "upstream_path": "LICENSE",
+          "bytes": 1089,
+          "sha256": "1d824bb26ba6732a3397a4111ec06ccc3a6d0dbf76ff3c7f8c4199baad669d0b"
+        }
+      ]
+    },
+    {
+      "name": "cadsmith",
+      "upstream_url": "https://github.com/JonFermin/cadsmith",
+      "commit": "00c334dd4202116091e2cca75296333757947366",
+      "commit_date": "2026-10-02T21:02:23-06:00",
+      "license_spdx": "MIT",
+      "vendored": true,
+      "notice": "NOTICE.md",
+      "total_approx_tokens": 9953,
+      "instruction_kind": "Claude Code skill (SKILL.md with frontmatter) and API reference for the repo's mech framework: write a short model script, run it, read a summary of about 10 lines",
+      "cad_language": "build123d (Python) model scripts with mech joints, studies and targets",
+      "target_models": "Claude Code (README.md:3,12-27). No model named in the skill.",
+      "report_verdict": "Reference only: a mechanism workflow for extended. Its per-pair contact depth backs the gap range taken in the 2026-12-06 skill pass. Not in report.md.",
+      "notes": [
+        "Only make-mechanism is staged. It drives the repo's mech CLI (mech run, sweep, shot; SKILL.md:7,77-78,127), which is not staged, so as written it works only inside that repository.",
+        "Upstream keeps the skill under .claude/skills/; the staged copies drop that prefix so Claude Code never loads them as project skills.",
+        "Per-pair contact: references/mech-api.md:81 (allow_contact(a, b, max_depth) lets one pair overlap up to a depth; deeper is interference) and :68 (an assembly-wide minimum gap). Backs the gap range per pair adopted on 2026-12-06.",
+        "Not staged: the make-model, edit-model and export-model skills, .claude/agents/, docs/MECH_SPEC.md, CLAUDE.md and all code."
+      ],
+      "files": [
+        {
+          "path": "make-mechanism/SKILL.md",
+          "upstream_path": ".claude/skills/make-mechanism/SKILL.md",
+          "bytes": 10899,
+          "approx_tokens": 2692,
+          "sha256": "389c65fd766115f9746a3fb3ba1d6fb8b465ffb567ee4e941adb86b87e113127",
+          "how": "unmodified copy, moved out of .claude/skills/"
+        },
+        {
+          "path": "make-mechanism/references/mech-api.md",
+          "upstream_path": ".claude/skills/make-mechanism/references/mech-api.md",
+          "bytes": 29334,
+          "approx_tokens": 7261,
+          "sha256": "d9347cfe21c3d108beb3d77119794d8d54146df26254abc00672f36cf6d1c2aa",
+          "how": "unmodified copy, moved out of .claude/skills/"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "LICENSE",
+          "upstream_path": "LICENSE",
+          "bytes": 1072,
+          "sha256": "d6d8b210ddfc1734c99625d1f03be636c102b5f74d99a7d3301e92c93cee89dc"
+        }
+      ]
+    },
+    {
+      "name": "openscad-part-design",
+      "upstream_url": "https://github.com/nneves/openscad-part-design",
+      "commit": "ff6a0fadff265595fbdad7f9de3233da78798d2a",
+      "commit_date": "2026-10-22T23:56:33+01:00",
+      "license_spdx": "MIT",
+      "vendored": true,
+      "notice": "NOTICE.md",
+      "total_approx_tokens": 8603,
+      "instruction_kind": "Claude Code skill (SKILL.md with frontmatter) with five reference pages, driving an OpenSCAD MCP server or the OpenSCAD CLI through a nine-step loop",
+      "cad_language": "OpenSCAD",
+      "target_models": "Claude Code (README.md:1-4,98-104). No local-model mention.",
+      "report_verdict": "Ideas adopted in the 2026-12-06 skill pass. Not in report.md, which predates this upstream's addition.",
+      "notes": [
+        "It uses a measuring MCP server such as RobertCoop/openscad-mcp (vendored here as openscad-mcp) when one is present, otherwise the OpenSCAD CLI (SKILL.md:19-23).",
+        "Its loop runs set up, brief, reference model, concept, build, verify, iterate, print hand-off, learn from the print (SKILL.md:13-14); every limit comes from a stored printer profile (references/printer-profile.md).",
+        "Ideas adopted in the 2026-12-06 skill pass: ref_ keep-out bodies (SKILL.md:127-128; references/design-principles.md:41-43; references/verification.md:23: model the cable, the plug and the assembling fingers as keep-out solids and include them in every collision sweep).",
+        "Not staged: assets/template.scad (code) and evals/ (six eval cases with graders, fixtures and place-files.sh scripts)."
+      ],
+      "files": [
+        {
+          "path": "openscad-part-design/SKILL.md",
+          "upstream_path": "openscad-part-design/SKILL.md",
+          "bytes": 9214,
+          "approx_tokens": 2296,
+          "sha256": "173f5994b8194274a7440153c6b138b7f6a6f64d3c061d812683484efc9d6e9f",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad-part-design/references/design-principles.md",
+          "upstream_path": "openscad-part-design/references/design-principles.md",
+          "bytes": 5594,
+          "approx_tokens": 1395,
+          "sha256": "79fafbbaa7f3502e717bbb90c7e52af599a328c0a4c5a02f16266b3643b1bced",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad-part-design/references/file-conventions.md",
+          "upstream_path": "openscad-part-design/references/file-conventions.md",
+          "bytes": 3986,
+          "approx_tokens": 996,
+          "sha256": "419d96dbd8ae94a4b65921828860ca0f3528f6c782b4505f5d7faaf00ae23294",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad-part-design/references/printer-profile.md",
+          "upstream_path": "openscad-part-design/references/printer-profile.md",
+          "bytes": 3049,
+          "approx_tokens": 758,
+          "sha256": "e4c7bb6fd1293b132ebca4f6220ed23168ab4a81d5b7d0862200899e8531e218",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad-part-design/references/replicating.md",
+          "upstream_path": "openscad-part-design/references/replicating.md",
+          "bytes": 5530,
+          "approx_tokens": 1378,
+          "sha256": "632e15c4130da8c9b48c9a607bb95ca84eab601c68a310d0598b1cb014550d95",
+          "how": "unmodified copy"
+        },
+        {
+          "path": "openscad-part-design/references/verification.md",
+          "upstream_path": "openscad-part-design/references/verification.md",
+          "bytes": 7147,
+          "approx_tokens": 1780,
+          "sha256": "a960e386e7e80b0c0b26686438af0fa68ec635cc1a5c0dc1507e27ed2464eaea",
+          "how": "unmodified copy"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "LICENSE",
+          "upstream_path": "LICENSE",
+          "bytes": 1069,
+          "sha256": "ba46746046d736ab2ea649c3a5f0506670bcb786a56486ebc25ff85ae640d603"
+        }
+      ]
+    },
+    {
       "name": "freecad-ai",
       "upstream_url": "https://github.com/ghbalf/freecad-ai",
       "commit": "64d53074d3d201d7d93737bf56fd05272fcfd365",
@@ -747,6 +1324,347 @@
       "cad_language": "OpenSCAD (2026.x snapshot with Manifold and lazy-union, per the research working notes, not committed)",
       "target_models": "Gemini/Antigravity and Codex install paths (README.md:120-171); its benchmark favours Gemini (report.md:31)",
       "report_verdict": "Set aside: 34 stars, only its own benchmark, targets Gemini, needs an OpenSCAD 2026.x snapshot (report.md:31)."
+    },
+    {
+      "name": "rahutchinson-3d-modeling-skill",
+      "upstream_url": "https://github.com/rahutchinson/3d-modeling-skill",
+      "commit": "0c65cdc5268881bd11d8cd35548d0f222d3395d3",
+      "commit_date": "2026-12-04T13:46:47-06:00",
+      "license_spdx": "MIT",
+      "vendored": false,
+      "why_not": "MIT (LICENSE:1-3, 'Copyright (c) 2026 Ryan Hutchinson'), so it could be vendored, but it adds only one idea the collection and the fork do not already hold in other words: a coupon cut from the real part, or a labelled gauge sweep of one dimension, before a long print (references/test-first.md; README.md:45-47; SKILL.md:96-97). The fork's design page already cuts one joint out as a short test print and tries several values of one dimension side by side (repository README.md:32). Link only.",
+      "total_approx_tokens": 20401,
+      "instruction_kind": "Claude Code skill (SKILL.md with frontmatter) with ten reference pages, project templates and viewer, render-server and print-check tools",
+      "cad_language": "build123d writing STEP (default) or OpenSCAD for existing projects",
+      "target_models": "Claude Code (README.md:1-3,57-66)",
+      "report_verdict": "Not in report.md, which predates it. Link only: its one new idea is already covered.",
+      "files": [
+        {
+          "path": null,
+          "upstream_path": "SKILL.md",
+          "link": "https://github.com/rahutchinson/3d-modeling-skill/blob/0c65cdc5268881bd11d8cd35548d0f222d3395d3/SKILL.md",
+          "bytes": 13323,
+          "approx_tokens": 3318
+        },
+        {
+          "path": null,
+          "upstream_path": "references/build123d.md",
+          "link": "https://github.com/rahutchinson/3d-modeling-skill/blob/0c65cdc5268881bd11d8cd35548d0f222d3395d3/references/build123d.md",
+          "bytes": 14937,
+          "approx_tokens": 3727
+        },
+        {
+          "path": null,
+          "upstream_path": "references/design-for-printing.md",
+          "link": "https://github.com/rahutchinson/3d-modeling-skill/blob/0c65cdc5268881bd11d8cd35548d0f222d3395d3/references/design-for-printing.md",
+          "bytes": 4691,
+          "approx_tokens": 1161
+        },
+        {
+          "path": null,
+          "upstream_path": "references/design-language.md",
+          "link": "https://github.com/rahutchinson/3d-modeling-skill/blob/0c65cdc5268881bd11d8cd35548d0f222d3395d3/references/design-language.md",
+          "bytes": 3283,
+          "approx_tokens": 817
+        },
+        {
+          "path": null,
+          "upstream_path": "references/form-language.md",
+          "link": "https://github.com/rahutchinson/3d-modeling-skill/blob/0c65cdc5268881bd11d8cd35548d0f222d3395d3/references/form-language.md",
+          "bytes": 7514,
+          "approx_tokens": 1874
+        },
+        {
+          "path": null,
+          "upstream_path": "references/lean-structure.md",
+          "link": "https://github.com/rahutchinson/3d-modeling-skill/blob/0c65cdc5268881bd11d8cd35548d0f222d3395d3/references/lean-structure.md",
+          "bytes": 8524,
+          "approx_tokens": 2120
+        },
+        {
+          "path": null,
+          "upstream_path": "references/openscad-geometry.md",
+          "link": "https://github.com/rahutchinson/3d-modeling-skill/blob/0c65cdc5268881bd11d8cd35548d0f222d3395d3/references/openscad-geometry.md",
+          "bytes": 3164,
+          "approx_tokens": 787
+        },
+        {
+          "path": null,
+          "upstream_path": "references/openscad-verification.md",
+          "link": "https://github.com/rahutchinson/3d-modeling-skill/blob/0c65cdc5268881bd11d8cd35548d0f222d3395d3/references/openscad-verification.md",
+          "bytes": 8465,
+          "approx_tokens": 2107
+        },
+        {
+          "path": null,
+          "upstream_path": "references/openscad.md",
+          "link": "https://github.com/rahutchinson/3d-modeling-skill/blob/0c65cdc5268881bd11d8cd35548d0f222d3395d3/references/openscad.md",
+          "bytes": 7030,
+          "approx_tokens": 1734
+        },
+        {
+          "path": null,
+          "upstream_path": "references/printer.md",
+          "link": "https://github.com/rahutchinson/3d-modeling-skill/blob/0c65cdc5268881bd11d8cd35548d0f222d3395d3/references/printer.md",
+          "bytes": 9396,
+          "approx_tokens": 2330
+        },
+        {
+          "path": null,
+          "upstream_path": "references/test-first.md",
+          "link": "https://github.com/rahutchinson/3d-modeling-skill/blob/0c65cdc5268881bd11d8cd35548d0f222d3395d3/references/test-first.md",
+          "bytes": 1714,
+          "approx_tokens": 426
+        }
+      ],
+      "license_files": []
+    },
+    {
+      "name": "thalisantunes-3d-print-gate",
+      "upstream_url": "https://github.com/thalisantunes/mcp-openscad",
+      "commit": "5cd8e5034961f8f2e62058e967ffa40e3ded4f6b",
+      "commit_date": "2026-10-16T23:25:38-03:00",
+      "license_spdx": "MIT",
+      "vendored": false,
+      "why_not": "MIT (LICENSE:1-3; the skill's frontmatter says license: MIT), but thin: a pre-slicing checklist for the server's own analyze_mesh and mesh_section tools with fixed thresholds (one shell, no floating parts, overhang at most 5%, bridges at most 30 mm; skills/3d-print-gate/SKILL.md:39-50) that the fork's checks already cover. Link only.",
+      "total_approx_tokens": 1468,
+      "instruction_kind": "Agent skill (SKILL.md with frontmatter) for the mcp-openscad MCP server",
+      "cad_language": "OpenSCAD and exported STL",
+      "target_models": "MCP clients of the mcp-openscad server; no model named",
+      "report_verdict": "Not in report.md, which predates it. Link only: thin, nothing new.",
+      "files": [
+        {
+          "path": null,
+          "upstream_path": "skills/3d-print-gate/SKILL.md",
+          "link": "https://github.com/thalisantunes/mcp-openscad/blob/5cd8e5034961f8f2e62058e967ffa40e3ded4f6b/skills/3d-print-gate/SKILL.md",
+          "bytes": 5917,
+          "approx_tokens": 1468
+        }
+      ],
+      "license_files": []
+    },
+    {
+      "name": "clawd-maf-cad-agent",
+      "upstream_url": "https://github.com/clawd-maf/cad-agent",
+      "commit": "5bbf716870128af0e6e1ac49fff6a315e79a417a",
+      "commit_date": "2026-02-17T14:18:22+01:00",
+      "license_spdx": "LicenseRef-PolyForm-Small-Business-1.0.0-with-Perimeter",
+      "vendored": false,
+      "why_not": "LICENSE:1-6 is the PolyForm Small Business License 1.0.0 with an added PolyForm Perimeter restriction: use is permitted only to individuals and organisations with fewer than 100 people and under USD 1M revenue (LICENSE:54-60), and never for a competing product (LICENSE:104-108). Not an open-source licence; an MIT repository cannot pass it on. Link only.",
+      "total_approx_tokens": 1428,
+      "instruction_kind": "Skill file (SKILL.md without frontmatter) for a containerised build123d rendering server",
+      "cad_language": "build123d (an OpenSCAD engine is also present)",
+      "target_models": "Any agent that can call the server (SKILL.md:1-9); no model named",
+      "report_verdict": "Not in report.md, which predates it. Link only: not open source.",
+      "files": [
+        {
+          "path": null,
+          "upstream_path": "SKILL.md",
+          "link": "https://github.com/clawd-maf/cad-agent/blob/5bbf716870128af0e6e1ac49fff6a315e79a417a/SKILL.md",
+          "bytes": 5789,
+          "approx_tokens": 1428
+        }
+      ],
+      "license_files": []
+    },
+    {
+      "name": "jonnyk2-forge-cad",
+      "upstream_url": "https://github.com/jonnyk2/forge-cad",
+      "commit": "363e78ef2a46483482df90c6f7af2d12a20148f7",
+      "commit_date": "2026-10-29T12:21:15-06:00",
+      "license_spdx": "NONE",
+      "vendored": false,
+      "why_not": "No LICENSE or COPYING file in the tree and no licence statement in README.md, SPEC.md or pyproject.toml, so all rights are reserved by default. Link only.",
+      "total_approx_tokens": 1909,
+      "instruction_kind": "Part-writing guide (docs/WRITING_PARTS.md) sent as the system prompt after a short workflow block (forge/ai.py:46-59), for Forge's own Python part API",
+      "cad_language": "Forge's Python part API (one Python file per part with a Params class)",
+      "target_models": "Claude through the Anthropic API, default claude-sonnet-5-5 (forge/ai.py:1-6,25)",
+      "report_verdict": "Not in report.md, which predates it. Link only: no licence.",
+      "files": [
+        {
+          "path": null,
+          "upstream_path": "docs/WRITING_PARTS.md",
+          "link": "https://github.com/jonnyk2/forge-cad/blob/363e78ef2a46483482df90c6f7af2d12a20148f7/docs/WRITING_PARTS.md",
+          "bytes": 6458,
+          "approx_tokens": 1601
+        },
+        {
+          "path": null,
+          "upstream_path": "forge/ai.py:46-59",
+          "link": "https://github.com/jonnyk2/forge-cad/blob/363e78ef2a46483482df90c6f7af2d12a20148f7/forge/ai.py#L46-L59",
+          "bytes": 1230,
+          "approx_tokens": 308
+        }
+      ],
+      "license_files": []
+    },
+    {
+      "name": "open-replicator",
+      "upstream_url": "https://github.com/JimmyPang02/open-replicator",
+      "commit": "18436cc9e77f1dd8376f7b67266d796ff490f039",
+      "commit_date": "2026-08-19T20:39:43+08:00",
+      "license_spdx": "MIT AND NOASSERTION",
+      "vendored": false,
+      "why_not": "LICENSE is MIT, but README.md:88-90 grants it only for the repository's own skills, schemas and scripts: the ~120 documents in reference/replicator-original/ are copied verbatim from the proprietary Replicator tool (earendil.works) and 'ship without a license' (README.md:82,90). The five skills point into that corpus for their deep work (README.md:82), so a copy of them alone would point at texts nobody may redistribute. Link only, nothing copied.",
+      "total_approx_tokens": 5829,
+      "instruction_kind": "Five Cursor agent skills (SKILL.md with frontmatter) for a PRD to BOM to PCB to CAD to print pipeline, backed by an unlicensed reference corpus",
+      "cad_language": "build123d (STEP, GLB) for the enclosure; tscircuit for the PCB",
+      "target_models": "Cursor agents (README.md:3,42-46)",
+      "report_verdict": "Not in report.md, which predates it. Link only: its skills depend on unlicensed copies of proprietary texts.",
+      "files": [
+        {
+          "path": null,
+          "upstream_path": "skills/replicator-cad/SKILL.md",
+          "link": "https://github.com/JimmyPang02/open-replicator/blob/18436cc9e77f1dd8376f7b67266d796ff490f039/skills/replicator-cad/SKILL.md",
+          "bytes": 7266,
+          "approx_tokens": 1812
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/replicator-parts/SKILL.md",
+          "link": "https://github.com/JimmyPang02/open-replicator/blob/18436cc9e77f1dd8376f7b67266d796ff490f039/skills/replicator-parts/SKILL.md",
+          "bytes": 2419,
+          "approx_tokens": 605
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/replicator-pcb/SKILL.md",
+          "link": "https://github.com/JimmyPang02/open-replicator/blob/18436cc9e77f1dd8376f7b67266d796ff490f039/skills/replicator-pcb/SKILL.md",
+          "bytes": 5931,
+          "approx_tokens": 1480
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/replicator-pipeline/SKILL.md",
+          "link": "https://github.com/JimmyPang02/open-replicator/blob/18436cc9e77f1dd8376f7b67266d796ff490f039/skills/replicator-pipeline/SKILL.md",
+          "bytes": 5606,
+          "approx_tokens": 1396
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/replicator-prd/SKILL.md",
+          "link": "https://github.com/JimmyPang02/open-replicator/blob/18436cc9e77f1dd8376f7b67266d796ff490f039/skills/replicator-prd/SKILL.md",
+          "bytes": 2146,
+          "approx_tokens": 536
+        }
+      ],
+      "license_files": []
+    },
+    {
+      "name": "dawiddutoit-custom-claude",
+      "upstream_url": "https://github.com/dawiddutoit/custom-claude",
+      "commit": "17b45a90a69608ebd6630d865da20711cf432013",
+      "commit_date": "2026-01-26T17:15:29+02:00",
+      "license_spdx": "NOASSERTION",
+      "vendored": false,
+      "why_not": "No LICENSE file at the root and no copyright line; README.md:350-352 says only '## License' / 'MIT' (the LICENSE.txt files under skills/ belong to other, unrelated skills). The MIT condition (keep the copyright and permission notice) cannot be met from upstream text, as with andreahaku openscad_claude_skill. Link only; it becomes vendorable if upstream adds a licence file.",
+      "license_declared": "MIT (README.md:352 only)",
+      "total_approx_tokens": 33549,
+      "instruction_kind": "Five OpenSCAD skills (collision detection, woodworking cut lists, labelling, workshop tools, library loading) in a large personal Claude Code collection",
+      "cad_language": "OpenSCAD (BOSL2 and text libraries)",
+      "target_models": "Claude Code (root CLAUDE.md; plugin and skill layout)",
+      "report_verdict": "Not in report.md, which predates it. Link only: licence stated in the README only.",
+      "files": [
+        {
+          "path": null,
+          "upstream_path": "skills/openscad-collision-detection/SKILL.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/openscad-collision-detection/SKILL.md",
+          "bytes": 13629,
+          "approx_tokens": 3407
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/openscad-collision-detection/references/reference.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/openscad-collision-detection/references/reference.md",
+          "bytes": 17291,
+          "approx_tokens": 4297
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/openscad-cutlist-woodworkers/SKILL.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/openscad-cutlist-woodworkers/SKILL.md",
+          "bytes": 13039,
+          "approx_tokens": 3243
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/openscad-cutlist-woodworkers/references/edge_banding_guide.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/openscad-cutlist-woodworkers/references/edge_banding_guide.md",
+          "bytes": 11842,
+          "approx_tokens": 2941
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/openscad-cutlist-woodworkers/references/parameter_reference.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/openscad-cutlist-woodworkers/references/parameter_reference.md",
+          "bytes": 11087,
+          "approx_tokens": 2759
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/openscad-labeling/SKILL.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/openscad-labeling/SKILL.md",
+          "bytes": 10596,
+          "approx_tokens": 2640
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/openscad-labeling/references/font-reference.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/openscad-labeling/references/font-reference.md",
+          "bytes": 9956,
+          "approx_tokens": 2471
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/openscad-labeling/references/integration-guide.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/openscad-labeling/references/integration-guide.md",
+          "bytes": 8128,
+          "approx_tokens": 2029
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/openscad-labeling/references/library-comparison.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/openscad-labeling/references/library-comparison.md",
+          "bytes": 6010,
+          "approx_tokens": 1487
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/openscad-workshop-tools/SKILL.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/openscad-workshop-tools/SKILL.md",
+          "bytes": 2845,
+          "approx_tokens": 712
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/openscad-workshop-tools/references/code-structure.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/openscad-workshop-tools/references/code-structure.md",
+          "bytes": 2641,
+          "approx_tokens": 661
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/scad-load/SKILL.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/scad-load/SKILL.md",
+          "bytes": 12642,
+          "approx_tokens": 3133
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/scad-load/references/api-extraction-patterns.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/scad-load/references/api-extraction-patterns.md",
+          "bytes": 9248,
+          "approx_tokens": 2312
+        },
+        {
+          "path": null,
+          "upstream_path": "skills/scad-load/references/openscad-path-resolution.md",
+          "link": "https://github.com/dawiddutoit/custom-claude/blob/17b45a90a69608ebd6630d865da20711cf432013/skills/scad-load/references/openscad-path-resolution.md",
+          "bytes": 5907,
+          "approx_tokens": 1457
+        }
+      ],
+      "license_files": []
     }
   ]
 }
