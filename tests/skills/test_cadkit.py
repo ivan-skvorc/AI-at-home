@@ -1742,7 +1742,8 @@ def test_a_teardrop_hole_reads_as_the_circle_inside_it():
     # The circle's own inscribed d at the circle's centre: the pin the hole takes, not an outline as round as its area.
     assert facts["kind"] == "inscribed" and facts["d"] == pytest.approx(2 * r * math.cos(math.pi / sides), abs=0.005)
     assert facts["centre"] == pytest.approx((15, 10), abs=0.01)
-    assert cadkit._hole_text(outline) == "d7.98 inscribed, outline not round, at (15.0, 10.0)"
+    assert facts["round_d"] == pytest.approx(2 * r, abs=0.001)
+    assert cadkit._hole_text(outline) == "d7.98 inscribed, d8.00 round, outline not round, at (15.0, 10.0)"
 
 
 def test_a_sealed_ring_shaped_cavity_is_no_through_hole(numpy_only):
@@ -1830,7 +1831,7 @@ def test_spec_on_a_channel_a_teardrop_a_loose_fit_and_an_open_body(tmp_path, cap
     bodies = json.loads((design / "v1" / "report.json").read_text())["bodies"]
     assert (bodies["channel"]["through_holes"], bodies["block"]["through_holes"]) == (0, 1)
     code, out, _ = run(capsys, "section", design, "--at", "y=10", "--bodies", "block")
-    assert code == 0 and "1 hole(s): d7.98 inscribed, outline not round, at (15.0, 10.0)" in out, out
+    assert code == 0 and "1 hole(s): d7.98 inscribed, d8.00 round, outline not round, at (15.0, 10.0)" in out, out
     requirements = [
         {"id": "T1", "body": "channel", "through_holes": 0},
         {"id": "H1", "body": "block", "at": "y=10", "holes": [{"d": 8, "centre": [15, 10]}], "exact": True},
@@ -1839,8 +1840,80 @@ def test_spec_on_a_channel_a_teardrop_a_loose_fit_and_an_open_body(tmp_path, cap
     ]
     code, out, _ = run(capsys, "spec", design, "--spec", _spec(tmp_path, requirements))
     assert "SPEC OK   T1 channel 0 through-hole(s) (want 0)" in out, out
-    assert "SPEC OK   H1 block hole d8 at (15, 10) @ y=10: d7.98 inscribed, outline not round, at (15.0, 10.0) (within 0.2 mm)" in out
+    assert "SPEC OK   H1 block hole d8 at (15, 10) @ y=10: d7.98 inscribed, d8.00 round, outline not round, at (15.0, 10.0) (within 0.2 mm)" in out
     # 2.5 mm is past render's 2 mm search: spec measures it, to the range's top.
     assert "SPEC OK   G1 ref_tablet / stand gap 2.5 mm at [as modelled] (want 0.5 to 3)" in out
     assert code == 1 and "SPEC FAIL G2 clip / tray gap not measured: clip is not a closed solid" in out
     assert json.loads((design / "v1" / "spec.json").read_text())["failed"] == ["G2"]
+
+
+# ---------------------------------------------------------------- holes that are not regular polygons, after review (FORK.md §61)
+
+
+def _teardrop(r, sides, at):
+    """fdm.md's hull() { circle(r); rotate(45) square(r); } with `sides` on the circle, point up, centred at `at`."""
+    from shapely.geometry import MultiPoint
+
+    corner = r * math.cos(math.pi / 4)
+    square = [(0, 0), (corner, corner), (0, r * math.sqrt(2)), (-corner, corner)]
+    return list(MultiPoint([(at[0] + x, at[1] + y) for x, y in _ring(2 * r, (0, 0), sides) + square]).convex_hull.exterior.coords)
+
+
+def _d_hole(d, sides, at, flat):
+    """circle(d) with the part below `flat` mm above its lowest point cut away: the hole for a D-shaft."""
+    from shapely.geometry import Polygon, box
+
+    circle = Polygon(_ring(d, at, sides))
+    return list(circle.difference(box(at[0] - d, at[1] - d, at[0] + d, at[1] - d / 2 + flat)).exterior.coords)
+
+
+def test_a_teardrop_or_a_d_reads_the_files_d_at_its_axis_at_any_fn(tmp_path, capsys, monkeypatch):
+    pytest.importorskip("shapely")
+    # No $fn: OpenSCAD draws circle(4) with 13 sides, so the circle inside the teardrop is only d7.77.
+    default = _teardrop(4, 13, (10, 10))
+    shaft = _d_hole(5, 48, (30, 10), 0.5)
+    assert cadkit._hole_text(default) == "d7.77 inscribed, d8.00 round, outline not round, at (10.0, 10.0)"
+    # The circle inside the D sits 0.25 mm off the shaft's axis; the arcs keep it.
+    assert cadkit._hole_facts(shaft)["inscribed_centre"] == pytest.approx((30, 10.25), abs=0.01)
+    assert cadkit._hole_text(shaft) == "d4.49 inscribed, d5.00 round, outline not round, at (30.0, 10.0)"
+    # Five sides is a teardrop still, not a slot; an ellipse has no arcs to read a round d from.
+    assert cadkit._hole_text(_teardrop(4, 5, (0, 0))) == "d6.77 inscribed, d8.00 round, outline not round, at (0.0, 0.0)"
+    ellipse = [(4 * math.cos(2 * math.pi * k / 48), 3.2 * math.sin(2 * math.pi * k / 48)) for k in range(48)]
+    assert cadkit._hole_facts(ellipse)["round_d"] is None and cadkit._hole_text(ellipse) == "d6.39 inscribed, outline not round, at (0.0, 0.0)"
+    _plate_cut(monkeypatch, [default, shaft])
+    version = _version(tmp_path, "v1", {"block": BOX})
+    holes = [{"d": 8, "centre": [10, 10]}, {"d": 5, "centre": [30, 10]}, {"d": 7.6, "centre": [10, 10]}, {"d": 5.3, "centre": [30, 10]}]
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "R1", "body": "block", "at": "y=10", "holes": holes[:2], "exact": True}]))
+    assert code == 0, out
+    assert "SPEC OK   R1 block hole d8 at (10, 10) @ y=10: d7.77 inscribed, d8.00 round, outline not round, at (10.0, 10.0) (within 0.2 mm)" in out
+    assert "SPEC OK   R1 block hole d5 at (30, 10) @ y=10: d4.49 inscribed, d5.00 round, outline not round, at (30.0, 10.0) (within 0.2 mm)" in out
+    # Any d from the circle inside less the tolerance to the round d plus it: d7.6 fits the teardrop, d5.3 is past the D.
+    code, out, _ = run(capsys, "spec", version, "--spec", _spec(tmp_path, [{"id": "R2", "body": "block", "at": "y=10", "holes": holes[2:]}]))
+    assert code == 1 and "SPEC OK   R2 block hole d7.6 at (10, 10)" in out, out
+    assert "SPEC FAIL R2 block hole d5.3 at (30, 10) @ y=10: none within 0.2 mm (nearest d4.49 inscribed, d5.00 round" in out
+
+
+# fdm.md's teardrop with no $fn line, and the hole for a 5 mm D-shaft with a 0.5 mm flat, both along y.
+TEARDROP_AND_D = """
+part = "all";
+BODIES = ["block"];
+module teardrop(r) hull() { circle(r); rotate(45) square(r); }
+if (part == "block" || part == "all") difference() {
+  cube([40, 20, 20]);
+  translate([10, -1, 10]) rotate([-90, 0, 0]) rotate([0, 0, 180]) linear_extrude(22) teardrop(4);
+  translate([30, -1, 10]) rotate([-90, 0, 0]) linear_extrude(22) difference() { circle(d = 5, $fn = 48); translate([-3, 2, 0]) square([6, 3]); }
+}
+"""
+
+
+@needs_cad
+def test_spec_finds_the_files_d_in_a_default_teardrop_and_a_d_hole(tmp_path, capsys):
+    pytest.importorskip("shapely")
+    design, code, out, err = render(capsys, tmp_path, TEARDROP_AND_D)
+    assert code == 0, out + err
+    code, out, _ = run(capsys, "section", design, "--at", "y=10")
+    holes = "d7.77 inscribed, d8.00 round, outline not round, at (10.0, 10.0), d4.49 inscribed, d5.00 round, outline not round, at (30.0, 10.0)"
+    assert code == 0 and f"2 hole(s): {holes}" in out, out
+    requirement = {"id": "R1", "body": "block", "at": "y=10", "holes": [{"d": 8, "centre": [10, 10]}, {"d": 5, "centre": [30, 10]}], "exact": True}
+    code, out, _ = run(capsys, "spec", design, "--spec", _spec(tmp_path, [requirement]))
+    assert code == 0 and out.count("SPEC OK   R1") == 3, out

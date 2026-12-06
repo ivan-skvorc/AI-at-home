@@ -8068,7 +8068,8 @@ closed outer shell from its Euler characteristic (a sealed void counts none).
 `holes` with `at` (and optionally `exact`, `hole_tolerance`) cuts the body
 there with `section`'s hole finder and matches each listed hole to its own
 found hole by `d` and centre, whatever the list's order; a teardrop or other
-non-regular round outline reads as its largest inscribed circle. With `exact`,
+non-regular round outline (a D) reads as its largest inscribed circle and the
+circle its arcs lie on, and takes any listed `d` between them. With `exact`,
 an unlisted hole of a listed `d` fails too. `pair` with `gap: [least, most]` and an optional `pose`
 reads the pair's smallest gap from `report.json` or `check.json` and fails when
 it is too tight *or* too loose; past the 2 mm search that recorded it, `spec`

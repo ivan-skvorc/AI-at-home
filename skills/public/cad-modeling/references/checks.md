@@ -67,10 +67,10 @@ them for the user:
 
 - Each requirement names one `body`, or `"assembly": true` for every body
   that is made (a `ref_` body counts in no size or mass), and checks any of:
-  `size` (within `tolerance`, 0.5 mm unless given, 0 or more), `min_size`, `max_size`
-  (x, y, z in mm as the bodies sit assembled; `null` leaves an axis free),
-  `shells`, `closed`, `volume_mm3` as [least, most], and `max_mass_g` (solid
-  PLA, so above the slicer's grams).
+  `size` (within `tolerance`, 0.5 mm unless given, 0 or more), `min_size`,
+  `max_size` (x, y, z in mm as the bodies sit assembled; `null` leaves an axis
+  free), `shells`, `closed`, `volume_mm3` as [least, most], and `max_mass_g`
+  (solid PLA, so above the slicer's grams).
 - `through_holes`: the holes that go right through the body, counted from its
   closed surface (its genus): a blind hole adds none, two holes that cross
   count three, a sealed cavity (even a ring-shaped one) none. A missing or an
@@ -78,8 +78,11 @@ them for the user:
 - `holes` at one plane (`at`): each hole listed is matched to its own hole the
   plane cuts, by its `d` (the file's, as `section` prints it) and, when given,
   its `centre` in the plane's two axes, within `hole_tolerance` (0.2 mm unless
-  given), not the sizes' `tolerance`. The order of the list does not matter. `exact` fails an unlisted hole of a listed `d` too. Put the plane
-  where it cuts every hole, not through a rib that hides one.
+  given), not the sizes' `tolerance`. A teardrop or a D takes any `d` from its
+  `inscribed` d to its `round` d, centred on the round one, the file's axis.
+  The order of the list does not matter. `exact` fails an unlisted hole of a
+  listed `d` too. Put the plane where it cuts every hole, not through a rib
+  that hides one.
 - `pair` with `gap` [least, most] in mm: the smallest gap between the two, as
   modelled, or over every state of `pose` in the last `check`. A gap looser
   than `most` fails as one tighter than `least` does: a lid that rattles too.
@@ -241,12 +244,13 @@ them for the user:
 - Per body and plane: the area, the centroid, and about each in-plane axis the
   second moment `I`, the farthest fibre `c` and `Z = I / c`, so the bending
   stress is M / Z; then the holes, each with its centre and its diameter as
-  the file's `d` (`6-sided, 5.50 across flats` for a nut trap; `d7.98
-  inscribed, outline not round` for a teardrop or any round outline that is
-  not a regular polygon: the largest circle inside, the pin it takes), or a
-  slot's sides. A load along y bends the
-  section about x. `cuts nothing`: the plane misses that body; `the cut does
-  not close`: the body is not a closed solid.
+  the file's `d` (`6-sided, 5.50 across flats` for a nut trap; `d7.77
+  inscribed, d8.00 round, outline not round` for a teardrop, a D or any round
+  outline that is not a regular polygon: the largest circle inside, the pin
+  it takes, then the circle its arcs lie on, the file's `d`, at its centre),
+  or a slot's sides. A load along y bends the section about x.
+  `cuts nothing`: the plane misses that body; `the cut does not close`: the
+  body is not a closed solid.
 
 `testpiece`
 

@@ -2502,9 +2502,33 @@ def _inscribed_circle(shape) -> tuple[tuple[float, float], float]:
     return (round(x, 3) + 0.0, round(y, 3) + 0.0), line.length
 
 
+def _arc_circle(corners: list) -> tuple[tuple[float, float], float] | None:
+    """The circle most of an outline's corners lie on, as OpenSCAD puts a circle's corners on its d: a least-squares
+    circle refitted without its worst corner (a teardrop's tip, the ends of a flat) until every corner left lies on it.
+    None when fewer than 5, or under 60% of the corners, do: an ellipse, a slot with two round ends."""
+    import numpy as np
+
+    points = np.asarray(corners, dtype=float)
+    keep = np.ones(len(points), dtype=bool)
+    while keep.sum() >= max(5, 0.6 * len(points)):
+        x, y = points[keep, 0], points[keep, 1]
+        solution, *_ = np.linalg.lstsq(np.column_stack([x, y, np.ones(len(x))]), -(x * x + y * y), rcond=None)
+        cx, cy = -solution[0] / 2, -solution[1] / 2
+        radius = math.sqrt(max(cx * cx + cy * cy - solution[2], 0.0))
+        off = np.abs(np.hypot(points[:, 0] - cx, points[:, 1] - cy) - radius)
+        off[~keep] = -1.0
+        worst = int(off.argmax())
+        # The cut's points are rounded to 0.0001 mm from a float32 STL: 0.001 mm and 0.01% of the radius is still on it.
+        if off[worst] <= 1e-3 + 1e-4 * radius:
+            return (float(cx), float(cy)), radius
+        keep[worst] = False
+    return None
+
+
 def _hole_facts(hole) -> dict:
     """A hole as OpenSCAD drew it: its centre and the d in the file (a circle of $fn sides, a polygon with its width
-    across flats, the largest circle inside any other round outline), or a slot's sides and no d."""
+    across flats; for any other round outline the largest circle inside it, and the circle its arcs lie on), or a
+    slot's sides and no d."""
     from shapely.geometry import Polygon
 
     shape = Polygon(hole)
@@ -2517,11 +2541,16 @@ def _hole_facts(hole) -> dict:
             return {"kind": "round", "d": 2 * max(reach), "centre": centre}
         return {"kind": "polygon", "d": 2 * max(reach), "sides": len(corners), "flats": 2 * max(reach) * math.cos(math.pi / len(corners)), "centre": centre}
     roundness = 4 * math.pi * shape.area / shape.length**2 if shape.length else 0
-    if roundness >= 0.9:
-        # Round but not a regular polygon (a teardrop, a circle with a flat): the largest circle inside it is the pin
-        # it takes, and fdm.md's teardrop of d 8 reads d7.98 at the circle's centre, not d8.26 at the outline's.
+    arc = _arc_circle(corners) if len(corners) >= 5 else None
+    if arc is not None or roundness >= 0.9:
+        # Round but not a regular polygon (a teardrop, a D for a flatted shaft): the largest circle inside it is the
+        # pin it takes, the circle its arcs lie on is the file's d at the file's centre. fdm.md's teardrop of d 8 at
+        # the default $fn (13 sides) is d7.77 inscribed, d8.00 round; a d5 D with a 0.5 mm flat d4.49 and d5.00.
         inner, radius = _inscribed_circle(shape)
-        return {"kind": "inscribed", "d": 2 * radius, "centre": inner}
+        if arc is not None and arc[1] >= radius - 1e-3 and math.dist(arc[0], inner) <= arc[1]:
+            at = (round(arc[0][0], 3) + 0.0, round(arc[0][1], 3) + 0.0)
+            return {"kind": "inscribed", "d": 2 * radius, "round_d": 2 * arc[1], "centre": at, "inscribed_centre": inner}
+        return {"kind": "inscribed", "d": 2 * radius, "round_d": None, "centre": inner, "inscribed_centre": inner}
     box = shape.minimum_rotated_rectangle.exterior.coords
     return {"kind": "slot", "d": None, "slot": sorted((_r(math.dist(box[k], box[k + 1]), 1) for k in range(2)), reverse=True), "centre": centre}
 
@@ -2537,7 +2566,8 @@ def _facts_text(facts: dict) -> str:
     if facts["kind"] == "polygon":
         return f"d{facts['d']:.2f} {facts['sides']}-sided, {facts['flats']:.2f} across flats, {at}"
     if facts["kind"] == "inscribed":
-        return f"d{facts['d']:.2f} inscribed, outline not round, {at}"
+        both = f"d{facts['d']:.2f} inscribed, d{facts['round_d']:.2f} round" if facts.get("round_d") else f"d{facts['d']:.2f} inscribed"
+        return f"{both}, outline not round, {at}"
     return f"{' x '.join(f'{s:g}' for s in facts['slot'])} slot {at}"
 
 
@@ -3083,6 +3113,15 @@ def _spec_mesh(version: Path | None, name: str, info: dict, cache: dict):
     return cache[name]
 
 
+def _d_off(facts: dict, d: float) -> float:
+    """How far a listed d lies from a found hole's d: for an outline with a round d, from the range between the
+    circle inside it and the circle its arcs lie on (a teardrop or a D takes any pin in between). inf for a slot."""
+    if facts["d"] is None:
+        return math.inf
+    top = facts.get("round_d") or facts["d"]
+    return max(facts["d"] - d, d - top, 0.0)
+
+
 def _match_holes(listed: list[dict], found: list[dict], tolerance: float) -> dict[int, int]:
     """Listed hole -> found hole, one to one and as many as can match, whatever order the list is in: the holes with a
     centre pick first, then those by size alone, each the closest that fits, and a later one may move an earlier one to
@@ -3093,10 +3132,10 @@ def _match_holes(listed: list[dict], found: list[dict], tolerance: float) -> dic
         return math.dist(found[j]["centre"], centre) if centre else 0.0
 
     def size(k: int, j: int) -> float:
-        return abs(found[j]["d"] - float(listed[k]["d"]))
+        return _d_off(found[j], float(listed[k]["d"]))
 
     def fit(k: int, j: int) -> bool:
-        return found[j]["d"] is not None and size(k, j) <= tolerance + 1e-6 and off(k, j) <= tolerance + 1e-6
+        return size(k, j) <= tolerance + 1e-6 and off(k, j) <= tolerance + 1e-6
 
     fits = {k: sorted((j for j in range(len(found)) if fit(k, j)), key=lambda j: (off(k, j), size(k, j))) for k in range(len(listed))}
     owner: dict[int, int] = {}
@@ -3137,12 +3176,12 @@ def _spec_hole_lines(item: dict, name: str, info: dict, version: Path | None, ca
         if k in matched:
             out.append((True, f"{rid} {name} {want} @ {plane}: {texts[matched[k]]} ({within})"))
             continue
-        near = sorted(range(len(found)), key=lambda j: (math.dist(found[j]["centre"], centre) if centre else 0.0, abs((found[j]["d"] or 0) - d)))
+        near = sorted(range(len(found)), key=lambda j: (math.dist(found[j]["centre"], centre) if centre else 0.0, _d_off(found[j], d)))
         hint = "the cut has no hole" if not near else f"nearest {texts[near[0]]}" + (f", already matched to listed hole {owner[near[0]] + 1}" if near[0] in owner else "")
         out.append((False, f"{rid} {name} {want} @ {plane}: none within {tolerance:g} mm ({hint})"))
     if item.get("exact"):
         sizes = [float(hole["d"]) for hole in listed]
-        extra = [texts[j] for j, facts in enumerate(found) if j not in owner and facts["d"] is not None and any(abs(facts["d"] - d) <= tolerance + 1e-6 for d in sizes)]
+        extra = [texts[j] for j, facts in enumerate(found) if j not in owner and any(_d_off(facts, d) <= tolerance + 1e-6 for d in sizes)]
         out += [(False, f"{rid} {name} extra hole {text} @ {plane}: not listed (a listed d {within})") for text in extra]
         if not extra:
             out.append((True, f"{rid} {name} no other hole of a listed d @ {plane} ({within})"))
