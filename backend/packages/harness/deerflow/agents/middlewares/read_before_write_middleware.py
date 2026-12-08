@@ -11,9 +11,19 @@ Design invariants:
   gate's state lives in ``state["messages"]``.
 - Summarization deleting the read result deletes the mark with it — the gate
   can never pass while the read content is gone from context.
-- Writes never refresh marks: any successful write changes the file hash and
-  therefore invalidates every earlier read, forcing a re-read between
-  consecutive modifications.
+- A successful overwrite or ``str_replace`` stamps the version it wrote
+  (roadmap item 79, G3), so the model's own edits do not need a re-read. A
+  ``write_file`` mark stands alone like a read, because the model wrote the
+  whole file; a ``str_replace`` mark names the hash it was made on (``base``)
+  and counts only while a mark for that hash is still in the messages, down to
+  a read or an overwrite, so compaction that drops the read under a run of
+  edits closes the gate again. An append never stamps (the duplicate-append
+  guard of #3857 needs a re-read between appends), nor does a failed or
+  no-op write. Any other change (bash, another agent, an append) leaves the
+  newest mark stale and the next write blocked. Same-turn edits of one path
+  are not chained: each sees the state from before the turn, so only the
+  first lands. A ``bash`` change made while a write's mark is taken can be
+  included in that mark; a read mark has the same race.
 - Gate check and tool execution are serialized per (scope, path): LangGraph
   runs the tool calls of one AIMessage concurrently, so without a critical
   section two same-turn writes could both pass on one stale mark before
@@ -82,9 +92,12 @@ _ELIDED_PAYLOAD_TEMPLATE = "[payload elided: {chars} chars; this {tool_name} cal
 # AIO/E2B-style sandboxes convert read failures (including missing files)
 # into "Error: ..." strings instead of raising. Content with this prefix is
 # treated as "cannot inspect" — the gate fails open and no mark is stamped.
+# A write result in the same envelope counts as failed and stamps nothing.
 _UNINSPECTABLE_CONTENT_PREFIX = "Error:"
 
-_BLOCK_MESSAGE = "Error: {tool_name} blocked — {path} already exists ({line_desc}) and you have not read its current version. Any write invalidates earlier reads, so re-read before every modification. {read_hint}"
+_BLOCK_MESSAGE = "Error: {tool_name} blocked — {path} already exists ({line_desc}) and you have not read its current version. Only your own overwrite or str_replace keeps a read current. {read_hint}"
+# What release_policy_parameters() declares about write marks (G3).
+_WRITE_MARK_POLICY = "overwrite+chained_edit"
 
 
 # Per-(scope, path) locks serializing gate check + tool execution. Same
@@ -220,7 +233,7 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
         self._config = config if config is not None else ReadBeforeWriteConfig()
 
     def release_policy_parameters(self) -> dict[str, object]:
-        return {"config": self._config.model_dump(mode="python")}
+        return {"config": self._config.model_dump(mode="python"), "write_marks": _WRITE_MARK_POLICY}
 
     @override
     def wrap_tool_call(
@@ -236,12 +249,14 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
             try:
                 with sandbox_authorization_scope(request.runtime):
                     with self._lock_for(request, path):
-                        blocked = self._check_write_gate(request)
+                        blocked, pre_hash = self._check_write_gate(request)
                         if blocked is not None:
                             # Stamp deerflow_tool_meta so ToolProgressMiddleware can classify
                             # the blocked write even though it bypasses ToolErrorHandlingMiddleware.
                             return normalize_tool_result(blocked)
-                        return handler(request)
+                        result = handler(request)
+                        self._attach_write_mark(request, result, pre_hash)
+                        return result
             except SandboxAuthorizationError as exc:
                 return self._authorization_error_result(request, exc)
         if name in _READ_TOOLS:
@@ -275,10 +290,13 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
                     await _acquire_gate_lock(lock)
                     try:
                         check_task = asyncio.create_task(asyncio.to_thread(self._check_write_gate, request))
-                        blocked = await _await_off_thread(check_task)
+                        blocked, pre_hash = await _await_off_thread(check_task)
                         if blocked is not None:
                             return normalize_tool_result(blocked)
-                        return await handler(request)
+                        result = await handler(request)
+                        mark_task = asyncio.create_task(asyncio.to_thread(self._attach_write_mark, request, result, pre_hash))
+                        await _await_off_thread(mark_task)
+                        return result
                     finally:
                         lock.release()
             except SandboxAuthorizationError as exc:
@@ -342,30 +360,32 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
 
     # -- gate ----------------------------------------------------------
 
-    def _check_write_gate(self, request: ToolCallRequest) -> ToolMessage | None:
+    def _check_write_gate(self, request: ToolCallRequest) -> tuple[ToolMessage | None, str | None]:
+        """Return ``(blocked, pre_hash)``: the block result or ``None``, and the hash of the version inspected (``None`` when there was none)."""
         tool_call = request.tool_call
         path = self._requested_path(request)
         if path is None:
-            return None
+            return None, None
         try:
             current = self._content_reader(request.runtime, path)
         except FileNotFoundError:
             # write_file creates the file; str_replace surfaces its own error.
-            return None
+            return None, None
         except SandboxAuthorizationError:
             raise
         except Exception:
             logger.warning("read-before-write gate could not inspect %r; allowing the write (fail-open)", path, exc_info=True)
-            return None
+            return None, None
         if current.startswith(_UNINSPECTABLE_CONTENT_PREFIX):
             # Error-string sandbox read channel (AIO/E2B): "missing" and
             # "unreadable" are indistinguishable here, so fail open — creation
             # proceeds and genuine failures surface from the tool itself.
             logger.debug("read-before-write gate got an error-string read for %r; allowing the write (fail-open)", path)
-            return None
+            return None, None
         norm_path = _normalize_mark_path(path)
-        if self._latest_mark_hash(request.state, norm_path) == _content_hash(current):
-            return None
+        current_hash = _content_hash(current)
+        if self._mark_admits(request.state, norm_path, current_hash):
+            return None, current_hash
         tool_name = str(tool_call.get("name", "write"))
         # count_file_lines matches LocalSandbox.read_file line numbering and the
         # truncation-marker formula in _truncate_read_file_output, so the number
@@ -398,7 +418,7 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
                 },
             },
         )
-        return blocked
+        return blocked, current_hash
 
     @staticmethod
     def _requested_path(request: ToolCallRequest) -> str | None:
@@ -409,18 +429,38 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
         return path if isinstance(path, str) and path else None
 
     @staticmethod
-    def _latest_mark_hash(state: Any, norm_path: str) -> str | None:
+    def _mark_admits(state: Any, norm_path: str, current_hash: str) -> bool:
+        """Whether the newest mark for ``norm_path`` vouches for ``current_hash``.
+
+        A read or overwrite mark stands alone. An edit mark names the hash it
+        was made on (``base``) and counts only while an earlier mark for that
+        hash is still in the messages, link by link down to one that stands
+        alone. Persisted marks are untrusted: anything malformed fails closed.
+        """
         messages = state.get("messages") if isinstance(state, dict) else getattr(state, "messages", None)
         if not messages:
-            return None
+            return False
+        wanted = current_hash
+        newest = True
         for message in reversed(messages):
             if not isinstance(message, ToolMessage):
                 continue
             mark = (message.additional_kwargs or {}).get(READ_MARK_KEY)
-            if isinstance(mark, dict) and mark.get("path") == norm_path:
-                mark_hash = mark.get("hash")
-                return mark_hash if isinstance(mark_hash, str) else None
-        return None
+            if not isinstance(mark, dict) or mark.get("path") != norm_path:
+                continue
+            if mark.get("hash") != wanted:
+                if newest:
+                    # The file changed after the newest mark: stale.
+                    return False
+                continue
+            newest = False
+            if "base" not in mark:
+                return True
+            base = mark.get("base")
+            if not isinstance(base, str):
+                return False
+            wanted = base
+        return False
 
     # -- model-bound payload elision --------------------------------------
 
@@ -494,6 +534,39 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
             "hash": _content_hash(content),
         }
 
+    def _attach_write_mark(self, request: ToolCallRequest, result: ToolMessage | Command, pre_hash: str | None) -> None:
+        """Stamp the version a successful overwrite or ``str_replace`` wrote; every doubt stamps nothing."""
+        path = self._requested_path(request)
+        if path is None:
+            return
+        tool_call = request.tool_call
+        tool_name = tool_call.get("name")
+        args = tool_call.get("args") or {}
+        if args.get("append") not in (None, False):
+            # #3857's duplicate-append guard needs a re-read between appends.
+            return
+        if tool_name == "str_replace" and pre_hash is None:
+            # An edit mark names the version it was made on.
+            return
+        message = self._extract_tool_message(result, tool_call_id=str(tool_call.get("id") or ""))
+        if message is None or not _write_succeeded(message):
+            return
+        try:
+            content = self._content_reader(request.runtime, path)
+        except Exception:
+            # The write already happened; its result stands without a mark.
+            logger.debug("read-before-write write mark skipped for %r: file not hashable", path, exc_info=True)
+            return
+        if content.startswith(_UNINSPECTABLE_CONTENT_PREFIX):
+            return
+        written = _content_hash(content)
+        if written == pre_hash:
+            return
+        mark = {"path": _normalize_mark_path(path), "hash": written}
+        if tool_name == "str_replace":
+            mark["base"] = pre_hash
+        message.additional_kwargs[READ_MARK_KEY] = mark
+
     @staticmethod
     def _extract_tool_message(result: ToolMessage | Command, *, tool_call_id: str) -> ToolMessage | None:
         if isinstance(result, ToolMessage):
@@ -507,6 +580,17 @@ class ReadBeforeWriteMiddleware(AgentMiddleware):
                 # evidence that this read succeeded and must never receive its mark.
                 return next((message for message in reversed(messages) if isinstance(message, ToolMessage) and message.tool_call_id == tool_call_id), None)
         return None
+
+
+def _write_succeeded(message: ToolMessage) -> bool:
+    """A write result counts only when nothing marks it failed: status, the tool meta, or an ``Error:`` envelope (fails closed)."""
+    if message.status == "error":
+        return False
+    meta = (message.additional_kwargs or {}).get(TOOL_META_KEY)
+    if isinstance(meta, dict) and meta.get("status") == "error":
+        return False
+    content = message.content if isinstance(message.content, str) else ""
+    return not content.startswith(_UNINSPECTABLE_CONTENT_PREFIX)
 
 
 # -- blocked payload elision (policy) -----------------------------------------

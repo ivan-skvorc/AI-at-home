@@ -248,12 +248,12 @@ External: none
 Tests: backend/tests/test_read_conversation_tool.py, backend/tests/test_conversation_references_context_channel.py, frontend/tests/unit/components/workspace/conversation-references-flow.dom.test.tsx, frontend/tests/unit/core/sidecar/context.test.ts, frontend/tests/e2e/mentions.spec.ts, frontend/tests/e2e/sidecar-chat.spec.ts
 
 ### Coding gates
-What: checks that keep coding runs honest: a syntax check after every file write, an ambiguous str_replace refused instead of guessed, a harness guard on risky edits, and a completion review before the agent says it is done.
+What: checks that keep coding runs honest: a read of the file's current version before it is changed (the agent's own overwrite or str_replace counts as one, an append never does), a syntax check after every file write, an ambiguous str_replace refused instead of guessed, a harness guard on risky edits, and a completion review before the agent says it is done.
 Entry points: write_file and str_replace tools, the middleware chain at run end
 Files: backend/packages/harness/deerflow/sandbox/syntax_check.py, backend/packages/harness/deerflow/sandbox/tools.py, backend/packages/harness/deerflow/agents/middlewares/harness_guard_middleware.py, backend/packages/harness/deerflow/agents/middlewares/completion_review_middleware.py, backend/packages/harness/deerflow/config/harness_guard_config.py
 Data: sandbox files
 External: none
-Tests: backend/tests/test_sandbox_syntax_check.py, backend/tests/test_str_replace_ambiguous_match.py, backend/tests/test_completion_review_middleware.py, backend/tests/test_harness_guard_middleware.py
+Tests: backend/tests/test_read_before_write_middleware.py, backend/tests/test_sandbox_syntax_check.py, backend/tests/test_str_replace_ambiguous_match.py, backend/tests/test_completion_review_middleware.py, backend/tests/test_harness_guard_middleware.py
 
 ### Deviation monitor
 What: a second model, chosen per chat, checks on a cadence (every 1-50 agent steps of a reply, or before the final answer of every 1-20 turns; a reply resumed after an approval or a batch follow-up stays one turn) that the agent's recent work still serves the request; a confirmed drift stops the run with a note, or in a mode with subagents retries once with a hidden reminder first. Off in every chat; operator switch `deviation_monitor.enabled`.

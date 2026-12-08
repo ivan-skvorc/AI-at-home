@@ -102,8 +102,8 @@ class ToolOutputConfig(BaseModel):
         description=(
             "Opt in to replacing the content argument of a successful write_file call with a short placeholder in model-bound "
             "requests once the same path was read or modified again later in the conversation. After a successful "
-            "write the file on disk is the source of truth, and the read-before-write gate forces a read_file before "
-            "the next modification, so the historical copy is redundant with that read. This is disabled by default "
+            "write the file on disk is the source of truth, and the read-before-write gate admits the next modification "
+            "only on a read or on the model's own later write, so the historical copy is redundant. This is disabled by default "
             "because enabling it rewrites an earlier model-request prefix when a later action supersedes the write. "
             "Only the request copy changes: stored message history, receipts, and the run journal keep the original arguments."
         ),

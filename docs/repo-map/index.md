@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 1, "item 79 compaction: the trigger follows a large window, a tokens keep, sourced model windows, the summary shown whole on a large window"
+Synced by change cycle: 2026-12-08, level 1, "write gate: the agent's own overwrite or str_replace counts as a read (item 79 G3)"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

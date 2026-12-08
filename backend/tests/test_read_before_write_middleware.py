@@ -439,6 +439,178 @@ class TestSamePathSerialization:
         assert mark["hash"] == _sha(read_result.content)
 
 
+class TestWriteMarks:
+    """A successful overwrite or str_replace stamps what it wrote; an append never does (roadmap item 79, G3)."""
+
+    PATH = "/mnt/user-data/outputs/model.scad"
+
+    def _run(self, mw, files, name, args, messages=(), *, after=None, call_id="w1", status="success", content="OK"):
+        """Run one gated call; a handler that runs sets the file to ``after``. Returns ``(result, ran)``."""
+        ran = []
+
+        def handler(_request):
+            ran.append(True)
+            if after is not None:
+                files[self.PATH] = after
+            return ToolMessage(content=content, tool_call_id=call_id, name=name, status=status)
+
+        result = mw.wrap_tool_call(_make_request(name, {"description": "d", "path": self.PATH, **args}, messages, tool_call_id=call_id), handler)
+        return result, bool(ran)
+
+    @staticmethod
+    def _mark(message):
+        from deerflow.agents.middlewares.read_before_write_middleware import READ_MARK_KEY
+
+        return (message.additional_kwargs or {}).get(READ_MARK_KEY)
+
+    @pytest.mark.parametrize("exists", [True, False], ids=["overwrite", "new_file"])
+    def test_an_overwrite_lets_the_next_str_replace_through(self, exists):
+        files = {self.PATH: "v1"} if exists else {}
+        mw = _middleware(files)
+        history = [_read_marked_message(self.PATH, "v1")] if exists else []
+        write, ran = self._run(mw, files, "write_file", {"content": "v2"}, history, after="v2")
+        assert ran
+        assert self._mark(write) == {"path": self.PATH, "hash": _sha("v2")}
+        edit, ran = self._run(mw, files, "str_replace", {"old_str": "v2", "new_str": "v3"}, [*history, write], after="v3", call_id="e1")
+        assert ran and edit.status != "error"
+
+    def test_str_replace_chains_its_mark_to_the_read(self):
+        files = {self.PATH: "v1"}
+        mw = _middleware(files)
+        history = [_read_marked_message(self.PATH, "v1")]
+        for step, (old, new) in enumerate([("v1", "v2"), ("v2", "v3"), ("v3", "v4")]):
+            edit, ran = self._run(mw, files, "str_replace", {"old_str": old, "new_str": new}, history, after=new, call_id=f"e{step}")
+            assert ran and edit.status != "error"
+            assert self._mark(edit) == {"path": self.PATH, "hash": _sha(new), "base": _sha(old)}
+            history.append(edit)
+
+    def test_a_chain_without_its_read_blocks(self):
+        files = {self.PATH: "v1"}
+        mw = _middleware(files)
+        read = _read_marked_message(self.PATH, "v1")
+        first, _ = self._run(mw, files, "str_replace", {"old_str": "v1", "new_str": "v2"}, [read], after="v2", call_id="e1")
+        second, _ = self._run(mw, files, "str_replace", {"old_str": "v2", "new_str": "v3"}, [read, first], after="v3", call_id="e2")
+        # Summarization dropped the read the chain was made on; the edits remain.
+        compacted = [HumanMessage("Here is a summary of the conversation to date: ...", name="summary"), first, second]
+        blocked, ran = self._run(mw, files, "str_replace", {"old_str": "v3", "new_str": "v4"}, compacted, after="v4", call_id="e3")
+        assert not ran and blocked.status == "error"
+        assert files[self.PATH] == "v3"
+
+    @pytest.mark.parametrize("append", [True, "true"])
+    def test_an_append_never_stamps(self, append):
+        files = {self.PATH: "v1"}
+        mw = _middleware(files)
+        read = _read_marked_message(self.PATH, "v1")
+        landed, ran = self._run(mw, files, "write_file", {"content": "A", "append": append}, [read], after="v1A")
+        assert ran and self._mark(landed) is None
+        again, ran = self._run(mw, files, "write_file", {"content": "A", "append": append}, [read, landed], after="v1AA", call_id="w2")
+        assert not ran and again.status == "error"
+        assert files[self.PATH] == "v1A"
+
+    @pytest.mark.parametrize("base", [None, 7, {"hash": "x"}])
+    def test_a_malformed_edit_mark_blocks(self, base):
+        files = {self.PATH: "v2"}
+        mw = _middleware(files)
+        forged = ToolMessage(content="OK", tool_call_id="e1", name="str_replace")
+        forged.additional_kwargs["deerflow_read_mark"] = {"path": self.PATH, "hash": _sha("v2"), "base": base}
+        blocked, ran = self._run(mw, files, "str_replace", {"old_str": "v2", "new_str": "v3"}, [_read_marked_message(self.PATH, "v1"), forged], after="v3", call_id="e2")
+        assert not ran and blocked.status == "error"
+
+    def test_a_change_outside_the_gate_still_blocks(self):
+        files = {self.PATH: "v1"}
+        mw = _middleware(files)
+        read = _read_marked_message(self.PATH, "v1")
+        edit, _ = self._run(mw, files, "str_replace", {"old_str": "v1", "new_str": "v2"}, [read], after="v2", call_id="e1")
+        assert self._mark(edit) is not None
+        files[self.PATH] = "v2 and a bash heredoc"
+        blocked, ran = self._run(mw, files, "str_replace", {"old_str": "v2", "new_str": "v3"}, [read, edit], after="v3", call_id="e2")
+        assert not ran and blocked.status == "error"
+
+    @pytest.mark.parametrize(
+        "status,content,after",
+        [
+            pytest.param("error", "Error: disk full", "v2", id="error_status"),
+            pytest.param("success", "Error: Permission denied writing to file", "v2", id="error_text"),
+            pytest.param("success", "OK", None, id="file_unchanged"),
+            pytest.param("success", "OK", RuntimeError("sandbox down"), id="reread_fails"),
+            pytest.param("success", "OK", "Error: can't read file", id="reread_error_string"),
+        ],
+    )
+    @pytest.mark.parametrize("tool", ["write_file", "str_replace"])
+    def test_a_failed_or_no_op_write_stamps_nothing(self, tool, status, content, after):
+        files = {self.PATH: "v1"}
+        mw = _middleware(files)
+        args = {"content": "v2"} if tool == "write_file" else {"old_str": "v1", "new_str": "v2"}
+        result, ran = self._run(mw, files, tool, args, [_read_marked_message(self.PATH, "v1")], after=after, status=status, content=content)
+        assert ran and self._mark(result) is None
+
+    def test_a_mark_for_another_call_is_not_stamped(self):
+        files = {self.PATH: "v1"}
+        mw = _middleware(files)
+
+        def handler(_request):
+            files[self.PATH] = "v2"
+            return ToolMessage(content="OK", tool_call_id="someone-else", name="str_replace")
+
+        request = _make_request("str_replace", {"description": "d", "path": self.PATH, "old_str": "v1", "new_str": "v2"}, [_read_marked_message(self.PATH, "v1")], tool_call_id="e1")
+        assert self._mark(mw.wrap_tool_call(request, handler)) is None
+
+    def test_async_write_stamps_like_sync(self):
+        import asyncio
+
+        files = {self.PATH: "v1"}
+        mw = _middleware(files)
+        read = _read_marked_message(self.PATH, "v1")
+
+        def handler_for(new, call_id):
+            async def handler(_request):
+                files[self.PATH] = new
+                return ToolMessage(content="OK", tool_call_id=call_id, name="str_replace")
+
+            return handler
+
+        def edit(old, new, call_id, history):
+            request = _make_request("str_replace", {"description": "d", "path": self.PATH, "old_str": old, "new_str": new}, history, tool_call_id=call_id)
+            return asyncio.run(mw.awrap_tool_call(request, handler_for(new, call_id)))
+
+        first = edit("v1", "v2", "e1", [read])
+        assert self._mark(first) == {"path": self.PATH, "hash": _sha("v2"), "base": _sha("v1")}
+        second = edit("v2", "v3", "e2", [read, first])
+        assert second.status != "error" and files[self.PATH] == "v3"
+
+    def test_a_blocked_parallel_edit_retries_without_a_read(self):
+        """Same-turn edits are not chained; the blocked one needs no read next turn."""
+        import asyncio
+
+        files = {self.PATH: "a b"}
+        mw = _middleware(files)
+        read = _read_marked_message(self.PATH, "a b")
+
+        def make(old, new, call_id, history):
+            async def handler(_request):
+                await asyncio.sleep(0)  # yield while holding the gate
+                files[self.PATH] = files[self.PATH].replace(old, new)
+                return ToolMessage(content="OK", tool_call_id=call_id, name="str_replace")
+
+            request = _make_request("str_replace", {"description": "d", "path": self.PATH, "old_str": old, "new_str": new}, history, tool_call_id=call_id)
+            return mw.awrap_tool_call(request, handler)
+
+        async def turn():
+            return await asyncio.gather(make("a", "A", "e1", [read]), make("b", "B", "e2", [read]))
+
+        results = asyncio.run(turn())
+        assert sorted(result.status for result in results) == ["error", "success"]
+        landed = next(result for result in results if result.status == "success")
+        blocked = next(result for result in results if result.status == "error")
+        old, new = ("a", "A") if blocked.tool_call_id == "e1" else ("b", "B")
+        retried = asyncio.run(make(old, new, "e3", [read, landed, blocked]))
+        assert retried.status != "error"
+        assert files[self.PATH] == "A B"
+
+    def test_release_policy_declares_write_marks(self):
+        assert _middleware({}).release_policy_parameters()["write_marks"] == "overwrite+chained_edit"
+
+
 class TestBlockedPayloadElision:
     """Model-bound requests drop the dead payload of gate-blocked writes; state stays intact."""
 

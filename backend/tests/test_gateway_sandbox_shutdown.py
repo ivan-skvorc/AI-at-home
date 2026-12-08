@@ -39,10 +39,13 @@ def test_shutdown_closes_provider_created_by_lazy_first_write_after_run_drain(mo
         events = []
         loop_thread = threading.get_ident()
 
+        providers = []
+
         class Provider:
             def __init__(self):
                 self.created_thread = threading.get_ident()
                 self.closed = False
+                providers.append(self)
 
             def shutdown(self):
                 assert threading.get_ident() != loop_thread
@@ -94,8 +97,11 @@ def test_shutdown_closes_provider_created_by_lazy_first_write_after_run_drain(mo
             async with _runtime_with_mcp_pool_shutdown(FastAPI(), SimpleNamespace()):
                 assert registry.get_initialized_sandbox_provider() is None
             assert record.task.done()
-            assert len(created) == 1 and created[0].created_thread != loop_thread
-            assert created[0].closed
+            # The gate reads the path before the write and again to stamp it;
+            # both reads share the one provider the first read created.
+            assert len(providers) == 1 and providers[0].created_thread != loop_thread
+            assert created and all(provider is providers[0] for provider in created)
+            assert providers[0].closed
             assert registry.get_initialized_sandbox_provider() is None
             assert events == ["runtime_drained", "mcp_closed", "sandbox_closed"]
             pool.close_all.assert_awaited_once()

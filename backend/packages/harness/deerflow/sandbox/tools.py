@@ -3521,9 +3521,9 @@ def write_file_tool(
 
     READ-BEFORE-WRITE (issue #3857): if the target file already exists (including
     append=True), you must have read its CURRENT version with read_file first.
-    Any write invalidates earlier reads, so re-read between consecutive
-    modifications — a ranged read of the relevant section is enough. Writes
-    that fail this check are rejected with an error.
+    A ranged read is enough. Your own overwrite or str_replace counts as a
+    read; an append or any other change needs a re-read. Writes that fail this
+    check are rejected with an error.
 
     SIZE POLICY (issue #3189):
     A single non-append write_file call must not exceed 80 KB of UTF-8 content.
@@ -3714,8 +3714,8 @@ def str_replace_tool(
     """Replace a substring in a file with another substring.
     If `replace_all` is False (default), the substring to replace must appear **exactly once** in the file.
 
-    READ-BEFORE-WRITE (issue #3857): you must have read the file's CURRENT
-    version with read_file first; any write invalidates earlier reads.
+    READ-BEFORE-WRITE (issue #3857): read_file the CURRENT version first; a
+    ranged read is enough, and your own edits keep it current.
 
     Args:
         path: The **absolute** path to the file to replace the substring in.

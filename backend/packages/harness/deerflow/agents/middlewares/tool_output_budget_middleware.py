@@ -8,9 +8,10 @@ model context is never blown by a single large tool return.
 The model-call hooks also budget the other bulky side of a tool call: the
 ``content`` argument of a successful ``write_file`` call (issue #5328, step
 2). After a successful write the file on disk is the source of truth, and the
-read-before-write gate forces a ``read_file`` before the next modification of
-that path, so once a *later* successful read or write of the same path exists
-the historical copy is redundant with it. Such superseded content is replaced
+read-before-write gate admits the next modification of that path only on a
+read or on the model's own later overwrite or ``str_replace`` of it, so once a
+*later* successful read or write of the same path exists the historical copy
+is redundant with it. Such superseded content is replaced
 by a short deterministic placeholder in the *model-bound request only*
 (``request.override``): ``state["messages"]``, checkpoints, tool receipts,
 loop detection, and the run journal keep the original arguments, and nothing

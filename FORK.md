@@ -4636,6 +4636,9 @@ Pinned by `TestWorkspaceEditProgress` in
 mechanism is in `backend/docs/LOOP_DETECTION.md`, *Edits are progress*. It
 runs in `make test` and fails loudly, so it has no checklist row.
 
+The model's own overwrite or `str_replace` now counts as a read for the next edit,
+so an edit-and-test cycle no longer pays a re-read per edit (§62, G3).
+
 ### 43. Grok features beyond chat: Imagine, X search, voice
 
 **Why.** §41 connected a Grok subscription for chat through the CLI proxy, but
@@ -8165,7 +8168,9 @@ request through this fork, on the same model, comes out worse. A code review fou
 the gap in the harness, not the model; the fixes are listed in
 [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md). Fixes to a fork section are
 recorded in that section (the compaction trigger and keep in §45); this section
-holds the ones that change upstream code with no fork section of its own.
+holds the ones that change upstream code with no fork section of its own. Each gets
+a subsection with the property a refactor or a sync must keep, and the list at the
+end names the upstream files a sync could silently revert.
 
 #### The summary is shown whole on a large window (A4)
 
@@ -8188,12 +8193,71 @@ large window, up to about 6,500 more tokens per call. Pinned by
 `TestSummaryRenderFollowsTheWindow` in `test_durable_context_middleware.py`
 (whole on 1M, cut on 32K, unknown and without config, both chains wired).
 
+#### G3: an edit keeps its own read mark
+
+**What.** The read-before-write gate (upstream #3857) now also stamps a mark on a
+successful `write_file` overwrite and a successful `str_replace`, not only on
+`read_file`. An overwrite's mark stands alone, like a read's, because the model
+wrote the whole file. A `str_replace` mark also names the hash it was made on
+(`base`), and it admits the next write only while a mark for that hash is still in
+the messages, link by link down to a read or an overwrite. An append never stamps,
+and neither does a failed write, a write that changed nothing, or one whose file
+the gate cannot read back. `release_policy_parameters()` declares
+`write_marks: overwrite+chained_edit`, so the assembly fingerprint moves once. The
+`write_file` and `str_replace` descriptions now say this in shorter text (full
+descriptions 1,991 → 1,982 and 295 → 288 characters; the short form a 32K model
+gets: `write_file` unchanged, `str_replace` 258 → 227).
+
+**Why.** Upstream's rule was that writes never refresh a mark. Every edit changed the
+file's hash, so the model's next edit was blocked until it read the file again, and
+the first fix after its own `write_file` was always blocked. A design run's cycle of
+edit, render, look and edit paid a blocked call and a read per edit: about two
+turns, or 32 to 38 of the run's 1,000 graph steps, per cycle.
+
+**What must not be simplified away.** Appends stay unstamped: #3857's failure was
+one section appended five times without reading back, and the guard against it
+needs a re-read between appends (`test_parallel_appends_exactly_one_lands` is
+unchanged). The chain rule keeps upstream's compaction invariant: an edit's mark
+proves only the change, so once compaction drops the read under a run of edits, the
+next edit is blocked again. A change made outside the gate (`bash`, another agent)
+still leaves the newest mark stale. Two edits of one path in one turn are still
+not chained, because each sees the state from before the turn: the first lands, and
+the blocked one goes through next turn without a read. The read-back runs under the
+same per-path gate lock, off the event loop, and is drained on cancellation like a
+read's stamp. A `bash` command that changes the file while that read-back runs ends
+up in the mark, the same race a read's stamp has. With the opt-in
+`tool_output.elide_superseded_writes`, an overwrite's content can leave the request
+while a later edit's chain still rests on its mark; `str_replace` still has to match
+its `old_str` exactly once, so an edit made from a stale memory fails rather than
+lands.
+
+**What it costs.** No fixed-request tokens: the request is 8 tokens smaller in
+every mode on a 32K model (measured 2026-12-08; the heaviest plain mode, Double
+Plus Ultracode with a shared workspace, 11,934 → 11,926 of the 12,000 allowance).
+One more locked read of the file per successful overwrite or `str_replace`.
+
+Pinned by `TestWriteMarks` in `backend/tests/test_read_before_write_middleware.py`
+(chains, overwrites and new files, a chain whose read is gone, malformed marks,
+appends, outside changes, failed and no-op writes, the async path, and a blocked
+same-turn edit retried without a read). It runs in `make test` and fails loudly, so
+it has no checklist row.
+
 #### On an upstream sync
 
-These upstream files carry item 79 changes a merge could silently revert:
+Upstream owns these files. A sync that takes upstream's version back silently
+undoes the item 79 change named:
 
 - `backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py`:
   the `app_config` argument, `_summary_char_budget` and the 32,000-character limit.
 - `backend/packages/harness/deerflow/agents/lead_agent/agent.py` and
   `agents/middlewares/tool_error_handling_middleware.py`: both chains pass
   `app_config` to `DurableContextMiddleware`; without it the limit stays 6,000.
+- `backend/packages/harness/deerflow/agents/middlewares/read_before_write_middleware.py`
+  (G3: `_attach_write_mark`, `_mark_admits` and the block message; upstream's own
+  tests stay green without them, `TestWriteMarks` does not).
+- `backend/packages/harness/deerflow/sandbox/tools.py` (G3: the read-before-write
+  sentences of the `write_file` and `str_replace` docstrings; upstream's "any write
+  invalidates earlier reads" sends the model to read for nothing).
+- `agents/middlewares/CHAIN.md` entry 13, `tool_output_budget_middleware.py`'s
+  module docstring and `config/tool_output_config.py`'s `elide_superseded_writes`
+  description, which state G3's rule in prose.
