@@ -611,6 +611,7 @@ describe("modelRowParts", () => {
       price: [{ text: "($3/15)", kind: "price" }],
       size: null,
       contextWindow: null,
+      vision: false,
     });
   });
 
@@ -681,6 +682,7 @@ describe("modelRowParts", () => {
       price: [],
       size: "5.2 GiB",
       contextWindow: "32K",
+      vision: false,
     });
     expect(modelRowParts(rowModel("Claude Opus 5 (Anthropic)"))).toMatchObject({
       size: null,
@@ -697,6 +699,7 @@ describe("modelRowParts", () => {
       price: [],
       size: null,
       contextWindow: null,
+      vision: false,
     });
     // A `$` pair the group regex does not recognize is left in the name rather
     // than being lifted out and rendered twice.

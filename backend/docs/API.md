@@ -844,6 +844,7 @@ GET /api/models
       "display_name": "GPT-4",
       "supports_thinking": false,
       "supports_reasoning_effort": false,
+      "supports_vision": true,
       "reasoning": {"thinking": "unsupported", "effort": null, "history": null, "source": "legacy"}
     },
     {
@@ -878,6 +879,10 @@ GET /api/models
 `reasoning`. `reasoning.source` is `legacy` when the profile declares no
 `reasoning:` block (the booleans were normalized) and `contract` when it does.
 
+`supports_vision` (fork) is the model's `supports_vision` setting, `false` when
+unset. Only such a model is offered `view_image`, and the model picker marks its
+row "reads images".
+
 #### Get Model Details
 
 ```http
@@ -893,6 +898,7 @@ GET /api/models/{model_name}
   "max_tokens": 4096,
   "supports_thinking": false,
   "supports_reasoning_effort": false,
+  "supports_vision": true,
   "reasoning": {"thinking": "unsupported", "effort": null, "history": null, "source": "legacy"}
 }
 ```

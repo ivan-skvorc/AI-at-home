@@ -105,9 +105,10 @@ original. A custom `image:` is never touched.
    says "No render yet" when none of the design's last three versions has a
    render. Coming back from a design shows its latest render. Describe the part
    with its sizes in millimetres, what moves and what it must fit. Under the prompt are the chat's own
-   controls: the model picker (search, sorting, prices), the mode (Flash,
-   Reasoning, Pro, Ultra, and Plus and Double Plus Ultracode when Script
-   workflows is on) and the reasoning effort. They belong to this design, apart
+   controls: the model picker (search, sorting, prices, and which models read
+   images: only a model marked *reads images* can look at its render), the
+   mode (Flash, Reasoning, Pro, Ultra, and Plus and Double Plus Ultracode when
+   Script workflows is on) and the reasoning effort. They belong to this design, apart
    from any chat's choice and any other design's: the design reopens on the
    model, mode and effort its last message ran with
    ([below](#each-design-keeps-its-model)). For a mechanism the assistant

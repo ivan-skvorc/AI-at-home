@@ -68,6 +68,12 @@ export interface Model {
    * models, where the number is neither known nor meaningful.
    */
   size_bytes?: number | null;
+  /**
+   * Whether the model takes image input (fork feature). Only such a model is
+   * offered `view_image`, so only it can look at a render or a screenshot.
+   * Absent from an older Gateway, which reads as no mark rather than a guess.
+   */
+  supports_vision?: boolean;
   reasoning?: ModelReasoningCapabilities | null;
 }
 

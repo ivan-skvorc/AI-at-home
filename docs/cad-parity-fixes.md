@@ -356,6 +356,12 @@ every design run and change item 69's `standard` brief. Revisit it when the brie
 field (`backend/app/gateway/routers/models.py:84-98`), so a model that cannot inspect its
 render looks the same in the picker as one that can.
 
+**Status (2026-12-08):** landed in this PR: `/api/models` returns `supports_vision`, and
+every picker row (the Designs page's included, through the composer's controls) ends its
+second line with *reads images* for a model that has it (FORK.md §8). ChatGPT-plan
+models stay unmarked until C1 sets their flag; Grok and Kimi follow the catalog key C2
+is about.
+
 **C6. A sketch or photo can be attached to a design.** *Checked; reopens a recorded
 line.* A design prompt is text only, 1 to 8,000 characters (`X/actions.py:53`, `504-505`,
 `517-523`; the page's box has the same limit, `U/page.js:446`), and the page has no file

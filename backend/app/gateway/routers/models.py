@@ -93,6 +93,7 @@ class ModelResponse(BaseModel):
     provider: str | None = Field(default=None, description="Managed provider display label; no endpoint or credentials")
     reasoning: ReasoningCapabilitiesResponse = Field(..., description="Normalized reasoning capability contract")
     supports_tools: bool | None = Field(default=None, description="Whether model supports tool calling (None if unknown)")
+    supports_vision: bool = Field(default=False, description="Fork feature. Whether the model takes image input; view_image is offered only then")
     price: ModelPriceResponse | None = Field(default=None, description="Effective price with any active discount; null when this model has no configured price")
     context_window: int | None = Field(default=None, description="Fork feature. Configured total context window in tokens; null when unknown")
     size_bytes: int | None = Field(default=None, description="Fork feature. On-disk weight size in bytes for a local model; null for hosted models")
@@ -134,6 +135,9 @@ def _model_response(model: ModelConfig, pricing: dict) -> ModelResponse:
         supports_reasoning_effort=model.supports_reasoning_effort,
         reasoning=ReasoningCapabilitiesResponse(**reasoning_capabilities_payload(resolve_reasoning_contract(model))),
         supports_tools=getattr(model, "supports_tools", None),
+        # Fork feature: the picker marks a model that can look at an image,
+        # because only such a model is offered view_image (roadmap item 79, C5).
+        supports_vision=model.supports_vision,
         price=_price_response(pricing, model),
         # Fork feature: how much room a model has, and how much of the GPU it
         # already occupies. Both are config metadata rather than anything the

@@ -204,8 +204,8 @@ export function ModelDisplayName({
 
 /**
  * One model's row in the open picker: **provider, then name, then the price
- * pinned to the right edge**, with the model id, its weights, and its context
- * window on a second line.
+ * pinned to the right edge**, with the model id, its weights, its context
+ * window, and whether it reads images on a second line.
  *
  * The row used to be a single flowing string — `Claude Sonnet 5 (Anthropic)
  * ($3/15)` — so the one number worth comparing across a couple of dozen models
@@ -245,6 +245,7 @@ export function ModelPickerRow({
     parts.size,
     parts.contextWindow &&
       `${parts.contextWindow} ${t.inputBox.modelContextSuffix}`,
+    parts.vision && t.inputBox.modelVisionLabel,
   ]
     .filter(Boolean)
     .join(" · ");
