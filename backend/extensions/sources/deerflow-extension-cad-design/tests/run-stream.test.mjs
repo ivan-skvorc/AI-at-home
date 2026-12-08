@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  askedQuestion,
   assistantMessages,
   createRunState,
   foldRunEvent,
@@ -168,4 +169,79 @@ test("a call summary is one bounded line of the telling argument", () => {
   assert.equal(summarizeArgs({ command: "x".repeat(500) }).length, 203);
   assert.equal(summarizeArgs(null), "");
   assert.equal(summarizeArgs({ n: 1 }), "");
+});
+
+test("askedQuestion is true only for an answered ask_clarification call", () => {
+  const state = createRunState();
+  const ask = {
+    question: "Which bolt size should the holes take?",
+    clarification_type: "approach_choice",
+    options: ["M3", "M4"],
+  };
+  foldRunEvent(
+    state,
+    chunk({
+      tool_call_chunks: [
+        {
+          index: 0,
+          id: "ask-1",
+          name: "ask_clarification",
+          args: JSON.stringify(ask),
+        },
+      ],
+    }),
+  );
+  // Asked, not yet answered by the middleware's result: the run may still fail.
+  assert.equal(askedQuestion(toolCalls(state)), false);
+  foldRunEvent(state, {
+    event: "messages",
+    data: [
+      {
+        type: "tool",
+        id: "t1",
+        tool_call_id: "ask-1",
+        name: "ask_clarification",
+        content: "\u{1F500} Which bolt size should the holes take?",
+      },
+      { langgraph_node: "tools" },
+    ],
+  });
+  assert.equal(askedQuestion(toolCalls(state)), true);
+
+  const render = createRunState();
+  foldRunEvent(
+    render,
+    chunk({
+      tool_call_chunks: [
+        { index: 0, id: "call_1", name: "bash", args: '{"command":"ls"}' },
+      ],
+    }),
+  );
+  foldRunEvent(render, {
+    event: "messages",
+    data: [
+      { type: "tool", id: "t2", tool_call_id: "call_1", name: "bash" },
+      { langgraph_node: "tools" },
+    ],
+  });
+  assert.equal(askedQuestion(toolCalls(render)), false);
+  assert.equal(askedQuestion([]), false);
+  assert.equal(askedQuestion(null), false);
+});
+
+test("the chip of ask_clarification is its question even when clarification_type comes first", () => {
+  assert.equal(
+    summarizeArgs({
+      clarification_type: "approach_choice",
+      context: "Both fit the plate.",
+      question: "Which bolt size should the holes take?",
+      options: ["M3", "M4"],
+    }),
+    "Which bolt size should the holes take?",
+  );
+  // A bash call still shows its command before anything else.
+  assert.equal(
+    summarizeArgs({ question: "why?", command: "ls -la" }),
+    "ls -la",
+  );
 });

@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 1, "model pickers mark the models that read images (roadmap item 79, C5)"
+Synced by change cycle: 2026-12-08, level 1, "roadmap item 79 H1 and H2: the Designs page shows a question as one, and the to-do reminder lets an interactive run stop on a question"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

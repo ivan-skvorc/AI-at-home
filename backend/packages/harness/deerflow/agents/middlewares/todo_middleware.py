@@ -34,6 +34,7 @@ from langchain.agents.middleware.types import ModelCallResult, ModelRequest, Mod
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.runtime import Runtime
 
+from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.middlewares.model_length_finish_reason_middleware import MODEL_LENGTH_CAPPED_STOP_REASON, MODEL_LENGTH_TERMINATION_MARKER
 from deerflow.agents.middlewares.safety_finish_reason_middleware import SAFETY_CAPPED_STOP_REASON, SAFETY_TERMINATION_MARKER
 from deerflow.agents.thread_state import ThreadState
@@ -101,7 +102,13 @@ def _format_todos(todos: Iterable[Mapping[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _format_completion_reminder(todos: Iterable[Mapping[str, Any]]) -> str:
+# Fork (FORK.md §58): a question asked in plain text is a clean final answer,
+# so it draws the reminder; only `ask_clarification` ends a run cleanly while
+# to-dos are open. Offered only where the run has a human to answer it.
+_COMPLETION_REMINDER_ASK = "If you cannot go on without the user's answer, ask your question with `ask_clarification` and stop. "
+
+
+def _format_completion_reminder(todos: Iterable[Mapping[str, Any]], *, can_ask: bool = False) -> str:
     """Format a completion reminder for incomplete todo items.
 
     The reminder must agree with the plan-mode prompt
@@ -110,6 +117,11 @@ def _format_completion_reminder(todos: Iterable[Mapping[str, Any]]) -> str:
     every item be finished sends a model that has just reported an error it
     cannot fix back to say "done", so it lets a blocked item stay open and asks
     for the blocker to be reported plainly.
+
+    ``can_ask`` is true for a run whose interaction policy allows
+    clarification: the reminder then lets a question the model needs answered
+    end the run through ``ask_clarification``. A run without a human has no
+    such tool, and naming it would offer an escape from the list.
     """
     incomplete = [t for t in todos if t.get("status") != "completed"]
     incomplete_text = "\n".join(f"- [{t.get('status', 'pending')}] {t.get('content', '')}" for t in incomplete)
@@ -119,9 +131,22 @@ def _format_completion_reminder(todos: Iterable[Mapping[str, Any]]) -> str:
         f"{incomplete_text}\n\n"
         "Continue working on them, and call `write_todos` to mark each item completed as soon as it is fully done. "
         "If an item is blocked by an error you cannot fix, keep it `in_progress` and say plainly in your answer "
-        "what is blocked and why. Never mark or report an item completed unless it is fully done.\n"
+        f"what is blocked and why. {_COMPLETION_REMINDER_ASK if can_ask else ''}Never mark or report an item completed unless it is fully done.\n"
         "</system_reminder>"
     )
+
+
+def _run_can_ask(runtime: Runtime) -> bool:
+    """Whether the run has a human to answer ``ask_clarification``, by its interaction policy.
+
+    The same resolution ``ClarificationMiddleware`` applies to the call. The
+    resolver raises on an unknown ``interaction_mode``; after_model must not,
+    so such a run is treated as one without a human.
+    """
+    try:
+        return resolve_run_interaction_policy({"context": getattr(runtime, "context", None)}).allows_clarification
+    except ValueError:
+        return False
 
 
 _TOOL_CALL_FINISH_REASONS = {"tool_calls", "function_call"}
@@ -188,7 +213,8 @@ class TodoMiddleware(TodoListMiddleware):
             "tool_description_hash": canonical_hash(self.tool_description),
             # The reminder is model-facing text like the prompt: a rewording
             # changes what a run does, so it moves the assembly fingerprint.
-            "completion_reminder_hash": canonical_hash(_format_completion_reminder([])),
+            # Both variants: an interactive run's reminder also offers ask_clarification.
+            "completion_reminder_hash": canonical_hash([_format_completion_reminder([]), _format_completion_reminder([], can_ask=True)]),
             "state_channel": "todos",
             "skip_completion_reminder_on_length_cap": True,
             "skip_completion_reminder_on_safety_cap": True,
@@ -417,7 +443,7 @@ class TodoMiddleware(TodoListMiddleware):
         # 5. Queue a reminder for the next model request and jump back. We must
         # not persist this control prompt as a normal HumanMessage, otherwise it
         # can leak into user-visible message streams and saved transcripts.
-        self._queue_completion_reminder(runtime, _format_completion_reminder(todos))
+        self._queue_completion_reminder(runtime, _format_completion_reminder(todos, can_ask=_run_can_ask(runtime)))
         return {"jump_to": "model"}
 
     @override

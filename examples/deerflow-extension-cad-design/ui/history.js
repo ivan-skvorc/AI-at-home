@@ -18,6 +18,18 @@ export function rowKey(row) {
   return isSeq(row?.seq) ? `s${row.seq}` : `i${row?.id ?? ""}`;
 }
 
+/**
+ * Whether a row is a question the assistant asked: the result of an
+ * `ask_clarification` call, which holds the question, its context and its
+ * numbered options, and ends the run. Decided by the tool's name, never by
+ * the text.
+ */
+export function isQuestion(row) {
+  return (
+    record(row) && row.role === "tool" && row.tool_name === "ask_clarification"
+  );
+}
+
 /** An empty history: nothing shown and no cursor yet. */
 export function emptyHistory() {
   return { rows: [], hasMore: false, before: null, source: null };

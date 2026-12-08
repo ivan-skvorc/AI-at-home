@@ -115,6 +115,9 @@ original. A custom `image:` is never touched.
    builds the way the numbers favour first and names the others in its answer;
    ask for one and it builds that next. It does not wait for answers before
    the first version: what you left out it chooses and lists as assumptions.
+   When it does ask, the question shows open under **The assistant asks**,
+   with its options numbered, and the note below it says the assistant waits
+   for your answer; reply in the prompt box.
 2. **Watch it work.** The conversation follows the run live, with each tool call
    as one line. The bar at the top shows the design conversation's tokens and
    cost, the same indicator the chat header shows, and updates after each step. Every time the assistant renders, a new version appears on the
@@ -182,8 +185,10 @@ as it was, even when the assistant's answer says it is done. The page says so.
 - **When it shows.** After every run, including one that failed or was
   stopped and one you followed again after reloading the page, and for the
   design's last run when you open the design later. It goes when the next run
-  starts or you leave the design. A turn that only answered a question made
-  no version either, so it gets the banner too.
+  starts or you leave the design. A turn that only answered or asked a question
+  made no version either, so it gets the banner too; when the assistant asked
+  you a question, the note in the conversation says it waits for your answer
+  instead of that it made no version.
 - **What it cannot show.** The page can read only `/mnt/user-data/outputs`, so
   a file the run wrote under `/mnt/user-data/workspace` is neither linked nor
   counted. The search goes 4 folders deep and stops after 200 entries, and
@@ -254,7 +259,9 @@ files.
   Ultracode modes, an assistant that answers while its to-do list is still
   open is reminded, at most twice per run, to continue. The reminder now lets
   an item blocked by an error it cannot fix stay in progress, reported plainly
-  and never as completed ([context guide](context.md)).
+  and never as completed, and lets an assistant that cannot go on without your
+  answer ask you, which ends the run on the question
+  ([context guide](context.md)).
 
 ## Each design keeps its model
 

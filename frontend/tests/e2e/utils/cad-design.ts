@@ -37,6 +37,13 @@ export const RENDER_COMMAND = renderCommand(FOLDER);
 export const STAND = "/mnt/user-data/outputs/stand";
 /** What the mocked model says when it answers without rendering. */
 export const TEXT_ANSWER = "Which bolt size should the holes take?";
+/** What the mocked model asks through ask_clarification, and the middleware's text for it. */
+export const ASKED = {
+  question: "Which bolt size should the holes take?",
+  clarification_type: "approach_choice",
+  options: ["M3", "M4"],
+};
+export const ASKED_TEXT = `\u{1F500} ${ASKED.question}\n\n  1. M3\n  2. M4`;
 export const SCAD = `BODIES = ["plate", "peg"];
 part = "plate";
 if (part == "plate") cube([60, 40, 6], center = true);
@@ -383,6 +390,8 @@ export class DesignBackend {
   container = true;
   /** False: the next prompt answers in text and makes no version. */
   render = true;
+  /** True: the next prompt asks a question through ask_clarification and makes no version. */
+  ask = false;
   /**
    * True: run_status keeps answering "running" after the joined stream has
    * ended, so the page is still following the run until the test sets it back.
@@ -641,6 +650,30 @@ export class DesignBackend {
           role: "user",
           text: String(payload.text),
         });
+        if (this.ask) {
+          // ClarificationMiddleware ends the run on the call; its result is the question.
+          this.streams.set(runId, askStream(runId));
+          this.push(design, runId, {
+            id: `ai-${runId}`,
+            role: "assistant",
+            text: "",
+            tool_calls: [
+              {
+                id: "call-ask",
+                name: "ask_clarification",
+                summary: ASKED.question,
+              },
+            ],
+          });
+          this.push(design, runId, {
+            id: `tool-${runId}`,
+            role: "tool",
+            tool_name: "ask_clarification",
+            tool_call_id: "call-ask",
+            text: ASKED_TEXT,
+          });
+          return { run_id: runId, thread_id: design.thread_id };
+        }
         if (!this.render) {
           this.writeExtra(design);
           this.streams.set(runId, answerStream(runId));
@@ -893,6 +926,42 @@ function answerStream(runId: string) {
       data: [
         { type: "AIMessageChunk", id: `ai-${runId}`, content: TEXT_ANSWER },
         { langgraph_node: "model" },
+      ],
+    },
+    { event: "end", data: null },
+  ]);
+}
+
+/** A joined run whose model asks a question through ask_clarification, which ends it. */
+function askStream(runId: string) {
+  const args = JSON.stringify(ASKED);
+  return sse([
+    { event: "metadata", data: { run_id: runId } },
+    {
+      event: "messages",
+      data: [
+        {
+          type: "AIMessageChunk",
+          id: `ai-${runId}`,
+          content: "",
+          tool_call_chunks: [
+            { index: 0, id: "call-ask", name: "ask_clarification", args },
+          ],
+        },
+        { langgraph_node: "model" },
+      ],
+    },
+    {
+      event: "messages",
+      data: [
+        {
+          type: "tool",
+          id: `tool-${runId}`,
+          tool_call_id: "call-ask",
+          name: "ask_clarification",
+          content: ASKED_TEXT,
+        },
+        { langgraph_node: "tools" },
       ],
     },
     { event: "end", data: null },

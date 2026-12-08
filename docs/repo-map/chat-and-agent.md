@@ -224,7 +224,7 @@ External: none
 Tests: backend/tests/test_clarification_middleware.py, backend/tests/test_tool_approval_runtime.py, backend/tests/test_hitl_approval_api.py, frontend/tests/unit/components/workspace/messages/human-input-card.dom.test.tsx, frontend/tests/e2e/tool-approval.spec.ts
 
 ### Session goals and todos
-What: set a goal for the conversation that is checked each turn, keep a todo list in plan mode, and carry task notes and history recall between runs.
+What: set a goal for the conversation that is checked each turn, keep a todo list in plan mode (whose completion reminder lets a run with someone to answer stop on an ask_clarification question), and carry task notes and history recall between runs.
 Entry points: goal status panel, POST goal from chat, write_todos tool, task notes tools
 Files: backend/packages/harness/deerflow/runtime/goal.py, backend/packages/harness/deerflow/runtime/goal_progress.py, backend/packages/harness/deerflow/agents/goal_state.py, backend/packages/harness/deerflow/agents/task_continuity/**, backend/packages/harness/deerflow/agents/middlewares/todo_middleware.py, frontend/src/components/workspace/goal-status.tsx, frontend/src/components/workspace/todo-list.tsx, frontend/src/core/todos/**, contracts/thread_goal_contract.json
 Data: thread state (goal, todos), task notes

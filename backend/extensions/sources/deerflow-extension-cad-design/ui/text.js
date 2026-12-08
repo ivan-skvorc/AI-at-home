@@ -130,6 +130,8 @@ const EN = {
   stop: "Stop",
   you: "You",
   assistant: "Assistant",
+  // An ask_clarification result, shown open: the run waits for the answer.
+  asks: "The assistant asks",
   toolResult: (name) => `${name || "tool"} result`,
   working: "Working…",
   noMessages:
@@ -207,6 +209,7 @@ const EN = {
   download: (name) => `Download ${name}`,
   noNewVersion:
     "The model answered without making a new version, so the preview did not change.",
+  waitingForAnswer: "The assistant asked a question; answer it below.",
   // The preview pane's banner when the last run made no version (outcomes.js lastRunOutcome).
   lastRun: {
     none: (folder, shown) =>
@@ -345,6 +348,7 @@ const ZH = {
   stop: "停止",
   you: "你",
   assistant: "助手",
+  asks: "助手提问",
   toolResult: (name) => `${name || "工具"} 结果`,
   working: "处理中…",
   noMessages:
@@ -411,6 +415,7 @@ const ZH = {
   noFiles: "还没有文件。",
   download: (name) => `下载 ${name}`,
   noNewVersion: "模型这次回答没有生成新版本，所以预览没有变化。",
+  waitingForAnswer: "助手提了一个问题，请在下方回答。",
   lastRun: {
     none: (folder, shown) =>
       `上次运行没有生成新版本：没有任何渲染结果写入 ${folder}，所以无论回答怎么说，${shown === null ? "都没有可预览的内容" : `预览仍是 v${shown}`}。`,

@@ -64,8 +64,9 @@ MAX_MESSAGE_CHARS = 20000
 MAX_TOOL_CHARS = 4000
 #: A tool call is shown as its name and one line of its arguments.
 MAX_SUMMARY_CHARS = 200
-#: The argument that says best what a call does, in order: a bash command, a file, the files presented.
-SUMMARY_KEYS = ("command", "path", "image_path", "filepaths", "description")
+#: The argument that says best what a call does, in order: a bash command, a file, the files presented,
+#: the question ``ask_clarification`` asks (whose ``clarification_type`` a model may send first).
+SUMMARY_KEYS = ("command", "path", "image_path", "filepaths", "description", "question")
 MAX_VERSION = 100_000
 #: The most of a failed run's error text ``run_status`` passes on (the host's own reasons are a line or two).
 MAX_ERROR_CHARS = 2000

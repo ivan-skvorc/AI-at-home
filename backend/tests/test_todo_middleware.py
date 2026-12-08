@@ -549,7 +549,72 @@ class TestAfterModel:
         import deerflow.agents.middlewares.todo_middleware as todo_module
 
         current = TodoMiddleware().release_policy_parameters()["completion_reminder_hash"]
-        monkeypatch.setattr(todo_module, "_format_completion_reminder", lambda todos: "only respond when all items are done")
+        monkeypatch.setattr(todo_module, "_format_completion_reminder", lambda todos, **_: "only respond when all items are done")
+        assert TodoMiddleware().release_policy_parameters()["completion_reminder_hash"] != current
+
+    @staticmethod
+    def _queued_reminder(mw, runtime):
+        """The completion reminder text the next model request would carry."""
+        request = _make_model_request([_ai_no_tool_calls()], runtime=runtime)
+        seen: list[ModelRequest] = []
+        mw.wrap_model_call(request, lambda model_request: seen.append(model_request) or "response")
+        reminders = _todo_completion_reminders(seen[0].messages)
+        assert len(reminders) == 1
+        return reminders[0].content
+
+    @pytest.mark.parametrize("context", [{}, {"interaction_mode": "interactive"}], ids=["default", "explicit"])
+    def test_an_interactive_run_may_stop_on_a_question(self, context):
+        """A run with a human may end on `ask_clarification` instead of answering the list.
+
+        A question asked in plain text is a clean final answer, so it drew the
+        reminder, which had no case for it; only `ask_clarification` ends a run
+        cleanly while to-dos are open.
+        """
+        mw = TodoMiddleware()
+        runtime = _make_runtime()
+        runtime.context.update(context)
+        state = {"messages": [_ai_no_tool_calls()], "todos": _incomplete_todos()}
+
+        assert mw.after_model(state, runtime) == {"jump_to": "model"}
+        reminder = self._queued_reminder(mw, runtime)
+        assert reminder == _format_completion_reminder(_incomplete_todos(), can_ask=True)
+        assert "If you cannot go on without the user's answer, ask your question with `ask_clarification` and stop." in reminder
+        # The rest of the contract is the default text's: a blocked item stays open.
+        assert "keep it `in_progress`" in reminder
+        assert reminder.index("`ask_clarification` and stop") < reminder.index("Never mark or report an item completed")
+
+    @pytest.mark.parametrize(
+        "context",
+        [{"non_interactive": True}, {"disable_clarification": True}, {"channel_name": "github"}, {"interaction_mode": "scheduled"}, {"interaction_mode": "autonomous"}, {"interaction_mode": "webhook"}],
+    )
+    def test_a_run_without_a_human_is_not_told_to_ask(self, context):
+        """Scheduled, webhook and autonomous runs have no `ask_clarification`: naming it would offer an escape from the list."""
+        mw = TodoMiddleware()
+        runtime = _make_runtime()
+        runtime.context.update(context)
+        state = {"messages": [_ai_no_tool_calls()], "todos": _incomplete_todos()}
+
+        assert mw.after_model(state, runtime) == {"jump_to": "model"}
+        reminder = self._queued_reminder(mw, runtime)
+        assert reminder == _format_completion_reminder(_incomplete_todos(), can_ask=False) == _format_completion_reminder(_incomplete_todos())
+        assert "ask_clarification" not in reminder
+
+    def test_an_invalid_interaction_mode_still_reminds_without_raising(self):
+        """The policy resolver raises on an unknown mode; after_model must not, and does not offer the tool."""
+        mw = TodoMiddleware()
+        runtime = _make_runtime()
+        runtime.context["interaction_mode"] = "telepathic"
+        state = {"messages": [_ai_no_tool_calls()], "todos": _incomplete_todos()}
+
+        assert mw.after_model(state, runtime) == {"jump_to": "model"}
+        assert self._queued_reminder(mw, runtime) == _format_completion_reminder(_incomplete_todos(), can_ask=False)
+
+    def test_both_reminder_variants_move_the_release_policy(self, monkeypatch):
+        import deerflow.agents.middlewares.todo_middleware as todo_module
+
+        current = TodoMiddleware().release_policy_parameters()["completion_reminder_hash"]
+        original = todo_module._format_completion_reminder
+        monkeypatch.setattr(todo_module, "_format_completion_reminder", lambda todos, *, can_ask=False: original(todos, can_ask=can_ask) + ("!" if can_ask else ""))
         assert TodoMiddleware().release_policy_parameters()["completion_reminder_hash"] != current
 
     def test_allows_exit_after_max_reminders(self):
@@ -1153,6 +1218,68 @@ class TestTodoMiddlewareAgentGraphIntegration:
         assert [len(_todo_completion_reminders(messages)) for messages in model.seen_messages] == [0, 0, 0, 1, 1]
         assert all("a blocker keep it `in_progress`" in messages[0].text for messages in model.seen_messages[3:])
         assert _todo_completion_reminders(result["messages"]) == []
+        assert todo_mw._pending_completion_reminders == {}
+        assert todo_mw._completion_reminder_counts == {}
+
+    @pytest.mark.parametrize("invoke_async", [False, True], ids=["sync", "async"])
+    def test_a_question_asked_after_the_reminder_ends_the_pro_run(self, production_chain_config, invoke_async):
+        """Pro (plan mode) through the real lead chain: a question the model needs answered ends the run.
+
+        The scripted model writes its to-dos and asks which bolt size to use in
+        plain text, a clean final answer that draws the completion reminder.
+        From then on it does what the reminder offers: a reminder that names
+        `ask_clarification` gets the question asked through it, which ends the
+        run for the user's answer; one that does not gets the question asked
+        again in text, which only draws the next reminder.
+        """
+        from langchain_core.messages import ToolMessage
+        from langchain_core.outputs import ChatGeneration, ChatResult
+
+        from deerflow.agents.lead_agent.agent import build_middlewares
+        from deerflow.tools.builtins.clarification_tool import ask_clarification_tool
+
+        question = "Which bolt size should the holes take, M3 or M4?"
+        todos = [
+            {"content": "Agree the hole size", "status": "in_progress"},
+            {"content": "Model the plate", "status": "pending"},
+        ]
+        ask = {"question": "Which bolt size should the holes take?", "clarification_type": "approach_choice", "options": ["M3", "M4"]}
+
+        class FollowsTheReminder(_CapturingFakeMessagesListChatModel):
+            def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+                reminders = _todo_completion_reminders(messages)
+                if not reminders:
+                    return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+                self._seen_messages.append(list(messages))
+                if "`ask_clarification` and stop" in reminders[-1].content:
+                    reply = AIMessage(content="", tool_calls=[{"name": "ask_clarification", "args": ask, "id": "ask-1"}])
+                else:
+                    reply = AIMessage(content=question)
+                return ChatResult(generations=[ChatGeneration(message=reply)])
+
+        model = FollowsTheReminder(
+            responses=[
+                AIMessage(content="", tool_calls=[{"name": "write_todos", "args": {"todos": todos}, "id": "todos-start"}]),
+                AIMessage(content=question),
+            ]
+        )
+        middlewares = build_middlewares({"configurable": {"is_plan_mode": True}}, model_name="offline", app_config=production_chain_config, memory_enabled=False, available_skills=set())
+        todo_mw = next(mw for mw in middlewares if isinstance(mw, TodoMiddleware))
+        graph = create_agent(model=model, tools=[ask_clarification_tool], middleware=middlewares, state_schema=ThreadState)
+        context = {"thread_id": "pro-question-thread", "run_id": "pro-question-run"}
+        state = {"messages": [("user", "A plate with two bolt holes.")]}
+
+        result = asyncio.run(graph.ainvoke(state, context=context)) if invoke_async else graph.invoke(state, context=context)
+
+        final = result["messages"][-1]
+        assert isinstance(final, ToolMessage)
+        assert final.name == "ask_clarification" and final.tool_call_id == "ask-1"
+        assert "Which bolt size should the holes take?" in final.content and "1. M3" in final.content and "2. M4" in final.content
+        # write_todos, the plain-text question, then one call with one reminder.
+        assert [len(_todo_completion_reminders(messages)) for messages in model.seen_messages] == [0, 0, 1]
+        assert _todo_completion_reminders(result["messages"]) == []
+        # The list stays open for the run that carries the answer.
+        assert result["todos"] == todos
         assert todo_mw._pending_completion_reminders == {}
         assert todo_mw._completion_reminder_counts == {}
 

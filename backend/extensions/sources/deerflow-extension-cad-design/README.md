@@ -128,6 +128,15 @@ each version's bodies in 3D, its view images, its checks and its files.
   while the reader is there. An older host, or a thread with no feed rows
   (`run_events.backend: memory` after a restart), falls back to the
   checkpoint (`source: "checkpoint"`), which holds only what compaction kept.
+- **A question shows as one.** A run that ends on `ask_clarification` shows
+  its question open under "The assistant asks", with the context and numbered
+  options the host wrote, not as a closed tool result (`isQuestion` in
+  `ui/history.js`, by the row's `tool_name`), and its call's chip names the
+  question. The note under the conversation says the assistant waits for an
+  answer (`askedQuestion` in `ui/run-stream.js`) instead of that it made no
+  version; the preview pane's banner still says the run made none. There is
+  no form: a question with fields shows its text, and the answer goes in the
+  prompt box.
 - **Detailed log.** The design bar's **Detailed log** switch (`set_detailed`,
   off by default, stored on the server) records every model call of the
   design's runs in full, in the extension's own `traces.sqlite` beside
