@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-06, level 1, "CAD spec checks holes and pair gaps, reference bodies, located shells; design runs get the chat's step budget; more collected CAD skills"
+Synced by change cycle: 2026-12-08, level 1, "roadmap item 79, CAD fixes, and the list it points to in docs/cad-parity-fixes.md"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

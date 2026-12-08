@@ -1,0 +1,551 @@
+# CAD parity fixes
+
+Every change found on 2026-12-08 that could close the gap between a design run on the
+Designs page and the same request typed into the vendor's own chat app, on the same model.
+Roadmap item 79 points here. Nothing in this file is committed work, and nothing here has
+been built or measured.
+
+## Where this came from
+
+The owner's report: a fairly complex part asked for in Claude's, ChatGPT's or Grok's own
+chat app comes out acceptably; the same request through this fork, on the same model, comes
+out worse. A review on 2026-12-08 read the CAD route end to end at `d0215b5` (the design
+extension, the `cad-modeling` skill, `cadkit.py`, the CAD image, the lead agent's
+middleware chain and the three model routes) and compared it with what is published about
+the vendors' apps. It ran no model.
+
+Its conclusion: the models are the same, so the gap is the harness. Three things account
+for most of it.
+
+1. **The run forgets.** Compaction starts at about 32,000 tokens however large the model's
+   window, keeps about ten messages and shows the model 6,000 characters of summary. On the
+   newest Claude models the earlier thinking is dropped as well.
+2. **The run barely sees.** A ChatGPT-subscription model never gets a picture of its part,
+   and neither does any other model not marked as having vision. A model that is marked
+   gets one for a single call, and that picture is drawn without a depth buffer.
+3. **The run is steered to a narrower tool and a longer checklist.** OpenSCAD 2021.01 only,
+   no library, seven commands and four to seven skill pages before a first checked version.
+
+### How far each finding was checked
+
+Every finding had a second, independent pass that re-read the code, and this file had a
+third that checked each sentence against the line it cites. No model, container or test
+suite was run: the checks are code reading, offline replays of the loop detector and of
+the thinking guard, and one re-creation of the picture.
+
+| Label | Meaning |
+|---|---|
+| **Checked** | The second pass agreed. |
+| **Checked in part** | The mechanism was confirmed; how often or how much it bites is inferred. |
+| **Needs a live check** | Depends on what a provider's endpoint or catalog does, which could not be seen offline. |
+
+File and line references are to `d0215b5`; `H/` stands for
+`backend/packages/harness/deerflow/`, `X/` for
+`backend/extensions/sources/deerflow-extension-cad-design/deerflow_extension_cad_design/`,
+`U/` for `backend/extensions/sources/deerflow-extension-cad-design/ui/`, and `S/` for
+`skills/public/cad-modeling/`. `X/` and `U/` point at the bundled copy of the design
+extension, which is identical to its source in `examples/deerflow-extension-cad-design/`;
+edits are made in the source and copied over.
+
+### What the vendors' apps do differently
+
+These are the comparison points, with their sources. Those marked *capture* come from
+unofficial copies of an app's system prompt, so treat them as likely, not certain.
+
+- **They keep the whole conversation.** Anthropic's server-side compaction starts at
+  150,000 tokens by default (Anthropic's API reference as bundled with the `claude-api`
+  skill, read 2026-12-08). This fork starts at 32,000.
+- **They keep the model's reasoning between tool steps.** Anthropic's own harness guide
+  lists a compaction trigger below the API default, compaction that keeps only a tail,
+  read-before-edit gates, harness-owned to-do tools with reminders and a low `max_tokens`
+  as harness code written for older models. On current ones, it says, the low trigger adds
+  summary calls that can drop what the task needs later, keeping only a tail can invalidate
+  kept thinking, the gates and to-do tools cost extra calls, and a low limit cuts replies
+  off. It keeps a check that the file changed since it was read, and it says each removal
+  is to be measured, not assumed (same source). Anthropic's 2026-04-23 postmortem showed a
+  harness change alone (a lower default effort, dropped thinking history) degrading output
+  with unchanged weights.
+- **The model looks at its own renders, and they stay in the conversation.** Claude's app
+  can install packages from PyPI in its sandbox and view the images it makes; ChatGPT's
+  sandbox has `trimesh`, `shapely` and `matplotlib` but not `cadquery` (gist, 2026-03) and
+  can open its own images; Grok's has a Linux sandbox with internet and an image viewer
+  (*capture*, 2026-10-03).
+- **They reason harder by default.** ChatGPT's Thinking mode is about the API's high to
+  xhigh effort (*captures*, 2026-05 and 2026-08), where the API default is medium.
+- **They are free to pick the kernel.** Published results put B-rep code (build123d,
+  CadQuery) ahead for complex parts on frontier models, and OpenSCAD as the most robust on
+  cheaper models (CADGenBench, a vendor's blog, 2026-10-30).
+
+## The fixes at a glance
+
+Ordered by expected gain for the work, largest first. The order is a judgement, not a
+measurement.
+
+| # | Fix | Size | Status |
+|---|---|---|---|
+| A1 | Compaction starts at a share of a large window, not at 32,000 | Config and a pinned test | Checked |
+| B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Checked in part |
+| F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Checked |
+| D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Checked |
+| B2 | A viewed render stays in the conversation | Middleware | Checked in part |
+| E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Checked |
+| C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Checked; the fix needs a live check |
+| G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Checked |
+| G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Checked |
+| E6 | The skill shows how to round an edge | Skill text | Checked |
+| E2 | A current OpenSCAD with the Manifold backend | Image | Checked in part |
+| G1 | The step budget counts turns | Config or runtime | Checked in part |
+| E1 | A B-rep body where OpenSCAD cannot make the shape | Owner's decision | Checked |
+| — | The rest (A2–A7, B3, C2–C6, E3, E5, E7, F2–F8, G4, G5, H1–H3) | Small each | Mixed |
+
+## Rules every fix here has to meet
+
+The repository already records these; the entries below do not repeat them.
+
+- **Cost per request.** A CAD change adds 0 tokens to a request that is not a design run,
+  and a design run still fits `FIXED_REQUEST_ALLOWANCE_TOKENS` on a 32K window (roadmap,
+  opening; FORK.md §58).
+- **The brief is fixed text on every design run.** A line added to it (A6, G2) counts
+  against that allowance, and it changes the `standard` brief that roadmap item 69 keeps
+  byte for byte for cloud models until its bench says otherwise.
+- **A tool's description rides every request that offers the tool,** not only design runs.
+  The wording fixes in B2 and G3 replace text there, or go in the skill and the brief.
+- **The skill's pages are held to sizes by tests.** `SKILL.md` is 10,104 bytes of 10,240,
+  `references/openscad.md` 8,304 of 8,500 and `references/cadquery.md` 3,498 of 3,584
+  (`tests/skills/test_cad_modeling.py:126`, `tests/skills/test_cad_openscad_card.py:163-164`,
+  `tests/skills/test_cad_worked_example.py:166`). Every skill-text fix (B2, C3, C4, E5, E6
+  and E1's CadQuery body) replaces text or raises a cap, and says which.
+- **A cadkit change is two pull requests,** the waiver preapproval first (FORK.md §61).
+
+## A. What the run remembers
+
+**A1. Compaction starts at a share of a large window.** *Checked.*
+`summarization.trigger` is a fixed 32,000 tokens (`config.example.yaml:4115-4118`).
+`_clamp_token_triggers_to_window` only ever lowers it
+(`H/agents/middlewares/summarization_middleware.py:1282-1311`), and no stock Anthropic,
+OpenRouter, OpenAI or xAI block declares a `context_window` (`config.example.yaml:375-968`),
+so a model with a 500K or 1M window compacts at 32,000 tokens, a figure that is the whole
+window of a 32K local model (the clamp brings such a model down to 10,118).
+`test_a_large_window_keeps_the_configured_trigger` pins this
+(`backend/tests/test_context_overflow_guard.py:293-300`).
+
+It is tighter than the number suggests. On the Claude API route and the Grok subscription
+route the figure compared with 32,000 is the provider's reported total for the whole
+previous request. FORK.md's last figure for the fixed part of a full-size Flash request is
+15,122 tokens, taken before its §47 pass cut about 1,200 tokens of prompt text from every
+mode (FORK.md:5338-5341, 5399); it records no later figure for a large window, and a
+design run adds bash and the brief. That leaves at most about 18,000 tokens for the
+conversation, and the reading the skill requires (SKILL.md and four reference pages,
+46,539 characters) is about 11,600 to 14,100 of them. The first compaction can land around
+the first render, and may recur every few steps after that. These figures are arithmetic
+on FORK.md's older measurement, not measured on a run.
+
+The fix: declare `context_window` on the stock cloud blocks and make the trigger a
+fraction of it (the `type: fraction` clause exists), or a token value of 150,000 or more
+for a model with a window that large. Local models keep today's behaviour only while a
+`tokens` clause stays in the trigger: the clamp lowers `tokens` clauses and leaves a
+`fraction` clause alone, and a fraction clause is dropped for a model with no declared
+window (`1247-1268`, `1306-1309`). What it costs: more input tokens per call on a paid
+model up to the new trigger, and fewer summary calls; the spend caps are unchanged. The
+first critical check (local models fit their window) must stay green, and the pinned test
+changes with the behaviour.
+
+Two recorded positions bear on it. What shipped under roadmap item 34 only lowers the
+trigger for a small window, and FORK.md §45 records the other half as intended ("The
+configured value stays a ceiling: a cloud window keeps 32,000", FORK.md:5208-5209), so this
+fix changes that paragraph with the code. And the roadmap's note on context rot
+(*Deliberately not → Raising the context clamp until the book fits*) is a reason to stop
+well short of the window, not a reason to stay at 32,000.
+
+**A2. One measure of "full" for every route.** *Checked.* The ChatGPT-subscription
+transport returns no `model_provider` tag (`H/models/openai_codex_provider.py:552-555`), so
+on that route only the character estimate applies and compaction waits for about 128,000
+characters of messages. The same config gives each vendor a different working memory.
+FORK.md:5205-5207 still says the trigger counts messages only.
+
+**A3. More than ten messages kept.** *Checked.* `keep` is 10 messages
+(`config.example.yaml:4135-4138`), about five tool rounds. Keep by tokens, or raise it for
+a large window.
+
+**A4. The summary is not cut in the middle.** *Checked.* The model sees the summary only
+through `DurableContextMiddleware`, cut to 6,000 characters: the first 4,000, "...", the
+last 1,995 (`H/agents/middlewares/durable_context_middleware.py:40`, `73-85`). The
+summariser is not told the limit, and nothing caps the stored summary: up to about 7,800
+tokens of it (half of `trim_tokens_to_summarize`) are carried whole into the next
+compaction (`H/agents/middlewares/summarization_middleware.py:642-656`). A parameter table
+in the middle vanishes silently. Raise the limit for a large window, or tell the
+summariser what will be shown.
+
+**A5. The skill's pages survive compaction.** *Checked.* Only a `SKILL.md` read is
+captured, and it comes back as one line of name, description and path, under a heading
+that says to re-read the file before applying it; `references/*.md` get no reminder at all
+(`config.example.yaml:4154-4161`, `H/agents/middlewares/skill_context.py:216-225`). A full
+re-read costs another 12,000 to 14,000 tokens against the same ceiling. Either list the
+reference pages in the reminder, or keep the pages a design run has read. Roadmap item
+69's loop card does part of this for local models.
+
+**A6. The first requirements message is kept word for word.** *Checked in part.* Only the
+latest user message survives verbatim
+(`H/agents/middlewares/summarization_middleware.py:1079-1112`). In a design of several
+turns the message with the dimensions is summarised away, and `spec.json` on disk becomes
+the only exact record. Pin the design's first message, or have the brief name `spec.json`
+as the record to re-read.
+
+**A7. History search for design runs.** *Checked.* `task_continuity` is off in the stock
+config (`config.example.yaml:4094-4099`); switched on, it adds `task_note`,
+`history_search` and `history_read`. Whether switching it on helps a design run was not
+tested.
+
+Roadmap item 70 (old tool results masked, not summarised) is written for 32K local models
+and is off above a configured window, so it helps a cloud design run only if that window
+is set to include it; it is not repeated in this list.
+
+## B. What the model keeps of its own reasoning
+
+**B1. The front of the conversation stops changing.** *Checked in part, with an offline
+replay of the repository's own guard and registry functions on a scripted cadkit loop; no
+live run.* Every Claude API model is built with a guarded client
+(`H/models/factory.py:594-602`), and the guard acts for the models that keep their
+thinking between tool steps: `claude-fable-5-1` and `claude-mythos-5-1` and later, and
+Opus, Sonnet and Haiku from 5.5 on (`H/models/preserved_thinking.py:53`, `159`). Before
+each request it leaves out the thinking of every earlier turn whose request prefix no
+longer matches the one it was produced under, and keeps only the newest unbroken run
+(`_kept_turns`, `124-146`). The guard is not the cause: without it the API would reject
+the request with a 400 (Claude Fable 5.2) or, on the other models, reject it or bill the
+stale reasoning (`5-8`). The cause is named in the module's own docstring (`8-20`): the
+harness changes that prefix itself.
+
+How it happens on a design run: the hidden durable-context message is inserted right after
+the system messages (`H/agents/middlewares/durable_context_middleware.py:463-512`,
+`H/agents/middlewares/message_utils.py:75-86`) and carries the artifact registry, listed
+newest first (`H/tools/artifact_registry.py:480-520`). Every tool result whose text holds a
+`/mnt/user-data/...` path adds an entry, even for a path already listed
+(`H/agents/middlewares/artifact_capture_middleware.py:87-128`). cadkit prints such a path
+after `render` (two entries with `--print-layout`: `S/scripts/cadkit.py:571`, `580`),
+`views` (`842-844`), `spec`, `export`, `guide`, `study`, `testpiece` and `compare`; it
+prints none after `check`, `print`, `calc`, `section` or `orient`. `write_file` and
+`str_replace` add none (they return "OK"), but a read adds one entry per such path in the
+file's text: nine for `SKILL.md`, four for `references/example.md`, two for
+`references/openscad.md`; `glob` and `grep` add the paths they list. So the model loses
+all its earlier thinking on the step after each render, each views result and each such
+read, not on every step. Compaction rewrites the same block and does it again. Where
+prompt caching is on, each change also empties the cache from that message onward; in
+this repository only `ClaudeChatModel` sets cache breakpoints
+(`H/models/claude_provider.py:165-166`), and the stock `ChatAnthropic` block sets none.
+
+The fix: list the registry append-only, or at the tail of the request, in place of
+newest-first at the front. The switch that exists today is
+`tool_artifacts.inject_model_context: false` (`config.example.yaml:3126-3136`), which
+removes the list from the model's view altogether. De-duplicating by path would not help a
+render, since each one makes a new version folder. The guard leaves `claude-opus-5` and
+`claude-sonnet-5` alone, so they are unaffected; the ChatGPT-subscription route replays
+its reasoning as encrypted items (`H/models/subscription_providers.py:76-81`, `134-136`)
+and is unaffected too. The roadmap's note under *Suggested order for 70–75* says a stable,
+cacheable prefix already ships. That holds for the system prompt; the message placed right
+after it is the part that changes, and that note is corrected when this lands.
+
+**B2. A viewed render stays in the conversation.** *Checked in part.* `view_image` stores
+only metadata and returns "Successfully read image"
+(`H/tools/builtins/view_image_tool.py:314-318`). The pixels are added to the one model call
+that follows each view round and never enter the thread
+(`H/agents/middlewares/view_image_middleware.py:45-51`, `425-463`, `529-534`). That call
+gets the newest four images viewed so far (`22`, `386-388`), so the second version's look
+also carries the first version's pair. The calls after it (the read the write gate asks
+for, the edit, the render) carry no picture. The files stay on disk and the model may view
+them again, but nothing tells it the picture was there for one reply: not the tool's
+description, the skill or the brief. On a model the guard acts for, each look also drops
+all thinking kept so far, because the image message was part of that turn's prefix and is
+gone from the next request (`H/models/preserved_thinking.py:135-139`). No test covers that
+case.
+
+The fix: store a viewed image as real message content, with a cap on how many are kept.
+The cheaper half: say in the skill's step 5 that the picture is there for one reply, so
+the model writes down what it saw.
+
+**B3. Grok on the CLI proxy is sent its own reasoning back.** *Checked; the fix needs a
+live check.* A Grok subscription has two routes. The CLI-proxy route keeps
+`reasoning_content` for display and never sends it back
+(`H/models/subscription_providers.py:181-188`, `212-219`); the Responses route replays
+encrypted reasoning items (`154-158`, `222-253`). Which Grok models land on which route
+comes from the live catalog (`H/models/subscriptions.py:481-487`), and whether the proxy
+would accept its reasoning back was not established.
+
+## C. What the model can see
+
+**C1. ChatGPT-subscription models can see a render.** *Checked; the fix needs a live
+check.* Every discovered ChatGPT-subscription model is stored with `supports_vision: False`
+as a literal (`H/models/chatgpt_subscription_auth.py:61-68`), so `view_image` is never
+offered (`H/tools/tools.py:297-299`). Flipping the flag alone makes things worse:
+`_normalize_content` flattens every content block to text
+(`H/models/openai_codex_provider.py:241-267`), so each render would be pasted into the
+prompt as base64. The order is: build image input parts in the transport, confirm the
+plan-token Responses endpoint accepts them, then set the flag from the catalog.
+
+**C2. Grok and Kimi vision rests on a key nobody has seen.** *Needs a live check.* A model
+gets vision only when its catalog entry has a top-level `supports_image_in` or
+`supports_vision` (`H/models/subscriptions.py:510-511`). No test catalog has either key,
+and the one test that looks at the result asserts False
+(`backend/tests/test_subscriptions.py:79-99`). If the live catalog names the capability
+differently, every Grok-subscription model runs blind. Read one live catalog answer and
+add a fixture for it.
+
+**C3. The section numbers go to every model.** *Checked.* `cadkit.py section --at` prints
+each cut's area, holes and centres as text that stays in the thread, but in the
+check-by-eye step the skill offers it only "Without `view_image`" (`S/SKILL.md:137-139`);
+elsewhere it comes up only for measuring a hole (`S/references/elements.md:24-26`) and for
+a stress calculation (`S/references/strength.md:98-100`). Offer it to vision models in
+that step too.
+
+**C4. A text-only model says it could not look, or asks one that can.** *Checked.* The
+model is told to look (`S/scripts/cadkit.py:842-844`) and to report "Checks by eye"
+(`S/SKILL.md:189`) whether or not it has pixels. A subagent on a vision model shares the
+sandbox and could look and report (`H/tools/builtins/task_tool.py:1241-1267`); nothing in
+the skill or the brief suggests it.
+
+**C5. The Designs page shows which models can see.** *Checked.* `/api/models` has no vision
+field (`backend/app/gateway/routers/models.py:84-98`), so a model that cannot inspect its
+render looks the same in the picker as one that can.
+
+**C6. A sketch or photo can be attached to a design.** *Checked; reopens a recorded
+line.* A design prompt is text only, 1 to 8,000 characters (`X/actions.py:53`, `504-505`,
+`517-523`; the page's box has the same limit, `U/page.js:446`), and the page has no file
+input, paste or drop handler. A vendor's app accepts a drawing. Attaching a file means the
+page puts it into the design conversation's uploads, and FORK.md §58 keeps a plugin page
+to the outputs folder ("a page has no business with uploads or the workspace",
+FORK.md:7293-7294), so this fix reopens that line and needs a host hook of its own.
+
+## D. The picture the model looks at
+
+**D1. A depth buffer and edges.** *Checked.* Each view in `shaded.png` is one matplotlib
+`Poly3DCollection` holding every body, flat-shaded, sorted by depth per polygon with no
+depth buffer and no edge lines (`S/scripts/cadkit.py:683-708`): four views in a 12 x 9
+inch figure at 110 dpi, so 1320 x 990 pixels and about 660 x 495 per view including the
+axes (`711-735`). The review re-created it on a two-body enclosure: faces shatter and
+inner faces show through outer ones.
+
+The user sees this picture as well, in two places: the Views tab lists it with the section
+pictures, and each design's card in the list shows its top-left quarter, the iso view
+(`U/files.js:234-271`, `U/style.js:44-50`). The Preview tab is separate and better: a WebGL
+view of each body's STL, with edge lines (`U/viewer.js:16`, `37-58`, `183`). So the model
+judges the shape from the worse of the two pictures the page has.
+
+The fix: a render with a real depth buffer, edge or silhouette lines, and one view per
+image or larger panels. Two routes, neither tried: OpenSCAD's own PNG export (it needs a
+display or an off-screen context in the container), or a small z-buffer rasteriser in
+Python over the meshes cadkit already loads. A new figure layout changes the card's crop
+in the same change (FORK.md §58). `sections.png` is the more reliable of the two pictures
+today and stays.
+
+## E. The tool the model is told to use
+
+**E1. A B-rep body where OpenSCAD cannot make the shape.** *Checked; the owner's decision.*
+This reopens *Deliberately not on this roadmap → CadQuery or build123d as the language the
+model writes*, which accepted "no true fillets or chamfers, meshes rather than an exact
+solid". It is listed because the review found it to be the largest single difference in
+what the model is allowed to do, not because that decision was wrong for local models.
+
+What the review established: CadQuery 2.7.0 and its kernel are already in the image and
+importable from the first command (`docker/sandbox-cad/requirements.txt:6-11`), so "cannot
+use B-rep" is an instruction, not a technical limit. `cadkit.py render` takes only a
+`.scad` (`S/scripts/cadkit.py:3296`), and the skill allows CadQuery only for one opt-in
+export (`S/SKILL.md:176-180`).
+
+A narrow form that keeps the decision's reason (every check runs on the OpenSCAD meshes):
+a body that needs a fillet, a loft or a shell may be built in CadQuery, written as an STL,
+and brought into `model.scad` with `import()`. The include rule bans only files "you did
+not write in this conversation" (`S/SKILL.md:84-85`), so a file the model wrote is allowed,
+and the skill's OpenSCAD page already has one body `import()` another's STL
+(`S/references/openscad.md:135-139`). Not tried. build123d would need an image rebuild and
+cannot share the kernel, as that entry already says.
+
+**E2. A current OpenSCAD.** *Checked in part.* The image installs Ubuntu's OpenSCAD
+(`docker/sandbox-cad/Dockerfile:18-21`), which the skill's own page gives as 2021.01
+(`S/references/openscad.md:4`). `_openscad_flags` already adds `--backend=manifold` when
+the build offers it (`S/scripts/cadkit.py:425-432`); 2021.01 does not, so every render is
+CGAL, one process per body with a limit of 600 seconds each, and a second pass over the
+made bodies with `--print-layout`. A current build is an image change, and the size change
+is stated with it. The speed gain was not measured here, and the image could not be run
+for this review.
+
+**E3. Threads, gears and hardware.** Covered by roadmap item 77; no library is allowed
+(`S/SKILL.md:84-85`), so they are hand-built from formulas today.
+
+**E4. One command for the check cycle.** *Checked.* Before a first version counts as
+checked the model runs 7 commands, writes 2 side files, makes 2 `view_image` calls and
+reads 4 to 7 skill pages; every fix repeats 6 commands and 2 views (`S/SKILL.md:157-158`).
+At roughly 10 turns a cycle that is what spends the step budget (G1) and fills the window
+(A1). A `cadkit.py cycle` that runs parse, render, spec, check, views and print and prints
+one report cuts a cycle to about three turns. Roadmap item 78 already moves the parse pass
+into `render`; this goes further in the same direction as FORK.md §61.
+
+**E5. The concept question does not block the first version.** *Checked.* For anything
+that moves or carries load the skill has the model settle the concept before any code
+and, when two or three mechanisms differ in a way the user would care about, offer them
+and ask the user to pick (`S/SKILL.md:58-63`); step 1 of its loop ends with "the user's
+pick" (`20`), so a first turn can end with a question and no part. Let the model state its
+pick and build it, and offer the others in the report. See H1 and H2 for why the question
+is easy to miss, or is not waited for.
+
+**E6. How to round an edge.** *Checked.* The skill never shows how to round an edge in
+OpenSCAD. Its mentions of chamfers and fillets are a 0.5 mm bed-edge chamfer "not a fillet"
+(`S/references/fdm.md:45-46`), a 45 degree chamfer under a ledge (`43-44`,
+`S/references/checks.md:182-183`), entry chamfers, a root fillet for strength, and a limit
+on fillet size on the CadQuery page, which covers only the opt-in STEP
+(`S/references/cadquery.md:25-27`). Neither worked example rounds an edge: one is a box and
+lid made of cubes (`S/references/example.md:29-40`), the other a knob turned from a
+straight-sided profile with `rotate_extrude()` and cut with cylinders (`136-142`). The
+skill warns that `minkowski` and a `hull` of many parts are slow and says to prefer
+`offset` on 2D shapes (`S/references/openscad.md:132-134`), but never shows `offset`
+rounding a corner, so the text steers every model toward boxy parts. Add an idiom for
+rounded edges that renders fast, and one worked example that uses it.
+
+**E7. The general prompt stops arguing with the brief.** *Checked in part.* A design run
+gets the whole lead prompt with the brief appended (`X/middleware.py:146-157`). Two of
+that prompt's lines pull against the brief. For scripts and commands it says to prefer
+relative paths and to avoid hardcoding `/mnt/user-data/...` "when a relative path from the
+workspace is enough" (`H/agents/lead_agent/prompt.py:1236-1237`), where the brief demands
+absolute paths only (`X/notes.py:28`). It says "Keep it short ... no closing recap"
+(`752`), where the brief ends every turn with what changed, which checks pass and what is
+left (`X/notes.py:33`). Two more pull against the work, not the brief: "Think concisely"
+(`712`), and "Call independent tools in parallel" (`777`), which the write gate blocks
+when two calls in one turn edit the same file (G3). Roadmap item 37 (model-aware system
+prompts) is the natural home.
+
+## F. How hard the model thinks, and how much it may write
+
+**F1. Claude on the API is sent an effort.** *Checked.* No `effort` reaches the Anthropic
+client in any mode (`H/models/factory.py:653-669`); a test pins it
+(`backend/tests/test_sync_api_key_models.py:287`). The API default therefore applies:
+high on most current models, medium on Opus 5.5 and Haiku 5.5 (Anthropic's API reference
+as bundled with the `claude-api` skill, read 2026-12-08). The client has the field and the
+managed-model contract accepts `effort` and `output_config.effort`
+(`H/config/managed_models.py:103`), so the fix is to declare the contract on the stock
+blocks and map the modes to it.
+
+The pin has a recorded reason: Opus 5 and Haiku 5.5 accept `thinking: {type: disabled}`
+only at effort `high` or below, so sending no effort keeps Flash legal
+(`config.example.yaml:366-371`). The mode map must send `high` or lower, or nothing,
+wherever thinking is disabled, and the pinned test changes with it. It costs output tokens
+on a paid model; the spend caps stand.
+
+**F2. A higher mode buys more reasoning.** *Checked.* Reasoning, Pro and Ultra send the
+same model parameters on Claude and Grok; only plan mode and subagents differ. On a
+ChatGPT-subscription model Ultra stops at "high" even when the catalog lists "xhigh"
+(`frontend/src/core/models/reasoning.ts:29-39`,
+`frontend/src/core/threads/run-context.ts:51-66`).
+
+**F3. Flash does not stick to new designs.** *Checked.* A new design copies the last
+choice (`X/store.py:193`, `U/page.js:1365-1369`), so one Flash run starts later designs in
+Flash: thinking disabled on `claude-opus-5`, `claude-sonnet-5` and `claude-haiku-5-5`,
+effort none on a ChatGPT model that lists it.
+
+**F4. The recorded effort is the one sent.** *Checked.* A Claude run in Pro is stored and
+logged as "medium" though nothing is sent (`X/actions.py:209-211`,
+`H/agents/lead_agent/agent.py:1167-1171`). The design traces are kept for distillation, so
+the label matters.
+
+**F5. "None" picked by hand is not turned into "medium"** on a ChatGPT-subscription model
+in a thinking mode (`H/models/factory.py:696-701`). *Checked.*
+
+**F6. A Claude model added in Settings → Models** gets `max_tokens` 4096 unless the form's
+maximum output tokens field is filled in, and thinking "unsupported" for every id but
+three Claude 4 and 4.5 ids (`H/config/managed_model_providers.py:39`, `110-112`).
+*Checked; outside the stock config.*
+
+**F7. The direct OpenAI key block sends no effort** (`config.example.yaml:853-925`).
+*Checked.*
+
+**F8. A larger output limit.** *Checked in part.* Most stock key blocks set
+`max_tokens: 32000` (for example `config.example.yaml:383`, `407`, `862`, `945`); six
+smaller ones set 16,000 (`655`, `730`, `778`, `814`, `916`, `961`). The limit is shared by
+the thinking and the file write of one turn. A turn that ends on the limit has its tool
+calls removed and a notice put in their place, and the run ends there: the file that turn
+was writing is never written and no new version is rendered, though versions rendered
+earlier in the run stay
+(`H/agents/middlewares/model_length_finish_reason_middleware.py:165-192`). How often a
+design turn reaches it was not measured. It ties to F1: the bundled reference asks for at
+least 64,000 at the two highest effort levels.
+
+## G. How long a run may go, and what stops it
+
+**G1. The step budget counts turns.** *Checked in part.* A design run gets 1,000 graph
+steps (`X/actions.py:52`, `522`; `config.example.yaml:222-229`). By a static count of the
+lead chain one model turn costs 16 to 20 steps, so a message buys 50 to 60 tool-calling
+turns: the first version and about four fix cycles before "The run stopped at its step
+limit" (`H/runtime/runs/worker.py:382`, `2051-2068`). The graph was not run to confirm the
+count. E4 cuts the turns a cycle needs to about a third; the other lever is a budget
+counted in turns.
+
+**G2. A bash edit counts as progress.** *Checked, with a replay of the detector.* Only
+`write_file` and `str_replace` re-arm the loop counters
+(`H/agents/middlewares/loop_detection_middleware.py:118`, `602-607`). A model that edits
+`model.scad` with `sed` or a heredoc repeats byte-identical cadkit commands and is told to
+"wrap up now" at its third to fifth version (`266-282`), and a model that obeys stops with
+checks unrun. With the file tools 40 cycles replayed without a warning. The cheap fix is
+one line in the brief naming the edit tool; the full fix counts a changed file, or
+cadkit's `since v<N>` line, as progress.
+
+**G3. The write gate stops blocking the model's own writes.** *Checked.* A write needs a
+`read_file` of the current file first
+(`H/agents/middlewares/read_before_write_middleware.py:70-71`, `412`). A ranged read is
+enough (`482`), but: a write never refreshes the mark, so the first fix after the model's
+own `write_file` is blocked; of several edits to one file in one turn only one lands and
+the rest are blocked (`backend/tests/test_read_before_write_middleware.py:378`), although
+the lead prompt asks for parallel calls; `cat` or `grep` does not open the gate; and
+`str_replace`'s description does not mention ranged reads. Let a successful write stamp
+the mark, and say "a ranged read is enough" where the model will read it. The gate's
+check that the file changed since it was read is the part to keep.
+
+**G4. Room to render.** *Checked in part.* The container has 2 GB and 2 CPUs by default
+(`H/community/aio_sandbox/local_backend.py:265-266`). A body may take 600 seconds
+(`S/scripts/cadkit.py:3300`), bodies render one after another, and the skill's own render
+command adds `--print-layout`, which renders each made body a second time (`S/SKILL.md:92`,
+`S/scripts/cadkit.py:563-566`). One bash call gets 1,800 seconds in the sandbox section the
+toggle script writes for container mode (`scripts/sandbox_toggle.py:271`; without that
+line the default is 600). So four slow renders, which is two bodies with `--print-layout`
+or four without, can hit the bash deadline before any body hits its own. The model then
+sees only "Command timed out after 1800 seconds and was terminated", and the new version
+folder has no report. When one body passes 600 seconds and the command survives, the error
+says "lower $fn or simplify", which teaches the model to drop fillets. E2 comes first;
+then limits for the CAD image, and bodies rendered side by side. No render was run.
+
+**G5. Plan mode on a design run.** *Checked in part.* Pro and Ultra (and Democracy and
+both Ultracode modes) run in plan mode (`frontend/src/core/threads/run-context.ts:92-93`),
+which adds `write_todos` (`H/agents/lead_agent/agent.py:384-419`, `606-607`) and two
+reminders: the list restated once compaction has removed the `write_todos` call
+(`H/agents/middlewares/todo_middleware.py:203-242`), and the completion reminder of H2
+(`359-421`). The prompt offers the tool for work of three or more steps and does not
+require it. Anthropic's harness guide lists a to-do tool the model must call, with its
+reminders, among the guards a current model no longer needs, and says to keep a task list
+only where the UI shows it; the Designs page does not show the list. Whether they hurt a
+design run here was not tested.
+
+## H. Asking the user
+
+**H1. A question shows as a question.** *Checked.* `ask_clarification` ends the run on its
+tool message, with no assistant reply after it
+(`H/agents/middlewares/clarification_middleware.py:538-543`). The Designs page has no view
+for a question: it shows the call as a chip holding the first line of its first text
+argument, cut at 200 characters (`U/run-stream.js:25`, `168-179`), and the question itself
+inside a collapsed tool-result block (`U/page.js:2260-2274`).
+
+**H2. A question is a valid place to stop.** *Checked in part.* In Pro and Ultra a
+question asked in plain text while to-dos are open draws the completion reminder, which
+sends the model back to work up to twice in a run
+(`H/agents/middlewares/todo_middleware.py:359-421`; the cap is at `255`). The reminder says
+to continue and has no case for a question, so the model can go on to build on its own
+guess of the mechanism; that it does was not observed.
+
+**H3. Attachments.** See C6.
+
+## What would show the gap closing
+
+No fix above has been measured. Roadmap item 69's bench (tasks graded by cadkit's numbers
+against an `expect.json`), which is not built yet, is the instrument: the same tasks, on
+the Claude API route and each subscription route, before and after a fix. A comparison
+with a vendor's app has to be done by hand, since the apps have no API that reproduces
+them.
+
+The review's own estimate, at medium confidence: parity is reachable on the Claude API
+route, where every fix is in this repository. On the subscription routes it is partial,
+because C1, C2 and B3 depend on what the providers' endpoints accept.
