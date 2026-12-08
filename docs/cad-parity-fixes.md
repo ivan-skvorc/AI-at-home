@@ -93,7 +93,7 @@ measurement.
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Checked |
 | C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Checked; the fix needs a live check |
 | G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Checked |
-| G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (this PR) |
+| G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
 | E6 | The skill shows how to round an edge | Skill text | Checked |
 | E2 | A current OpenSCAD with the Manifold backend | Image | Checked in part |
 | G1 | The step budget counts turns | Config or runtime | Checked in part |
@@ -530,7 +530,7 @@ the lead prompt asks for parallel calls; `cat` or `grep` does not open the gate;
 the mark, and say "a ranged read is enough" where the model will read it. The gate's
 check that the file changed since it was read is the part to keep.
 
-**Status (2026-12-08):** landed in this PR: a successful overwrite or `str_replace` stamps
+**Status (2026-12-08):** landed in #193: a successful overwrite or `str_replace` stamps
 the version it wrote, an edit's mark counts only while the read or overwrite it was made
 on is still in the messages, and an append never stamps. Both full tool descriptions now
 say a ranged read is enough and the model's own edits keep it current, in shorter text; the
