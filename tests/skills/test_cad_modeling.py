@@ -145,6 +145,41 @@ def test_without_the_cad_container_the_skill_says_how_to_get_one_and_stops():
     assert re.search(r"^sandbox-enable:", makefile, flags=re.MULTILINE)
 
 
+def _section(heading: str) -> str:
+    """A `## ` section of SKILL.md, its whitespace flattened."""
+    found = re.search(rf"^## {re.escape(heading)}\n(.*?)^## ", _read(SKILL / "SKILL.md"), flags=re.MULTILINE | re.DOTALL)
+    return " ".join(found.group(1).split())
+
+
+def test_the_first_version_never_waits_for_the_users_pick():
+    # A first turn that ends on a question shows no part (docs/cad-parity-fixes.md E5): the model builds the
+    # mechanism the numbers favour and names the others, so every answer holds a version.
+    skill = _read(SKILL / "SKILL.md")
+    description = yaml.safe_load(skill.split("---\n", 2)[1])["description"]
+    loop = re.search(r"^1\. (.*)$", skill, flags=re.MULTILINE).group(1)
+    step = _section("Step 1: Requirements and the concept")
+    for text in (description, loop, step):
+        assert "user's pick" not in text and "ask the user to pick" not in text, text
+    assert "Do not wait for answers before the first version" in step and "end the turn with the others" in step
+
+
+def test_every_model_reads_the_cuts_as_numbers():
+    # section's numbers stay in the conversation, where a picture does not, so every model reads them, not only one
+    # without view_image (docs/cad-parity-fixes.md C3).
+    step = _section("Step 5: Check by eye")
+    assert "`cadkit.py section /mnt/user-data/outputs/<design> --at" in step
+    assert re.search(r"Without `view_image`, [^.]*cadkit\.py section", step) is None
+    # Older pictures leave the request (B2), so what the model saw is written down while it still sees it.
+    assert "Write down what you saw" in step
+
+
+def test_a_model_without_view_image_says_it_could_not_look():
+    # cadkit tells every model to look at both images; one that cannot reports that rather than a look (C4).
+    skill = " ".join(_read(SKILL / "SKILL.md").split())
+    report = re.search(r"- \*\*Checks by eye\*\*:(.*?)- \*\*", skill).group(1)
+    assert "could not" in report and "`section`" in report
+
+
 # ---------------------------------------------------------------- the skill and cadkit
 
 
@@ -171,7 +206,11 @@ def test_every_quoted_command_and_flag_is_one_cadkit_takes():
 
 
 #: Flags the pages name in backticks that belong to another program.
-NOT_CADKIT = {"--system-site-packages": "python3 -m venv's, named to say what a virtual environment hides"}
+NOT_CADKIT = {
+    "--system-site-packages": "python3 -m venv's, named to say what a virtual environment hides",
+    "-r": "OpenSCAD's offset(delta = -r), the rounding idiom in openscad.md",
+    "-wall": "OpenSCAD's offset(delta = -wall), the same idiom's inset",
+}
 
 
 def test_every_flag_in_inline_code_belongs_to_one_cadkit_command():

@@ -164,3 +164,44 @@ the volume falls by pi x 6.3^2 x 2 / 4 = 62.3 mm3 before the render says so:
   since v1: knob reshaped inside the same box (centre of mass z -0.04 mm), vol -62.3 mm3
   SPEC FAIL R1 knob 1 through-hole(s) (want 0)
 ```
+
+## Round edges: a tray
+
+Round the edges you see from above in 2D, before the extrude: the outline keeps
+its size, the render stays fast, and the same outline moved in by the wall cuts
+a pocket whose wall is even round the corners:
+
+```openscad
+// Tray with round corners, v1: first draft
+part = "all";
+layout = "assembled";
+BODIES = ["tray"];
+$fn = 48;
+
+tray_l = 90;    // [40:5:160]
+tray_w = 60;    // [30:5:120]
+tray_h = 25; wall = 2; floor_t = 2;
+r = 8;          // [3:1:20] outside corner radius; the inside follows at r - wall
+
+assert(tray_l >= 40 && tray_l <= 160, "tray_l is 40 to 160");
+assert(tray_w >= 30 && tray_w <= 120, "tray_w is 30 to 120");
+assert(r >= 3 && r <= 20 && r > wall && 2 * r < min(tray_l, tray_w), "r is 3 to 20, more than the wall, and fits the tray");
+echo(inside_r = r - wall);
+
+// The outline with round corners: shrink with sharp corners, grow back with round ones.
+// offset(delta = -inset) moves it in evenly, so the wall keeps its thickness round the corners.
+module outline(inset = 0) offset(delta = -inset) offset(r = r) offset(delta = -r) square([tray_l, tray_w]);
+
+module tray() difference() {
+  linear_extrude(tray_h) outline();
+  translate([0, 0, floor_t]) linear_extrude(tray_h) outline(wall);  // out through the top
+}
+
+if (part == "tray" || part == "all") tray();
+```
+
+```text
+  tray: 90 x 60 x 25 mm, vol 23566.1 mm3, ~29.2 g solid PLA, 412 triangles
+```
+
+The size is the one drawn: the rounding took the corners, not the length.
