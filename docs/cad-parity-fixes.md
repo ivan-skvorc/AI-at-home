@@ -629,6 +629,7 @@ tool message, with no assistant reply after it
 for a question: it shows the call as a chip holding the first line of its first text
 argument, cut at 200 characters (`U/run-stream.js:25`, `168-179`), and the question itself
 inside a collapsed tool-result block (`U/page.js:2260-2274`).
+
 **Status (2026-12-08):** landed in this PR: the question shows open under "The assistant
 asks", the chip names the question, and the note says the run waits for an answer; the
 banner is unchanged (FORK.md §58).
@@ -639,6 +640,7 @@ sends the model back to work up to twice in a run
 (`H/agents/middlewares/todo_middleware.py:359-421`; the cap is at `255`). The reminder says
 to continue and has no case for a question, so the model can go on to build on its own
 guess of the mechanism; that it does was not observed.
+
 **Status (2026-12-08):** landed in this PR: in an interactive run the reminder also says to
 ask with `ask_clarification` and stop; runs without a human get the old text (FORK.md §58).
 Whether models stop better was not measured (item 69's bench).
