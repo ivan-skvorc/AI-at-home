@@ -138,6 +138,13 @@ the same day. The texts that pass collected are kept, unused, in
 design every phase of the item shares is
 [docs/model-aware-skills.md](docs/model-aware-skills.md).
 
+Item **79** came from the owner's report on 2026-12-08 that a complex part asked for in
+Claude's, ChatGPT's or Grok's own chat app comes out better than the same request on the
+Designs page with the same model. A review that day read the CAD route end to end and put
+the gap down to the harness, not the models: the run forgets, it barely sees its part, and
+it is held to a narrower tool and a longer checklist. Every fix the review found, with how
+far each was checked, is in [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md).
+
 ---
 
 ## At a glance
@@ -223,6 +230,10 @@ Open items, one line each. The full orchestrator prompts follow.
   gears as tested OpenSCAD text, plus a robustness pass and an attempt ledger.
 - **78. CAD print and strength by tools that need new programs** — the parse pass inside
   render, per-body slicing with supports, loads across layers and an optional FEA.
+- **79. CAD fixes: a design run as good as the vendor's own chat app** — the run keeps its
+  context and its reasoning, the model sees its part, and the tool and the checklist stop
+  holding a frontier model back; the fixes are listed in
+  [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md).
 
 **Suggested order for 19–25.** Voice first (19), since it is the one missing modality and it
 closes a live privacy leak. Then the injection boundary (23), *before* anything widens the
@@ -265,6 +276,15 @@ counts cached tokens).
 checks are offline and catch defects that pass today. 77 next, starting with the hardware
 generator, which removes the commonest miscount. 78 last: each part needs a new waiver or
 an image change. Every one lands as two pull requests, the waiver preapproval first.
+
+**Suggested order for 79** (from the 2026-12-08 review,
+[docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)). The settings first, because they
+are config and test changes: the compaction trigger (A1) and Claude's effort (F1). Then
+what the model keeps and sees: a front of the conversation that stops changing (B1), a
+render that stays (B2), the picture (D1). Then the loop: one cycle command (E4) and the
+two guards (G2, G3). Vision on the subscription routes (C1, C2) waits on a live check of
+each endpoint. A B-rep body (E1) and an attached sketch (C6) wait on the owner: the first
+reopens an entry under *Deliberately not*, the second a line FORK.md §58 draws.
 
 **69**'s shared skill pass landed (FORK.md §61). Next, in order: the model signal, the
 selector and the bench, each its own pull request. Item 37 should take the same model signal rather than
@@ -2191,6 +2211,72 @@ beside `calc`'s hand figure.
 
 **Done when** — each runs in `smoke.sh` inside the image, the image size change is stated,
 and `fea` agrees with `calc` within 15% on a cantilever.
+
+## 79. CAD fixes: a design run as good as the vendor's own chat app
+
+**Goal** — The same request on the same model gives a part on the Designs page that is as
+good as the one the vendor's own chat app gives. The fixes are listed, grouped and marked
+with how far each was checked, in [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md).
+
+**Why it fits** — The fork's point is one place for every model the owner pays for. A
+review on 2026-12-08 read the code, ran no model, and found reasons in this repository for
+the same model doing worse here: compaction starts at 32,000 tokens on a 500K or 1M window
+and keeps about ten messages; the newest Claude models lose their earlier thinking after
+every render, because the harness rewrites the front of the conversation; a
+ChatGPT-subscription model never sees a render, and a model with vision sees one for a
+single call, drawn without a depth buffer; and the skill holds the model to OpenSCAD
+2021.01 with no library and a seven-command checklist. On the subscription routes three
+fixes (C1, C2, B3) also depend on what the provider's endpoint accepts. Items 76 to 78 add
+checks; this item removes what stands between a frontier model and using them.
+
+**Depends on** — item 69's bench for the measurement in *Done when*; it is not built yet
+(the model signal and the selector come before it). The fixes themselves wait on nothing
+unshipped. The waiver order in FORK.md §61 applies to every cadkit change, and the rule
+that a CAD change states its cost per request applies to every prompt change. Two entries
+need the owner's decision first: E1 reopens *Deliberately not → CadQuery or build123d as
+the language the model writes*, and C6 reopens FORK.md §58's "a page has no business with
+uploads".
+
+**Scope** — one pull request per fix, or per few fixes that touch the same files, in the
+suggested order; a cadkit change is two, the waiver preapproval first (FORK.md §61); a fix
+that grows becomes its own item. The fixes, by group:
+
+- **A. What the run remembers.** The compaction trigger follows a large window; more than
+  ten messages kept; the summary shown whole; the skill's pages and the first requirements
+  message survive.
+- **B. What the model keeps of its reasoning.** What follows the system message stops
+  being rewritten, a viewed render stays in the conversation, and Grok on the CLI proxy
+  gets its reasoning back if the proxy takes it.
+- **C. What the model can see.** Image input on the ChatGPT-subscription transport, then
+  its flag; the Grok and Kimi catalog key read from a live answer; the section numbers for
+  every model; the picker shows which models can see; a sketch can be attached.
+- **D. The picture.** A depth-buffered render with edges in place of the matplotlib figure.
+- **E. The tool.** One command for the check cycle; a current OpenSCAD; how to round an
+  edge; the concept question no longer blocks a first version; and, if the owner agrees, a
+  B-rep body where OpenSCAD cannot make the shape.
+- **F. Effort and output.** Claude on the API is sent an effort; a higher mode reaches the
+  model's top level; Flash does not stick to new designs; the recorded effort is the one
+  sent.
+- **G. Run length and guards.** A step budget counted in turns; a bash edit counts as
+  progress; the write gate stops blocking the model's own writes.
+- **H. Asking the user.** A question shows as a question and is a valid place to stop.
+
+**Key files** — `config.example.yaml` (`summarization`, `tool_artifacts`, the model
+blocks), `agents/middlewares/` (`summarization_middleware.py`,
+`durable_context_middleware.py`, `view_image_middleware.py`,
+`loop_detection_middleware.py`, `read_before_write_middleware.py`), `tools/artifact_registry.py`,
+`models/` (`preserved_thinking.py`, `openai_codex_provider.py`,
+`chatgpt_subscription_auth.py`, `subscriptions.py`, `factory.py`),
+`skills/public/cad-modeling/` (`SKILL.md`, `references/`, `scripts/cadkit.py`),
+`docker/sandbox-cad/`, `examples/deerflow-extension-cad-design/` (the design extension's
+source; `backend/extensions/sources/deerflow-extension-cad-design/` is its bundled copy),
+`frontend/src/core/models/reasoning.ts`, `frontend/src/core/threads/run-context.ts`.
+
+**Done when** — every entry in `docs/cad-parity-fixes.md` is landed, declined under
+*Deliberately not*, or moved to an item of its own; item 69's bench shows no fall on any
+task and a gain on the complex ones on the Claude API route, and on each subscription route
+as far as its endpoint allows; and the owner's own comparison prompts come out as well here
+as in Claude's app on the Claude API route.
 
 ---
 
