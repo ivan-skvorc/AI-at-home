@@ -158,6 +158,13 @@ async def test_chatgpt_sends_a_viewed_image_as_an_input_image_part(wire, asynchr
     ]
 
 
+def test_chatgpt_keeps_an_image_it_cannot_fetch_as_text(wire):
+    """A sandbox path is no URL the endpoint can fetch, so it never becomes an input_image part."""
+    block = {"type": "image_url", "image_url": {"url": "/mnt/user-data/outputs/part.png"}}
+    providers.ChatGPTSubscriptionChatModel(model="account-model").invoke([HumanMessage(content=[{"type": "text", "text": "Look"}, block])])
+    assert wire.requests[0][1]["input"] == [{"role": "user", "content": "Look\n" + json.dumps(block)}]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider,model_name,endpoint", [("grok", "grok-code", "https://cli-chat-proxy.grok.com/v1/chat/completions"), ("kimi", "kimi-for-coding", "https://api.kimi.ai/coding/v1/chat/completions")])
 @pytest.mark.parametrize("mode", ["invoke", "ainvoke", "stream", "astream"])

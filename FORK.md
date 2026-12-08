@@ -4590,7 +4590,8 @@ them — no SDK retry, no fallback chain, no run-level watchdog.
   2026-12-08 (roadmap item 79, B3) the replay is one class switch on the shared
   base, `replay_reasoning_content`: on for Kimi, whose own override keeps only
   its empty-content fix, so its payload is byte-identical; off for Grok's proxy
-  and the Responses-API class, whose reasoning travels as encrypted items.
+  and the Responses-API class, whose reasoning travels as encrypted items. Pin:
+  `test_subscription_providers.py::test_reasoning_replay_is_one_switch_on_the_shared_base`.
 
 Not established: whether the live Grok proxy stalls this way (no credentials
 were available, so the fix was tested against fakes), and whether xAI's proxy
@@ -4614,7 +4615,7 @@ parts, and which catalog key names image input. Discovered ChatGPT models stay
 `supports_vision: false` until a live check, so nothing sends them an image yet;
 the steps are in docs/cad-parity-fixes.md C1. Pins:
 `test_subscription_providers.py::test_chatgpt_sends_a_viewed_image_as_an_input_image_part`
-and `::test_reasoning_replay_is_one_switch_on_the_shared_base`.
+and `::test_chatgpt_keeps_an_image_it_cannot_fetch_as_text`.
 
 Coverage: `test_subscriptions.py`, `test_chatgpt_subscription_auth.py`, and
 `test_subscription_providers.py`; settings tests extend
