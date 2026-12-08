@@ -936,6 +936,311 @@ class TestStockCompactionMigration:
         ]
 
 
+def _load_key_sync():
+    spec = importlib.util.spec_from_file_location("sync_api_key_models_for_upgrade", REPO_ROOT / "scripts" / "sync-api-key-models.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class TestModelBundleEffortMigration:
+    """Migration 82: the stock Claude and direct GPT-6 blocks are sent an effort (roadmap item 79, F1, F7, F8).
+
+    A dict merge never enters ``models:``, so an existing install's key blocks
+    kept sending no effort. Only a block that still holds the shipped thinking
+    setup and no effort setting of its own changes: lines are inserted after its
+    ``supports_thinking: true``, and a Claude block's ``max_tokens: 32000``
+    becomes 64000. Every comment survives, and a commented block between the
+    markers gains the same lines, so the key sync still uncomments it whole.
+    """
+
+    CLAUDE = (
+        "reasoning:",
+        "  thinking: optional",
+        "  dialect: anthropic",
+        "  effort:",
+        "    path: effort",
+        "    values: [low, medium, high, xhigh, max]",
+        "    aliases: {minimal: low}",
+    )
+    CEILING = ("    max_without_thinking: high   # disabled thinking is accepted only at high or below",)
+    ASTRA = ("reasoning:", "  thinking: required", "  dialect: none", "  effort:", "    values: [low, medium, high, xhigh, max]", "    default: medium", "    aliases: {minimal: low}")
+    TERRA = (
+        "reasoning:",
+        "  thinking: optional",
+        "  dialect: none",
+        "  effort:",
+        "    values: [none, low, medium, high, xhigh, max]",
+        "    aliases: {minimal: low}",
+        "when_thinking_enabled:",
+        "  reasoning_effort: medium",
+        "when_thinking_disabled:",
+        "  reasoning_effort: none",
+    )
+    OLD_COMMENT = "# accepted at effort <= high; DeerFlow sends no effort param, so the API default (high) applies"
+    NEW_COMMENT = "# accepted at effort <= high; max_without_thinking lowers xhigh and max to high"
+
+    STOCK = textwrap.dedent(
+        """\
+        config_version: 81
+        # my settings
+        models:
+          # my own copy of the stock block
+          - name: claude-opus-5
+            display_name: Claude Opus 5 (Anthropic)
+            use: langchain_anthropic:ChatAnthropic
+            model: claude-opus-5
+            api_key: $ANTHROPIC_API_KEY
+            max_tokens: 32000
+            supports_vision: true
+            supports_thinking: true
+            price:
+              currency: USD
+              input: 5.0
+              output: 25.0
+            when_thinking_enabled:
+              thinking:
+                type: adaptive
+                display: summarized       # mine
+            when_thinking_disabled:       # accepted at effort <= high; DeerFlow sends no effort param, so the API default (high) applies
+              thinking:
+                type: disabled
+          # === BEGIN auto-model-config: anthropic (uncommented at startup when ANTHROPIC_API_KEY is set) ===
+          # - name: claude-fable-5-2
+          #   display_name: Claude Fable 5.2 (Anthropic)
+          #   use: langchain_anthropic:ChatAnthropic
+          #   model: claude-fable-5-2
+          #   api_key: $ANTHROPIC_API_KEY
+          #   max_tokens: 32000
+          #   supports_vision: true
+          #   supports_thinking: true
+          #   when_thinking_enabled:
+          #     thinking:
+          #       type: adaptive
+          #       display: summarized
+          #   when_thinking_disabled:       # Fable can't disable thinking
+          #     thinking:
+          #       type: adaptive
+          #       display: summarized
+          # === END auto-model-config: anthropic ===
+
+          # === BEGIN auto-model-config: openai (uncommented at startup when OPENAI_API_KEY is set) ===
+          # - name: openai-gpt-6.2-astra
+          #   display_name: GPT-6.2 Astra (OpenAI)
+          #   use: langchain_openai:ChatOpenAI
+          #   model: gpt-6.2-astra
+          #   api_key: $OPENAI_API_KEY
+          #   base_url: https://api.openai.com/v1
+          #   max_tokens: 32000
+          #   use_responses_api: true        # gpt-6 tools 400 on /v1/chat/completions
+          #   supports_vision: true
+          #   supports_thinking: true
+          #
+          # - name: openai-gpt-6.1-terra
+          #   display_name: GPT-6.1 Terra (OpenAI)
+          #   use: langchain_openai:ChatOpenAI
+          #   model: gpt-6.1-terra
+          #   api_key: $OPENAI_API_KEY
+          #   base_url: https://api.openai.com/v1
+          #   max_tokens: 32000
+          #   use_responses_api: true        # gpt-6 tools 400 on /v1/chat/completions
+          #   supports_vision: true
+          #   supports_thinking: true
+          # === END auto-model-config: openai ===
+        new_section:
+          enabled: true
+        sandbox:
+          use: deerflow.sandbox.local:LocalSandboxProvider
+        """
+    )
+
+    @staticmethod
+    def _lines(prefix: str, lines: tuple[str, ...]) -> str:
+        return "".join(f"{prefix}{line}\n" for line in lines)
+
+    def _migrated(self, text: str) -> str:
+        active = "    supports_thinking: true\n    price:\n"
+        fable = "  #   supports_thinking: true\n  #   when_thinking_enabled:\n"
+        astra = "  #   model: gpt-6.2-astra\n"
+        astra_tail = "  #   api_key: $OPENAI_API_KEY\n  #   base_url: https://api.openai.com/v1\n  #   max_tokens: 32000\n"
+        astra_tail += "  #   use_responses_api: true        # gpt-6 tools 400 on /v1/chat/completions\n  #   supports_vision: true\n  #   supports_thinking: true\n"
+        return (
+            text.replace("config_version: 81", "config_version: 82")
+            .replace("    max_tokens: 32000\n    supports_vision: true\n", "    max_tokens: 64000\n    supports_vision: true\n", 1)
+            .replace(active, "    supports_thinking: true\n" + self._lines("    ", self.CLAUDE + self.CEILING) + "    price:\n")
+            .replace(self.OLD_COMMENT, self.NEW_COMMENT)
+            .replace("  #   max_tokens: 32000\n  #   supports_vision: true\n  #   supports_thinking: true\n  #   when", "  #   max_tokens: 64000\n  #   supports_vision: true\n  #   supports_thinking: true\n  #   when")
+            .replace(fable, "  #   supports_thinking: true\n" + self._lines("  #   ", self.CLAUDE) + "  #   when_thinking_enabled:\n")
+            .replace(astra + astra_tail, astra + astra_tail + self._lines("  #   ", self.ASTRA))
+            .replace("  #   supports_thinking: true\n  # === END auto-model-config: openai ===", "  #   supports_thinking: true\n" + self._lines("  #   ", self.TERRA) + "  # === END auto-model-config: openai ===")
+        )
+
+    def _upgrade(self, tmp_path: Path, text: str) -> str:
+        example = _write_example(tmp_path, version=82)
+        config = tmp_path / "config.yaml"
+        config.write_text(text, encoding="utf-8")
+        assert config_upgrade.upgrade(config, example, REPO_ROOT) == 0
+        return config.read_text(encoding="utf-8")
+
+    def test_stock_blocks_gain_the_contract_and_only_their_lines_change(self, tmp_path, capsys):
+        upgraded = self._upgrade(tmp_path, self.STOCK)
+
+        assert upgraded == self._migrated(self.STOCK)
+        active = yaml.safe_load(upgraded)["models"][0]
+        assert active["max_tokens"] == 64000
+        assert active["reasoning"]["effort"]["max_without_thinking"] == "high"
+        out = capsys.readouterr().out
+        assert "claude-opus-5" in out and "claude-fable-5-2" in out and "openai-gpt-6.1-terra" in out
+        assert (tmp_path / "config.yaml.bak").read_text(encoding="utf-8") == self.STOCK
+
+    def test_the_key_sync_still_uncomments_the_migrated_blocks_into_loadable_models(self, tmp_path):
+        from deerflow.config.managed_model_providers import _capabilities
+        from deerflow.config.model_config import ModelConfig
+
+        upgraded = self._upgrade(tmp_path, self.STOCK)
+        enabled = _load_key_sync().sync(upgraded, {"anthropic", "openai"})
+
+        by_name = {entry["name"]: entry for entry in yaml.safe_load(enabled)["models"]}
+        assert set(by_name) == {"claude-opus-5", "claude-fable-5-2", "openai-gpt-6.2-astra", "openai-gpt-6.1-terra"}
+        for entry in by_name.values():
+            assert ModelConfig.model_validate(entry).supports_reasoning_effort, entry["name"]
+        assert by_name["claude-fable-5-2"]["max_tokens"] == 64000
+        assert by_name["claude-fable-5-2"]["reasoning"]["effort"]["path"] == "effort"
+        assert "max_without_thinking" not in by_name["claude-fable-5-2"]["reasoning"]["effort"]
+        for name, model in (("openai-gpt-6.2-astra", "gpt-6.2-astra"), ("openai-gpt-6.1-terra", "gpt-6.1-terra")):
+            preset = _capabilities("openai", model)
+            assert by_name[name]["reasoning"] == preset["reasoning"]
+            assert by_name[name].get("when_thinking_disabled") == preset.get("when_thinking_disabled")
+            assert by_name[name]["max_tokens"] == 32000
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("    supports_thinking: true\n", "    supports_thinking: true\n    reasoning_effort: high\n"),
+            ("    supports_thinking: true\n", "    supports_thinking: true\n    reasoning:\n      thinking: optional\n      dialect: anthropic\n"),
+            ("        type: disabled\n", "        type: adaptive\n"),
+            ("    model: claude-opus-5\n", "    model: claude-opus-4-8\n"),
+            ("    use: langchain_anthropic:ChatAnthropic\n", "    use: deerflow.models.claude_provider:ClaudeChatModel\n"),
+        ],
+        ids=["own-effort", "own-contract", "own-thinking", "other-model", "other-client"],
+    )
+    def test_a_block_the_user_changed_is_left_alone(self, tmp_path, old, new):
+        original = self.STOCK.replace(old, new, 1)
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        marker = "  # === BEGIN auto-model-config: anthropic"
+        assert upgraded[: upgraded.index(marker)] == original[: original.index(marker)].replace("config_version: 81", "config_version: 82")
+        # The commented blocks still move.
+        assert upgraded[upgraded.index(marker) :] == self._migrated(original)[self._migrated(original).index(marker) :]
+
+    def test_a_limit_the_user_chose_stays(self, tmp_path):
+        original = self.STOCK.replace("    max_tokens: 32000\n", "    max_tokens: 48000\n", 1)
+
+        active = yaml.safe_load(self._upgrade(tmp_path, original))["models"][0]
+
+        assert active["max_tokens"] == 48000
+        assert active["reasoning"]["dialect"] == "anthropic"
+
+    def test_it_runs_once(self, tmp_path):
+        migrated, changes = config_upgrade.add_stock_model_effort_contracts(self.STOCK)
+        assert changes
+        assert config_upgrade.add_stock_model_effort_contracts(migrated) == (migrated, [])
+        # An operator who goes back to the old block after the upgrade keeps it.
+        stamped = self.STOCK.replace("config_version: 81", "config_version: 82")
+        assert self._upgrade(tmp_path, stamped) == stamped
+
+    def test_a_crlf_file_moves_too(self, tmp_path):
+        crlf = self.STOCK.replace("\n", "\r\n")
+        expected = self._migrated(self.STOCK).replace("config_version: 82", "config_version: 81")
+
+        # The transform keeps each line's own ending ...
+        assert config_upgrade.add_stock_model_effort_contracts(crlf)[0] == expected.replace("\n", "\r\n")
+
+        # ... and the upgrader reads with universal newlines, as it always has.
+        config = tmp_path / "config.yaml"
+        config.write_bytes(crlf.encode("utf-8"))
+        assert config_upgrade.upgrade(config, _write_example(tmp_path, version=82), REPO_ROOT) == 0
+        assert config.read_bytes().decode("utf-8") == self._migrated(self.STOCK)
+
+    @pytest.mark.parametrize("bundle_name", ["ANTHROPIC_BUNDLE_MODELS", "OPENAI_HOME_BUNDLE_MODELS"])
+    def test_a_config_make_setup_wrote_ends_on_the_current_bundle(self, bundle_name):
+        """``make setup`` writes the bundle flush under ``models:``, with YAML anchors for the shared Claude templates."""
+        import copy
+
+        from wizard import providers
+        from wizard.writer import build_minimal_config
+
+        current = getattr(providers, bundle_name)
+        old = copy.deepcopy(current)
+        for entry in old:
+            for key in ("reasoning", "when_thinking_enabled", "when_thinking_disabled") if entry["model"].startswith("gpt-6") else ("reasoning",):
+                entry.pop(key, None)
+            if entry["model"].startswith("claude-"):
+                entry["max_tokens"] = 32000
+        text = build_minimal_config(provider_use="x", model_name="m", display_name="d", api_key_field="api_key", env_var="E", config_version=81, model_entries=old)
+        assert "\n- name:" in text
+        assert ("&id001" in text) == (bundle_name == "ANTHROPIC_BUNDLE_MODELS")
+
+        migrated, changes = config_upgrade.add_stock_model_effort_contracts(text)
+
+        assert len(changes) == len(current)
+        assert yaml.safe_load(migrated)["models"] == current
+        before = [line for line in text.splitlines() if "max_tokens" not in line]
+        assert [line for line in migrated.splitlines() if "max_tokens" not in line and line in before] == before
+
+    def test_the_previous_example_migrates_to_the_shipped_blocks(self):
+        """The marker blocks the example ships are exactly what the migration makes of the old ones.
+
+        The old blocks are rebuilt from today's example: the inserted lines
+        dropped, the old limit and the old comments put back.
+        """
+        example = (REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8")
+        old_lines: list[str] = []
+        region = None
+        dropping = False
+        disabled_comments = iter(("(high)", "(medium)"))
+        for line in example.splitlines(keepends=True):
+            if "=== BEGIN auto-model-config: anthropic" in line or "=== BEGIN auto-model-config: openai" in line:
+                region = line.split("auto-model-config: ")[1].split()[0]
+            elif "=== END auto-model-config:" in line:
+                region = None
+            if region is not None:
+                if line.startswith(("  #   reasoning:", "  #   when_thinking_enabled:", "  #   when_thinking_disabled:")) and region == "openai" or line.startswith("  #   reasoning:"):
+                    dropping = True
+                    continue
+                if dropping and line.startswith("  #     "):
+                    continue
+                dropping = False
+                if region == "anthropic":
+                    line = line.replace("  #   max_tokens: 64000\n", "  #   max_tokens: 32000\n")
+                    if self.NEW_COMMENT in line:
+                        line = line.replace(self.NEW_COMMENT, self.OLD_COMMENT.replace("(high)", next(disabled_comments)))
+            old_lines.append(line)
+        old = "".join(old_lines).replace(config_upgrade._CLAUDE_NEW_NOTE, config_upgrade._CLAUDE_OLD_NOTE)
+        regions = "".join(old[old.index(f"BEGIN auto-model-config: {slug}") : old.index(f"END auto-model-config: {slug}")] for slug in ("anthropic", "openai"))
+        assert "  #   reasoning:" not in regions and "max_tokens: 64000" not in regions and "max_without_thinking" not in regions
+
+        migrated, changes = config_upgrade.add_stock_model_effort_contracts(old)
+
+        assert migrated == example
+        assert len(changes) == 10
+
+    def test_an_install_many_versions_behind_ends_with_the_contract(self, tmp_path):
+        """Against the real example: the structural rewrite keeps the text migration's lines."""
+        stock = self.STOCK
+        old = "config_version: 60\n" + stock[stock.index("models:") : stock.index("  # === BEGIN")]
+        config = tmp_path / "config.yaml"
+        config.write_text(old, encoding="utf-8")
+
+        assert config_upgrade.upgrade(config, REPO_ROOT / "config.example.yaml", REPO_ROOT) == 0
+
+        upgraded = yaml.safe_load(config.read_text(encoding="utf-8"))
+        assert upgraded["config_version"] >= 82
+        assert upgraded["models"][0]["max_tokens"] == 64000
+        assert upgraded["models"][0]["reasoning"]["effort"]["max_without_thinking"] == "high"
+
+
 class TestAnExistingSandboxSection:
     """The example's live `sandbox:` block reaches only a config without a `sandbox:` section.
 

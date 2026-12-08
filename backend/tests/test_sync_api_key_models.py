@@ -226,10 +226,11 @@ class TestRealExampleConfig:
         and keep `type: disabled`. Regression guard against both the disable-path 400
         and the omitted-display replay 400.
 
-        Opus 5 additionally rejects `type: disabled` above reasoning effort `high`,
-        but DeerFlow never sends an effort/`output_config` parameter to
-        ChatAnthropic, so the API default (`high`) applies — see
-        `test_anthropic_entries_do_not_opt_into_reasoning_effort`."""
+        Opus 5 and Haiku 5.5 additionally reject `type: disabled` above effort
+        `high`; their contract's `max_without_thinking: high` lowers a higher
+        request while thinking is off — see
+        `test_anthropic_entries_declare_the_effort_contract` and
+        `test_stock_claude_blocks_send_the_requested_effort`."""
         out = sync_api.sync(self.text, {"anthropic"})
         data = yaml.safe_load(out)
         by_model = {m["model"]: m for m in data["models"]}
@@ -284,16 +285,96 @@ class TestRealExampleConfig:
         assert "openai/gpt-5.5-codex" not in ids
         assert "google/gemini-3.5-pro" not in ids
 
-    def test_anthropic_entries_do_not_opt_into_reasoning_effort(self):
-        """Opus 5 rejects `thinking: {type: disabled}` above reasoning effort
-        `high`. The Anthropic entries must not set `supports_reasoning_effort`,
-        which is the only way DeerFlow's model factory forwards a `reasoning_effort`
-        kwarg — without it the API default (`high`) applies and the disable path
-        stays legal."""
+    def test_anthropic_entries_declare_the_effort_contract(self):
+        """Every direct Claude is sent the mode's effort (roadmap item 79, F1).
+
+        The contract writes it at `effort`, which ChatAnthropic serializes as
+        `output_config.effort`. It declares no `default`, so a caller that chooses
+        nothing (titles, summaries, memory, IM channels) sends none and the API
+        default applies. Opus 5 and Haiku 5.5 reject `thinking: {type: disabled}`
+        above `high`, so only they carry `max_without_thinking: high`; a legacy
+        `supports_reasoning_effort` or `reasoning_effort` beside the contract
+        would be a second serialization of one setting."""
         out = sync_api.sync(self.text, {"anthropic"})
+        ceiling = {"claude-opus-5", "claude-haiku-5-5"}
         for entry in yaml.safe_load(out)["models"]:
-            assert entry.get("supports_reasoning_effort") is not True, entry["model"]
-            assert "reasoning_effort" not in entry, entry["model"]
+            model = entry["model"]
+            assert "supports_reasoning_effort" not in entry, model
+            assert "reasoning_effort" not in entry, model
+            expected_effort = {"path": "effort", "values": ["low", "medium", "high", "xhigh", "max"], "aliases": {"minimal": "low"}}
+            if model in ceiling:
+                expected_effort["max_without_thinking"] = "high"
+            assert entry["reasoning"] == {"thinking": "optional", "dialect": "anthropic", "effort": expected_effort}, model
+
+    def test_stock_claude_blocks_send_the_requested_effort(self):
+        """On the wire: the effort a mode asks for reaches `output_config.effort`.
+
+        Built through `create_chat_model` from the uncommented example block, as
+        the Gateway builds them. With thinking off, Opus 5 and Haiku 5.5 send
+        `thinking: {type: disabled}` with `xhigh` lowered to `high`, the only
+        combination the API accepts; Fable 5.2, Opus 5.5 and Sonnet 5.5 stay on
+        adaptive thinking. With no effort requested nothing is sent."""
+        from langchain_core.messages import HumanMessage
+
+        from deerflow.config.app_config import AppConfig
+        from deerflow.models.factory import create_chat_model
+
+        entries = yaml.safe_load(sync_api.sync(self.text, {"anthropic"}))["models"]
+        for entry in entries:
+            entry["api_key"] = "sk-ant-test"
+        app_config = AppConfig.model_validate({"models": entries, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+
+        def payload(name: str, *, thinking: bool, effort: str | None) -> dict:
+            model = create_chat_model(name, thinking_enabled=thinking, app_config=app_config, attach_tracing=False, reasoning_effort=effort)
+            return model._get_request_payload([HumanMessage(content="hi")])
+
+        for entry in entries:
+            name = entry["name"]
+            on = payload(name, thinking=True, effort="xhigh")
+            assert on["output_config"] == {"effort": "xhigh"}, name
+            assert on["thinking"] == {"type": "adaptive", "display": "summarized"}, name
+            assert on["max_tokens"] == 64000, name
+            assert "output_config" not in payload(name, thinking=True, effort=None), name
+            assert payload(name, thinking=False, effort="minimal")["output_config"] == {"effort": "low"}, name
+
+        for name in ("claude-opus-5", "claude-haiku-5-5"):
+            off = payload(name, thinking=False, effort="xhigh")
+            assert off["thinking"] == {"type": "disabled"}, name
+            assert off["output_config"] == {"effort": "high"}, name
+        assert payload("claude-sonnet-5", thinking=False, effort="xhigh")["output_config"] == {"effort": "xhigh"}
+        for name in ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"):
+            off = payload(name, thinking=False, effort="xhigh")
+            assert off["thinking"] == {"type": "adaptive", "display": "summarized"}, name
+            assert off["output_config"] == {"effort": "xhigh"}, name
+
+    def test_claude_blocks_that_offer_xhigh_allow_64000_output(self):
+        """At `xhigh` and `max` Anthropic asks for at least 64,000 output tokens.
+
+        Thinking and the answer share one limit, so a design turn that thinks
+        hard and then writes a file at 32,000 can end on the limit with its tool
+        calls removed and nothing written. Checked in the example and the wizard
+        bundle, which must agree."""
+        from wizard.providers import ANTHROPIC_BUNDLE_MODELS
+
+        example = yaml.safe_load(sync_api.sync(self.text, {"anthropic"}))["models"]
+        for entry in example + ANTHROPIC_BUNDLE_MODELS:
+            effort = ((entry.get("reasoning") or {}).get("effort") or {}).get("values") or []
+            if entry["use"] == "langchain_anthropic:ChatAnthropic" and {"xhigh", "max"} & set(effort):
+                assert entry["max_tokens"] >= 64000, entry["name"]
+        assert all(entry.get("reasoning") for entry in example + ANTHROPIC_BUNDLE_MODELS)
+
+    def test_the_anthropic_wizard_bundle_matches_the_example(self):
+        """`make setup` and the marker block write the same six entries.
+
+        The home blocks are pinned by `TestHomeApiBlocks`; the Anthropic bundle
+        is not in `HOME_API_BUNDLES`, so without this a contract or a limit
+        changed on one side only would install differently by path."""
+        from wizard.providers import ANTHROPIC_BUNDLE_MODELS
+
+        active = {m["name"]: m for m in yaml.safe_load(sync_api.sync(self.text, {"anthropic"}))["models"]}
+        assert set(active) == {entry["name"] for entry in ANTHROPIC_BUNDLE_MODELS}
+        for entry in ANTHROPIC_BUNDLE_MODELS:
+            assert active[entry["name"]] == entry, f"{entry['name']} drifted between config.example.yaml and providers.py"
 
     def test_example_config_default_state_has_no_active_models(self):
         # Without any key, the example config stays fully commented (0 models).

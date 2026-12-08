@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 1, "item 79 effort: an xhigh mode ladder on contracts that offer it, an effort ceiling without thinking, a chosen none sent to ChatGPT, the recorded effort is the one sent"
+Synced by change cycle: 2026-12-08, level 1, "item 79 model bundle: effort contracts and 64K output on the stock Claude blocks, the managed GPT-6 contract on the direct GPT-6 blocks, current Claude ids in Settings: Models, migration 82"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
