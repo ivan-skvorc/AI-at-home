@@ -2,8 +2,10 @@
 
 Every change found on 2026-12-08 that could close the gap between a design run on the
 Designs page and the same request typed into the vendor's own chat app, on the same model.
-Roadmap item 79 points here. Nothing in this file is committed work, and nothing here has
-been built or measured.
+Roadmap item 79 points here. Its fixes land one pull request at a time: an entry's
+**Status** line says what landed, what was declined or moved and what still waits, and the
+table below says the same at a glance. Nothing here has been measured yet; that needs roadmap
+item 69's bench.
 
 ## Where this came from
 
