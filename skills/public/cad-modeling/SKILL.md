@@ -86,25 +86,27 @@ bearings, magnets, threads, gears, hinges and slides. In short:
 - Parse it before every render, as `references/openscad.md` shows: every
   ERROR and WARNING line is a defect to fix first.
 
-## Step 3: Render each body
+## Step 3: Render and check
 
 ```bash
-python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render /mnt/user-data/workspace/<design>/model.scad --design /mnt/user-data/outputs/<design> --print-layout
-python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py spec /mnt/user-data/outputs/<design> --spec /mnt/user-data/workspace/<design>/spec.json
+python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py cycle /mnt/user-data/workspace/<design>/model.scad --design /mnt/user-data/outputs/<design>
 ```
 
-`--design` is the design folder, never a `v<N>`. Every command starts in
-`/mnt/user-data/workspace`, so a relative path lands there: write each path in
-full, as every command here does.
+`cycle` renders the next version with its print layout, then runs `spec`,
+`check --stability`, `views` and `print` on it, with the `spec.json` and
+`poses.json` beside the model, and prints each one's summary and a last
+`cycle v<N>:` line. `--design` is the design folder, never a `v<N>`. Every
+command starts in `/mnt/user-data/workspace`, so a relative path lands there:
+write each path in full, as every command here does.
 
 Each render makes the next version folder, `/mnt/user-data/outputs/<design>/v<N>/`,
-with one STL per body, `assembly.glb` for the preview, `report.json` and the
-`.scad` it was made from; `--print-layout` adds `v<N>/print/`. Every body must
-render, be a closed solid and be one shell unless you meant otherwise. `since
-v<N>` says what changed; `the edit did not land` means read the file again. Exit 0
-is clean, 1 means a check failed, 2 means the command could not run. Exit 2 made
-no usable version: fix its ERROR line and render again; never report a version,
-check or file that no command printed. `spec` prints a `SPEC FAIL` line per
+with one STL per body, `assembly.glb` for the preview, `report.json`, the
+`.scad` it was made from and `v<N>/print/`. Every body must render, be a closed
+solid and be one shell unless you meant otherwise. `since v<N>` says what
+changed; `the edit did not land` means read the file again. Exit 0 is clean, 1
+means a check failed, 2 means the command could not run. Exit 2 made no usable
+version, or left a check unrun: fix its ERROR line and run again; never report a
+version, check or file that no command printed. A `SPEC FAIL` line is a
 requirement the model misses: fix the model, not the spec.
 
 ## Step 4: Check by numbers
@@ -113,49 +115,41 @@ Write `poses.json` next to the model with every way the bodies sit and move:
 each slot or detent, both ends and a sweep of every swing, and the paths for
 putting the parts together and taking them apart (`references/checks.md`).
 
-```bash
-python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py check /mnt/user-data/outputs/<design> --poses /mnt/user-data/workspace/<design>/poses.json --clearance 0.3 --stability
-```
-
 Every `CLASH` is a defect until you can name why it is not (listed under
 `ignore`). Read `tight` gaps against the fit you intended, and `TIPS` as a
-stand that falls over; add the user's load with `--load`. When one size decides
-between a clash and a fit, try several in one run:
+stand that falls over; add the user's load to `cycle` with `--load`. When one
+size decides between a clash and a fit, try several in one run:
 `cadkit.py study /mnt/user-data/workspace/<design>/model.scad --design
 /mnt/user-data/outputs/<design> --param r=8,10,12 --poses
 /mnt/user-data/workspace/<design>/poses.json`, then set the value it picks.
 
 ## Step 5: Check by eye
 
-```bash
-python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py views /mnt/user-data/outputs/<design> --sections z=5,y=0,x=12
-```
-
-Open both images with `view_image` and look: a feature on the wrong face, a
-floating part, a thin neck, a hole that does not go through. Put sections
-through every joint, pin and slot; `--poses` with `--pose "<name>"` draws one
+Open `views/shaded.png` and `views/sections.png` with `view_image` and look: a
+feature on the wrong face, a floating part, a thin neck, a hole that does not
+go through. Put sections through every joint, pin and slot with `--sections
+z=5,y=0,x=12` on `cycle`; `cadkit.py views /mnt/user-data/outputs/<design>
+--poses /mnt/user-data/workspace/<design>/poses.json --pose "<name>"` draws one
 pose. Without `view_image`, read
 `cadkit.py section /mnt/user-data/outputs/<design> --at z=5,y=0` instead: each
 cut's area, holes and their centres, as numbers.
 
 ## Step 6: Print and strength
 
-```bash
-python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py print /mnt/user-data/outputs/<design> --slice
-```
-
-Fix every `PROBLEM`, or tell the user why it stays. For a body that prints
-badly, `cadkit.py orient /mnt/user-data/outputs/<design> --body <body>` ranks
-the ways down and prints the `place()` line for each. For a joint that matters,
+Fix every `PROBLEM`, or tell the user why it stays. `--slice` on `cycle` adds
+the slicer's warnings, grams and time: use it on the version you deliver. For a
+body that prints badly, `cadkit.py orient /mnt/user-data/outputs/<design> --body
+<body>` ranks the ways down and prints the `place()` line for each. For a joint
+that matters,
 `cadkit.py testpiece /mnt/user-data/outputs/<design> --box x0,y0,z0,x1,y1,z1`
 cuts it out for a short print first. For each part that carries load, work the
 force, stress and safety factor with `cadkit.py calc beam --force 24.5 --length
 40 --rect 10,4` (and `snap`, `pin`, `flex`), as `references/strength.md` says.
 
-## Step 7: Fix and render again
+## Step 7: Fix and run the cycle again
 
 Say the cause in one sentence and the volume change you expect, change that,
-and run steps 3 to 6 again. Keep a log: version, what changed, which check
+and run `cycle` again. Keep a log: version, what changed, which check
 drove it. Keep every size in the top block, so a fix is one edit. Fix the
 geometry, never the check: add no `ignore` pair and loosen no flag unless a
 requirement sets the value, and say so. Count attempts per failing check: after

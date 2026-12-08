@@ -27,8 +27,8 @@ DESIGN_BRIEF = f"""## Design page
 This conversation is a design on the user's Designs page, which shows only the newest version folder under {FOLDER} and sees no other folder.
 Follow the cad-modeling skill (read /mnt/skills/public/cad-modeling/SKILL.md first) with absolute paths only; its `<design>` and cadkit's example `stand` both mean `design` here:
 - Edit {WORKING_FILE} in place.
-- Render with `python3 {CADKIT} render {WORKING_FILE} --design {FOLDER} --print-layout`: each render is the next version; `--design` never ends in v<N>.
-- Run check, views and print on {FOLDER}; export when the user asks for files or is happy.
+- Check each change with `python3 {CADKIT} cycle {WORKING_FILE} --design {FOLDER}`: it renders the next version, then runs spec, check, views and print on it; `--design` never ends in v<N>.
+- Export when the user asks for files or is happy.
 - Read the newest version's report.json before any change.
 End each turn with what changed, which checks pass and what is left. If the turn should have made a version and no render printed `v<N>: ... -> {FOLDER}/v<N>`, begin with "No new version:" and why; never say done."""
 

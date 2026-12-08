@@ -3,14 +3,15 @@
 #
 # Runs the cad-modeling skill's cadkit.py through its whole loop (render, check,
 # views, print --slice, export --step --3mf, testpiece, guide, export --zip,
-# study, compare) on a small two-body model, export on bodies made of several
-# shells, and the skill's worked example (references/example.md, with the
-# CadQuery lid of references/cadquery.md) as the page writes it, inside the
-# image, the way the agent runs it in a per-thread container: the repo's
-# skills mounted read-only at /mnt/skills, a scratch directory at
-# /mnt/user-data, the shell as uid 1000 without capabilities, and the default
-# sandbox memory cap. It fails on any exit status the step does not expect, and
-# on a missing output file.
+# study, compare, and cycle, which runs render to print in one command) on a
+# small two-body model, export on bodies made of several shells, and the
+# skill's worked example (references/example.md, with the CadQuery lid of
+# references/cadquery.md) as the page writes it, inside the image, the way the
+# agent runs it in a per-thread container: the repo's skills mounted read-only
+# at /mnt/skills, a scratch directory at /mnt/user-data, the shell as uid 1000
+# without capabilities, and the default sandbox memory and CPU caps (two CPUs,
+# so render takes two bodies at a time from the cgroup quota). It fails on any
+# exit status the step does not expect, and on a missing output file.
 #
 # Usage: docker/sandbox-cad/smoke.sh [IMAGE] [REPO_ROOT]
 #   IMAGE      default deerflow-sandbox-cad:local (make sandbox-cad-image)
@@ -125,7 +126,7 @@ run_step() {
   echo "== $label (expect exit $expected)"
   docker run --rm --network none \
     --user 1000:1000 --cap-drop=ALL --security-opt no-new-privileges \
-    --memory 2g --pids-limit 512 \
+    --memory 2g --cpus 2 --pids-limit 512 \
     -e HOME=/tmp -e MPLBACKEND=Agg \
     -v "$skills:/mnt/skills:ro" -v "$work:/mnt/user-data" \
     -w /mnt/user-data/workspace \
@@ -154,6 +155,8 @@ run_step 1 "compare two different bodies" compare "$design/v1/pin.stl" "$design/
 run_step 2 "render a missing file" render missing.scad --design "$design"
 run_step 0 "render bodies in pieces" render pieces.scad --design /mnt/user-data/outputs/pieces
 run_step 0 "export bodies in pieces" export /mnt/user-data/outputs/pieces --step --3mf --zip
+# One command for render, spec, check --stability, views and print, with poses.json beside the model.
+run_step 0 "cycle" cycle model.scad --design /mnt/user-data/outputs/cycle
 
 # The worked example, taken from the pages the agent reads: the model and poses
 # of example.md, and cadquery.md's lid, which writes box/v1/lid-cq.step itself.
@@ -193,6 +196,7 @@ for file in model.scad plate.stl pin.stl assembly.glb report.json check.json \
   design-v1.zip pin.compare.json plate.compare.json \
   ../studies/gap/0.5/plate.stl ../studies/gap/0.4/pin.stl ../studies/gap/study.json ../studies/gap/compare.png \
   ../../pieces/v1/pair.step ../../pieces/v1/captive.step ../../pieces/v1/pieces-v1.zip \
+  ../../cycle/v1/check.json ../../cycle/v1/stability.json ../../cycle/v1/views/shaded.png ../../cycle/v1/print/print.json \
   ../../box/v1/lid.stl ../../box/v1/print/lid.stl ../../box/v1/check.json ../../box/v1/lid-cq.compare.json ../../box/v2/report.json; do
   if [[ ! -s "$version/$file" ]]; then
     echo "FAIL: v1/$file is missing or empty" >&2

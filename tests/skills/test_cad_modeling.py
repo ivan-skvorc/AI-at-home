@@ -64,7 +64,7 @@ class _Captured(Exception):
 
 
 def _cli() -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentParser]]:
-    """cadkit's own argparse tree: main() builds it inline, so it is caught at parse_args."""
+    """cadkit's own argparse tree, the one main() parses with (cadkit._parser), caught at parse_args."""
 
     def capture(self, *args, **kwargs):
         raise _Captured(self)
@@ -163,7 +163,7 @@ def _flags(text: str) -> list[str]:
 
 def test_every_quoted_command_and_flag_is_one_cadkit_takes():
     quoted = _quoted_commands()
-    assert {command for _, command, _ in quoted} == set(COMMANDS) == {"render", "check", "views", "print", "export", "guide", "study", "testpiece", "compare", "spec", "section", "calc", "orient"}
+    assert {command for _, command, _ in quoted} == set(COMMANDS) == {"render", "cycle", "check", "views", "print", "export", "guide", "study", "testpiece", "compare", "spec", "section", "calc", "orient"}
     for where, command, rest in quoted:
         assert command in COMMANDS, f"{where}: cadkit.py {command}"
         for flag in _flags(rest):
@@ -199,26 +199,35 @@ def _skill_command_lines() -> list[list[str]]:
     return [shlex.split(line.split("cadkit.py", 1)[1]) for line in lines]
 
 
-def test_the_skill_runs_each_command_on_the_design_folder_and_cadkit_parses_it(numpy_only):
+def test_the_skill_runs_each_command_on_the_design_folder_and_cadkit_parses_it(numpy_only, tmp_path):
     skill = _read(SKILL / "SKILL.md")
     # The design page lists these folders; a render anywhere else is invisible to it.
     assert "/mnt/user-data/outputs/<design>/v<N>/" in skill and "/mnt/user-data/workspace/<design>/model.scad" in skill
     lines = _skill_command_lines()
-    # The guide goes first so the zip that export packs holds it.
-    assert [argv[0] for argv in lines] == ["render", "spec", "check", "views", "print", "guide", "export"]
+    # One cycle renders and checks each version; the guide goes before export so the zip that export packs holds it.
+    assert [argv[0] for argv in lines] == ["cycle", "guide", "export"]
     for argv in lines:
         try:
             args = PARSER.parse_args(argv)
         except SystemExit:
             pytest.fail(f"cadkit.py does not parse: {' '.join(argv)}")
-        assert (args.design if args.command == "render" else args.path) == "/mnt/user-data/outputs/<design>"
-        if args.command == "spec":
-            assert args.spec == "/mnt/user-data/workspace/<design>/spec.json"
-        if args.command == "check":
-            # The tipping check rides every check, so a stand that falls over fails before it is printed.
-            assert args.stability and args.poses
+        assert (args.design if args.command == "cycle" else args.path) == "/mnt/user-data/outputs/<design>"
         if getattr(args, "sections", None):
             assert cadkit._parse_sections(args.sections, {})
+    cycle = PARSER.parse_args(lines[0])
+    assert cycle.model == "/mnt/user-data/workspace/<design>/model.scad"
+    # The line names no side file: cycle reads them from beside the model, where step 1 and step 4 write them, and
+    # always checks tipping, so a stand that falls over fails before it is printed.
+    assert cycle.spec is None and cycle.poses is None
+    flat = " ".join(skill.split())
+    assert "`/mnt/user-data/workspace/<design>/spec.json`" in flat and "Write `poses.json` next to the model" in flat
+    assert "with the `spec.json` and `poses.json` beside the model" in flat and "`check --stability`" in flat
+    model = tmp_path / "model.scad"
+    for name in ("spec.json", "poses.json"):
+        assert cadkit._side_file(model, name, None) is None
+        (tmp_path / name).write_text("{}")
+        assert cadkit._side_file(model, name, None) == tmp_path / name
+    assert list(cadkit.CYCLE_STAGES) == ["render", "spec", "check", "views", "print"]
     export = PARSER.parse_args(lines[-1])
     assert export.step and export.threemf and export.zip
 
@@ -258,7 +267,9 @@ def test_every_path_the_skill_hands_cadkit_is_absolute():
     skill = " ".join(_read(SKILL / "SKILL.md").split())
     assert "`--design` is the design folder, never a `v<N>`. Every command starts in `/mnt/user-data/workspace`, so a relative path lands there" in skill
     commands = _skill_commands()
-    assert sorted(argv[0] for argv in commands) == sorted(COMMANDS)
+    named = [argv[0] for argv in commands]
+    # Each command once; the ones cycle runs need not be named again.
+    assert len(named) == len(set(named)) and set(named) | set(cadkit.CYCLE_STAGES) == set(COMMANDS)
     for argv in commands:
         args = PARSER.parse_args(argv)
         for name, folder in PATH_ARGUMENTS.items():
@@ -276,10 +287,12 @@ def test_the_skill_states_the_exit_codes_cadkit_returns():
     assert "Exit 0 is clean, 1 means a check failed, 2 means the command could not run." in skill
     assert "Exit status: 0 pass, 1 a check failed, 2 the command could not run" in " ".join(cadkit.__doc__.split())
     # A model that reads past an exit 2 reports a version the design page never gets (FORK.md §58).
-    assert "Exit 2 made no usable version: fix its ERROR line and render again; never report a version, check or file that no command printed." in skill
-    # Exit 2 comes with an ERROR line: main()'s on stderr, or a failed body's own in the render summary.
+    assert "Exit 2 made no usable version, or left a check unrun: fix its ERROR line and run again; never report a version, check or file that no command printed." in skill
+    # Exit 2 comes with an ERROR line: main()'s on stderr, a failed body's own in the render summary, or the line
+    # cycle prints for a stage that could not run.
     source = _read(CADKIT)
     assert 'print(f"ERROR: {exc}", file=sys.stderr)' in source and "print(f\"  {name}: ERROR {info['error']}\")" in source
+    assert 'print(f"  ERROR: {exc}")' in source
 
 
 def _scad_blocks(page: str) -> list[str]:

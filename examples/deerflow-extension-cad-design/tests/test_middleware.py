@@ -151,10 +151,11 @@ async def test_without_bash_the_model_is_told_to_send_the_user_to_the_setup(stor
 
 
 def test_the_brief_names_the_fixed_paths_and_stays_short():
-    for text in ("/mnt/user-data/outputs/design", "/mnt/user-data/workspace/design/model.scad", "--print-layout", "/mnt/skills/public/cad-modeling/SKILL.md", "report.json"):
+    for text in ("/mnt/user-data/outputs/design", "/mnt/user-data/workspace/design/model.scad", " cycle ", "/mnt/skills/public/cad-modeling/SKILL.md", "report.json"):
         assert text in DESIGN_BRIEF, text
     # 1100 until the brief spelled out the whole command, the path rules and the honest ending;
     # 1510 while it also asked for present_files, which the run's surface claim made needless.
+    # cycle (one command for render, spec, check, views and print) made it 24 characters shorter.
     # backend/tests/test_context_fit_critical.py measures the whole request.
     assert len(DESIGN_BRIEF) + len(NO_CONTAINER) <= 1350
 
@@ -167,8 +168,9 @@ def test_the_brief_leaves_no_other_folder_to_render_into():
     and cadkit reports success for any ``--design``: a render anywhere else
     ends with a clean summary and nothing on the page.
     """
-    command = "python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render /mnt/user-data/workspace/design/model.scad --design /mnt/user-data/outputs/design --print-layout"
-    assert f"`{command}`" in DESIGN_BRIEF
+    # One command renders the next version and checks it, so no check is run on another folder either.
+    command = "python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py cycle /mnt/user-data/workspace/design/model.scad --design /mnt/user-data/outputs/design"
+    assert f"`{command}`" in DESIGN_BRIEF and "then runs spec, check, views and print on it" in DESIGN_BRIEF
     for rule in (
         "shows only the newest version folder under /mnt/user-data/outputs/design and sees no other folder",
         "absolute paths only",

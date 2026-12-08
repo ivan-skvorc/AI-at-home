@@ -26,10 +26,11 @@ each version's bodies in 3D, its view images, its checks and its files.
 - **Versions are folders.** A design's thread always works in
   `/mnt/user-data/outputs/design`: the model edits
   `/mnt/user-data/workspace/design/model.scad` in place, and every
-  `cadkit.py render --design /mnt/user-data/outputs/design --print-layout` writes
-  the next `v<N>/` (the `.scad`, one STL per body, `assembly.glb`,
-  `report.json` and `print/`; `check`, `views` and `export` then add
-  `check.json`, `views/`, the STEP files and `bodies.3mf` to it). The page lists and reads those folders through the host's
+  `cadkit.py cycle --design /mnt/user-data/outputs/design` writes the next
+  `v<N>/` (the `.scad`, one STL per body, `assembly.glb`, `report.json` and
+  `print/`) and runs `spec`, `check`, `views` and `print` on it, which add
+  `spec.json`, `check.json`, `views/` and `print/print.json`; `export` adds the
+  STEP files and `bodies.3mf`. The page lists and reads those folders through the host's
   thread file routes (`context.threadFiles`, outputs only, owner-checked,
   usable while a run streams), shows the newest by default, and lists them again
   on each tool result and when the run settles.

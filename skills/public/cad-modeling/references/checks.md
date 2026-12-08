@@ -1,7 +1,8 @@
 # Checks: poses and answers
 
 How to describe poses and sweeps for `cadkit.py check`, and what each line of
-cadkit's answers means.
+cadkit's answers means. `cycle` runs `render`, `spec`, `check`, `views` and
+`print` in one command, so its answer holds each of theirs.
 
 ## poses.json
 
@@ -94,6 +95,21 @@ them for the user:
 
 ## Reading the answers
 
+`cycle`
+
+- `-- spec (spec.json beside the model)` and the like: each stage's own summary
+  follows its header; the sections below read them. A stage that fails or
+  cannot run (`ERROR`) does not stop the next. The last line is the verdict,
+  `cycle v3: render 0, spec 1, check 0, views 0, print 1 -> exit 1`, the worst
+  stage's exit; `no usable version; nothing else ran` means the render made
+  none.
+- One `cycle` is one shell command, which the shell stops at its time limit,
+  keeping the stages that finished. Bodies render side by side, as many at once
+  as the container's CPUs allow, and a body the system killed for memory
+  (`openscad exited -9`) renders again alone; `--jobs 1` renders one at a time.
+  When bodies take minutes each, run `render`, `spec`, `check`, `views` and
+  `print` one by one.
+
 `render`
 
 - `CLASH as modelled: a / b overlap V mm3 at x .. y .. z ..`: the bodies
@@ -107,8 +123,10 @@ them for the user:
 - `reference, not printed`: a `ref_` body (`openscad.md`).
 - `ERROR ... top level object is empty`: nothing is drawn for that `part`
   value; check the `if (part == ...)` line and the name in `BODIES`.
-- `render took longer than ...`: lower `$fn`, or replace `minkowski` and large
-  `hull` calls.
+- `render took longer than ...; keep the feature`: render again with a higher
+  `--timeout`; lower `$fn` only for a draft, and replace `minkowski` and large
+  `hull` calls. Dropping a fillet or a hole to get under the limit makes a
+  different design.
 - `since v3: base unchanged; rest 60 x 44 x 16 mm (was 60 x 40 x 16), vol +1200
   mm3`: each body against the version before (`moved z +0.7 mm` when only its
   place changed; `reshaped inside the same box (centre of mass x -0.32 mm)`
