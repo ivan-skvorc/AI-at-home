@@ -287,6 +287,8 @@ Each task gets its own execution environment with a full filesystem view — ski
 
 The read-before-write gate ties each read mark to that `read_file` call's result, including custom tools returning multi-message `Command` updates. An unrelated result cannot authorize a write after a failed read or hide a successful read.
 
+The agent's own successful overwrite or `str_replace` counts as a read of the version it wrote, so a run of edits to one file needs at most one read, before the first edit, and none after the agent wrote the file itself. An append never counts, so the gate's guard against repeated blind appends stays. A change made any other way (a shell command, another agent) still needs a re-read. An edit counts only while the read or overwrite it builds on is still in the conversation: once compaction drops that read, the next edit asks for a fresh one. Two edits of one file in the same turn still let only the first through.
+
 Deeply nested JSON returned by tools, including `read_file`, keeps its original content when result analysis reaches the JSON parser's depth limit. Explicit tool failures remain errors with an unknown category when depth prevents analysis.
 Tool-call arguments and clarification options nested past the JSON parser's recursion limit are treated as unusable opaque values instead of aborting the run.
 

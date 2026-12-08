@@ -225,6 +225,60 @@ def test_async_gate_cancellation_wins_over_sync_probe_authorization_error(
     asyncio.run(scenario())
 
 
+def test_async_write_mark_cancellation_drains_the_read_back_before_unlocking(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A successful write's mark is read back under the gate lock (roadmap item 79, G3); cancelling waits for it."""
+
+    async def scenario() -> None:
+        probe_started = threading.Event()
+        allow_probe_finish = threading.Event()
+        gate_lock = _TrackingLock()
+        reads = 0
+
+        def reader(_runtime: object, path: str) -> str:
+            nonlocal reads
+            reads += 1
+            if reads == 1:
+                raise FileNotFoundError(path)  # the gate check: write_file creates the file
+            probe_started.set()
+            assert allow_probe_finish.wait(timeout=5), "test did not unblock the write's read-back"
+            return "v2"
+
+        middleware = ReadBeforeWriteMiddleware(content_reader=reader)
+        monkeypatch.setattr(middleware, "_lock_for", lambda _request, _path: gate_lock)
+
+        async def handler(_request: ToolCallRequest) -> ToolMessage:
+            return ToolMessage(content="OK", tool_call_id="call-write_file", name="write_file")
+
+        task = asyncio.create_task(middleware.awrap_tool_call(_request("write_file"), handler))
+        try:
+            assert await asyncio.to_thread(probe_started.wait, 2), "the write's read-back did not start"
+            task.cancel("first cancellation")
+            # Long enough for an undrained await to unwind and release the lock.
+            done, _ = await asyncio.wait({task}, timeout=0.2)
+
+            assert not done
+            assert gate_lock.acquired
+            assert gate_lock.release_calls == 0
+
+            allow_probe_finish.set()
+            with pytest.raises(asyncio.CancelledError) as exc_info:
+                await task
+
+            assert exc_info.value.args == ("first cancellation",)
+            assert not gate_lock.acquired
+            assert gate_lock.release_calls == 1
+        finally:
+            allow_probe_finish.set()
+            if gate_lock.acquired:
+                gate_lock.release()
+            if not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+    asyncio.run(scenario())
+
+
 def test_await_off_thread_preserves_first_cancel_when_worker_task_is_cancelled() -> None:
     async def scenario() -> None:
         worker_started = asyncio.Event()
