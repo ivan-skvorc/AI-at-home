@@ -38,6 +38,21 @@ const MODE_EFFORT_PRESETS: Record<InputMode, GenericReasoningEffort> = {
   double_ultracode: "high",
 };
 
+/**
+ * The ladder for a declared contract that lists `xhigh` (Claude, ChatGPT
+ * catalogs, managed GPT-6): each mode one rung up, so Pro keeps the API's
+ * usual `high` and Ultra reaches `xhigh`. `max` stays a manual pick.
+ */
+const XHIGH_MODE_EFFORT_PRESETS: Record<InputMode, ReasoningEffortValue> = {
+  flash: "minimal",
+  thinking: "medium",
+  pro: "high",
+  ultra: "xhigh",
+  democracy: "xhigh",
+  ultracode: "xhigh",
+  double_ultracode: "xhigh",
+};
+
 const UNSUPPORTED: ModelReasoningCapabilities = {
   thinking: "unsupported",
   effort: null,
@@ -152,5 +167,33 @@ export function reasoningEffortForMode(
   mode: InputMode,
   model: Model | null | undefined,
 ): ReasoningEffortValue | undefined {
-  return resolveReasoningEffort(model, MODE_EFFORT_PRESETS[mode]);
+  const capabilities = getReasoningCapabilities(model);
+  const presets =
+    capabilities.source === "contract" &&
+    capabilities.effort?.values.includes("xhigh")
+      ? XHIGH_MODE_EFFORT_PRESETS
+      : MODE_EFFORT_PRESETS;
+  return resolveReasoningEffort(model, presets[mode]);
+}
+
+/**
+ * The effort to send for a stored selection: the remembered value mapped onto
+ * the model, else, on a declared contract with effort control, the mode's
+ * rung. A legacy model keeps `undefined`, which `deriveModeContext` fills with
+ * its generic preset; that fallback ignores the model, so without this a fresh
+ * selection or a model switch would skip the contract's ladder.
+ */
+export function effortForSelection(
+  model: Model | null | undefined,
+  mode: InputMode,
+  stored: ReasoningEffortValue | undefined,
+): ReasoningEffortValue | undefined {
+  const resolved = resolveReasoningEffort(model, stored);
+  if (resolved !== undefined) {
+    return resolved;
+  }
+  const capabilities = getReasoningCapabilities(model);
+  return capabilities.source === "contract" && capabilities.effort
+    ? reasoningEffortForMode(mode, model)
+    : undefined;
 }

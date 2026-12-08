@@ -312,6 +312,18 @@ models:
           type: enabled
 ```
 
+A model whose provider contract differs from these generic switches declares a
+`reasoning:` block instead (shape and validation in `config.example.yaml`).
+Its `effort.max_without_thinking` names the highest effort the provider accepts
+while thinking is off: a higher request with thinking off is lowered to it, and
+the lowered value is sent and recorded. On a contract whose `effort.values`
+include `xhigh`, the chat's modes climb one rung (Reasoning `medium`, Pro `high`,
+Ultra and the modes built on it `xhigh`); other models keep minimal, low,
+medium and high. A ChatGPT-subscription model is sent the value picked from its
+catalog in every mode, `none` included. A run's metadata, its "Create Agent" log
+line and its assembly descriptor record the effort the model was sent, `null`
+for a model without effort control.
+
 #### Models registered through the Web
 
 An administrator can open **Settings → Models → Add model**, select a provider,

@@ -695,6 +695,11 @@ def create_chat_model(
             # Use explicit reasoning_effort from frontend if provided (low/medium/high)
             if not thinking_enabled:
                 model_settings_from_config["reasoning_effort"] = "none"
+            elif contract.source == "contract" and requested_reasoning_effort is not None:
+                # A declared contract (a ChatGPT catalog) already validated the
+                # value, so a hand-picked ``none`` is sent rather than widened to
+                # the ``medium`` fallback below.
+                model_settings_from_config["reasoning_effort"] = requested_reasoning_effort
             elif requested_reasoning_effort in ("low", "medium", "high", "xhigh"):
                 model_settings_from_config["reasoning_effort"] = requested_reasoning_effort
             elif "reasoning_effort" not in model_settings_from_config:

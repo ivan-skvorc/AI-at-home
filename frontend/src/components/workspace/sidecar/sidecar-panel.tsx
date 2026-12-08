@@ -58,10 +58,10 @@ import {
 } from "@/core/messages/human-input";
 import { useModels } from "@/core/models/hooks";
 import {
+  effortForSelection,
   getResolvedMode,
   isThinkingRequired,
   reasoningEffortForMode,
-  resolveReasoningEffort,
   supportsThinking as modelSupportsThinking,
 } from "@/core/models/reasoning";
 import type { Model } from "@/core/models/types";
@@ -244,7 +244,11 @@ export function SidecarPanel({ className }: { className?: string }) {
     const modeChanged = sidecar.context.mode !== nextMode;
     const nextEffort = modeChanged
       ? reasoningEffortForMode(nextMode, fallbackModel)
-      : resolveReasoningEffort(fallbackModel, sidecar.context.reasoning_effort);
+      : effortForSelection(
+          fallbackModel,
+          nextMode,
+          sidecar.context.reasoning_effort,
+        );
 
     if (
       sidecar.context.model_name === nextModelName &&
@@ -303,7 +307,11 @@ export function SidecarPanel({ className }: { className?: string }) {
         mode: nextMode,
         reasoning_effort: modeChanged
           ? reasoningEffortForMode(nextMode, model)
-          : resolveReasoningEffort(model, sidecar.context.reasoning_effort),
+          : effortForSelection(
+              model,
+              nextMode,
+              sidecar.context.reasoning_effort,
+            ),
       });
       setModelDialogOpen(false);
     },

@@ -1167,6 +1167,9 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig) -> Le
     elif resolved_reasoning.adjustments:
         logger.info("Model '%s': reasoning request adjusted by its capability contract (%s)", model_name, ", ".join(resolved_reasoning.adjustments))
     thinking_enabled = resolved_reasoning.thinking_enabled
+    # What the run records is the effort the provider is sent: a profile
+    # without effort control records None rather than the composer's preset.
+    recorded_effort = resolved_reasoning.reasoning_effort
     if reasoning_contract.source == "contract":
         # Legacy profiles keep forwarding the raw request (the factory strips
         # what the profile cannot honor, exactly as before); declared
@@ -1177,7 +1180,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig) -> Le
         "Create Agent(%s) -> thinking_enabled: %s, reasoning_effort: %s, model_name: %s, is_plan_mode: %s, subagent_enabled: %s, max_concurrent_subagents: %s, max_total_subagents: %s",
         agent_name or "default",
         thinking_enabled,
-        reasoning_effort,
+        recorded_effort,
         model_name,
         is_plan_mode,
         subagent_enabled,
@@ -1194,7 +1197,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig) -> Le
             "agent_name": agent_name or "default",
             "model_name": model_name or "default",
             "thinking_enabled": thinking_enabled,
-            "reasoning_effort": reasoning_effort,
+            "reasoning_effort": recorded_effort,
             "is_plan_mode": is_plan_mode,
             "subagent_enabled": subagent_enabled,
             "tool_groups": agent_config.tool_groups if agent_config else None,
@@ -1541,7 +1544,7 @@ def _assemble_lead_agent(config: RunnableConfig, *, app_config: AppConfig) -> Le
         model_config=model_config,
         model_overrides=agent_model_overrides,
         thinking_enabled=thinking_enabled,
-        reasoning_effort=reasoning_effort,
+        reasoning_effort=recorded_effort,
         rendered_base_prompt=system_prompt,
         tools=final_tools,
         middlewares=middlewares,

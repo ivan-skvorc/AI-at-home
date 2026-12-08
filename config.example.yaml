@@ -1423,6 +1423,7 @@ models:
   #       default: medium              # applied when the caller does not choose
   #       aliases: {minimal: low}      # DeerFlow generic value -> provider value
   #       path: reasoning_effort       # dotted identifier path (default)
+  #       max_without_thinking: high   # optional: highest value with thinking off
   #
   # `required` thinking never receives a disable payload, unknown effort values
   # never reach the provider (they map through `aliases` or fall back to
@@ -1435,7 +1436,11 @@ models:
   # `when_thinking_disabled`, a `default` outside `values`, an effort value in
   # the profile or in `when_thinking_*` templates that the contract rejects, a
   # stale `reasoning_effort` beside a custom `effort.path`, or a `path` that
-  # would overwrite a whole mapping such as `extra_body`.
+  # would overwrite a whole mapping such as `extra_body`. A request above
+  # `max_without_thinking` while thinking is off is lowered to it, for providers
+  # that reject their top levels then; it must be one of `values`. A contract
+  # whose values include `xhigh` gets the chat's higher mode ladder (Pro `high`,
+  # Ultra `xhigh`).
   # Profiles without `reasoning:` behave exactly as before.
 
   # Example: Z.AI GLM-5.3-Flash (required thinking, restricted effort)

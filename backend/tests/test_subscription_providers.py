@@ -327,6 +327,26 @@ def test_subscription_factory_never_uses_paid_fallbacks_or_api_prices(wire):
     assert _price_response(build_pricing_map(config.models), config.models[0]) is None
 
 
+@pytest.mark.parametrize("effort", ["none", "xhigh"])
+def test_chatgpt_sends_the_catalog_effort_chosen_in_a_thinking_mode(wire, effort):
+    """A catalog that lists ``none`` and ``xhigh``: either one, picked in a thinking mode, is the effort on the wire."""
+    from deerflow.config.app_config import AppConfig
+    from deerflow.models.factory import create_chat_model
+
+    profile = {
+        "name": "subscription-chatgpt-account-model",
+        "model": "account-model",
+        "use": "deerflow.models.subscription_providers:ChatGPTSubscriptionChatModel",
+        "subscription_provider": "chatgpt",
+        "allow_reasoning_none": True,
+        "reasoning": {"thinking": "optional", "effort": {"path": "reasoning_effort", "values": ["none", "low", "medium", "high", "xhigh"], "default": "medium"}},
+    }
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [profile]})
+    create_chat_model(profile["name"], thinking_enabled=True, reasoning_effort=effort, app_config=config, attach_tracing=False).invoke("Hello")
+
+    assert wire.requests[0][1]["reasoning"] == {"effort": effort}
+
+
 def _responses_events(body: dict) -> list[dict]:
     """A minimal OpenAI-compatible Responses stream: reasoning + tool call, then text."""
     follow = any(item.get("type") == "function_call_output" for item in body["input"])

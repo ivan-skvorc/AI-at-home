@@ -1,9 +1,9 @@
 import {
+  effortForSelection,
   getResolvedMode,
   type InputMode,
   type ReasoningEffortValue,
   reasoningEffortForMode,
-  resolveReasoningEffort,
 } from "../models/reasoning";
 import type { Model } from "../models/types";
 import {
@@ -148,8 +148,9 @@ export function resolveComposerSelection(
     models.find((candidate) => candidate.name === context.model_name) ??
     models[0];
   let mode: InputMode = getResolvedMode(context.mode, model);
-  let reasoning_effort = resolveReasoningEffort(
+  let reasoning_effort = effortForSelection(
     model,
+    mode,
     context.reasoning_effort,
   );
   if (

@@ -27,11 +27,11 @@ import type { HostComposerControls } from "@/core/extensions/surfaces";
 import { useI18n } from "@/core/i18n/hooks";
 import { useModels } from "@/core/models/hooks";
 import {
+  effortForSelection,
   getResolvedMode,
   type InputMode,
   type ReasoningEffortValue,
   reasoningEffortForMode,
-  resolveReasoningEffort,
 } from "@/core/models/reasoning";
 import { useThreadSettings } from "@/core/settings/hooks";
 import { getThreadContextOverride } from "@/core/settings/local";
@@ -220,7 +220,7 @@ export function PluginComposerControls({
     const fallback =
       models.find((model) => model.name === context.model_name) ?? models[0]!;
     const mode = getResolvedMode(context.mode, fallback);
-    const effort = resolveReasoningEffort(fallback, context.reasoning_effort);
+    const effort = effortForSelection(fallback, mode, context.reasoning_effort);
     if (
       context.model_name === fallback.name &&
       context.mode === mode &&
@@ -263,7 +263,7 @@ export function PluginComposerControls({
       const model = models.find((candidate) => candidate.name === modelName);
       if (!model) return;
       const mode = getResolvedMode(context.mode, model);
-      const effort = resolveReasoningEffort(model, context.reasoning_effort);
+      const effort = effortForSelection(model, mode, context.reasoning_effort);
       choose({
         model_name: modelName,
         ...(mode !== context.mode ? { mode } : {}),

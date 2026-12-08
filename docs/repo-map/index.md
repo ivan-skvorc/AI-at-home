@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 1, "item 79 stable front: the durable-context message lists an artifact handle only once its result leaves the request, so Claude keeps its thinking across renders"
+Synced by change cycle: 2026-12-08, level 1, "item 79 effort: an xhigh mode ladder on contracts that offer it, an effort ceiling without thinking, a chosen none sent to ChatGPT, the recorded effort is the one sent"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

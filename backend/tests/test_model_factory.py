@@ -2689,6 +2689,46 @@ def test_contract_codex_maps_aliases_before_codex_validation(monkeypatch):
     assert FakeChatModel.captured_kwargs.get("reasoning_effort") == "low"
 
 
+@pytest.mark.parametrize(
+    ("thinking_enabled", "requested", "expected"),
+    [
+        pytest.param(True, "none", "none", id="chosen-none-in-a-thinking-mode"),
+        pytest.param(False, "high", "none", id="thinking-off-still-sends-none"),
+    ],
+)
+def test_contract_codex_keeps_a_chosen_none_in_a_thinking_mode(monkeypatch, thinking_enabled, requested, expected):
+    """A ChatGPT-catalog contract lists ``none``; a hand-picked ``none`` must not become ``medium``."""
+    model = _contract_model(
+        "codex-model",
+        use="deerflow.models.openai_codex_provider:CodexChatModel",
+        reasoning={"thinking": "optional", "effort": {"values": ["none", "low", "medium", "high", "xhigh"], "default": "medium"}},
+    )
+    _patch_factory(monkeypatch, _make_app_config([model]), model_class=FakeCodexChatModel)
+    monkeypatch.setattr(codex_provider_module, "CodexChatModel", FakeCodexChatModel)
+
+    FakeChatModel.captured_kwargs = {}
+    factory_module.create_chat_model(name="codex-model", thinking_enabled=thinking_enabled, reasoning_effort=requested)
+
+    assert FakeChatModel.captured_kwargs.get("reasoning_effort") == expected
+
+
+def test_contract_ceiling_lowers_the_effort_sent_without_thinking(monkeypatch):
+    """The policy's ceiling reaches the wire: what the run records is what is sent."""
+    model = _contract_model(
+        "claude-ceiling",
+        reasoning={"thinking": "optional", "dialect": "anthropic", "effort": {"values": ["low", "medium", "high", "xhigh", "max"], "aliases": {"minimal": "low"}, "path": "effort", "max_without_thinking": "high"}},
+    )
+    captured: dict = {}
+    _patch_factory(monkeypatch, _make_app_config([model]), model_class=_capturing_class(FakeChatModel, captured))
+
+    factory_module.create_chat_model(name="claude-ceiling", thinking_enabled=False, reasoning_effort="xhigh")
+    assert captured["thinking"] == {"type": "disabled"}
+    assert captured["effort"] == "high"
+
+    factory_module.create_chat_model(name="claude-ceiling", thinking_enabled=True, reasoning_effort="xhigh")
+    assert captured["effort"] == "xhigh"
+
+
 def test_legacy_profiles_are_untouched_by_the_contract_machinery(monkeypatch):
     """A profile without ``reasoning:`` still takes the historical disable path, including
     the hard-coded ``minimal`` effort the contract path deliberately drops."""
