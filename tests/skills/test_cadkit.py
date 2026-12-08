@@ -1971,7 +1971,10 @@ def _pixel(point, view, bounds, size, mm_per_px):
     return int(height / 2 - offset @ up / mm_per_px), int(width / 2 + offset @ right / mm_per_px)
 
 
-def test_the_picture_puts_the_nearer_body_in_front_whatever_the_order(numpy_only):
+@pytest.mark.parametrize("batch", [cadkit.RASTER_BATCH_PX, 1])
+def test_the_picture_puts_the_nearer_body_in_front_whatever_the_order(numpy_only, monkeypatch, batch):
+    # A batch of 1 pixel puts each triangle in a batch of its own, so the depth buffer decides across batches too.
+    monkeypatch.setattr(cadkit, "RASTER_BATCH_PX", batch)
     # Looking +Y: the small box at y 0..10 hides the middle of the larger one at y 20..30 behind it.
     near, far = _box((0, 0, 0), (10, 10, 10)), _box((-5, 20, -5), (15, 30, 15))
     for bodies, front, back in (([near, far], 0, 1), ([far, near], 1, 0)):
@@ -2040,6 +2043,20 @@ def test_the_view_basis_matches_the_panel_titles(numpy_only, name):
     looking = ("+" if eye[axis] < 0 else "-") + "XYZ"[axis]
     assert f"(looking {looking}): {'xyz'[int(np.abs(right).argmax())]} right, {'xyz'[int(np.abs(up).argmax())]} up" in title
     assert cadkit.SHADED_VIEWS[0][0] == "iso"
+
+
+def test_views_colour_each_body_by_its_place_in_the_report(tmp_path, capsys, monkeypatch):
+    # The first body failed to render: the second keeps the colour it has in assembly.glb and on the page.
+    version = tmp_path / "v1"
+    version.mkdir()
+    (version / "report.json").write_text(json.dumps({"bodies": {"base": {"error": "render took longer than 600 s"}, "strut": {"file": "strut.stl"}}}))
+    drawn = {}
+    monkeypatch.setattr(cadkit, "_placed_meshes", lambda version, args: {"strut": types.SimpleNamespace(faces=[0])})
+    monkeypatch.setattr(cadkit, "_shaded", lambda meshes, target, colours=None: drawn.update(colours=colours))
+    monkeypatch.setattr(cadkit, "_parse_sections", lambda text, meshes: [])
+    monkeypatch.setattr(cadkit, "_sections", lambda meshes, specs, target: [])
+    code, _, _ = run(capsys, "views", version)
+    assert code == 0 and (drawn["colours"] or {}).get("strut") == cadkit.PALETTE[1]
 
 
 # A render cycle runs with each stage replaced by a recorder; the fake render makes the next v<N> as render does.
@@ -2133,6 +2150,12 @@ def test_cycle_reports_a_stage_that_could_not_run_and_goes_on(tmp_path, capsys, 
     assert [name for name, _ in calls] == ["render", "spec", "check", "views", "print"]
     assert "  ERROR: poses.json: pose 1 has no name." in out.splitlines() and "  FAIL: R1 is not met" in out.splitlines()
     assert out.splitlines()[-1] == "cycle v1: render 0, spec 1, check 2, views 0, print 0 -> exit 2" and code == 2
+    # A stage that breaks on the model (a traceback on its own) still leaves print and the verdict line.
+    calls = _cycle(monkeypatch, raises={"views": ValueError("no faces to draw")})
+    code, out, _ = run(capsys, "cycle", model, "--design", design)
+    assert [name for name, _ in calls] == ["render", "spec", "check", "views", "print"]
+    assert "  ERROR: views stopped: ValueError: no faces to draw" in out.splitlines()
+    assert out.splitlines()[-1] == "cycle v2: render 0, spec 0, check 0, views 2, print 0 -> exit 2" and code == 2
 
 
 def test_cycle_finds_spec_and_poses_beside_the_model_or_skips_them(tmp_path, capsys, monkeypatch):

@@ -111,9 +111,10 @@ requirement the model misses: fix the model, not the spec.
 
 ## Step 4: Check by numbers
 
-Write `poses.json` next to the model with every way the bodies sit and move:
-each slot or detent, both ends and a sweep of every swing, and the paths for
-putting the parts together and taking them apart (`references/checks.md`).
+Write `poses.json` next to the model before the first `cycle`, with every way
+the bodies sit and move: each slot or detent, both ends and a sweep of every
+swing, and the paths for putting the parts together and taking them apart
+(`references/checks.md`).
 
 Every `CLASH` is a defect until you can name why it is not (listed under
 `ignore`). Read `tight` gaps against the fit you intended, and `TIPS` as a

@@ -220,7 +220,7 @@ def test_the_skill_runs_each_command_on_the_design_folder_and_cadkit_parses_it(n
     # always checks tipping, so a stand that falls over fails before it is printed.
     assert cycle.spec is None and cycle.poses is None
     flat = " ".join(skill.split())
-    assert "`/mnt/user-data/workspace/<design>/spec.json`" in flat and "Write `poses.json` next to the model" in flat
+    assert "`/mnt/user-data/workspace/<design>/spec.json`" in flat and "Write `poses.json` next to the model before the first `cycle`" in flat
     assert "with the `spec.json` and `poses.json` beside the model" in flat and "`check --stability`" in flat
     model = tmp_path / "model.scad"
     for name in ("spec.json", "poses.json"):

@@ -8202,7 +8202,9 @@ revision, so they cost one preapproved hash:
   scale bar and fits the part to about 88 % of its quarter. The image stays
   1320×990 in 2×2 quarters with the iso view top-left, which the design page's
   card crop relies on. Colours now follow the body order in `report.json`, so a
-  body that failed no longer shifts the others' colours.
+  body that failed no longer shifts the others' colours. `views`' note on a
+  model over 150,000 triangles no longer calls the picture slow; it says render
+  and check take longer and to lower `$fn` for a draft only.
 - **E4, one command per version.** `cadkit.py cycle model.scad --design
   <folder>` runs `render --print-layout`, then `spec` (with `spec.json` beside
   the model, else skipped), `check --stability` (with `poses.json` beside the
@@ -8237,8 +8239,8 @@ enclosure rendered side by side took 6.2 s against 8.2 s one at a time.
 
 **The waiver pin held.** New code sits below line 977. The `_draw_shaded`
 block above it was rewritten in place to the same 53 lines, the docstring
-merged two lines to make room for the `cycle` line, and the timeout message and
-the two render calls were edited in place, so the three waived `subprocess.run`
+merged two lines to make room for the `cycle` line, and the timeout message,
+`views`' large-model note and the two render calls were edited in place, so the three waived `subprocess.run`
 calls stay at 427, 509 and 977, side-by-side renders reuse the call at 509, and
 only the file hash needs preapproval (the lead's manifest-only pull request
 lands first). `test_the_three_waived_calls_stay_on_their_lines` checks this
@@ -8247,14 +8249,15 @@ other process call, no `subprocess` alias and no `http(s)://` constant.
 
 **What it costs.** No fixed tokens outside design runs. On a design run the
 brief is 24 characters shorter (1,041; about 6 tokens fewer). `SKILL.md`, read
-on demand, went from 10,104 to 9,999 bytes. A viewed render is still one
+on demand, went from 10,104 to 10,025 bytes. A viewed render is still one
 1320×990 PNG.
 
 Pinned by `tests/skills/test_cadkit.py` (the nearer body in front whatever the
-order, no line inside a face split into many triangles, folds and steps
-outlined, the view basis against the panel titles, the PNG's size; the cycle's
-stage order, stop on no version, an unrunnable stage reported and passed,
-side files found or skipped; side-by-side bodies merged in order, one job as
+order, within a batch of triangles and across batches, no line inside a face
+split into many triangles, folds and steps outlined, the view basis against the
+panel titles, the PNG's size, each body's colour from its place in
+`report.json`; the cycle's stage order, stop on no version, a stage that fails,
+cannot run or breaks reported and passed, side files found or skipped; side-by-side bodies merged in order, one job as
 before, a killed body retried alone, the CPU budget from the cgroup quota,
 `--jobs` refused below 1, the timeout message from a fake `openscad`; end to
 end: a cycle on the slider and `--jobs 2` matching `--jobs 1`),

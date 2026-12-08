@@ -836,7 +836,7 @@ def cmd_views(args) -> int:
     sections = folder / f"sections{suffix}.png"
     triangles = sum(len(m.faces) for m in meshes.values())
     if triangles > 150000:
-        print(f"  note: {triangles} triangles; the shaded view is slow at this size, lower $fn for drafts.")
+        print(f"  note: {triangles} triangles; render and check take longer at this size: lower $fn for a draft only, not on the version you deliver.")
     _shaded(meshes, shaded, _colours(_load_report(version)))
     summary = _sections(meshes, _parse_sections(args.sections, meshes), sections)
     print(f"{_label(version)}: views written. Look at both images before judging the part:")
@@ -3528,6 +3528,9 @@ def _stage(command: str, note: str, argv: list[str]) -> int:
         code = 2
     except SystemExit as exc:  # argparse refused an argument; it said why on stderr
         code = exc.code if isinstance(exc.code, int) else 2
+    except Exception as exc:  # a stage that broke on this model still leaves the next stages and the verdict line
+        print(f"  ERROR: {command} stopped: {type(exc).__name__}: {exc}")
+        code = 2
     sys.stdout.flush()
     return code
 
