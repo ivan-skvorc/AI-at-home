@@ -8615,9 +8615,10 @@ where each turn's prefix holds a block the next request no longer sends, so
 thinking is lost on every step; de-duplicating by path, which a render never hits
 because each one writes a new version folder; and pinning each handle next to its
 result, which costs tokens on every result whose path is already shown. What still
-changes the message: compaction, a listed handle's first use (`[consumed]`),
-eviction past `max_entries`, a skill read, a goal, task note or delegation-ledger
-change, and the one-time system passages. Accepted: on a small window an old result
+changes the front: compaction, a reference captured outside a result's text (listed
+at once), a listed handle's first use (`[consumed]`), eviction past `max_entries`, a
+skill read, a goal, task note or delegation-ledger change, and the one-time system
+passages. Accepted: on a small window an old result
 that `ContextWindowGuardMiddleware` (inner) elides leaves its path neither shown nor
 listed until compaction; naming the handle in the guard's placeholder would touch a
 critical-check middleware. The handle contract of upstream #4676 narrows: a path in

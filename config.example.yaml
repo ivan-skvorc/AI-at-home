@@ -3135,7 +3135,8 @@ documents:
 # survive context compaction. The model references artifacts by short handles
 # (`art_xxxxxxxx`) that are resolved to real references before tool execution.
 # Handles are rendered as badges in the UI, and listed in the model context once
-# no tool result in the request still shows their reference (after compaction).
+# no tool result's text in the request shows their reference (usually after
+# compaction).
 
 tool_artifacts:
   enabled: true

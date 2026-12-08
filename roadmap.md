@@ -272,7 +272,8 @@ cacheable prefix is not listed: `DynamicContextMiddleware` keeps the system prom
 `claude_provider.py` sets cache breakpoints and the usage store counts cached tokens, and
 since item 79 (B1, FORK.md §62) the durable-context message right after the system prompt
 no longer changes at each render, only at compaction, a skill read, a goal, task-note or
-delegation change and a listed handle's first use. The stock `ChatAnthropic` block still
+delegation change, a listed handle's first use or eviction, and a reference captured
+outside a result's text (listed at once). The stock `ChatAnthropic` block still
 sends no `cache_control`, so only `ClaudeChatModel` gets explicit cache breakpoints.
 
 **Suggested order for 76–78** (from the 2026-12-05 CAD pass, FORK.md §61). 76 first: its
