@@ -213,10 +213,29 @@ trigger:
     value: 50
 ```
 
+**A `tokens` clause is a ceiling the run model's window lowers (fork).** The
+factory lowers each `tokens` clause to half the run model's prompt space, and on
+a window of 64K prompt tokens or less to what the context guard leaves after the
+fixed part of the request (10,118 on a synced 32K Ollama entry). A run model
+whose window cannot be resolved (no `num_ctx`, no declared `context_window`, no
+provider profile) is held to 32,000. The shipped value is 150,000, which a
+declared 500K or 1M window reaches; it was 32,000 until `config_version` 81,
+whose migration moves only that exact shipped value. Where a reply carries a
+usage total tagged with the model's own provider (`ChatAnthropic`, `ChatOpenAI`,
+`ChatOllama`), the trigger compares that whole-request total; on the
+ChatGPT-subscription transport it estimates the messages only.
+
 #### `keep`
 - **Type**: `ContextSize` object
-- **Default**: `{type: messages, value: 20}`
+- **Default**: `{type: messages, value: 20}`; the shipped `config.example.yaml` sets `{type: tokens, value: 30000}`
 - **Description**: Specifies how much recent conversation history to preserve after summarization.
+
+A `tokens` keep is lowered to half the lowest effective `tokens` trigger (fork):
+30,000 on a large window, 16,000 when the window is unknown, 5,059 on a synced
+32K Ollama entry. A keep at or above the history leaves LangChain a cutoff of 0,
+so compaction would fire and summarise nothing. A lower value, and a `messages`
+or `fraction` keep, are left alone. Manual `/compact` uses the same factory, so
+it keeps the same amount.
 
 **Examples:**
 ```yaml
@@ -296,7 +315,7 @@ The middleware intelligently preserves message context:
 
 - **Recent Messages**: Always kept intact based on `keep` configuration
 - **AI/Tool Pairs**: Never split - if a cutoff point falls within tool messages, the system adjusts to keep the entire AI + Tool message sequence together
-- **Summary Format**: Summary prose is stored in `summary_text` and rendered into an ephemeral hidden durable-context data message. Static handling rules live in a separate system message; summary text and other user/tool/model-derived values stay in the lower-authority data message.
+- **Summary Format**: Summary prose is stored in `summary_text` and rendered into an ephemeral hidden durable-context data message. Static handling rules live in a separate system message; summary text and other user/tool/model-derived values stay in the lower-authority data message. The rendered copy is bounded: up to 32,000 characters when the serving model has a known window above 64K prompt tokens, 6,000 otherwise (and without an `app_config`, as in `create_deerflow_agent`), cut in the middle with `...` past that. The stored summary is not cut.
   ```
   <durable_context_data>
   ## Conversation summary so far

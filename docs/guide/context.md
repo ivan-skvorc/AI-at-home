@@ -30,6 +30,14 @@ When your role lacks `runs:create`, the Web UI rejects a new task or `/goal <com
 
 ## Manual Context Compaction
 
+Automatic compaction starts at half the serving model's prompt space, up to the
+`summarization.trigger` token count (150,000 by default), lower on a small local
+window; a model whose window is unknown (no `num_ctx`, no `context_window` on its
+entry) starts at 32,000 tokens at most. It keeps the newest 30,000 tokens, or half
+the trigger when that is less, and manual compaction keeps the same amount. The
+model is shown the summary whole up to 32,000 characters on a known window above
+64K tokens; on a smaller or unknown window it is cut in the middle at 6,000.
+
 Automatic and manual compaction process all selected history in chronological
 chunks before replacing it. `summarization.trim_tokens_to_summarize` bounds raw
 input per step; generated summaries use at most half to leave room for source.

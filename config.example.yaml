@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 80
+config_version: 81
 
 # Optional operator-owned literal prompt extensions (see CONFIGURATION.md):
 # lead_prompt_overlay:
@@ -242,7 +242,10 @@ max_recursion_limit: 1000
 #   summarization triggers (`summarization.trigger: [{type: fraction, ...}]`)
 #   resolve their thresholds from. Third-party OpenAI-compatible models carry no
 #   built-in profile, so without `context_window` a fraction trigger degrades
-#   (dropped with a warning) instead of crashing the agent build.
+#   (dropped with a warning) instead of crashing the agent build. It also sets
+#   when compaction starts: half the prompt space, up to the `tokens` value of
+#   `summarization.trigger`; without it (or an Ollama `num_ctx`, or a provider
+#   profile) a model compacts at 32,000 tokens at most.
 # Leave `context_window` unset if the provider limit is unknown; the percentage
 # will not render. Verify configured values against the provider's model docs.
 #
@@ -405,6 +408,7 @@ models:
   #   default_request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1000000      # 1M (Anthropic's overview; docs/model-audit-log.md, 2026-09-26 pass)
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -452,6 +456,7 @@ models:
   #   default_request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1000000      # 1M (Anthropic's overview; docs/model-audit-log.md, 2026-09-28 pass)
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -499,6 +504,8 @@ models:
   #   default_request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   # No `context_window`: a prompt past 100K bills 5x, and the 150,000 trigger a declared
+  #   # 1M window reaches would make that tier routine, so Haiku compacts at 32,000.
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -589,6 +596,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1000000      # 1M (the OpenRouter catalog; docs/model-aware-skills.md)
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -605,6 +613,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 500000       # 500K (docs.x.ai; docs/model-audit-log.md, 2026-10-02 pass)
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -943,6 +952,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 500000       # 500K (docs.x.ai; docs/model-audit-log.md, 2026-10-02 pass)
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -959,6 +969,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 16000
+  #   context_window: 1000000      # 1M (xAI's models table; docs/model-audit-log.md, 2026-08-26 pass)
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -4113,9 +4124,15 @@ summarization:
   # Summarization runs when ANY threshold is met (OR logic)
   # You can specify a single trigger or a list of triggers
   trigger:
-    # Trigger when token count reaches 32000
+    # Trigger when token count reaches 150000. This is a ceiling the run model's
+    # window lowers, never raises: a model with a known window compacts at half
+    # its prompt space up to this value (a declared 1M or 500K window: 150,000;
+    # a 128K local window: 61,440), a small local window lower still so the
+    # request fits (a synced 32K Ollama entry: 10,118), and a model whose window
+    # is unknown (no `num_ctx`, no `context_window` on its entry) at 32,000 at
+    # most. Declare `context_window` on a cloud entry to let it reach this value.
     - type: tokens
-      value: 32000
+      value: 150000
     # Uncomment to also trigger when message count reaches 50
     # - type: messages
     #   value: 50
@@ -4133,12 +4150,16 @@ summarization:
   # Context retention policy after summarization
   # Specifies how much recent history to preserve
   keep:
-    # Keep the most recent 10 messages (recommended)
-    type: messages
-    value: 10
-    # Alternative: Keep specific token count
-    # type: tokens
-    # value: 3000
+    # Keep the most recent 30000 tokens (recommended). A tokens keep is lowered
+    # to half the run model's lowest token trigger, so compaction always has
+    # something to summarise: 30,000 on a large window, 16,000 when the window
+    # is unknown, 5,059 on a synced 32K Ollama entry. Ten tool rounds can be 2K
+    # or 60K tokens, so a message count keeps an unpredictable amount.
+    type: tokens
+    value: 30000
+    # Alternative: Keep the most recent N messages
+    # type: messages
+    # value: 10
     # Alternative: Keep percentage of model's max input tokens
     # type: fraction
     # value: 0.3

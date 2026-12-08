@@ -726,6 +726,216 @@ class TestSandboxCadImageMigration:
                 assert upgrade.apple_container_runtime(network_mode) is toggle.apple_container_runtime(network_mode) is expected
 
 
+class TestStockCompactionMigration:
+    """Migration 81: the shipped compaction trigger and keep follow a large window (roadmap item 79).
+
+    The trigger was a fixed 32,000 tokens and the keep ten messages, so a 500K
+    or 1M window compacted at a 32K model's whole window. Only those exact
+    shipped values move, each by a change to its own line, so the file's
+    comments survive; a value the user chose is the user's.
+    """
+
+    STOCK = textwrap.dedent(
+        """\
+        config_version: 80
+        # my settings
+        models: []
+        new_section:
+          enabled: true
+        sandbox:
+          use: deerflow.sandbox.local:LocalSandboxProvider
+        summarization:
+          enabled: true
+          model_name: null  # mine
+          trigger:
+            # Trigger when token count reaches 32000
+            - type: tokens
+              value: 32000
+            # Uncomment to also trigger when message count reaches 50
+            # - type: messages
+            #   value: 50
+          keep:
+            # Keep the most recent 10 messages (recommended)
+            type: messages
+            value: 10
+            # Alternative: Keep specific token count
+            # type: tokens
+            # value: 3000
+          trim_tokens_to_summarize: 15564
+        tools: []
+        """
+    )
+    TRIGGER_COMMENT = "    # Trigger when token count reaches 150000: a ceiling the model's window lowers (see config.example.yaml)\n"
+    KEEP_COMMENT = "    # Keep the most recent 30000 tokens (recommended): at most half the trigger (see config.example.yaml)\n"
+
+    def _upgrade(self, tmp_path: Path, text: str) -> str:
+        example = _write_example(tmp_path, version=81)
+        config = tmp_path / "config.yaml"
+        config.write_text(text, encoding="utf-8")
+        assert config_upgrade.upgrade(config, example, REPO_ROOT) == 0
+        return config.read_text(encoding="utf-8")
+
+    def _migrated(self, text: str) -> str:
+        return (
+            text.replace("config_version: 80", "config_version: 81")
+            .replace("    # Trigger when token count reaches 32000\n", self.TRIGGER_COMMENT)
+            .replace("      value: 32000\n", "      value: 150000\n")
+            .replace("    # Keep the most recent 10 messages (recommended)\n", self.KEEP_COMMENT)
+            .replace("    type: messages\n    value: 10\n", "    type: tokens\n    value: 30000\n")
+        )
+
+    def test_the_stock_trigger_and_keep_move_and_only_their_lines_change(self, tmp_path, capsys):
+        upgraded = self._upgrade(tmp_path, self.STOCK)
+
+        assert upgraded == self._migrated(self.STOCK)
+        assert yaml.safe_load(upgraded)["summarization"]["trigger"] == [{"type": "tokens", "value": 150000}]
+        assert yaml.safe_load(upgraded)["summarization"]["keep"] == {"type": "tokens", "value": 30000}
+        out = capsys.readouterr().out
+        assert "summarization.trigger: tokens 32000 -> 150000" in out
+        assert "summarization.keep: messages 10 -> tokens 30000" in out
+        assert (tmp_path / "config.yaml.bak").read_text(encoding="utf-8") == self.STOCK
+
+    def test_a_crlf_file_and_a_single_clause_mapping_move_too(self, tmp_path):
+        original = self.STOCK.replace("    - type: tokens\n      value: 32000\n", "      type: tokens\n      value: 32000\n").replace("\n", "\r\n")
+        example = _write_example(tmp_path, version=81)
+        config = tmp_path / "config.yaml"
+        config.write_bytes(original.encode("utf-8"))
+
+        assert config_upgrade.upgrade(config, example, REPO_ROOT) == 0
+
+        upgraded = yaml.safe_load(config.read_bytes().decode("utf-8"))
+        assert upgraded["summarization"]["trigger"] == {"type": "tokens", "value": 150000}
+        assert upgraded["summarization"]["keep"] == {"type": "tokens", "value": 30000}
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("      value: 32000\n", "      value: 40000\n"),
+            ("      value: 32000\n", "      value: 32000\n    - type: messages\n      value: 50\n"),
+        ],
+        ids=["another-value", "two-clauses"],
+    )
+    def test_a_trigger_the_user_chose_is_left_alone(self, tmp_path, old, new):
+        original = self.STOCK.replace(old, new)
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        # Everything up to the keep is byte-identical; the stock keep still moves.
+        assert upgraded[: upgraded.index("  keep:")] == original[: original.index("  keep:")].replace("config_version: 80", "config_version: 81")
+        assert yaml.safe_load(upgraded)["summarization"]["keep"] == {"type": "tokens", "value": 30000}
+
+    @pytest.mark.parametrize(
+        "clause",
+        ["    - type: messages\n      value: 50\n", "    - type: fraction\n      value: 0.8\n"],
+        ids=["messages", "fraction"],
+    )
+    def test_the_stock_keep_stays_where_no_token_trigger_bounds_it(self, tmp_path, clause):
+        """Only a ``tokens`` trigger lowers a ``tokens`` keep (``_clamp_token_keep_to_trigger``).
+
+        Under a messages or fraction trigger, 30,000 tokens can cover a 32K
+        model's whole history: compaction fires, removes nothing, and the chat
+        is refused. Ten messages always leave something to summarise.
+        """
+        original = self.STOCK.replace("    - type: tokens\n      value: 32000\n", clause)
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert upgraded == original.replace("config_version: 80", "config_version: 81")
+
+    def test_a_config_make_setup_wrote_moves_too(self, tmp_path):
+        """``make setup`` writes the example through ``yaml.safe_dump``, which puts list items at their key's indent."""
+        data = yaml.safe_load(self.STOCK)
+        original = yaml.safe_dump(data, default_flow_style=False, allow_unicode=True, sort_keys=False)
+        assert "  trigger:\n  - type: tokens\n    value: 32000\n" in original
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        before, after = original.splitlines(keepends=True), upgraded.splitlines(keepends=True)
+        assert [(a, b) for a, b in zip(before, after, strict=True) if a != b] == [
+            ("config_version: 80\n", "config_version: 81\n"),
+            ("    value: 32000\n", "    value: 150000\n"),
+            ("    type: messages\n", "    type: tokens\n"),
+            ("    value: 10\n", "    value: 30000\n"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [("    value: 10\n", "    value: 20\n"), ("    type: messages\n    value: 10\n", "    type: tokens\n    value: 3000\n")],
+        ids=["more-messages", "tokens"],
+    )
+    def test_a_keep_the_user_chose_is_left_alone(self, tmp_path, old, new):
+        original = self.STOCK.replace(old, new)
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert yaml.safe_load(upgraded)["summarization"]["keep"] == yaml.safe_load(original)["summarization"]["keep"]
+        assert "    # Keep the most recent 10 messages (recommended)\n" in upgraded
+        assert yaml.safe_load(upgraded)["summarization"]["trigger"] == [{"type": "tokens", "value": 150000}]
+
+    def test_a_layout_it_cannot_scope_is_left_alone(self, tmp_path):
+        flow = self.STOCK.replace(
+            "  trigger:\n    # Trigger when token count reaches 32000\n    - type: tokens\n      value: 32000\n",
+            "  trigger: [{type: tokens, value: 32000}]\n",
+        ).replace("  keep:\n    # Keep the most recent 10 messages (recommended)\n    type: messages\n    value: 10\n", "  keep: {type: messages, value: 10}\n")
+
+        assert self._upgrade(tmp_path, flow) == flow.replace("config_version: 80", "config_version: 81")
+
+    def test_it_runs_once(self, tmp_path):
+        """An operator who goes back to 32,000 after the upgrade keeps it."""
+        original = self.STOCK.replace("config_version: 80", "config_version: 81")
+        assert self._upgrade(tmp_path, original) == original
+
+    def test_a_config_without_the_section_gets_the_new_values(self, tmp_path):
+        config = tmp_path / "config.yaml"
+        config.write_text("config_version: 80\nmodels: []\n", encoding="utf-8")
+
+        assert config_upgrade.upgrade(config, REPO_ROOT / "config.example.yaml", REPO_ROOT) == 0
+
+        summarization = yaml.safe_load(config.read_text(encoding="utf-8"))["summarization"]
+        assert summarization["trigger"] == [{"type": "tokens", "value": 150000}]
+        assert summarization["keep"] == {"type": "tokens", "value": 30000}
+
+    def test_an_install_many_versions_behind_ends_on_the_new_values(self, tmp_path):
+        """Against the real example: the structural rewrite keeps the text migration's change."""
+        old = "config_version: 60\nmodels: []\n" + self.STOCK[self.STOCK.index("summarization:") :]
+        config = tmp_path / "config.yaml"
+        config.write_text(old, encoding="utf-8")
+
+        assert config_upgrade.upgrade(config, REPO_ROOT / "config.example.yaml", REPO_ROOT) == 0
+
+        upgraded = yaml.safe_load(config.read_text(encoding="utf-8"))
+        assert upgraded["config_version"] >= 81
+        assert upgraded["summarization"]["trigger"] == [{"type": "tokens", "value": 150000}]
+        assert upgraded["summarization"]["keep"] == {"type": "tokens", "value": 30000}
+        assert upgraded["summarization"]["trim_tokens_to_summarize"] == 15564
+
+    def test_the_real_example_at_version_80_changes_only_those_lines(self, tmp_path):
+        """An existing install that copied the example: a text-only upgrade, every comment kept."""
+        real_example = REPO_ROOT / "config.example.yaml"
+        example_text = real_example.read_text(encoding="utf-8")
+        version = yaml.safe_load(example_text)["config_version"]
+        assert "      value: 150000\n" in example_text and "    type: tokens\n    value: 30000\n" in example_text
+        old = (
+            example_text.replace(f"config_version: {version}\n", "config_version: 80\n", 1)
+            .replace("      value: 150000\n", "      value: 32000\n", 1)
+            .replace("    type: tokens\n    value: 30000\n", "    type: messages\n    value: 10\n", 1)
+        )
+        config = tmp_path / "config.yaml"
+        config.write_text(old, encoding="utf-8")
+        before = old.splitlines(keepends=True)
+
+        assert config_upgrade.upgrade(config, real_example, REPO_ROOT) == 0
+
+        after = config.read_text(encoding="utf-8").splitlines(keepends=True)
+        assert len(after) == len(before)
+        assert [(a, b) for a, b in zip(before, after, strict=True) if a != b] == [
+            ("config_version: 80\n", f"config_version: {version}\n"),
+            ("      value: 32000\n", "      value: 150000\n"),
+            ("    type: messages\n", "    type: tokens\n"),
+            ("    value: 10\n", "    value: 30000\n"),
+        ]
+
+
 class TestAnExistingSandboxSection:
     """The example's live `sandbox:` block reaches only a config without a `sandbox:` section.
 

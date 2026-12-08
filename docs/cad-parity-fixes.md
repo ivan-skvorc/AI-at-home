@@ -2,8 +2,10 @@
 
 Every change found on 2026-12-08 that could close the gap between a design run on the
 Designs page and the same request typed into the vendor's own chat app, on the same model.
-Roadmap item 79 points here. Nothing in this file is committed work, and nothing here has
-been built or measured.
+Roadmap item 79 points here. Its fixes land one pull request at a time: an entry's
+**Status** line says what landed, what was declined or moved and what still waits, and the
+table below says the same at a glance. Nothing here has been measured yet; that needs roadmap
+item 69's bench.
 
 ## Where this came from
 
@@ -83,7 +85,7 @@ measurement.
 
 | # | Fix | Size | Status |
 |---|---|---|---|
-| A1 | Compaction starts at a share of a large window, not at 32,000 | Config and a pinned test | Checked |
+| A1 | Compaction starts at a share of a large window, not at 32,000 | Config and a pinned test | Landed in part (2026-12-08): stock windows with a source; the rest after a model audit |
 | B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Checked in part |
 | F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Checked |
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Checked |
@@ -157,15 +159,37 @@ fix changes that paragraph with the code. And the roadmap's note on context rot
 (*Deliberately not → Raising the context clamp until the book fits*) is a reason to stop
 well short of the window, not a reason to stay at 32,000.
 
+**Status (2026-12-08):** landed in #191, in part. The stock trigger is 150,000 tokens,
+a ceiling the run model's window lowers to half its prompt space; a window the clamp cannot
+resolve is held to 32,000 (`UNKNOWN_WINDOW_TRIGGER_TOKENS`). `context_window` is declared,
+with its source, only where the repository has one: Claude Opus 5.5 and Sonnet 5.5 (1M),
+OpenRouter Opus 5.5 (1M), xAI and OpenRouter Grok 4.7 (500K) and xAI Grok 4.3 (1M), in both
+synced sources, with `scripts/audit_models.py` checking their parity. Haiku 5.5 stays
+undeclared because of its 100K price tier; Fable 5.2, Opus 5, Sonnet 5, the GPT-6 family
+(GPT-6.2 Astra among them) and the other OpenRouter entries wait for a model-audit pass to
+source their windows. `config_version` 81's migration moves only the exact shipped trigger;
+existing model entries get their window by hand or by re-installing the bundle. FORK.md §45.
+
 **A2. One measure of "full" for every route.** *Checked.* The ChatGPT-subscription
 transport returns no `model_provider` tag (`H/models/openai_codex_provider.py:552-555`), so
 on that route only the character estimate applies and compaction waits for about 128,000
 characters of messages. The same config gives each vendor a different working memory.
 FORK.md:5205-5207 still says the trigger counts messages only.
 
+**Status (2026-12-08):** the FORK.md §45 correction landed with A1; the trigger compares the
+reported whole-request total on every tagged route. The tag on the ChatGPT-subscription
+transport is not built: without a window for that route, A1's 32,000 fallback compared
+with the whole-request total would compact earlier than today. It waits on a live check of
+whether the ChatGPT `/models` payload carries a window, and under which key.
+
 **A3. More than ten messages kept.** *Checked.* `keep` is 10 messages
 (`config.example.yaml:4135-4138`), about five tool rounds. Keep by tokens, or raise it for
 a large window.
+
+**Status (2026-12-08):** landed in #191. The stock keep is 30,000 tokens, lowered to half
+the lowest effective token trigger (16,000 on an unknown window, 5,059 on a synced 32K
+entry), so a tokens keep can never cover the whole history and stop compaction; migration
+81 moves only the exact shipped `messages: 10`, and only under a `tokens` trigger. FORK.md §45.
 
 **A4. The summary is not cut in the middle.** *Checked.* The model sees the summary only
 through `DurableContextMiddleware`, cut to 6,000 characters: the first 4,000, "...", the
@@ -175,6 +199,10 @@ tokens of it (half of `trim_tokens_to_summarize`) are carried whole into the nex
 compaction (`H/agents/middlewares/summarization_middleware.py:642-656`). A parameter table
 in the middle vanishes silently. Raise the limit for a large window, or tell the
 summariser what will be shown.
+
+**Status (2026-12-08):** landed in #191. On a known window above 64K prompt tokens the
+summary is shown whole up to 32,000 characters; small and unknown windows keep 6,000. The
+summariser is not told a limit. FORK.md §62.
 
 **A5. The skill's pages survive compaction.** *Checked.* Only a `SKILL.md` read is
 captured, and it comes back as one line of name, description and path, under a heading
@@ -195,6 +223,12 @@ as the record to re-read.
 config (`config.example.yaml:4094-4099`); switched on, it adds `task_note`,
 `history_search` and `history_read`. Whether switching it on helps a design run was not
 tested.
+
+**Status (2026-12-08):** moved to roadmap item 69. Switched on for every run it breaks the
+first critical check (a fresh Double Plus Ultracode request goes past
+`FIXED_REQUEST_ALLOWANCE_TOKENS`) and adds about 770 tokens to every cloud request; design
+runs alone need an extension hook that adds tools to one run, which does not exist; and
+whether it helps needs item 69's bench. It is revisited there after A1, A3 and A4.
 
 Roadmap item 70 (old tool results masked, not summarised) is written for 32K local models
 and is off above a configured window, so it helps a cloud design run only if that window

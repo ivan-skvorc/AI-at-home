@@ -85,12 +85,12 @@ External: Ollama daemon (/api/tags, /api/show)
 Tests: backend/tests/test_sync_ollama_models.py, backend/tests/test_ollama_lifecycle.py, backend/tests/test_docker_ollama_sync.py, backend/tests/test_context_fit_critical.py
 
 ### API-key model auto-config
-What: a cloud API key in .env uncomments the matching model block in config.yaml on the next launch, one flagship per lab plus a routed OpenRouter set.
+What: a cloud API key in .env uncomments the matching model block in config.yaml on the next launch, one flagship per lab plus a routed OpenRouter set; a block declares `context_window` only where a source gives it, identically in both synced sources.
 Entry points: launch-time sync, python3 scripts/sync-api-key-models.py
 Files: scripts/sync-api-key-models.py, config.example.yaml, scripts/wizard/providers.py
 Data: writes the models: block of config.yaml
 External: none (keys are only detected)
-Tests: backend/tests/test_sync_api_key_models.py, backend/tests/test_config_integrity.py
+Tests: backend/tests/test_sync_api_key_models.py, backend/tests/test_config_integrity.py, backend/tests/test_audit_models.py, backend/tests/test_setup_wizard.py
 
 ### Subscription models
 What: connect a ChatGPT plan in the browser, sign in to Grok with a device code or add a Kimi Code key; the plan's models populate the picker, with encrypted server-side credentials.

@@ -1922,8 +1922,8 @@ written beside your upload. Nothing to configure.
 Ollama does not reject a prompt longer than the model's `num_ctx`: it cuts it to
 fit and keeps the most recent part, so the system prompt, the tool rules and your
 question are the first things lost — and the model goes on to answer whatever is
-left. The per-result caps above leave the *sum* unbounded, and the default
-compaction trigger (32,000 tokens) is the whole window of a synced Ollama model.
+left. The per-result caps above leave the *sum* unbounded, and the compaction
+trigger used to be a fixed 32,000 tokens, the whole window of a synced Ollama model.
 
 **Before every model call the whole request is now measured** — system prompt,
 tool schemas and conversation — against the window of the model serving it, for
@@ -1948,14 +1948,17 @@ whatever `skills.deferred_discovery` and `tool_search.enabled` say. On a synced
 Flash and 11.8K in Double Plus Ultracode, leaving 10–15K for the conversation;
 before, Double Plus Ultracode left 74. Compaction also fires earlier: below what
 the guard leaves after those fixed tokens — 10,118 tokens on a synced 32K model —
-and at half the prompt space on larger ones, with the configured
-`summarization.trigger` token count as the ceiling.
+and at half the prompt space on larger ones, up to the `summarization.trigger`
+token count. That ceiling is 150,000 by default, which a 500K or 1M cloud window
+reaches once its model entry declares `context_window` (the stock Claude Opus
+5.5, Sonnet 5.5, Grok 4.7 and Grok 4.3 entries do); a model whose window is
+unknown compacts at 32,000 tokens at most.
 
 **Limits.** The size is estimated, not tokenized: about four characters per token
 for English and about one token per character for Chinese or Japanese, with a 10%
 margin for JSON-heavy tool schemas. A model whose window is unknown — no
-`num_ctx`, no `context_window` in `config.yaml` — behaves exactly as before.
-Nothing to configure.
+`num_ctx`, no `context_window` in `config.yaml` — is not measured, and compacts
+at 32,000 tokens at most. Nothing to configure.
 
 ## Measuring Mission Drift on a Large Document
 

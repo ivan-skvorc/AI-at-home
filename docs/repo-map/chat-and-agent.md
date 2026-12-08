@@ -200,12 +200,12 @@ External: none
 Tests: backend/tests/test_system_prompt_store.py, backend/tests/test_system_prompt_router.py, backend/tests/test_lead_agent_prompt.py, frontend/tests/unit/core/system-prompt/api.test.ts
 
 ### No request bigger than the window
-What: every model call is measured against the serving model's window; the oldest tool results are dropped, long histories summarized or compacted, and tool output budgeted so a local 32K model still answers.
+What: every model call is measured against the serving model's window; the oldest tool results are dropped, long histories summarized or compacted (from half the prompt space up to 150,000 tokens, at 32,000 at most when the window is unknown, keeping at most half the trigger), the summary shown whole up to 32,000 characters on a large window, and tool output budgeted so a local 32K model still answers.
 Entry points: every model call, manual context compaction, the context usage badge
-Files: backend/packages/harness/deerflow/agents/middlewares/context_window_guard_middleware.py, backend/packages/harness/deerflow/agents/middlewares/summarization_middleware.py, backend/packages/harness/deerflow/agents/middlewares/tool_output_budget_middleware.py, backend/packages/harness/deerflow/runtime/context_compaction.py, backend/packages/harness/deerflow/utils/context_budget.py, backend/app/gateway/context_usage.py, frontend/src/components/workspace/context-usage-badge.tsx
+Files: backend/packages/harness/deerflow/agents/middlewares/context_window_guard_middleware.py, backend/packages/harness/deerflow/agents/middlewares/summarization_middleware.py, backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py, backend/packages/harness/deerflow/agents/middlewares/tool_output_budget_middleware.py, backend/packages/harness/deerflow/runtime/context_compaction.py, backend/packages/harness/deerflow/utils/context_budget.py, backend/app/gateway/context_usage.py, frontend/src/components/workspace/context-usage-badge.tsx
 Data: checkpoints (summaries)
 External: LLM providers (summarization)
-Tests: backend/tests/test_context_fit_critical.py, backend/tests/test_context_overflow_guard.py, backend/tests/test_summarization_middleware.py, backend/tests/test_context_compaction.py, backend/tests/test_tool_output_budget_middleware.py, frontend/tests/unit/components/workspace/context-usage-badge.test.ts
+Tests: backend/tests/test_context_fit_critical.py, backend/tests/test_context_overflow_guard.py, backend/tests/test_summarization_middleware.py, backend/tests/test_durable_context_middleware.py, backend/tests/test_context_compaction.py, backend/tests/test_tool_output_budget_middleware.py, frontend/tests/unit/components/workspace/context-usage-badge.test.ts
 
 ### Internet switch
 What: a globe on the composer takes this conversation offline: search, fetch, browser control, MCP and external agents are left out of the run, and subagents inherit it.

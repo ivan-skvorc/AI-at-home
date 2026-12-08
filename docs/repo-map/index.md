@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 1, "roadmap item 79, CAD fixes, and the list it points to in docs/cad-parity-fixes.md"
+Synced by change cycle: 2026-12-08, level 1, "item 79 compaction: the trigger follows a large window, a tokens keep, sourced model windows, the summary shown whole on a large window"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -262,6 +262,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/agents/middlewares/context_window_guard_middleware.py` | No request bigger than the window |
 | `backend/packages/harness/deerflow/agents/middlewares/deferred_tool_filter_middleware.py` | MCP servers |
 | `backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py` | Delegate to subagents |
+| `backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py` | Chat with the agent, No request bigger than the window |
 | `backend/packages/harness/deerflow/agents/middlewares/deviation_monitor_judge.py` | Deviation monitor |
 | `backend/packages/harness/deerflow/agents/middlewares/deviation_monitor_middleware.py` | Deviation monitor |
 | `backend/packages/harness/deerflow/agents/middlewares/folder_ledger_middleware.py` | Conversation files and shared folders |

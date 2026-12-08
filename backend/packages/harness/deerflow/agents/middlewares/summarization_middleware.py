@@ -1270,38 +1270,48 @@ def _drop_unusable_fraction_clauses(
 
 
 # Share of the run model's prompt space past which compaction fires (fork,
-# roadmap item 34). Half, not most: the trigger counts messages only, while the
+# roadmap item 34). Half, not most: on a route whose replies carry a usage total
+# tagged with the model's own provider the trigger compares that whole-request
+# total, and elsewhere LangChain's estimate counts the messages only, while the
 # system prompt and the bound tool schemas (~10K tokens for the default tool
 # set) ride on every request outside that count.
 COMPACTION_TRIGGER_SHARE = 0.5
 # A window too small to hold the stock request at all still compacts at a
 # usable size rather than on every turn.
 MIN_COMPACTION_TRIGGER_TOKENS = 1_024
+# Ceiling for a run model whose window is unknown (no ``num_ctx``, no declared
+# ``context_window``, no provider profile). The shipped trigger is sized for a
+# declared large window; an undeclared one may be a 32K model (roadmap item 79).
+UNKNOWN_WINDOW_TRIGGER_TOKENS = 32_000
 
 
 def _clamp_token_triggers_to_window(trigger: Any, run_model: Any, app_config: Any) -> Any:
     """Lower absolute ``tokens`` triggers to fire before the run model's window fills.
 
-    The shipped ``tokens: 32000`` is the *whole* window of a synced Ollama entry,
-    so compaction fired only after the request had already overflowed. The
-    configured value stays a ceiling, never a floor: a cloud window keeps it,
-    and an unknown window leaves every clause as configured.
+    The configured value stays a ceiling, never a floor: a known window lowers
+    it to half its prompt space, so a declared 1M window compacts at the
+    configured value and a 200K one below it. An unknown window lowers it to
+    ``UNKNOWN_WINDOW_TRIGGER_TOKENS``, because a value sized for a 1M window
+    would overflow a 32K model nobody declared.
 
     On a small window half the prompt space is not low enough: the context
     guard refuses at ``REQUEST_FIT_SHARE`` of it, and the system prompt and tool
-    schemas — outside this message count — take up to
-    ``FIXED_REQUEST_ALLOWANCE_TOKENS``. A trigger above what is left never
-    fires, and a long text-only chat is refused instead of compacted.
+    schemas take up to ``FIXED_REQUEST_ALLOWANCE_TOKENS``. A trigger above what
+    is left never fires, and a long text-only chat is refused instead of
+    compacted.
     """
     from deerflow.utils.context_budget import FIXED_REQUEST_ALLOWANCE_TOKENS, REQUEST_FIT_SHARE, resolve_context_budget
 
-    budget = resolve_context_budget(run_model, app_config)
-    if budget is None or trigger is None:
+    if trigger is None:
         return trigger
-    ceiling = int(budget.prompt_tokens * COMPACTION_TRIGGER_SHARE)
-    if budget.is_small:
-        ceiling = min(ceiling, int(budget.prompt_tokens * REQUEST_FIT_SHARE) - FIXED_REQUEST_ALLOWANCE_TOKENS)
-    ceiling = max(MIN_COMPACTION_TRIGGER_TOKENS, ceiling)
+    budget = resolve_context_budget(run_model, app_config)
+    if budget is None:
+        ceiling = UNKNOWN_WINDOW_TRIGGER_TOKENS
+    else:
+        ceiling = int(budget.prompt_tokens * COMPACTION_TRIGGER_SHARE)
+        if budget.is_small:
+            ceiling = min(ceiling, int(budget.prompt_tokens * REQUEST_FIT_SHARE) - FIXED_REQUEST_ALLOWANCE_TOKENS)
+        ceiling = max(MIN_COMPACTION_TRIGGER_TOKENS, ceiling)
 
     def clamp(clause: Any) -> Any:
         if isinstance(clause, tuple) and len(clause) == 2 and clause[0] == "tokens" and isinstance(clause[1], int) and clause[1] > ceiling:
@@ -1309,6 +1319,29 @@ def _clamp_token_triggers_to_window(trigger: Any, run_model: Any, app_config: An
         return clause
 
     return [clamp(clause) for clause in trigger] if isinstance(trigger, list) else clamp(trigger)
+
+
+def _is_token_count(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _clamp_token_keep_to_trigger(keep: tuple[str, int | float], trigger: Any) -> tuple[str, int | float]:
+    """Keep at most half the lowest effective ``tokens`` trigger.
+
+    A ``tokens`` keep at or above the history it is applied to gives a cutoff
+    of 0, so a keep at or above the trigger lets compaction fire and remove
+    nothing. Half of it leaves the other half to summarise. An operator's lower
+    keep stays, and a ``messages`` or ``fraction`` keep is never touched
+    (roadmap item 79).
+    """
+    if not (isinstance(keep, tuple) and len(keep) == 2 and keep[0] == "tokens" and _is_token_count(keep[1])):
+        return keep
+    clauses = trigger if isinstance(trigger, list) else ([] if trigger is None else [trigger])
+    token_triggers = [clause[1] for clause in clauses if isinstance(clause, tuple) and len(clause) == 2 and clause[0] == "tokens" and _is_token_count(clause[1])]
+    if not token_triggers:
+        return keep
+    ceiling = max(MIN_COMPACTION_TRIGGER_TOKENS, int(min(token_triggers)) // 2)
+    return ("tokens", ceiling) if keep[1] > ceiling else keep
 
 
 def create_summarization_middleware(
@@ -1399,6 +1432,7 @@ def create_summarization_middleware(
     # reached only when the model's capacity is genuinely unknown.
     trigger, keep_tuple, has_usable_trigger = _drop_unusable_fraction_clauses(anchor_model, trigger, keep or config.keep.to_tuple())
     trigger = _clamp_token_triggers_to_window(trigger, anchor_model, resolved_app_config)
+    keep_tuple = _clamp_token_keep_to_trigger(keep_tuple, trigger)
     if not has_usable_trigger:
         logger.warning(
             "Every configured summarization trigger is fraction-based but run model %r "

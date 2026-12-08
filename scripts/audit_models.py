@@ -84,6 +84,8 @@ class BundledModel:
     promo_output_per_million: float | None
     source: str
     discount_until: object | None = None
+    # The declared window, which sets when compaction starts for the model.
+    context_window: int | None = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +133,8 @@ def _entry_to_model(provider: str, entry: dict, source: str) -> BundledModel | N
         except (TypeError, ValueError):
             return None
 
+    window = _num(entry, "context_window")
+
     return BundledModel(
         provider=provider,
         name=str(name),
@@ -142,6 +146,7 @@ def _entry_to_model(provider: str, entry: dict, source: str) -> BundledModel | N
         promo_output_per_million=_num(discount, "output") if discount else _num(legacy, "promo_output_per_million"),
         discount_until=discount.get("until") if discount else None,
         source=source,
+        context_window=int(window) if window is not None else None,
     )
 
 
@@ -223,7 +228,7 @@ def parse_marker_blocks(text: str) -> list[BundledModel]:
         if in_pricing in {"price", "discount"} and key in {"currency", "input", "output", "cache_hit", "until"}:
             entry.setdefault(in_pricing, {})[key] = value
             continue
-        if key in {"name", "display_name", "model"}:
+        if key in {"name", "display_name", "model", "context_window"}:
             in_pricing = None
             entry.setdefault(key, value)
         else:
@@ -575,6 +580,9 @@ def check_source_parity(config_entries: Iterable[BundledModel], wizard_entries: 
             problems.append(f"slug {entry.slug!r} vs {other.slug!r}")
         if _differs(entry.input_per_million, other.input_per_million) or _differs(entry.output_per_million, other.output_per_million):
             problems.append(f"price ${entry.input_per_million}/{entry.output_per_million} vs ${other.input_per_million}/{other.output_per_million}")
+        if entry.context_window != other.context_window:
+            # A declared window sets when compaction starts (summarization.trigger).
+            problems.append(f"context_window {entry.context_window} vs {other.context_window}")
         if problems:
             findings.append(
                 Finding(

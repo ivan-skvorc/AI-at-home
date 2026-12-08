@@ -566,6 +566,9 @@ def build_middlewares(
             # middleware under the shared chain token.
             skill_authorization=skill_authorization,
             entry_decisions_owner_token=slash_source_owner_token,
+            # Resolves the serving model's window, which sets how much of the
+            # summary the model is shown.
+            app_config=resolved_app_config,
         )
     )
 
