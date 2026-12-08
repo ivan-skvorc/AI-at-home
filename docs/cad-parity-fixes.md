@@ -88,9 +88,9 @@ measurement.
 | A1 | Compaction starts at a share of a large window, not at 32,000 | Config and a pinned test | Landed in part (2026-12-08): stock windows with a source; the rest after a model audit |
 | B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Checked in part |
 | F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Checked |
-| D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Checked; landed 2026-12-08 (`cadkit.py` only, the card unchanged) |
+| D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
 | B2 | A viewed render stays in the conversation | Middleware | Checked in part |
-| E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Checked; landed 2026-12-08 (without the parse pass) |
+| E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
 | C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Checked; the fix needs a live check |
 | G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Checked |
 | G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
@@ -370,7 +370,7 @@ Python over the meshes cadkit already loads. A new figure layout changes the car
 in the same change (FORK.md §58). `sections.png` is the more reliable of the two pictures
 today and stays.
 
-**Status (2026-12-08):** landed in this PR: a numpy scanline depth buffer over the meshes
+**Status (2026-12-08):** landed in #194: a numpy scanline depth buffer over the meshes
 cadkit measured, with edges at body changes, folds over 30 degrees and depth steps, Lambert
 shading, orthographic front, right and top views titled with their directions and a scale
 bar per panel; `guide.pdf` and `study`'s `compare.png` draw the same picture. OpenSCAD's
@@ -421,7 +421,7 @@ At roughly 10 turns a cycle that is what spends the step budget (G1) and fills t
 one report cuts a cycle to about three turns. Roadmap item 78 already moves the parse pass
 into `render`; this goes further in the same direction as FORK.md §61.
 
-**Status (2026-12-08):** landed in this PR as `cadkit.py cycle`: render with the print
+**Status (2026-12-08):** landed in #194 as `cadkit.py cycle`: render with the print
 layout, then spec, check with stability, views and print on the new version, a header per
 stage, one verdict line and the worst stage's exit status; the skill and the design brief
 run it. Correction: item 78 is not built, so `render` does not run the parse pass, and
@@ -568,7 +568,7 @@ folder has no report. When one body passes 600 seconds and the command survives,
 says "lower $fn or simplify", which teaches the model to drop fillets. E2 comes first;
 then limits for the CAD image, and bodies rendered side by side. No render was run.
 
-**Status (2026-12-08):** partly landed in this PR: bodies render side by side, as many as
+**Status (2026-12-08):** partly landed in #194: bodies render side by side, as many as
 the container's CPU quota allows (2 by default, at most 4, one with Manifold), a body the
 memory cap kills is rendered again alone, the timeout message says to keep the feature,
 and `cycle` prints and flushes each stage, so a shell timeout keeps what finished. The
