@@ -532,8 +532,9 @@ check that the file changed since it was read is the part to keep.
 
 **Status (2026-12-08):** landed in this PR: a successful overwrite or `str_replace` stamps
 the version it wrote, an edit's mark counts only while the read or overwrite it was made
-on is still in the messages, and an append never stamps. Both tool descriptions now say a
-ranged read is enough and the model's own edits keep it current, in shorter text. Of two
+on is still in the messages, and an append never stamps. Both full tool descriptions now
+say a ranged read is enough and the model's own edits keep it current, in shorter text; the
+short `str_replace` form a 32K model gets ends before that clause, as before. Of two
 edits to one file in one turn only the first still lands, but the other goes through next
 turn without a read; `cat` and `grep` still do not open the gate (FORK.md §62).
 
