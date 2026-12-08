@@ -5218,7 +5218,8 @@ leaves after those fixed tokens — 10,118 on a synced 32K entry, not 12,288.
 window used to keep the shipped 32,000, the whole window of a synced 32K entry, so
 a design run on a 1M-token model compacted around its first render. The shipped
 trigger is now 150,000, which a declared 500K or 1M window reaches; a 200K window
-gets 95,904 and a 128K local one 61,440. A window the clamp cannot resolve (no
+gets half its prompt space (95,904 with an 8,192-token reply reserve) and a 128K
+local one 61,440. A window the clamp cannot resolve (no
 `num_ctx`, no declared `context_window`, no provider profile) is held to
 `UNKNOWN_WINDOW_TRIGGER_TOKENS`, 32,000, because a value sized for a 1M window would
 overflow a 32K model nobody declared. The shipped `keep` is 30,000 tokens, not ten
@@ -5237,7 +5238,8 @@ value, and a `messages` or `fraction` keep, are left alone. Decisions to keep:
   left undeclared on purpose: a prompt past 100K bills five times as much, and a
   150,000 trigger would make that tier routine.
 - **Migration 81 rewrites only the exact shipped trigger and keep**, line by line,
-  so comments survive. Model entries get no migration, as the bundle never rewrites
+  so comments survive, and the keep only under a `tokens` trigger, the only kind
+  that lowers it. Model entries get no migration, as the bundle never rewrites
   them: an existing install's stock cloud entry compacts at 32,000 until it gains
   the one `context_window` line, by hand or by re-installing the bundle.
 - **A local window above 64K of prompt** rises from 32,000 to half its prompt

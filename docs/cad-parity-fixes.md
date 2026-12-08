@@ -187,7 +187,7 @@ a large window.
 **Status (2026-12-08):** landed in this PR. The stock keep is 30,000 tokens, lowered to half
 the lowest effective token trigger (16,000 on an unknown window, 5,059 on a synced 32K
 entry), so a tokens keep can never cover the whole history and stop compaction; migration
-81 moves only the exact shipped `messages: 10`. FORK.md §45.
+81 moves only the exact shipped `messages: 10`, and only under a `tokens` trigger. FORK.md §45.
 
 **A4. The summary is not cut in the middle.** *Checked.* The model sees the summary only
 through `DurableContextMiddleware`, cut to 6,000 characters: the first 4,000, "...", the

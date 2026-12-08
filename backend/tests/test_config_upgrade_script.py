@@ -812,9 +812,8 @@ class TestStockCompactionMigration:
         [
             ("      value: 32000\n", "      value: 40000\n"),
             ("      value: 32000\n", "      value: 32000\n    - type: messages\n      value: 50\n"),
-            ("    - type: tokens\n      value: 32000\n", "    - type: messages\n      value: 32000\n"),
         ],
-        ids=["another-value", "two-clauses", "another-type"],
+        ids=["another-value", "two-clauses"],
     )
     def test_a_trigger_the_user_chose_is_left_alone(self, tmp_path, old, new):
         original = self.STOCK.replace(old, new)
@@ -824,6 +823,40 @@ class TestStockCompactionMigration:
         # Everything up to the keep is byte-identical; the stock keep still moves.
         assert upgraded[: upgraded.index("  keep:")] == original[: original.index("  keep:")].replace("config_version: 80", "config_version: 81")
         assert yaml.safe_load(upgraded)["summarization"]["keep"] == {"type": "tokens", "value": 30000}
+
+    @pytest.mark.parametrize(
+        "clause",
+        ["    - type: messages\n      value: 50\n", "    - type: fraction\n      value: 0.8\n"],
+        ids=["messages", "fraction"],
+    )
+    def test_the_stock_keep_stays_where_no_token_trigger_bounds_it(self, tmp_path, clause):
+        """Only a ``tokens`` trigger lowers a ``tokens`` keep (``_clamp_token_keep_to_trigger``).
+
+        Under a messages or fraction trigger, 30,000 tokens can cover a 32K
+        model's whole history: compaction fires, removes nothing, and the chat
+        is refused. Ten messages always leave something to summarise.
+        """
+        original = self.STOCK.replace("    - type: tokens\n      value: 32000\n", clause)
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert upgraded == original.replace("config_version: 80", "config_version: 81")
+
+    def test_a_config_make_setup_wrote_moves_too(self, tmp_path):
+        """``make setup`` writes the example through ``yaml.safe_dump``, which puts list items at their key's indent."""
+        data = yaml.safe_load(self.STOCK)
+        original = yaml.safe_dump(data, default_flow_style=False, allow_unicode=True, sort_keys=False)
+        assert "  trigger:\n  - type: tokens\n    value: 32000\n" in original
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        before, after = original.splitlines(keepends=True), upgraded.splitlines(keepends=True)
+        assert [(a, b) for a, b in zip(before, after, strict=True) if a != b] == [
+            ("config_version: 80\n", "config_version: 81\n"),
+            ("    value: 32000\n", "    value: 150000\n"),
+            ("    type: messages\n", "    type: tokens\n"),
+            ("    value: 10\n", "    value: 30000\n"),
+        ]
 
     @pytest.mark.parametrize(
         ("old", "new"),

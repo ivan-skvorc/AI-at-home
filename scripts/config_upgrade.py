@@ -350,6 +350,10 @@ def _child_block(lines: list[str], section: re.Pattern[str], key: str) -> tuple[
         if child_indent is None:
             child_indent = indent
         if indent == child_indent:
+            # ``yaml.safe_dump`` (``make setup``) writes a list at its key's own
+            # indent: those items belong to the open key, not to a new sibling.
+            if first is not None and (stripped == "-" or stripped.startswith(("- ", "-\t"))):
+                continue
             if first is not None:
                 return first, i
             if re.match(rf"{re.escape(key)}:([ \t]|$)", stripped):
@@ -384,7 +388,10 @@ def raise_stock_compaction(raw_text: str) -> tuple[str, list[str]]:
     """Move the exact shipped ``summarization`` trigger and keep to the values that follow a large window.
 
     The trigger changes only when it is the one ``tokens: 32000`` clause the
-    example shipped; the keep only when it is ``messages: 10``. Each change is
+    example shipped; the keep only when it is ``messages: 10`` and the trigger
+    has a ``tokens`` clause, the only kind that lowers a ``tokens`` keep: under
+    a messages or fraction trigger 30,000 tokens can cover a small window's
+    whole history, and compaction would remove nothing. Each change is
     the value on its own line (and the shipped comment above it), so the rest
     of the file is byte-identical. A layout the lines cannot be found in, such
     as a flow mapping, is left alone: that install keeps today's values.
@@ -406,7 +413,9 @@ def raise_stock_compaction(raw_text: str) -> tuple[str, list[str]]:
             _rewrite_stock_comment(lines, block, _OLD_TRIGGER_COMMENT, f"# Trigger when token count reaches {_NEW_TRIGGER_TOKENS}: a ceiling the model's window lowers (see config.example.yaml)")
             changes.append(f"summarization.trigger: tokens 32000 -> {_NEW_TRIGGER_TOKENS} (a ceiling: a model with no declared window still compacts at 32,000)")
 
-    if summarization.get("keep") == _OLD_STOCK_KEEP:
+    clauses = trigger if isinstance(trigger, list) else [trigger]
+    has_token_trigger = any(isinstance(clause, dict) and clause.get("type") == "tokens" for clause in clauses)
+    if summarization.get("keep") == _OLD_STOCK_KEEP and has_token_trigger:
         block = _child_block(lines, _SUMMARIZATION_KEY, "keep")
         if block is not None:
             candidate = list(lines)

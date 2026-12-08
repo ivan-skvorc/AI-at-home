@@ -244,7 +244,8 @@ max_recursion_limit: 1000
 #   built-in profile, so without `context_window` a fraction trigger degrades
 #   (dropped with a warning) instead of crashing the agent build. It also sets
 #   when compaction starts: half the prompt space, up to the `tokens` value of
-#   `summarization.trigger`; without it a model compacts at 32,000 tokens at most.
+#   `summarization.trigger`; without it (or an Ollama `num_ctx`, or a provider
+#   profile) a model compacts at 32,000 tokens at most.
 # Leave `context_window` unset if the provider limit is unknown; the percentage
 # will not render. Verify configured values against the provider's model docs.
 #
