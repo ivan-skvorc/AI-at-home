@@ -210,13 +210,15 @@ model_routing:
 # ============================================================================
 # Recursion Limits — the server default and the ceiling values are clamped to
 # ============================================================================
-# A run's recursion_limit caps the number of LangGraph super-steps (each is at
-# least one LLM call). Clients may override this default per request; invalid
-# or non-positive client values fall back to it.
+# A run's recursion_limit caps the number of LangGraph super-steps: one per
+# graph node run, so one model turn with its tool calls costs 16 to 19 of them
+# on the stock lead agent and 1000 buy about 51 to 61 turns (measured
+# 2026-12-08). Clients may override this default per request; invalid or
+# non-positive client values fall back to it.
 #
 # 250, not upstream's 100: long clone-and-iterate agent sessions (many bash /
-# read_file / write_file / str_replace turns, each a super-step) abort mid-task
-# with GraphRecursionError under a lower cap.
+# read_file / write_file / str_replace turns) abort mid-task with
+# GraphRecursionError under a lower cap.
 # Settings → Run limits (admin) can replace this from the UI without editing
 # this file; the UI's value wins until reset there (FORK.md §46).
 recursion_limit: 250

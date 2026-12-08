@@ -20,7 +20,7 @@
         },
         {
           "title": "每个设计记住自己的模型，完整保留对话",
-          "description": "输入框下方是聊天使用的模型、模式和推理强度选择器。每个设计会记住上一次发送消息时使用的选择，重新打开时恢复；新建设计沿用你最近一次的选择。两个设计可以同时用不同的模型运行。设计的整段对话都会保留，点击对话顶部的“显示更早的消息”可以加载更早的消息。"
+          "description": "输入框下方是聊天使用的模型、模式和推理强度选择器。每个设计会记住上一次发送消息时使用的选择，重新打开时恢复；新建设计沿用你最近一次的选择，但若上次用的是 Flash，则以该模型的默认模式打开。两个设计可以同时用不同的模型运行。设计的整段对话都会保留，点击对话顶部的“显示更早的消息”可以加载更早的消息。"
         },
         {
           "title": "导出文件",
@@ -59,7 +59,7 @@
         },
         {
           "title": "Each design keeps its own model and its whole conversation",
-          "description": "Below the message box are the chat's own model, mode and reasoning-effort pickers. Each design remembers what its last message was sent with and reopens on it; a new design starts from your most recent choice. Two designs can run side by side on different models. A design's whole conversation is kept: Show earlier messages at the top of the conversation loads older ones."
+          "description": "Below the message box are the chat's own model, mode and reasoning-effort pickers. Each design remembers what its last message was sent with and reopens on it; a new design starts from your most recent choice, except that one sent in Flash opens in the model's default mode. Two designs can run side by side on different models. A design's whole conversation is kept: Show earlier messages at the top of the conversation loads older ones."
         },
         {
           "title": "Export the files",

@@ -141,12 +141,16 @@ def _workflow_additions(mode: str, shared_workspace: str = "off") -> tuple[list[
     return notes, tools
 
 
-def _assemble(mode: str, model_name: str = MODEL_NAME) -> dict:
-    """Build the real lead agent and return what it handed ``create_agent``."""
+def _assemble(mode: str, model_name: str = MODEL_NAME, context: dict | None = None) -> dict:
+    """Build the real lead agent and return what it handed ``create_agent``.
+
+    The mode's flags come from *context* when given (a design run's), else from ``MODES``.
+    """
     import deerflow.agents.lead_agent.agent as lead
 
     captured: dict = {}
     real_create_agent = lead.create_agent
+    flags = {key: (MODES[mode] if context is None else context)[key] for key in MODES[mode]}
 
     def capture(**kwargs):
         captured.update(kwargs)
@@ -155,20 +159,21 @@ def _assemble(mode: str, model_name: str = MODEL_NAME) -> dict:
     original = lead.create_agent
     lead.create_agent = capture
     try:
-        lead.assemble_lead_agent({"configurable": {"model_name": model_name, "thread_id": f"critical-{mode}", **MODES[mode]}, "metadata": {}})
+        lead.assemble_lead_agent({"configurable": {"model_name": model_name, "thread_id": f"critical-{mode}", **flags}, "metadata": {}})
     finally:
         lead.create_agent = original
     return captured
 
 
-def _fresh_request(mode: str, shared_workspace: str = "off", workflow_brief: bool = True) -> ModelRequest:
+def _fresh_request(mode: str, shared_workspace: str = "off", workflow_brief: bool = True, context: dict | None = None) -> ModelRequest:
     """The first model request of a new chat in *mode*, as the context guard receives it.
 
     ``workflow_brief=False`` leaves the Ultracode brief out but keeps the workflow
     tools: a run whose context carries no workflows options (a CAD design run) gets
-    the mode's flags without the brief.
+    the mode's flags without the brief. *context* is a run context whose flags
+    replace the mode's (a design run's, from ``_design_run_context``).
     """
-    captured = _assemble(mode)
+    captured = _assemble(mode, context=context)
     system = [captured["system_prompt"]]
     tools = list(captured["tools"])
     for middleware in captured["middleware"]:
@@ -309,6 +314,30 @@ def _with_container_bash(request: ModelRequest) -> ModelRequest:
     return request if "bash" in names else request.override(tools=[*request.tools, bash_tool])
 
 
+#: The workflows options an Ultracode mode's composer sends, as _workflow_additions renders them.
+WORKFLOWS_OPTIONS = {"max_agents": 256, "max_parallel": 16, "max_minutes": 240}
+
+
+def _design_run_context(mode: str, *, detail: bool = False, workflows: bool = False) -> dict:
+    """The run context the Designs page's prompt action starts a design run of thread ``design-<mode>`` with.
+
+    The page sends the composer's flags for *mode* and, in an Ultracode mode, the
+    workflows options; the extension's own ``design_run_context`` checks them and
+    sets what it owns (the cad-design option, the shown folder, plan mode off), so
+    these tests measure the flags a design run really gets, not the chat's.
+    """
+    from deerflow_extension_cad_design.actions import design_run_context
+
+    raw: dict = {"mode": mode, **MODES[mode]}
+    if workflows:
+        raw["plugin_options"] = {"community.workflows": {"mode": mode, **WORKFLOWS_OPTIONS}}
+    return {"thread_id": f"design-{mode}", **design_run_context(raw, "a" * 32, detail=detail)}
+
+
+def _tool_names(request: ModelRequest) -> set:
+    return {getattr(tool, "name", None) or tool.get("function", {}).get("name") for tool in request.tools}
+
+
 def _through(placed, request: ModelRequest, context: dict) -> ModelRequest:
     """What the contribution hands on for *request* on a run with *context*.
 
@@ -344,29 +373,26 @@ def test_the_cad_design_page_adds_nothing_outside_a_design_run(stock_config, mod
 
 @pytest.mark.parametrize("mode", list(MODES))
 def test_a_cad_design_run_fits_in_every_mode(stock_config, mode):
-    # A design run's context comes from the page's prompt action: the mode's flags, the
-    # cad-design option and other plugins' options, the workflows options of an Ultracode mode
-    # among them (the extension's test_actions.py), so the Ultracode brief can ride a design
-    # run. This case leaves it out: it measures the setup line's form on the stock config's
-    # host-local provider, which runs no per-thread container and binds no bash.
-    # test_a_detailed_cad_design_run_fits_in_every_mode measures container mode, with the
-    # workflows brief and tools on for the Ultracode modes.
+    # A design run's context comes from the page's prompt action (_design_run_context): the
+    # mode's flags with plan mode off, the cad-design option and other plugins' options, the
+    # workflows options of an Ultracode mode among them (the extension's test_actions.py), so
+    # the Ultracode brief can ride a design run. This case leaves it out: it measures the setup
+    # line's form on the stock config's host-local provider, which runs no per-thread container
+    # and binds no bash. test_a_detailed_cad_design_run_fits_in_every_mode measures container
+    # mode, with the workflows brief and tools on for the Ultracode modes.
     from deerflow_extension_cad_design.notes import DESIGN_BRIEF, NO_CONTAINER
 
     placed = _cad_design_additions()
-    thread = f"design-{mode}"
-    placed.middleware.store.create_design("critical", "a" * 32, "Bracket", thread)
-    request = _fresh_request(mode, workflow_brief=False)
-    context = {"thread_id": thread, "plugin_options": {"cad-design": {"design_id": "a" * 32}}, **MODES[mode]}
+    context = _design_run_context(mode)
+    placed.middleware.store.create_design("critical", "a" * 32, "Bracket", context["thread_id"])
+    request = _fresh_request(mode, workflow_brief=False, context=context)
     sent = _through(placed, request, context)
     assert sent.system_message.content.endswith(DESIGN_BRIEF + "\n\n" + NO_CONTAINER), "the design brief did not render"
     assert sent.tools == request.tools
+    # A design run never runs in plan mode (item 79 G5): no to-do tool or section rides it.
+    assert "write_todos" not in _tool_names(sent) and "<todo_list_system>" not in sent.system_message.content
     fixed = _fixed_tokens(sent)
     assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"{mode}: a CAD design run costs ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
-
-
-#: The workflows options an Ultracode mode's composer sends, as _workflow_additions renders them.
-WORKFLOWS_OPTIONS = {"max_agents": 256, "max_parallel": 16, "max_minutes": 240}
 
 
 @pytest.mark.parametrize("mode", list(MODES))
@@ -377,36 +403,36 @@ def test_a_detailed_cad_design_run_fits_in_every_mode(stock_config, mode):
     detailed log's note, bash is bound, and in the Ultracode modes the page
     forwards the workflows options, whose brief and tools ride too. The note
     stays out of those: with the Ultracode brief there is no room for it, so a
-    logged Ultracode run sends exactly what an unlogged one sends.
+    logged Ultracode run sends exactly what an unlogged one sends. The flags are
+    the ones the extension's ``design_run_context`` sends, plan mode off.
 
-    Known gap, measured here and reported: in container mode an Ultracode or
-    Double Plus Ultracode design run with the workflows options is over the
-    allowance already without the note (the design brief plus bash's schema on
-    top of the Ultracode brief). That is the brief's cost, not the log's, so this
-    test pins the log's share there (none) and the fit everywhere the note rides.
+    Known gap, measured here and reported: in container mode a Double Plus
+    Ultracode design run with the workflows options is over the allowance
+    already without the note (the design brief plus bash's schema on top of the
+    Ultracode brief): 12,036 tokens on 2026-12-08. That is the brief's cost, not
+    the log's, so this test pins the log's share there (none) and the fit in
+    every other mode. Ultracode fits since design runs stopped running in plan
+    mode (item 79 G5: 12,208 to 11,911 tokens, with that day's longer brief).
     """
     from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER
 
     placed = _cad_design_additions(container=True)
-    thread = f"design-{mode}"
-    placed.middleware.store.create_design("critical", "a" * 32, "Bracket", thread)
     ultracode = mode in ("ultracode", "double_ultracode")
-    request = _with_container_bash(_fresh_request(mode, workflow_brief=ultracode))
+    context = _design_run_context(mode, detail=True, workflows=ultracode)
+    placed.middleware.store.create_design("critical", "a" * 32, "Bracket", context["thread_id"])
+    request = _with_container_bash(_fresh_request(mode, workflow_brief=ultracode, context=context))
 
-    def design_run(detail: bool) -> ModelRequest:
-        options: dict = {"cad-design": {"design_id": "a" * 32, "detail": True} if detail else {"design_id": "a" * 32}}
-        if ultracode:
-            options["community.workflows"] = {"mode": mode, **WORKFLOWS_OPTIONS}
-        return _through(placed, request, {"thread_id": thread, "plugin_options": options, **MODES[mode]})
-
-    sent = design_run(detail=True)
+    sent = _through(placed, request, context)
     assert sent.tools == request.tools and NO_CONTAINER not in sent.system_message.content
+    assert "write_todos" not in _tool_names(sent) and "<todo_list_system>" not in sent.system_message.content
     if ultracode:
-        plain = design_run(detail=False)
+        plain = _through(placed, request, _design_run_context(mode, workflows=True))
         assert DETAIL_NOTE not in sent.system_message.content, "the note rode beside the Ultracode brief"
         assert sent.system_message.content == plain.system_message.content and sent.system_message.content.endswith(DESIGN_BRIEF)
+    else:
+        assert sent.system_message.content.endswith(DESIGN_BRIEF + "\n\n" + DETAIL_NOTE), "the detailed log's note did not render"
+    if mode == "double_ultracode":
         return
-    assert sent.system_message.content.endswith(DESIGN_BRIEF + "\n\n" + DETAIL_NOTE), "the detailed log's note did not render"
     fixed = _fixed_tokens(sent)
     assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"{mode}: a logged CAD design run costs ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
 

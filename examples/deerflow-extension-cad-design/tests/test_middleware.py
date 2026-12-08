@@ -151,13 +151,26 @@ async def test_without_bash_the_model_is_told_to_send_the_user_to_the_setup(stor
 
 
 def test_the_brief_names_the_fixed_paths_and_stays_short():
-    for text in ("/mnt/user-data/outputs/design", "/mnt/user-data/workspace/design/model.scad", " cycle ", "/mnt/skills/public/cad-modeling/SKILL.md", "report.json"):
+    for text in (
+        "/mnt/user-data/outputs/design",
+        "/mnt/user-data/workspace/design/model.scad",
+        " cycle ",
+        "/mnt/skills/public/cad-modeling/SKILL.md",
+        "report.json",
+        # The requirements, which compaction summarises away from the conversation (item 79 A6).
+        "the requirements in /mnt/user-data/workspace/design/spec.json",
+        # The edit tool the loop detector counts as progress; a bash edit is not (item 79 G2).
+        "in place with str_replace, not bash",
+    ):
         assert text in DESIGN_BRIEF, text
     # 1100 until the brief spelled out the whole command, the path rules and the honest ending;
     # 1510 while it also asked for present_files, which the run's surface claim made needless.
     # cycle (one command for render, spec, check, views and print) made it 24 characters shorter.
+    # 1350 -> 1470 (2026-12-08, item 79 A6, E7, G2): the brief names spec.json, str_replace and
+    # that its absolute paths hold in scripts too, over the lead prompt's relative-path advice;
+    # design runs dropped plan mode at the same time, which saves far more than this costs.
     # backend/tests/test_context_fit_critical.py measures the whole request.
-    assert len(DESIGN_BRIEF) + len(NO_CONTAINER) <= 1350
+    assert len(DESIGN_BRIEF) + len(NO_CONTAINER) <= 1470
 
 
 def test_the_brief_leaves_no_other_folder_to_render_into():
@@ -174,6 +187,8 @@ def test_the_brief_leaves_no_other_folder_to_render_into():
     for rule in (
         "shows only the newest version folder under /mnt/user-data/outputs/design and sees no other folder",
         "absolute paths only",
+        # The lead prompt advises relative paths in scripts whenever bash is bound (item 79 E7).
+        "absolute paths only, in scripts too, whatever the general instructions prefer",
         "`<design>` and cadkit's example `stand` both mean `design` here",
         "`--design` never ends in v<N>",
     ):
@@ -185,7 +200,7 @@ def test_the_brief_leaves_no_other_folder_to_render_into():
 
 
 def test_the_brief_asks_for_an_honest_ending_and_no_presented_file():
-    """A Pro run's to-do reminder pushes the model to say it finished.
+    """Models say they finished when no render reached the folder.
 
     Without a render line for this folder the answer starts "No new version:".
     The brief no longer asks for ``present_files``: a design run names the

@@ -190,9 +190,9 @@ def test_a_new_design_starts_from_the_given_choice_or_the_owners_most_recent(sto
     assert store.create_design("alice", "c" * 32, "Fresh", "thread-3") and store.choice("alice", "c" * 32) is None
     store.set_run("alice", "a" * 32, "run-1", choice=FAST)
     store.set_run("bob", "b" * 32, "run-2", choice=SMART)
-    # Bob's newer choice is his alone.
+    # Bob's newer choice is his alone; Alice's Flash comes over as its model only.
     store.create_design("alice", "d" * 32, "Copy", "thread-4")
-    assert store.choice("alice", "d" * 32) == FAST
+    assert store.choice("alice", "d" * 32) == {"model_name": "qwen3:8b"}
     # The newest record wins within the same second; a rename, which moves the list, does not count.
     store.set_run("alice", "c" * 32, "run-3", choice=SMART)
     store.rename("alice", "a" * 32, "Renamed")
@@ -200,6 +200,32 @@ def test_a_new_design_starts_from_the_given_choice_or_the_owners_most_recent(sto
     assert store.choice("alice", "e" * 32) == SMART
     store.create_design("alice", "f" * 32, "Given", "thread-6", choice={"mode": "ultra"})
     assert store.choice("alice", "f" * 32) == {"mode": "ultra"}
+
+
+def test_a_new_design_does_not_inherit_flash(store):
+    """Flash turns thinking off where the model allows it: one quick design must not set the next.
+
+    Both ways a new design gets its choice (the page's, or the owner's most
+    recent) keep the model and drop Flash's mode and effort, so the page opens
+    it in the model's default mode. Any other mode still carries over whole,
+    and the design that ran in Flash keeps it (item 79 F3).
+    """
+    flash = {"model_name": "qwen3:8b", "mode": "flash", "reasoning_effort": "none", "subagent_model_name": "gpt-4o-mini"}
+    kept = {"model_name": "qwen3:8b", "subagent_model_name": "gpt-4o-mini"}
+    store.create_design("alice", "a" * 32, "Given", "thread-1", choice=flash)
+    assert store.choice("alice", "a" * 32) == kept
+    store.set_run("alice", "a" * 32, "run-1", choice=flash)
+    assert store.choice("alice", "a" * 32) == flash, "the design that ran in Flash keeps it"
+    store.create_design("alice", "b" * 32, "Recent", "thread-2")
+    assert store.choice("alice", "b" * 32) == kept
+    # A Flash choice with nothing else leaves the new design on the page's defaults.
+    store.create_design("alice", "c" * 32, "Bare", "thread-3", choice={"mode": "flash"})
+    assert store.choice("alice", "c" * 32) is None
+    # Pro and its effort carry over, from the page and from the most recent.
+    store.create_design("alice", "d" * 32, "Pro", "thread-4", choice=SMART)
+    assert store.choice("alice", "d" * 32) == SMART
+    store.create_design("alice", "e" * 32, "Pro again", "thread-5")
+    assert store.choice("alice", "e" * 32) == SMART
 
 
 def test_copying_a_choice_leaves_the_source_design_alone(store):

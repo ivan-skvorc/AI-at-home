@@ -8,28 +8,36 @@ instead of repeating it, which also keeps the system message cacheable.
 The page lists one folder, so the brief spells out every path in full: the
 skill and cadkit's help name other folders (``<design>``, ``stand``), and every
 command starts in /mnt/user-data/workspace, so a relative path or another name
-renders where the page never looks. It asks for an answer that starts "No new
-version:" when no render reached the folder, because a Pro run's to-do reminder
-pushes the model to say it finished. It does not ask for ``present_files``: a
-design run names the folder as one the page shows the user itself
-(actions.py, ``SURFACE_PRESENTED_PATHS_CONTEXT_KEY``), so the host's delivery
-check counts a version under it as presented.
+renders where the page never looks. The lead prompt advises relative paths in
+scripts whenever bash is bound, as it is on every design run that can render,
+and the brief can only append, so it says that its rule wins in scripts too.
+It names ``str_replace`` for the edit: the loop detector counts only
+``write_file`` and ``str_replace`` as progress (FORK.md §42), so a model that
+edits through bash looks stuck after a few versions and is told to wrap up.
+It names spec.json beside the working file: compaction summarises the message
+that stated the requirements, and the brief stays in the system message.
+It asks for an answer that starts "No new version:" when no render reached the
+folder, because models say they finished without one (design runs never run in
+plan mode, actions.py, so no to-do reminder adds to it). It does not ask for
+``present_files``: a design run names the folder as one the page shows the user
+itself (actions.py, ``SURFACE_PRESENTED_PATHS_CONTEXT_KEY``), so the host's
+delivery check counts a version under it as presented.
 """
 
 from __future__ import annotations
 
-from .constants import FOLDER, WORKING_FILE
+from .constants import FOLDER, SPEC_FILE, WORKING_FILE
 
 #: cadkit as the cad-modeling skill installs it in the CAD container.
 CADKIT = "/mnt/skills/public/cad-modeling/scripts/cadkit.py"
 
 DESIGN_BRIEF = f"""## Design page
 This conversation is a design on the user's Designs page, which shows only the newest version folder under {FOLDER} and sees no other folder.
-Follow the cad-modeling skill (read /mnt/skills/public/cad-modeling/SKILL.md first) with absolute paths only; its `<design>` and cadkit's example `stand` both mean `design` here:
-- Edit {WORKING_FILE} in place.
+Follow the cad-modeling skill (read /mnt/skills/public/cad-modeling/SKILL.md first) with absolute paths only, in scripts too, whatever the general instructions prefer; its `<design>` and cadkit's example `stand` both mean `design` here:
+- Edit {WORKING_FILE} in place with str_replace, not bash.
 - Check each change with `python3 {CADKIT} cycle {WORKING_FILE} --design {FOLDER}`: it renders the next version, then runs spec, check, views and print on it; `--design` never ends in v<N>.
 - Export when the user asks for files or is happy.
-- Read the newest version's report.json before any change.
+- Before any change, read the newest version's report.json and the requirements in {SPEC_FILE}.
 End each turn with what changed, which checks pass and what is left. If the turn should have made a version and no render printed `v<N>: ... -> {FOLDER}/v<N>`, begin with "No new version:" and why; never say done."""
 
 #: Added when the run cannot render in a per-thread CAD container (no container mode, or
