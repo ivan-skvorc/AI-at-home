@@ -360,6 +360,26 @@ class TestInternalConsistency:
         assert "config.example.yaml" in findings[0].detail
         assert "providers.py" in findings[0].detail
 
+    def test_source_parity_reports_a_context_window_declared_in_only_one_source(self):
+        """A declared window sets when compaction starts, so the two sources must agree on it.
+
+        A fresh install reads the marker block and `make setup` writes the
+        wizard's copy; a window in only one of them gives the same model a
+        150,000-token compaction on one install and 32,000 on the other.
+        """
+        text = CONFIG_BLOCK.replace("  #   model: vendor/alpha\n", "  #   model: vendor/alpha\n  #   context_window: 500000   # 500K (a source)\n", 1)
+        config_entries = audit.parse_marker_blocks(text)
+        assert {e.name: e.context_window for e in config_entries} == {"openrouter-alpha": 500000, "openrouter-beta": None}
+        alpha = next(e for e in config_entries if e.name == "openrouter-alpha")
+        wizard_entries = [audit._entry_to_model("openrouter", {"name": alpha.name, "model": alpha.slug, "display_name": alpha.display_name, "price": {"input": 2.0, "output": 6.0}}, audit.WIZARD_PROVIDERS)]
+
+        findings = audit.check_source_parity(config_entries, wizard_entries)
+
+        assert [f.kind for f in findings] == ["source_disagreement"]
+        assert "context_window 500000 vs None" in findings[0].detail
+        wizard_entries = [audit._entry_to_model("openrouter", {"name": alpha.name, "model": alpha.slug, "context_window": 500000, "price": {"input": 2.0, "output": 6.0}}, audit.WIZARD_PROVIDERS)]
+        assert audit.check_source_parity(config_entries, wizard_entries) == []
+
 
 # ---------------------------------------------------------------------------
 # Reporting

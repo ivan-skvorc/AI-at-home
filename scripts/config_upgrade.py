@@ -314,6 +314,125 @@ def switch_stock_sandbox_image_to_cad(raw_text: str) -> tuple[str, list[str]]:
     return "".join(lines), [f"sandbox.image: {_STOCK_SANDBOX_IMAGE} -> {_CAD_SANDBOX_IMAGE} (it builds itself on the next launch)"]
 
 
+# Compaction follows a large window (roadmap item 79, FORK.md §45). The shipped
+# trigger was a fixed 32,000 tokens and the shipped keep ten messages; the new
+# trigger is a ceiling the run model's window lowers (an undeclared window stays
+# at 32,000), and the new keep is a token count lowered to half the trigger.
+# Migration 81 rewrites only those exact shipped values, line by line, so the
+# user's comments survive and any other value stays the user's.
+_SUMMARIZATION_KEY = re.compile(r"^summarization:[ \t]*(#.*)?$")
+_OLD_STOCK_TRIGGER = {"type": "tokens", "value": 32000}
+_OLD_STOCK_KEEP = {"type": "messages", "value": 10}
+_NEW_TRIGGER_TOKENS = 150000
+_NEW_KEEP_TOKENS = 30000
+_OLD_TRIGGER_COMMENT = "# Trigger when token count reaches 32000"
+_OLD_KEEP_COMMENT = "# Keep the most recent 10 messages (recommended)"
+
+
+def _child_block(lines: list[str], section: re.Pattern[str], key: str) -> tuple[int, int] | None:
+    """``(first, end)`` lines of a top-level section's ``key:`` child and everything nested under it.
+
+    ``end`` is exclusive; None when the section or the key is missing.
+    """
+    start = next((i for i, line in enumerate(lines) if section.match(line.rstrip("\r\n"))), None)
+    if start is None:
+        return None
+    child_indent = None
+    first = None
+    for i in range(start + 1, len(lines)):
+        body = lines[i].rstrip("\r\n")
+        stripped = body.lstrip(" \t")
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(body) - len(stripped)
+        if indent == 0:
+            return (first, i) if first is not None else None
+        if child_indent is None:
+            child_indent = indent
+        if indent == child_indent:
+            if first is not None:
+                return first, i
+            if re.match(rf"{re.escape(key)}:([ \t]|$)", stripped):
+                first = i
+    return (first, len(lines)) if first is not None else None
+
+
+def _rewrite_block_line(lines: list[str], block: tuple[int, int], pattern: re.Pattern[str], new_value: str) -> bool:
+    """Rewrite the value of the one non-comment line in *block* that matches *pattern*; False if not exactly one."""
+    hits = [i for i in range(block[0] + 1, block[1]) if pattern.match(lines[i].rstrip("\r\n"))]
+    if len(hits) != 1:
+        return False
+    body = lines[hits[0]].rstrip("\r\n")
+    match = pattern.match(body)
+    lines[hits[0]] = f"{match.group('lead')}{new_value}{match.group('rest')}" + lines[hits[0]][len(body) :]
+    return True
+
+
+def _rewrite_stock_comment(lines: list[str], block: tuple[int, int], old: str, new: str) -> None:
+    for i in range(block[0] + 1, block[1]):
+        body = lines[i].rstrip("\r\n")
+        if body.strip() == old:
+            lines[i] = body[: len(body) - len(body.lstrip(" \t"))] + new + lines[i][len(body) :]
+            return
+
+
+def _value_line(key: str, value: object) -> re.Pattern[str]:
+    return re.compile(rf"^(?P<lead>[ \t]+(-[ \t]+)?{key}:[ \t]*){re.escape(str(value))}(?P<rest>[ \t]*(#.*)?)$")
+
+
+def raise_stock_compaction(raw_text: str) -> tuple[str, list[str]]:
+    """Move the exact shipped ``summarization`` trigger and keep to the values that follow a large window.
+
+    The trigger changes only when it is the one ``tokens: 32000`` clause the
+    example shipped; the keep only when it is ``messages: 10``. Each change is
+    the value on its own line (and the shipped comment above it), so the rest
+    of the file is byte-identical. A layout the lines cannot be found in, such
+    as a flow mapping, is left alone: that install keeps today's values.
+    """
+    try:
+        data = yaml.safe_load(raw_text)
+    except yaml.YAMLError:
+        return raw_text, []
+    summarization = data.get("summarization") if isinstance(data, dict) else None
+    if not isinstance(summarization, dict):
+        return raw_text, []
+    lines = raw_text.splitlines(keepends=True)
+    changes: list[str] = []
+
+    trigger = summarization.get("trigger")
+    if trigger == _OLD_STOCK_TRIGGER or trigger == [_OLD_STOCK_TRIGGER]:
+        block = _child_block(lines, _SUMMARIZATION_KEY, "trigger")
+        if block is not None and _rewrite_block_line(lines, block, _value_line("value", 32000), str(_NEW_TRIGGER_TOKENS)):
+            _rewrite_stock_comment(lines, block, _OLD_TRIGGER_COMMENT, f"# Trigger when token count reaches {_NEW_TRIGGER_TOKENS}: a ceiling the model's window lowers (see config.example.yaml)")
+            changes.append(f"summarization.trigger: tokens 32000 -> {_NEW_TRIGGER_TOKENS} (a ceiling: a model with no declared window still compacts at 32,000)")
+
+    if summarization.get("keep") == _OLD_STOCK_KEEP:
+        block = _child_block(lines, _SUMMARIZATION_KEY, "keep")
+        if block is not None:
+            candidate = list(lines)
+            if _rewrite_block_line(candidate, block, _value_line("type", "messages"), "tokens") and _rewrite_block_line(candidate, block, _value_line("value", 10), str(_NEW_KEEP_TOKENS)):
+                _rewrite_stock_comment(candidate, block, _OLD_KEEP_COMMENT, f"# Keep the most recent {_NEW_KEEP_TOKENS} tokens (recommended): at most half the trigger (see config.example.yaml)")
+                lines = candidate
+                changes.append(f"summarization.keep: messages 10 -> tokens {_NEW_KEEP_TOKENS} (lowered to half the trigger on a small window)")
+
+    if not changes:
+        return raw_text, []
+    migrated = "".join(lines)
+    try:
+        result = yaml.safe_load(migrated)
+    except yaml.YAMLError:
+        return raw_text, []
+    # Belt and braces: the rewrite must change exactly the values it names.
+    expected = dict(summarization)
+    if any(change.startswith("summarization.trigger") for change in changes):
+        expected["trigger"] = {"type": "tokens", "value": _NEW_TRIGGER_TOKENS} if isinstance(trigger, dict) else [{"type": "tokens", "value": _NEW_TRIGGER_TOKENS}]
+    if any(change.startswith("summarization.keep") for change in changes):
+        expected["keep"] = {"type": "tokens", "value": _NEW_KEEP_TOKENS}
+    if not isinstance(result, dict) or result.get("summarization") != expected or {k: v for k, v in result.items() if k != "summarization"} != {k: v for k, v in data.items() if k != "summarization"}:
+        return raw_text, []
+    return migrated, changes
+
+
 MIGRATIONS = {
     1: {
         "description": "Rename src.* module paths to deerflow.*",
@@ -391,6 +510,13 @@ MIGRATIONS = {
         # changes, so the user's comments survive.
         "description": "Move per-thread container mode from the stock sandbox image to the CAD image",
         "text_transform": switch_stock_sandbox_image_to_cad,
+    },
+    81: {
+        # A 500K or 1M window compacted at 32,000 tokens and kept ten messages
+        # (roadmap item 79, FORK.md §45). Only the exact shipped trigger and keep
+        # change, line by line, so the user's comments survive.
+        "description": "Raise the shipped compaction trigger to a 150,000-token ceiling and keep 30,000 tokens",
+        "text_transform": raise_stock_compaction,
     },
     # Future migrations go here:
     # 60: {

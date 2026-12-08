@@ -203,6 +203,7 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "default_request_timeout": 600.0,
         "max_retries": 2,
         "max_tokens": 32000,
+        "context_window": 1000000,  # 1M (Anthropic's overview; docs/model-audit-log.md, 2026-09-26 pass)
         "supports_vision": True,
         **ANTHROPIC_ALWAYS_ON_THINKING_CONFIG,
     },
@@ -227,6 +228,7 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "default_request_timeout": 600.0,
         "max_retries": 2,
         "max_tokens": 32000,
+        "context_window": 1000000,  # 1M (Anthropic's overview; docs/model-audit-log.md, 2026-09-28 pass)
         "supports_vision": True,
         **ANTHROPIC_ALWAYS_ON_THINKING_CONFIG,
     },
@@ -251,6 +253,8 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "default_request_timeout": 600.0,
         "max_retries": 2,
         "max_tokens": 32000,
+        # No `context_window`: a prompt past 100K bills 5x, and the 150,000 trigger a
+        # declared 1M window reaches would make that tier routine, so Haiku compacts at 32,000.
         "supports_vision": True,
         **ANTHROPIC_ADAPTIVE_THINKING_CONFIG,
     },
@@ -266,8 +270,14 @@ def _openrouter_model(
     supports_thinking: bool = True,
     max_tokens: int = 32000,
     temperature: float | None = None,
+    context_window: int | None = None,
 ) -> dict:
-    """Build one OpenRouter model entry (shared api_key + base_url + defaults)."""
+    """Build one OpenRouter model entry (shared api_key + base_url + defaults).
+
+    ``context_window`` is set only where a provider page or the audit log gives
+    the window; a declared one raises compaction to half its prompt space, up to
+    ``summarization.trigger`` (an undeclared one compacts at 32,000 at most).
+    """
     entry: dict = {
         "name": name,
         "display_name": display_name,
@@ -279,6 +289,8 @@ def _openrouter_model(
         "max_retries": 2,
         "max_tokens": max_tokens,
     }
+    if context_window is not None:
+        entry["context_window"] = context_window
     if temperature is not None:
         entry["temperature"] = temperature
     entry["supports_vision"] = supports_vision
@@ -327,8 +339,10 @@ def _openrouter_model(
 # — and a discount could only "end" by someone editing a string.
 OPENROUTER_BUNDLE_MODELS: list[dict] = [
     _openrouter_model("openrouter-fable-5-2", "Claude Fable 5.2 (OpenRouter) (p)", "anthropic/claude-fable-5.2", supports_vision=True),
-    _openrouter_model("openrouter-opus-5-5", "Claude Opus 5.5 (OpenRouter) (p)", "anthropic/claude-opus-5.5", supports_vision=True),
-    _openrouter_model("openrouter-grok-4.7", "Grok 4.7 (OpenRouter) (p)", "x-ai/grok-4.7", supports_vision=True),
+    # 1M (the OpenRouter catalog; docs/model-aware-skills.md).
+    _openrouter_model("openrouter-opus-5-5", "Claude Opus 5.5 (OpenRouter) (p)", "anthropic/claude-opus-5.5", supports_vision=True, context_window=1000000),
+    # 500K (docs.x.ai; docs/model-audit-log.md, 2026-10-02 pass).
+    _openrouter_model("openrouter-grok-4.7", "Grok 4.7 (OpenRouter) (p)", "x-ai/grok-4.7", supports_vision=True, context_window=500000),
     _openrouter_model("openrouter-gpt-6.2-astra", "GPT-6.2 Astra (OpenRouter) (p)", "openai/gpt-6.2-astra", supports_vision=True),
     _openrouter_model("openrouter-gpt-6.2-sol", "GPT-6.2 Sol (OpenRouter) (p)", "openai/gpt-6.2-sol", supports_vision=True),
     _openrouter_model("openrouter-gemini-3.8-flash", "Gemini 3.8 Flash (OpenRouter) (p)", "google/gemini-3.8-flash", supports_vision=True),
@@ -385,6 +399,7 @@ def _home_openai_compat_model(
     max_tokens: int = 32000,
     temperature: float | None = None,
     responses_api: bool = False,
+    context_window: int | None = None,
 ) -> dict:
     """Build one first-party OpenAI-compatible (`ChatOpenAI` + base_url) entry.
 
@@ -398,6 +413,9 @@ def _home_openai_compat_model(
     ``supports_thinking`` (mirroring how the OpenRouter copies of these models
     are handled — the reasoning switch is engaged without a provider-specific
     request field DeerFlow cannot verify for every lab).
+
+    ``context_window`` is set only where a provider page or the audit log gives
+    the window, as for ``_openrouter_model``.
     """
     entry: dict = {
         "name": name,
@@ -410,6 +428,8 @@ def _home_openai_compat_model(
         "max_retries": 2,
         "max_tokens": max_tokens,
     }
+    if context_window is not None:
+        entry["context_window"] = context_window
     if temperature is not None:
         entry["temperature"] = temperature
     if responses_api:
@@ -501,8 +521,10 @@ OPENAI_HOME_BUNDLE_MODELS: list[dict] = [
 # no `grok-4.5-fast` in xAI's models table, and grok-4.5 was priced identically to
 # 4.6, so 4.3 is the real cheaper pick. Prices are the <200K-prompt base tier.
 XAI_HOME_BUNDLE_MODELS: list[dict] = [
-    _home_openai_compat_model("xai-grok-4.7", "Grok 4.7 (xAI)", "grok-4.7", api_key_env="XAI_API_KEY", base_url="https://api.x.ai/v1", supports_vision=True),
-    _home_openai_compat_model("xai-grok-4.3", "Grok 4.3 (xAI)", "grok-4.3", api_key_env="XAI_API_KEY", base_url="https://api.x.ai/v1", supports_vision=True, max_tokens=16000),
+    # 500K (docs.x.ai; docs/model-audit-log.md, 2026-10-02 pass).
+    _home_openai_compat_model("xai-grok-4.7", "Grok 4.7 (xAI)", "grok-4.7", api_key_env="XAI_API_KEY", base_url="https://api.x.ai/v1", supports_vision=True, context_window=500000),
+    # 1M (xAI's models table; docs/model-audit-log.md, 2026-08-26 pass).
+    _home_openai_compat_model("xai-grok-4.3", "Grok 4.3 (xAI)", "grok-4.3", api_key_env="XAI_API_KEY", base_url="https://api.x.ai/v1", supports_vision=True, max_tokens=16000, context_window=1000000),
 ]
 
 # Google: Gemini 3.8 Flash (flagship) + 3.5 Flash-Lite (cheaper) + Gemini 4

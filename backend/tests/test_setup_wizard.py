@@ -310,6 +310,26 @@ class TestBundleProviders:
             all_names += [m["name"] for m in bundle]
         assert len(all_names) == len(set(all_names))
 
+    def test_only_entries_with_a_sourced_window_declare_one(self):
+        """A declared window lets a model compact at up to 150,000 tokens (roadmap item 79, A1).
+
+        Each value is cited in docs/model-audit-log.md or docs/model-aware-skills.md.
+        Haiku 5.5 stays undeclared on purpose: a prompt past 100K bills five times
+        as much, and a declared 1M window would make that tier routine. A new
+        entry gets a window only with a source, after a model-audit pass.
+        """
+        declared = {m["name"]: m["context_window"] for bundle in (ANTHROPIC_BUNDLE_MODELS, OPENROUTER_BUNDLE_MODELS, *(b for _, b in HOME_API_BUNDLES.values())) for m in bundle if "context_window" in m}
+        assert declared == {
+            "claude-opus-5-5": 1_000_000,
+            "claude-sonnet-5-5": 1_000_000,
+            "openrouter-opus-5-5": 1_000_000,
+            "openrouter-grok-4.7": 500_000,
+            "xai-grok-4.7": 500_000,
+            "xai-grok-4.3": 1_000_000,
+            # Declared with its block, before item 79.
+            "zai-glm-5.3-flash": 1_000_000,
+        }
+
 
 class TestHomeApiBundleProviders:
     """First-party 'home' blocks: one per big-name lab with its own API, gated by

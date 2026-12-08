@@ -707,7 +707,9 @@ Two things the job checks without any network, so they hold for every provider:
 that no entry has had a price put back into its `display_name` (the
 `price_in_display_name` finding — a second copy of a number that is already
 data, which is the drift §17 removed), and that the two synced sources still
-agree with each other. Providers without a machine-readable
+agree with each other — on price, slug and, since roadmap item 79, `context_window`,
+which sets when compaction starts (§45). A window is declared only with its
+source in a comment beside it. Providers without a machine-readable
 catalog are listed as skipped in the issue — for those, the manual steps below
 are still the whole audit. Run it yourself any time with
 `python3 scripts/audit_models.py`, or against the deliberately stale fixture
@@ -5203,11 +5205,53 @@ refactor must not "simplify" away:
   unknown window is a no-op, as for every other budget helper.
 
 Compaction also fires earlier: `_clamp_token_triggers_to_window` lowers each
-absolute `tokens` trigger to half the run model's prompt space. Half, because
-LangChain's trigger counts messages only and the system prompt and tool schemas
-ride outside that count. The configured value stays a ceiling: a cloud window
-keeps 32,000. On a small window §47 lowers it further, to what the guard leaves
-after those fixed tokens — 10,118 on a synced 32K entry, not 12,288.
+absolute `tokens` trigger to half the run model's prompt space. Half, because the
+system prompt and tool schemas ride on every request. Where a reply carries a usage
+total tagged with the model's own provider (`ChatAnthropic`, every `ChatOpenAI`
+route, `ChatOllama`), LangChain compares that whole-request total with the trigger;
+the ChatGPT-subscription transport carries no tag, so there it estimates the
+messages only (roadmap item 79, A2, waits on that route's window). The configured
+value stays a ceiling. On a small window §47 lowers it further, to what the guard
+leaves after those fixed tokens — 10,118 on a synced 32K entry, not 12,288.
+
+**Compaction follows a large window (roadmap item 79, 2026-12-08).** A cloud
+window used to keep the shipped 32,000, the whole window of a synced 32K entry, so
+a design run on a 1M-token model compacted around its first render. The shipped
+trigger is now 150,000, which a declared 500K or 1M window reaches; a 200K window
+gets 95,904 and a 128K local one 61,440. A window the clamp cannot resolve (no
+`num_ctx`, no declared `context_window`, no provider profile) is held to
+`UNKNOWN_WINDOW_TRIGGER_TOKENS`, 32,000, because a value sized for a 1M window would
+overflow a 32K model nobody declared. The shipped `keep` is 30,000 tokens, not ten
+messages (2K or 60K tokens, depending on the tool results), and
+`_clamp_token_keep_to_trigger` lowers a `tokens` keep to half the lowest effective
+token trigger: 16,000 when the window is unknown, 14,336 on a 64K local window,
+5,059 on a synced 32K one. A `tokens` keep at or above the history gives LangChain
+a cutoff of 0, so compaction would fire and summarise nothing. An operator's lower
+value, and a `messages` or `fraction` keep, are left alone. Decisions to keep:
+
+- **A window is declared only with a source.** The stock Claude Opus 5.5 and
+  Sonnet 5.5 blocks, OpenRouter Opus 5.5, xAI and OpenRouter Grok 4.7 and xAI
+  Grok 4.3 carry `context_window`, with its source in a comment, in
+  `config.example.yaml` and `scripts/wizard/providers.py` alike; every other cloud
+  entry stays at 32,000 until a model-audit pass sources its window. Haiku 5.5 is
+  left undeclared on purpose: a prompt past 100K bills five times as much, and a
+  150,000 trigger would make that tier routine.
+- **Migration 81 rewrites only the exact shipped trigger and keep**, line by line,
+  so comments survive. Model entries get no migration, as the bundle never rewrites
+  them: an existing install's stock cloud entry compacts at 32,000 until it gains
+  the one `context_window` line, by hand or by re-installing the bundle.
+- **A local window above 64K of prompt** rises from 32,000 to half its prompt
+  space (128K: 61,440): slower prefill, accepted.
+- **What it costs:** up to about 150K input tokens per call before the first
+  compaction on a declared large window (uncached, about $0.60 a call on Opus 5.5),
+  and fewer summary calls. Spend caps are unchanged, and no fixed request token.
+
+Pinned by `TestCompactionTrigger` in `test_context_overflow_guard.py`, the keep
+clamp and a 32K history that compacts with the stock keep in
+`test_summarization_middleware.py`, keep below trigger on small windows in the
+first critical check, `TestStockCompactionMigration` in
+`test_config_upgrade_script.py`, and the declared windows in `test_audit_models.py`
+and `test_setup_wizard.py`.
 
 Still open from item 34: an unknown window stays silent — a managed Ollama model
 without `num_ctx` gets none of this. Probing `/api/show` and flagging such models
@@ -8110,3 +8154,44 @@ holes, a sealed ring channel counted as a through-hole, an open body blamed on
 `ignore`, and an unreadable STL raising a traceback. Each fix has a test that
 fails on the code before it, the last end to end on one model with all four
 shapes.
+
+### 62. Design runs as good as the vendor's app (roadmap item 79)
+
+**Why.** The owner's report (2026-12-08): a fairly complex part asked for in
+Claude's, ChatGPT's or Grok's own chat app comes out acceptably, and the same
+request through this fork, on the same model, comes out worse. A code review found
+the gap in the harness, not the model; the fixes are listed in
+[docs/cad-parity-fixes.md](docs/cad-parity-fixes.md). Fixes to a fork section are
+recorded in that section (the compaction trigger and keep in §45); this section
+holds the ones that change upstream code with no fork section of its own.
+
+#### The summary is shown whole on a large window (A4)
+
+`DurableContextMiddleware` is the only way the model sees the compaction summary,
+and it cut every summary to 6,000 characters: the first 4,000, `...`, the last
+1,995. The summariser is not told the limit, and up to half of
+`trim_tokens_to_summarize` (about 7,800 tokens) of the previous summary is carried
+whole into the next compaction, so a parameter table in the middle vanished
+silently, on a 1M-token model too. On a known window above the small class (more
+than 64K of prompt) the render limit is now
+`_LARGE_WINDOW_SUMMARY_RENDER_CHAR_BUDGET`, 32,000 characters, about 8K tokens and
+just above that carry, cut in the same two-to-one shape past it. A small or
+unknown window, and the SDK's `create_deerflow_agent`, which passes no
+`app_config`, keep 6,000 byte for byte. Rejected: telling the summariser the limit,
+which would put a window-dependent number in the summary prompt and change its hash
+per model, while a summary written for one model is shown to whichever serves next.
+The limit is a module constant, not config, so `release_policy_parameters` is
+unchanged. What it costs: 0 fixed request tokens; after a compaction on a declared
+large window, up to about 6,500 more tokens per call. Pinned by
+`TestSummaryRenderFollowsTheWindow` in `test_durable_context_middleware.py`
+(whole on 1M, cut on 32K, unknown and without config, both chains wired).
+
+#### On an upstream sync
+
+These upstream files carry item 79 changes a merge could silently revert:
+
+- `backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py`:
+  the `app_config` argument, `_summary_char_budget` and the 32,000-character limit.
+- `backend/packages/harness/deerflow/agents/lead_agent/agent.py` and
+  `agents/middlewares/tool_error_handling_middleware.py`: both chains pass
+  `app_config` to `DurableContextMiddleware`; without it the limit stays 6,000.

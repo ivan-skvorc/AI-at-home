@@ -1827,7 +1827,9 @@ Opus, GPT Astra and Grok 4.7 for CAD and locally Qwen 27B (until the smaller one
 or GPT OSS 120." The design page (FORK.md §58) sends one brief and one skill to all five.
 On a synced 32K Ollama entry compaction starts at 10,118 message tokens, and reading the
 skill with its four references costs 7,039 of them (measured 2026-12-01); the cloud entries
-compact at 32,000, and their models hold 500K–1M tokens. After compaction the brief stays in
+compacted at 32,000 although their models hold 500K–1M tokens (since item 79, Opus 5.5 and
+Grok 4.7 declare their windows and compact at up to 150,000, and GPT-6.2 Astra stays at
+32,000 until its window is sourced). After compaction the brief stays in
 the system message and the skill body does not. A research pass over published CAD skills
 the same day ([docs/skill-library/cad/](docs/skill-library/cad/README.md)) found none
 written for, or shown to work on, small local models; the only measured gains came from
@@ -1916,6 +1918,16 @@ tools is named without that prefix.
 - **The collected texts are inputs, not skills.** `docs/skill-library/cad/` informs the
   wording; nothing there is loaded, and wording that stays close to a source carries its
   credit (Prompt to Bench's text is CC BY 4.0).
+- **History search on design runs (moved here from item 79, A7, on 2026-12-08).**
+  `task_continuity` (`task_note`, `history_search`, `history_read`) stays off in the stock
+  config. The bench evaluates it on design runs only, after item 79's compaction fixes
+  (A1, A3, A4) and only if recall failures remain. Switched on for every run, its schemas
+  cost 371 tokens in short form and 767 in full, plus a contract line of about 70: the
+  short form alone takes a fresh Double Plus Ultracode request (11,906 fixed tokens) past
+  `FIXED_REQUEST_ALLOWANCE_TOKENS`, and every cloud request pays about 770 more.
+  Design runs alone need a generic extension hook that adds tools to one run, which does
+  not exist yet and is an extension-API change with its own review. The evaluation states
+  the measured cost per mode and keeps non-design requests at 0 tokens.
 
 **Key files** — `skills/public/cad-modeling/`, `tests/skills/test_cad_modeling.py`,
 `docker/sandbox-cad/smoke.sh`,
@@ -1981,7 +1993,9 @@ hybrid saved a further 7–11%. Masking costs no model call; summarisation costs
 
 **Done when** — a 40-tool-call run on a 32K model sends fewer tokens per request with masking
 on and the same outcome; masked messages point at a file that exists; the context-fit
-critical check still passes; masking is off for a model above a configured window.
+critical check still passes; masking is off for a model above a configured window. Since
+item 79 the stock Claude Opus 5.5, Sonnet 5.5 and Grok entries declare windows of 500K–1M,
+so that threshold also decides whether those cloud runs mask: choose it with them in mind.
 
 ---
 
@@ -2341,7 +2355,8 @@ agent would make the opposite the default.
 (FORK.md §1). No local window holds a 539K-token cookbook anyway, and Chroma's *Context Rot*
 found reliability falling with input length even inside the window. A bigger window moves
 the cliff; the reading in parts that FORK.md §45 extended, and item 35, remove the need to
-stand at it.
+stand at it. Item 79's 150,000-token compaction ceiling for declared cloud windows follows
+the same reasoning: 15% of a 1M window, well short of the cliff.
 
 **A downloadable desktop app.** An installer for Windows, macOS and Linux was the first
 shape of the CAD idea behind the CAD items. This fork is a server reached from a browser,

@@ -1352,6 +1352,77 @@ def _system_text(messages):
     return "\n".join(str(message.content) for message in messages if isinstance(message, SystemMessage))
 
 
+# A row of a parameter table, the kind of exact value a summary carries.
+_SUMMARY_MARKER = "| bore | 8.2 mm | M8 clearance |"
+
+
+def _long_summary(chars: int) -> str:
+    head = (chars - len(_SUMMARY_MARKER)) // 2
+    return "h" * head + _SUMMARY_MARKER + "t" * (chars - head - len(_SUMMARY_MARKER))
+
+
+def _windowed_app_config(window: int | None) -> AppConfig:
+    declared = {"context_window": window} if window else {}
+    return AppConfig(
+        models=[ModelConfig(name="design-model", display_name="design-model", description=None, use="langchain_openai:ChatOpenAI", model="design-model", supports_thinking=False, supports_vision=False, **declared)],
+        sandbox=SandboxConfig(use="test"),
+    )
+
+
+class TestSummaryRenderFollowsTheWindow:
+    """A summary is shown whole where the window has room, and cut in the middle where it has not.
+
+    The cut used to be 6,000 characters on every window, so a parameter table
+    in the middle of a long summary vanished on a 1M-token model too (roadmap
+    item 79, A4).
+    """
+
+    def _data(self, summary: str, app_config: AppConfig | None) -> str:
+        model = RecordingFakeModel(responses=[AIMessage(content="ok")])
+        object.__setattr__(model, "model_name", "design-model")
+        agent = create_agent(model=model, tools=[], middleware=[DurableContextMiddleware(app_config=app_config)], state_schema=ThreadState)
+        agent.invoke({"messages": [HumanMessage(content="Go ahead.")], "summary_text": summary})
+        data = _goal_data_messages(model.received[-1])
+        assert len(data) == 1
+        return data[0].content
+
+    def test_a_large_window_shows_a_long_summary_whole(self):
+        summary = _long_summary(20_000)
+
+        assert summary in self._data(summary, _windowed_app_config(1_000_000))
+
+    @pytest.mark.parametrize("window", [32_768, None, "no config"], ids=["32k", "unknown", "no-config"])
+    def test_a_small_or_unknown_window_cuts_it_in_the_middle(self, window):
+        summary = _long_summary(20_000)
+
+        data = self._data(summary, None if window == "no config" else _windowed_app_config(window))
+
+        assert _SUMMARY_MARKER not in data
+        assert f"{summary[:4_000]}\n...\n{summary[-1_995:]}" in data
+
+    def test_a_large_window_still_bounds_it(self):
+        summary = _long_summary(40_000)
+
+        data = self._data(summary, _windowed_app_config(1_000_000))
+
+        assert f"{summary[:21_333]}\n...\n{summary[-10_662:]}" in data
+
+    def test_both_chains_give_it_their_config(self, monkeypatch):
+        from deerflow.agents.middlewares.tool_error_handling_middleware import build_subagent_runtime_middlewares
+
+        app_config = _make_app_config()
+        monkeypatch.setattr(lead_agent_module, "build_lead_runtime_middlewares", lambda *, app_config, lazy_init=True: [])
+        monkeypatch.setattr(lead_agent_module, "_create_summarization_middleware", lambda **_kwargs: None)
+        monkeypatch.setattr(lead_agent_module, "_create_todo_list_middleware", lambda is_plan_mode: None)
+        lead = lead_agent_module.build_middlewares({"configurable": {"is_plan_mode": False, "subagent_enabled": False}}, model_name="safe-model", app_config=app_config)
+        subagent = build_subagent_runtime_middlewares(app_config=app_config, model_name="safe-model", lazy_init=False)
+
+        for chain in (lead, subagent):
+            durable = [middleware for middleware in chain if isinstance(middleware, DurableContextMiddleware)]
+            assert len(durable) == 1
+            assert durable[0]._app_config is app_config
+
+
 class TestActiveGoalInjection:
     def _invoke(self, state, **middleware_kwargs):
         model = RecordingFakeModel(responses=[AIMessage(content="ok")])

@@ -27,6 +27,7 @@ The properties under test:
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -273,15 +274,15 @@ def test_cjk_text_is_not_undercounted():
 class TestCompactionTrigger:
     """Compaction must fire before the window is full, not after."""
 
-    def _trigger(self, monkeypatch, model) -> object:
+    def _trigger(self, monkeypatch, model, configured: int = 150_000) -> object:
         from deerflow.agents.middlewares.summarization_middleware import create_summarization_middleware
         from deerflow.config.memory_config import MemoryConfig
         from deerflow.config.summarization_config import ContextSize, SummarizationConfig
 
         model.with_config.return_value = model
         monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: model)
-        # The shipped config.example.yaml trigger.
-        summarization = SummarizationConfig(enabled=True, trigger=ContextSize(type="tokens", value=32_000))
+        # The shipped config.example.yaml trigger, unless a test passes its own.
+        summarization = SummarizationConfig(enabled=True, trigger=ContextSize(type="tokens", value=configured))
         app_config = SimpleNamespace(summarization=summarization, memory=MemoryConfig(enabled=False), models=[])
         return create_summarization_middleware(app_config=app_config).trigger
 
@@ -297,13 +298,33 @@ class TestCompactionTrigger:
         model = MagicMock(num_ctx=65_536, num_predict=8_192)
         assert self._trigger(monkeypatch, model) == ("tokens", 28_672)
 
-    def test_a_large_window_keeps_the_configured_trigger(self, monkeypatch):
-        model = MagicMock(num_ctx=200_000, num_predict=8_192)
-        assert self._trigger(monkeypatch, model) == ("tokens", 32_000)
+    @pytest.mark.parametrize(
+        ("window", "expected"),
+        [(131_072, 61_440), (200_000, 95_904), (500_000, 150_000), (1_000_000, 150_000)],
+        ids=["128k", "200k", "500k", "1m"],
+    )
+    def test_a_large_window_compacts_at_half_its_prompt_space_up_to_the_configured_trigger(self, monkeypatch, window, expected):
+        # A 500K or 1M window compacted at 32,000 tokens, a 32K model's whole
+        # window, whatever its size (roadmap item 79, A1). The shipped trigger
+        # is now the ceiling a large window reaches.
+        model = MagicMock(num_ctx=window, num_predict=8_192)
+        assert self._trigger(monkeypatch, model) == ("tokens", expected)
 
-    def test_an_unknown_window_keeps_the_configured_trigger(self, monkeypatch):
+    def test_an_unknown_window_compacts_at_the_fallback(self, monkeypatch):
+        # An undeclared window may be a 32K model, so the shipped ceiling meant
+        # for a declared large one does not reach it.
         model = MagicMock()  # every attribute is a Mock, never a usable window
         assert self._trigger(monkeypatch, model) == ("tokens", 32_000)
+
+    def test_an_unknown_window_keeps_an_operator_trigger_below_the_fallback(self, monkeypatch):
+        model = MagicMock()
+        assert self._trigger(monkeypatch, model, configured=20_000) == ("tokens", 20_000)
+
+    def test_the_shipped_trigger_is_the_ceiling_tested_here(self):
+        import yaml
+
+        example = yaml.safe_load((Path(__file__).resolve().parents[2] / "config.example.yaml").read_text(encoding="utf-8"))
+        assert example["summarization"]["trigger"] == [{"type": "tokens", "value": 150_000}]
 
 
 class TestWiring:

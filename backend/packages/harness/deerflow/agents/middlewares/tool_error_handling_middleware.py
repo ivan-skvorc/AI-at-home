@@ -794,6 +794,8 @@ def build_subagent_runtime_middlewares(
             # middleware under the shared chain token.
             skill_authorization=skill_authorization,
             entry_decisions_owner_token=slash_source_owner_token,
+            # Resolves the serving model's window for the summary render limit.
+            app_config=app_config,
         )
     )
 

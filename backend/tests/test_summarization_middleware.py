@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextvars
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import AsyncMock, MagicMock
@@ -1740,6 +1741,81 @@ def test_factory_fraction_trigger_survives_when_anchor_has_profile(monkeypatch) 
     result = middleware.compact_state({"messages": _messages()}, _runtime(), force=True)
     assert result is not None
     assert result.summary_text == "ok"
+
+
+def _windowed_anchor(window: int | None) -> MagicMock:
+    """A run model with a known window (``num_ctx``), or none at all."""
+    model = MagicMock(num_ctx=window, num_predict=8_192) if window else MagicMock()
+    model.invoke.return_value = SimpleNamespace(text="compressed summary")
+    model.with_config.return_value = model
+    return model
+
+
+# The stock trigger and keep (config.example.yaml, roadmap item 79: A1 and A3).
+_STOCK_TRIGGER = ContextSize(type="tokens", value=150_000)
+_STOCK_KEEP = ContextSize(type="tokens", value=30_000)
+
+
+@pytest.mark.parametrize(
+    ("window", "trigger", "keep"),
+    [(32_768, 10_118, 5_059), (65_536, 28_672, 14_336), (None, 32_000, 16_000), (200_000, 95_904, 30_000), (1_000_000, 150_000, 30_000)],
+    ids=["32k-local", "64k-local", "unknown", "200k", "1m"],
+)
+def test_factory_keeps_at_most_half_the_effective_token_trigger(monkeypatch, window, trigger, keep) -> None:
+    """A ``tokens`` keep at or above the history gives cutoff 0: compaction fires and removes nothing.
+
+    The keep is lowered to half the lowest token trigger the run model gets, so
+    a 30,000-token keep still lets a 32K model compact (roadmap item 79, A3).
+    """
+    model = _windowed_anchor(window)
+    monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: model)
+    cfg = _factory_app_config(("models0",), summarization_kwargs={"trigger": [_STOCK_TRIGGER], "keep": _STOCK_KEEP})
+
+    middleware = create_summarization_middleware(app_config=cfg, run_model_name="models0")
+
+    assert middleware is not None
+    assert middleware.trigger == [("tokens", trigger)]
+    assert middleware.keep == ("tokens", keep)
+
+
+@pytest.mark.parametrize("keep", [ContextSize(type="tokens", value=2_000), ContextSize(type="messages", value=10)], ids=["operator-tokens", "messages"])
+def test_factory_leaves_a_keep_below_the_trigger_or_by_messages_alone(monkeypatch, keep) -> None:
+    model = _windowed_anchor(32_768)
+    monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: model)
+    cfg = _factory_app_config(("models0",), summarization_kwargs={"trigger": [_STOCK_TRIGGER], "keep": keep})
+
+    middleware = create_summarization_middleware(app_config=cfg, run_model_name="models0")
+
+    assert middleware is not None
+    assert middleware.keep == keep.to_tuple()
+
+
+def test_a_32k_local_history_past_the_trigger_compacts_with_the_stock_keep(monkeypatch) -> None:
+    """End to end on the shipped values: without the keep clamp the 30,000-token
+    keep covers the whole 12,000-token history, the cutoff is 0 and a 32K model
+    never compacts at all."""
+    import yaml
+
+    from deerflow.config.summarization_config import SummarizationConfig as _Config
+
+    example = yaml.safe_load((Path(__file__).resolve().parents[2] / "config.example.yaml").read_text(encoding="utf-8"))
+    stock = _Config.model_validate({**example["summarization"], "enabled": True})
+    model = _windowed_anchor(32_768)
+    monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda **kw: model)
+    cfg = SimpleNamespace(summarization=stock, memory=MemoryConfig(enabled=False), models=[SimpleNamespace(name="local-32k")], get_model_config=lambda name: None)
+    middleware = create_summarization_middleware(app_config=cfg, run_model_name="local-32k")
+    assert middleware is not None
+    history = [HumanMessage(content="design the bracket")]
+    for step in range(6):
+        history.append(AIMessage(content=f"step {step} " + "x" * 8_000))
+        history.append(HumanMessage(content=f"go on {step}"))
+
+    update = middleware.before_model({"messages": history}, _runtime())
+
+    assert update is not None, "a 32K model past its trigger did not compact"
+    assert update["summary_text"] == "compressed summary"
+    kept = [message for message in update["messages"] if not isinstance(message, RemoveMessage)]
+    assert 0 < len(kept) < len(history)
 
 
 def test_context_size_rejects_percent_style_fraction_value() -> None:

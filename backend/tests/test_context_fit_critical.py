@@ -434,6 +434,17 @@ def test_compaction_fires_before_the_guard_would_refuse_a_long_chat(stock_config
     # Sanity: the estimate is the guard's own.
     assert estimate_tokens("a" * 400) == 100
 
+    # A tokens keep at or above the trigger keeps the whole history: compaction
+    # fires, summarises nothing, and the chat is refused anyway (roadmap item 79).
+    for num_ctx in (32_768, 65_536):
+        small = MagicMock(num_ctx=num_ctx, num_predict=8_192)
+        small.with_config.return_value = small
+        monkeypatch.setattr("deerflow.agents.middlewares.summarization_middleware.create_chat_model", lambda small=small, **kwargs: small)
+        built = create_summarization_middleware(app_config=get_app_config(), run_model_name=MODEL_NAME)
+        lowest = min(value for kind, value in (built.trigger if isinstance(built.trigger, list) else [built.trigger]) if kind == "tokens")
+        keep_kind, keep_value = built.keep
+        assert keep_kind != "tokens" or keep_value < lowest, f"num_ctx {num_ctx:,}: the stock keep of {keep_value:,} tokens is not below the {lowest:,}-token trigger"
+
 
 @pytest.mark.parametrize(("model_name", "small"), [(MODEL_NAME, True), (LARGE_MODEL_NAME, False)], ids=["32k", "128k"])
 def test_a_small_window_lists_skills_by_name_and_keeps_mcp_schemas_behind_tool_search(stock_config, monkeypatch, model_name, small):

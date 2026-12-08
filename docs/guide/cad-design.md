@@ -298,6 +298,14 @@ the model is sent on its next turn; the page still shows everything.
   A tool call is one line. A very long message stops at "Shortened here.":
   20,000 characters of your or the assistant's text, 4,000 of a tool's output.
   Messages the chat hides and subagents' messages are not shown.
+- **What the model keeps.** A long design run is compacted: the model gets a
+  summary and the newest part of the conversation. On a model whose entry
+  declares a large `context_window` (the stock Claude Opus 5.5, Sonnet 5.5 and
+  Grok 4.7 entries) compaction starts at 150,000 tokens, keeps the newest 30,000
+  and shows the summary whole up to 32,000 characters. On a model with no
+  declared window (GPT-6.2 Astra today) it starts at 32,000 tokens, keeps 16,000
+  and cuts a summary over 6,000 characters in the middle; adding the model's
+  `context_window` to its entry lifts all three.
 - **Without a stored history.** With `run_events.backend: memory` the history
   is gone after a Gateway restart, and with `database.backend: memory` the
   Gateway cannot serve it; the page then shows the conversation's working copy

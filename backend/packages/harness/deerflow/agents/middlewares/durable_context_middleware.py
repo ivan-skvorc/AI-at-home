@@ -14,7 +14,7 @@ import json
 import posixpath
 from collections.abc import Awaitable, Callable, Collection
 from html import escape
-from typing import override
+from typing import Any, override
 
 from deerflow_extension_api import ContentKind, provenance_kwargs
 from langchain.agents import AgentState
@@ -35,9 +35,15 @@ from deerflow.config.summarization_config import DEFAULT_SKILL_FILE_READ_TOOL_NA
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.runtime.context_keys import CURRENT_RUN_PRE_EXISTING_MESSAGE_IDS_KEY
 from deerflow.tools.artifact_registry import render_artifact_registry
+from deerflow.utils.context_budget import resolve_context_budget
 
 _DURABLE_CONTEXT_DATA_KEY = "durable_context_data"
 _SUMMARY_RENDER_CHAR_BUDGET = 6000
+# On a known window above the small class (roadmap item 79): about 8K tokens,
+# just above the half of ``trim_tokens_to_summarize`` that the next compaction
+# carries whole, so a carried summary is shown whole too. A constant, not
+# config, so a small or unknown window renders byte for byte as before.
+_LARGE_WINDOW_SUMMARY_RENDER_CHAR_BUDGET = 32_000
 # Same cap as ``runtime.goal.MAX_GOAL_OBJECTIVE_CHARS``. The goal routes enforce
 # it, but ``POST /threads/{id}/state`` can write the channel without them.
 _GOAL_RENDER_CHAR_BUDGET = 4000
@@ -104,6 +110,7 @@ def _render_durable_context_data(
     artifacts: list | None = None,
     *,
     goal_objective: str | None = None,
+    summary_char_budget: int = _SUMMARY_RENDER_CHAR_BUDGET,
 ) -> str:
     data_parts: list[str] = []
     # Goal first: it changes only when the user sets or clears it, so a new
@@ -113,7 +120,7 @@ def _render_durable_context_data(
         data_parts.append(f"{_ACTIVE_GOAL_OPEN}\n{escape(bounded_goal, quote=False)}\n{_ACTIVE_GOAL_CLOSE}")
 
     if summary_text:
-        bounded_summary = _bound_text(str(summary_text), _SUMMARY_RENDER_CHAR_BUDGET)
+        bounded_summary = _bound_text(str(summary_text), summary_char_budget)
         data_parts.append(f"## Conversation summary so far\n{escape(bounded_summary, quote=False)}")
 
     ledger_block = render_delegation_ledger(ledger or [])
@@ -371,8 +378,12 @@ class DurableContextMiddleware(AgentMiddleware[AgentState]):
         pii_redaction_config: PiiRedactionConfig | None = None,
         skill_authorization=None,
         entry_decisions_owner_token: str | None = None,
+        app_config: Any | None = None,
     ) -> None:
         super().__init__()
+        # Resolves the serving model's window for the summary render limit;
+        # without it (the SDK's create_deerflow_agent) the limit stays 6,000.
+        self._app_config = app_config
         self._task_continuity_enabled = task_continuity_enabled
         self._pii_redaction_config = pii_redaction_config
         self._skills_root = _normalize_skills_root(skills_container_path)
@@ -414,6 +425,19 @@ class DurableContextMiddleware(AgentMiddleware[AgentState]):
         if decisions is None:
             return entries
         return [entry for entry in entries if isinstance(entry, dict) and decisions.get(posixpath.normpath(entry.get("path") or ""), False)]
+
+    def _summary_char_budget(self, request: ModelRequest, summary_text: object) -> int:
+        """Characters of the summary the model is shown.
+
+        A known window above the small class shows up to 32,000, so a long
+        summary is not cut in the middle where there is room for it. A small or
+        unknown window, or no ``app_config``, keeps 6,000: there the summary
+        competes with the conversation for a few thousand tokens.
+        """
+        if self._app_config is None or not summary_text or len(str(summary_text)) <= _SUMMARY_RENDER_CHAR_BUDGET:
+            return _SUMMARY_RENDER_CHAR_BUDGET
+        budget = resolve_context_budget(request.model, self._app_config)
+        return _LARGE_WINDOW_SUMMARY_RENDER_CHAR_BUDGET if budget is not None and not budget.is_small else _SUMMARY_RENDER_CHAR_BUDGET
 
     @override
     def before_model(self, state: AgentState, runtime: Runtime) -> dict | None:
@@ -473,14 +497,16 @@ class DurableContextMiddleware(AgentMiddleware[AgentState]):
                     if isinstance(projected.get(field), str):
                         projected[field] = redact_text(projected[field], self._pii_redaction_config)
                 artifacts.append(projected)
+        summary_text = redact_text(state.get("summary_text"), self._pii_redaction_config)
         data_block = _render_durable_context_data(
-            redact_text(state.get("summary_text"), self._pii_redaction_config),
+            summary_text,
             state.get("delegations") or [],
             self._renderable_skills(request, state.get("skill_context") or []),
             (state.get("task_notes") or {}) if self._task_continuity_enabled else None,
             state.get("task_history") if self._task_continuity_enabled else None,
             artifacts=artifacts,
             goal_objective=goal_objective,
+            summary_char_budget=self._summary_char_budget(request, summary_text),
         )
         if not data_block:
             return request
