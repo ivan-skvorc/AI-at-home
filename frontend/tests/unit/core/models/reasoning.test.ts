@@ -194,6 +194,8 @@ describe("reasoningEffortForMode", () => {
 
 describe("the mode ladder on a contract that lists xhigh", () => {
   it("a contract listing xhigh climbs medium, high, xhigh", () => {
+    // Flash keeps `minimal`, which the contract's aliases map to `low`.
+    expect(reasoningEffortForMode("flash", xhighContract)).toBe("low");
     expect(reasoningEffortForMode("thinking", xhighContract)).toBe("medium");
     expect(reasoningEffortForMode("pro", xhighContract)).toBe("high");
     for (const mode of [
@@ -204,10 +206,6 @@ describe("the mode ladder on a contract that lists xhigh", () => {
     ] as const) {
       expect(reasoningEffortForMode(mode, xhighContract)).toBe("xhigh");
     }
-  });
-
-  it("Flash on it maps minimal to low", () => {
-    expect(reasoningEffortForMode("flash", xhighContract)).toBe("low");
   });
 
   it("a ChatGPT-subscription contract listing xhigh sends xhigh in Ultra and high in Pro", () => {

@@ -1646,7 +1646,10 @@ def test_a_model_without_effort_control_records_no_effort(monkeypatch, supports_
     """The run records the effort the model is sent, not the composer's preset.
 
     A legacy profile still hands the factory the raw request (the factory strips
-    what it cannot honor), but the metadata says what reached the provider."""
+    what it cannot honor), but the metadata and the assembly descriptor (whose
+    effort feeds the evidence's model digest) say what reached the provider."""
+    from deerflow.runtime.assembly_evidence import capture_assembly
+
     model = ModelConfig(
         name="legacy-model",
         display_name="legacy-model",
@@ -1675,7 +1678,9 @@ def test_a_model_without_effort_control_records_no_effort(monkeypatch, supports_
     monkeypatch.setattr(lead_agent_module, "create_agent", lambda **kwargs: kwargs)
 
     config: dict = {"configurable": {"model_name": "legacy-model", "thinking_enabled": True, "reasoning_effort": "medium"}}
-    lead_agent_module._make_lead_agent(config, app_config=app_config)
+    with capture_assembly():
+        assembly = lead_agent_module._assemble_lead_agent(config, app_config=app_config)
 
     assert captured == {"reasoning_effort": "medium"}
     assert config["metadata"]["reasoning_effort"] == recorded
+    assert assembly.descriptor.reasoning_effort == recorded

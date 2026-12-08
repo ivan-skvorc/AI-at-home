@@ -1438,7 +1438,8 @@ models:
   # stale `reasoning_effort` beside a custom `effort.path`, or a `path` that
   # would overwrite a whole mapping such as `extra_body`. A request above
   # `max_without_thinking` while thinking is off is lowered to it, for providers
-  # that reject their top levels then; it must be one of `values`. A contract
+  # that reject their top levels then; it must be one of `values`, which it
+  # compares by position, so list them lowest first. A contract
   # whose values include `xhigh` gets the chat's higher mode ladder (Pro `high`,
   # Ultra `xhigh`).
   # Profiles without `reasoning:` behave exactly as before.
