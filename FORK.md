@@ -8279,13 +8279,14 @@ pages only. `cadkit.py` is untouched, so no preapproval was needed.
   the mechanism") and loop item 1 say the same. Step 7's stop-and-ask after the
   third failure of one check is unchanged.
 - **E6, a rounded edge.** `references/openscad.md` shows the idiom
-  `offset(r = r) offset(delta = -r)`: it rounds an outline's corners at the
-  same size, extruded its vertical edges are round, and `offset(delta = -wall)`
-  of it is an even wall. `references/example.md` gains a third worked part, a
-  90 × 60 × 25 mm tray built that way, with the line cadkit prints for it.
-  Rounded in 2D, the bed edges stay sharp as `fdm.md` asks and the tray renders
-  in 0.1 s on 2021.01; a `minkowski` or a `hull` of spheres would round the bed
-  edge too and render slower.
+  `offset(r = r) offset(delta = -r)`: it rounds an outline's outer corners at
+  the same size (an inside corner stays sharp), extruded its vertical edges are
+  round, and `offset(delta = -wall)` of it is an even wall.
+  `references/example.md` gains a third worked part, a 90 × 60 × 25 mm tray
+  built that way, with the line cadkit prints for it. Rounded in 2D, the bed
+  edges get no fillet, as `fdm.md` asks, and the tray renders in 0.1 s on
+  2021.01; a `minkowski` or a `hull` of spheres would round the bed edge too
+  and render slower.
 - **C3, the cuts as numbers for every model.** Step 5 sends every model to
   `cadkit.py section ... --at` after the pictures, because its numbers stay in
   the conversation; before, only a model without `view_image` was.
@@ -8308,7 +8309,7 @@ look at pictures it never gets and to report what they showed.
 so `test_context_fit_critical.py` is untouched, and the skill description,
 listed with each large-window request, is 25 characters shorter. On demand,
 `SKILL.md` went from 10,025 to 10,233 bytes of its 10,240 cap and
-`openscad.md` from 8,304 to 8,486 of its 8,500; both caps are unchanged,
+`openscad.md` from 8,304 to 8,492 of its 8,500; both caps are unchanged,
 because the fixes replace text. `example.md`, which has no cap, went from 6,593
 to 8,070 bytes, about 370 tokens more on the Step 2 reading path; the tray is
 last, so item 69's compact path can leave it out. Vision runs now also run

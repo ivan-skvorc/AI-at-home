@@ -5,9 +5,9 @@
 # views, print --slice, export --step --3mf, testpiece, guide, export --zip,
 # study, compare, and cycle, which runs render to print in one command) on a
 # small two-body model, export on bodies made of several shells, and the
-# skill's worked example (references/example.md, with the CadQuery lid of
-# references/cadquery.md, and its rounded tray) as the page writes it, inside
-# the image, the way the agent runs it in a per-thread container: the repo's
+# skill's worked example (references/example.md and its rounded tray, with the
+# CadQuery lid of references/cadquery.md) as the page writes it, inside the
+# image, the way the agent runs it in a per-thread container: the repo's
 # skills mounted read-only at /mnt/skills, a scratch directory at
 # /mnt/user-data, the shell as uid 1000 without capabilities, and the default
 # sandbox memory and CPU caps (two CPUs, so render takes two bodies at a time

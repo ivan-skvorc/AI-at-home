@@ -161,13 +161,15 @@ def test_the_tray_rounds_its_corners_in_2d_and_insets_the_same_outline():
     """No page showed a round edge, which steered every model to boxy parts (docs/cad-parity-fixes.md E6)."""
     tray = _blocks(EXAMPLE, "openscad")[2]
     assert cadkit._bodies_of(tray, None) == ["tray"]
-    # Rounded in 2D, then extruded: the outline keeps its drawn size, the bed edges stay sharp as fdm.md asks, and the
+    # Rounded in 2D, then extruded: the outline keeps its drawn size, the bed edges get no fillet as fdm.md asks, and the
     # same outline moved in by the wall cuts an even pocket. No 3D rounding, which is slow on CGAL, and no box.
     assert "offset(r = r) offset(delta = -r)" in tray and "offset(delta = -inset)" in tray and "linear_extrude(" in tray
     assert not re.search(r"\b(minkowski|hull|cube)\s*\(", tray)
     assert re.search(r"^r = \d+;\s*// \[\d+:1:\d+\]", tray, flags=re.MULTILINE) and "r > wall" in tray
     card = " ".join(_read(SKILL / "references" / "openscad.md").split())
     assert "`offset(r = r) offset(delta = -r)`" in card and "(`example.md`, the tray)" in card
+    # The opening rounds only the outer corners: an L's inside corner, where a fillet matters most, stays sharp.
+    assert "rounds an outline's outer corners" in card
 
 
 @pytest.mark.parametrize("page", [EXAMPLE, CADQUERY], ids=lambda path: path.name)

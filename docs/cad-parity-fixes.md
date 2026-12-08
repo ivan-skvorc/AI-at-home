@@ -475,9 +475,9 @@ rounding a corner, so the text steers every model toward boxy parts. Add an idio
 rounded edges that renders fast, and one worked example that uses it.
 
 **Status (2026-12-08):** landed in this PR: `openscad.md` shows
-`offset(r = r) offset(delta = -r)` (8,486 of its 8,500 bytes, cap unchanged), and
-`example.md` ends with a tray rounded that way, rendered in 0.1 s on OpenSCAD 2021.01 by an
-end-to-end test and by `smoke.sh` in the image (FORK.md §61).
+`offset(r = r) offset(delta = -r)` (8,492 of its 8,500 bytes, cap unchanged), and
+`example.md` ends with a tray rounded that way, which renders in 0.1 s on OpenSCAD 2021.01;
+an end-to-end test renders it, and `smoke.sh` does in the image (FORK.md §61).
 
 **E7. The general prompt stops arguing with the brief.** *Checked in part.* A design run
 gets the whole lead prompt with the brief appended (`X/middleware.py:146-157`). Two of
