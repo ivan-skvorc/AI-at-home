@@ -159,7 +159,7 @@ fix changes that paragraph with the code. And the roadmap's note on context rot
 (*Deliberately not → Raising the context clamp until the book fits*) is a reason to stop
 well short of the window, not a reason to stay at 32,000.
 
-**Status (2026-12-08):** landed in this PR, in part. The stock trigger is 150,000 tokens,
+**Status (2026-12-08):** landed in #191, in part. The stock trigger is 150,000 tokens,
 a ceiling the run model's window lowers to half its prompt space; a window the clamp cannot
 resolve is held to 32,000 (`UNKNOWN_WINDOW_TRIGGER_TOKENS`). `context_window` is declared,
 with its source, only where the repository has one: Claude Opus 5.5 and Sonnet 5.5 (1M),
@@ -186,7 +186,7 @@ whether the ChatGPT `/models` payload carries a window, and under which key.
 (`config.example.yaml:4135-4138`), about five tool rounds. Keep by tokens, or raise it for
 a large window.
 
-**Status (2026-12-08):** landed in this PR. The stock keep is 30,000 tokens, lowered to half
+**Status (2026-12-08):** landed in #191. The stock keep is 30,000 tokens, lowered to half
 the lowest effective token trigger (16,000 on an unknown window, 5,059 on a synced 32K
 entry), so a tokens keep can never cover the whole history and stop compaction; migration
 81 moves only the exact shipped `messages: 10`, and only under a `tokens` trigger. FORK.md §45.
@@ -200,7 +200,7 @@ compaction (`H/agents/middlewares/summarization_middleware.py:642-656`). A param
 in the middle vanishes silently. Raise the limit for a large window, or tell the
 summariser what will be shown.
 
-**Status (2026-12-08):** landed in this PR. On a known window above 64K prompt tokens the
+**Status (2026-12-08):** landed in #191. On a known window above 64K prompt tokens the
 summary is shown whole up to 32,000 characters; small and unknown windows keep 6,000. The
 summariser is not told a limit. FORK.md §62.
 
