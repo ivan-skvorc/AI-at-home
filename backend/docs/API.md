@@ -852,6 +852,7 @@ GET /api/models
       "display_name": "DeepSeek V3",
       "supports_thinking": true,
       "supports_reasoning_effort": true,
+      "supports_vision": false,
       "reasoning": {
         "thinking": "optional",
         "effort": {"values": ["minimal", "low", "medium", "high"], "default": null, "aliases": {}},
@@ -864,6 +865,7 @@ GET /api/models
       "display_name": "GLM-5.3-Flash",
       "supports_thinking": true,
       "supports_reasoning_effort": true,
+      "supports_vision": false,
       "reasoning": {
         "thinking": "required",
         "effort": {"values": ["low", "high", "max"], "default": "high", "aliases": {"minimal": "low", "medium": "high"}},
