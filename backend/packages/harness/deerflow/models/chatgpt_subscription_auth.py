@@ -64,6 +64,9 @@ def discover_chatgpt_models(access_token: str) -> list[dict]:
             "model": slug,
             "use": "deerflow.models.subscription_providers:ChatGPTSubscriptionChatModel",
             "subscription_provider": "chatgpt",
+            # The transport sends images as input_image parts, but whether the
+            # plan endpoint takes them, and which catalog key says so, is not
+            # established: off until the live check (docs/cad-parity-fixes.md C1).
             "supports_vision": False,
         }
         efforts = item.get("supported_reasoning_levels")

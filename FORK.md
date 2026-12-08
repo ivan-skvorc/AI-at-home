@@ -4539,7 +4539,11 @@ older completions. Issued registrations survive a failed exchange and disconnect
 without retaining disconnected tokens; valid grants are saved before discovery
 so a catalog outage does not strand renewable access. A helper import cannot
 replace the server's persisted host identity. Configuration snapshots never wait
-on provider HTTP calls.
+on provider HTTP calls. Since 2026-12-08 (roadmap item 79, C1) the ChatGPT
+transport sends the images in a user message as Responses `input_image` parts (a
+`data:` or `http(s)` URL, with `detail`), where upstream's Codex flattening would
+paste each block's JSON, base64 included, into the prompt; text-only content is
+sent byte for byte as before, and the legacy Codex CLI provider is untouched.
 
 Grok uses the first-party device protocol and documented subscription proxy,
 including its per-model routing header and mandatory streaming. Kimi's supported
@@ -4582,12 +4586,19 @@ them — no SDK retry, no fallback chain, no run-level watchdog.
   Kimi only, so a Grok reasoning model looked idle for its whole thinking phase.
   The extraction moved into the shared base class. It is display only: Kimi
   still replays the field in follow-up requests, Grok does not, and the
-  Responses-API Grok class is unaffected (its chunks have no `choices`).
+  Responses-API Grok class is unaffected (its chunks have no `choices`). Since
+  2026-12-08 (roadmap item 79, B3) the replay is one class switch on the shared
+  base, `replay_reasoning_content`: on for Kimi, whose own override keeps only
+  its empty-content fix, so its payload is byte-identical; off for Grok's proxy
+  and the Responses-API class, whose reasoning travels as encrypted items.
 
 Not established: whether the live Grok proxy stalls this way (no credentials
 were available, so the fix was tested against fakes), and whether xAI's proxy
-emits `reasoning_content` deltas at all. The sync `_stream` path gets the same
-transport timeout but still has no chunk timer. Two other suspects stay open: a
+emits `reasoning_content` deltas at all or takes them back. The opt-in
+`test_subscription_providers.py::test_grok_proxy_takes_its_reasoning_back_live`
+answers both on the host that holds the grant; the switch turns on for Grok only
+on that evidence (docs/cad-parity-fixes.md B3). The sync `_stream` path gets the
+same transport timeout but still has no chunk timer. Two other suspects stay open: a
 429 with a long `Retry-After` is slept through with only a transient toast, and
 the chat's "Working (Ns)" counts from turn start whatever the stream is doing,
 so a client stall and a server stall look the same. To tell them apart next
@@ -4597,6 +4608,13 @@ for the model call, while the others log "Transient LLM error on attempt" or a
 `test_subscription_providers.py::test_proxy_requests_are_bounded_unless_the_caller_set_a_timeout`
 and
 `test_llm_error_handling_middleware.py::test_a_stalled_subscription_request_is_retried_once_then_reported`.
+
+Not established (2026-12-08): whether the SIWC endpoint accepts `input_image`
+parts, and which catalog key names image input. Discovered ChatGPT models stay
+`supports_vision: false` until a live check, so nothing sends them an image yet;
+the steps are in docs/cad-parity-fixes.md C1. Pins:
+`test_subscription_providers.py::test_chatgpt_sends_a_viewed_image_as_an_input_image_part`
+and `::test_reasoning_replay_is_one_switch_on_the_shared_base`.
 
 Coverage: `test_subscriptions.py`, `test_chatgpt_subscription_auth.py`, and
 `test_subscription_providers.py`; settings tests extend

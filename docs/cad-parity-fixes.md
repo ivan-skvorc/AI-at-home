@@ -91,7 +91,7 @@ measurement.
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
 | B2 | A viewed render stays in the conversation | Middleware | Checked in part; the skill's half landed (#195, step 5's sentence), the middleware half not yet |
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
-| C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Checked; the fix needs a live check |
+| C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Transport landed (#@PR@); the flag waits for a live check |
 | G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Checked |
 | G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
 | E6 | The skill shows how to round an edge | Skill text | Landed (#195) |
@@ -309,6 +309,31 @@ encrypted reasoning items (`154-158`, `222-253`). Which Grok models land on whic
 comes from the live catalog (`H/models/subscriptions.py:481-487`), and whether the proxy
 would accept its reasoning back was not established.
 
+**Status (2026-12-08):** the offline half landed in this PR; Grok's proxy stays display
+only until the live check below. Sending `reasoning_content` back is now one class switch on
+the shared base, `replay_reasoning_content` (`H/models/subscription_providers.py`): Kimi
+turns it on and its own override keeps only its empty-content fix, so its payload is byte
+for byte what it was; Grok's proxy and the Responses route keep it off. 0 tokens until it
+turns on. FORK.md §41.
+
+*Live check for B3* (the owner, on the host that holds the Grok grant; it uses plan usage
+and prints no token). From `backend/`, with `DEER_FLOW_HOME` set to that host's runtime home
+and the `model` of a Grok CLI-proxy reasoning model from Settings → Models:
+
+```bash
+DEER_FLOW_RUN_LIVE_TESTS=1 GROK_SUBSCRIPTION_TEST_MODEL=<model> \
+  uv run pytest tests/test_subscription_providers.py -m live -s
+```
+
+It runs a two-step tool call, prints whether the first answer streamed `reasoning_content`,
+then sends the follow-up with the switch on. A pass means the proxy streams the field and
+took it back: set `GrokSubscriptionChatModel.replay_reasoning_content = True` and turn the
+Grok halves of `test_proxy_tools_always_stream_refresh_and_preserve_kimi_reasoning` and
+`test_reasoning_replay_is_one_switch_on_the_shared_base` round. A pass shows the field is
+accepted, not that the model reads it. A skip that says nothing was streamed makes B3 a
+no-op for that model, and only FORK.md §41's "Not established" sentence changes. A 400 on
+the follow-up means the proxy rejects the field: keep display only and record it here.
+
 ## C. What the model can see
 
 **C1. ChatGPT-subscription models can see a render.** *Checked; the fix needs a live
@@ -320,6 +345,47 @@ offered (`H/tools/tools.py:297-299`). Flipping the flag alone makes things worse
 prompt as base64. The order is: build image input parts in the transport, confirm the
 plan-token Responses endpoint accepts them, then set the flag from the catalog.
 
+**Status (2026-12-08):** the transport half landed in this PR; the flag waits for the live
+check below. `ChatGPTSubscriptionChatModel` (the fork-owned
+`H/models/subscription_providers.py`) sends the images in a user message as Responses
+`input_image` parts, with `detail`, where it would have pasted each block's JSON into the
+prompt; text-only content goes out byte for byte as before, and upstream's
+`openai_codex_provider.py` is untouched. Discovered models keep `supports_vision: False`,
+with a comment that points here, so nothing sends a ChatGPT model an image yet and the
+change costs 0 tokens. FORK.md §41.
+
+*Live check for C1* (the owner, on the host that holds the ChatGPT grant; it uses plan
+usage and prints no token). From `backend/`, with `DEER_FLOW_HOME` set to that host's
+runtime home, run each snippet with `uv run python -`. First, with a slug from Settings →
+Models in place of `SLUG`, one image:
+
+```python
+from langchain_core.messages import HumanMessage
+from deerflow.models.subscription_providers import ChatGPTSubscriptionChatModel
+red = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR42mP4z8CAFTEMLQkAKP8/wc53yE8AAAAASUVORK5CYII="
+ask = HumanMessage(content=[{"type": "text", "text": "What colour is this image? One word."}, {"type": "image_url", "image_url": {"url": red}}])
+print(ChatGPTSubscriptionChatModel(model="SLUG").invoke([ask]).content)
+```
+
+The answer should be "red". An error that names `input_image` means the endpoint refuses
+image parts: record it here and keep the flag off. Second, the catalog's item keys:
+
+```python
+import httpx
+from deerflow.models import chatgpt_subscription_login as login
+from deerflow.models.subscriptions import get_access_token
+headers = {"Authorization": "Bearer " + get_access_token("chatgpt"), "User-Agent": "DeerFlow/subscription-models"}
+for item in httpx.get(login.RESOURCE + "/models", headers=headers, timeout=20).json()["models"]:
+    print(item.get("slug"), item.get("visibility"), sorted(item), item.get("input_modalities"))
+```
+
+If both hold, one line in `discover_chatgpt_models` sets the flag from the key the answer
+carries (`input_modalities` holding `"image"` is expected; a missing key means False), with
+a fixture copied from that answer in `test_chatgpt_subscription_auth.py`. If no key names
+image input, the owner chooses between every listed model and staying off. The flag takes
+effect at the next catalog refresh, and the view_image schema (about 155 tokens) then rides
+every request to that model.
+
 **C2. Grok and Kimi vision rests on a key nobody has seen.** *Needs a live check.* A model
 gets vision only when its catalog entry has a top-level `supports_image_in` or
 `supports_vision` (`H/models/subscriptions.py:510-511`). No test catalog has either key,
@@ -327,6 +393,38 @@ and the one test that looks at the result asserts False
 (`backend/tests/test_subscriptions.py:79-99`). If the live catalog names the capability
 differently, every Grok-subscription model runs blind. Read one live catalog answer and
 add a fixture for it.
+
+**Status (2026-12-08):** no code: guessing more key names could offer `view_image` to an
+endpoint that rejects images, failing every run after a look. The live-check steps landed
+with C1's transport.
+
+*Live check for C2* (the owner, on the host that holds the grants; it prints key names,
+never a token). From `backend/`, as for C1, list the Grok CLI proxy's, xAI's and Kimi's
+catalog items:
+
+```python
+import httpx
+from deerflow.models.subscriptions import GROK_BASE, KIMI_BASE, XAI_API, get_access_token
+for provider, url, extra in [("grok", GROK_BASE, {"X-XAI-Token-Auth": "xai-grok-cli"}), ("grok", XAI_API, {}), ("kimi", KIMI_BASE, {})]:
+    try:
+        headers = {"Authorization": "Bearer " + get_access_token(provider), "User-Agent": "DeerFlow/subscription-models", **extra}
+    except Exception as exc:
+        print(url, "skipped:", exc)
+        continue
+    response = httpx.get(url + "/models", headers=headers, timeout=20)
+    print(url, response.status_code)
+    for item in (response.json().get("data") or []) if response.is_success else []:
+        meta = item.get("_meta") if isinstance(item.get("_meta"), dict) else {}
+        print(" ", item.get("id"), sorted(item), sorted(meta), item.get("input_modalities"), item.get("supports_image_in"))
+```
+
+Then send the Grok proxy one image: C1's first snippet with `GrokSubscriptionChatModel` and a
+CLI-proxy `model` in place of `ChatGPTSubscriptionChatModel` and `SLUG`; the answer should
+be "red". After that, `_catalog` (`H/models/subscriptions.py:510-511`) reads exactly the key
+each answer carries, per provider and fail-closed, with fixtures copied from the answers in
+`test_subscriptions.py`; if xAI's listing carries `input_modalities`, Responses-route models
+may take it from the probe. C1's flag and C2's keys land together, since both change catalog
+parsing.
 
 **C3. The section numbers go to every model.** *Checked.* `cadkit.py section --at` prints
 each cut's area, holes and centres as text that stays in the thread, but in the

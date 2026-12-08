@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 1, "roadmap item 79 H1 and H2: the Designs page shows a question as one, and the to-do reminder lets an interactive run stop on a question"
+Synced by change cycle: 2026-12-08, level 1, "item 79 subscriptions: ChatGPT images as input_image parts with the vision flag off until a live check, one reasoning-replay switch on the subscription base, the C1/C2/B3 live-check steps"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
