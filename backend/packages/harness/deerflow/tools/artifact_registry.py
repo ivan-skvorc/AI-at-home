@@ -477,12 +477,69 @@ def extract_artifacts_from_result(
     return entries
 
 
+def _model_visible_text(content: Any) -> str:
+    """The text of a tool result the model reads: a str, or a list's text blocks."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return ""
+    parts = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+            parts.append(block["text"])
+    return "\n".join(parts)
+
+
+def artifacts_out_of_view(entries: list[ArtifactEntry], messages: list[Any]) -> list[ArtifactEntry]:
+    """The entries whose reference the model cannot read in ``messages``.
+
+    An entry is in view while the request holds a ``ToolMessage`` with the
+    entry's ``tool_call_id`` whose model-visible text contains its
+    ``real_ref``. Listing it would only repeat a path the model can see, and
+    would change the durable-context message at the front of the request after
+    every result that prints one, which drops Claude's preserved thinking and
+    the cached prefix (roadmap item 79, B1). So an entry is listed once its
+    result leaves the request (compaction), and always when it has no call id
+    or its reference is not in the result's text (structured content, file and
+    image blocks, resource links). A provider that reuses a call id only keeps
+    an entry in view while some result with that id shows the reference.
+    """
+
+    def key(entry: Any) -> tuple[str, str] | None:
+        if not isinstance(entry, dict):
+            return None
+        call_id, ref = entry.get("tool_call_id"), entry.get("real_ref")
+        return (call_id, ref) if isinstance(call_id, str) and call_id and isinstance(ref, str) and ref else None
+
+    # Only the results that produced an entry are read, so a long file read
+    # with no reference in it is never joined.
+    wanted = {found[0] for entry in entries if (found := key(entry))}
+    shown: dict[str, list[str]] = {}
+    for message in messages:
+        if isinstance(message, ToolMessage) and message.tool_call_id in wanted:
+            text = _model_visible_text(message.content)
+            if text:
+                shown.setdefault(message.tool_call_id, []).append(text)
+    if not shown:
+        return list(entries)
+
+    def in_view(entry: Any) -> bool:
+        found = key(entry)
+        return found is not None and any(found[1] in text for text in shown.get(found[0], ()))
+
+    return [entry for entry in entries if not in_view(entry)]
+
+
 def render_artifact_registry(entries: list[ArtifactEntry], *, max_chars: int = _ARTIFACT_RENDER_CHAR_BUDGET) -> str:
     """Render the artifact registry as model-visible context.
 
     Shows each handle with its type, display name, and availability. Consumed
     handles are marked so the model prefers unused artifacts. The output is
     escaped so untrusted tool-provided values cannot forge framework context.
+    The durable-context projection passes it only ``artifacts_out_of_view``,
+    as the header's second line tells the model.
     """
     if not entries:
         return ""
@@ -491,7 +548,7 @@ def render_artifact_registry(entries: list[ArtifactEntry], *, max_chars: int = _
 
     lines = [
         "## Available artifact handles",
-        "These are persistent handles for tool-produced artifacts. Reference them by handle in tool arguments; they resolve automatically.",
+        "Handles for artifacts whose reference no visible tool result shows. They resolve in tool arguments; pass a shown reference as is.",
     ]
     lines.append("Handles are local to this agent; task subagents do not share this registry. Return concrete references in delegated reports, not local handles.")
     omitted_marker = f"... {len(entries)} more artifact handles not shown"

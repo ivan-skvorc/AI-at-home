@@ -30,7 +30,7 @@ class ToolArtifactConfig(BaseModel):
     )
     inject_model_context: bool = Field(
         default=True,
-        description="Project available artifact handles into the model request as durable context.",
+        description="Project artifact handles into the model request as durable context, each once no tool result in the request shows its reference.",
     )
     resolve_handles_in_args: bool = Field(
         default=True,

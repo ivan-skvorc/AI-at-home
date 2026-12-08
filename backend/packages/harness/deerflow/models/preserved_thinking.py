@@ -6,8 +6,11 @@ block back after that prefix changed fails the API's prefix check. Claude
 Fable 5.2 answers with a 400 ("The block is bound to a different
 conversation"); the other models may answer with a 400 or bill the stale
 reasoning. DeerFlow changes the prefix between requests: the durable-context
-message sits near the front and changes mid-run, compaction keeps recent turns
-behind a new summary, and the date update can move into ``system``.
+message sits near the front and changes at compaction and when a skill is
+read, a goal, task note or delegation changes, or a listed handle is used (it
+lists an artifact handle only once the result that shows it has left the
+request), compaction keeps recent turns behind a new summary, and the date
+update can move into ``system``.
 
 This module mirrors the check on the client. When Claude answers, the request
 that produced the answer is fingerprinted, and the fingerprint is stored on the

@@ -77,6 +77,9 @@ make test-blocking-io
 - **Free-text path detection is deliberately narrow.** Paths with spaces are
   recognized only inside a matching wrapper, and a search for the closing
   delimiter stays on one line so that later references survive.
+- **The model sees only registry entries out of view** (`artifacts_out_of_view`).
+  Listing a path a result still shows rewrites the message after the system
+  prompt at each render, which drops Claude's preserved thinking (FORK.md §62).
 
 ## ACP agents
 

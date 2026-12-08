@@ -424,9 +424,12 @@ def test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation(clien
 
     Once the model has read the skill, the host puts its durable-context
     message at the head of every request and adds two passages to the system
-    text at once; each render's output path adds an artifact handle to that
-    message. The record still reads as one conversation that only grew, so the
-    Library writes the run as one structured ShareGPT line.
+    text at once. A render's output path is in its result, so it adds no
+    artifact handle to that message while the result is in the request (roadmap
+    item 79, B1): the request after the render only grew, which also keeps
+    Claude's thinking of the turns before it. The record still reads as one
+    conversation that only grew, so the Library writes the run as one
+    structured ShareGPT line.
     """
     design = _action(client, "create_design", {"title": "Plate"})["design"]
     assert _action(client, "set_detailed", {"design_id": design["id"], "on": True}) == {"detailed": True}
@@ -443,12 +446,14 @@ def test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation(clien
     assert len(CALLS) == 3 and not SCRIPT
 
     segments = _action(client, "export_run", {"design_id": design["id"], "run_id": started["run_id"]})["record"]["segments"]
-    assert [segment["calls"] for segment in segments] == [[1], [2], [3]]
-    assert [segment["continues"] for segment in segments] == [False, True, True], "the host's context split the run"
-    # The durable-context message rides every request after the skill read, and changed after the render.
-    first, second = (segments[1]["messages"][segments[1]["durable_context"][0]], segments[2]["messages"][segments[2]["durable_context"][0]])
-    assert "cad-modeling" in first["content"] and "(from bash)" not in first["content"]
-    assert "file: v1 [available] (from bash)" in second["content"]
+    # A segment holds calls whose requests only grew, so the render's call joins the
+    # skill read's: its request kept the durable-context message byte for byte.
+    assert [segment["calls"] for segment in segments] == [[1], [2, 3]]
+    assert [segment["continues"] for segment in segments] == [False, True], "the host's context split the run"
+    # The durable-context message rides every request after the skill read and lists no render.
+    (durable,) = segments[1]["durable_context"]
+    assert "cad-modeling" in segments[1]["messages"][durable]["content"]
+    assert "(from bash)" not in segments[1]["messages"][durable]["content"]
     assert segments[1]["system"] != segments[0]["system"]
 
 

@@ -268,9 +268,12 @@ one cleaning up saves anything.
 the model, FORK.md §60). 70 first: the cheapest and the best-measured, and it helps every
 32K run. 72 before 75, whose escalation signal it provides. 71 once the skill count grows
 past what the index can carry. 73 and 74 are larger and wait for a need. A stable,
-cacheable prefix is not listed because it already ships (`DynamicContextMiddleware` keeps
-the system prompt static; `claude_provider.py` sets cache breakpoints and the usage store
-counts cached tokens).
+cacheable prefix is not listed: `DynamicContextMiddleware` keeps the system prompt static,
+`claude_provider.py` sets cache breakpoints and the usage store counts cached tokens, and
+since item 79 (B1, FORK.md §62) the durable-context message right after the system prompt
+no longer changes at each render, only at compaction, a skill read, a goal, task-note or
+delegation change and a listed handle's first use. The stock `ChatAnthropic` block still
+sends no `cache_control`, so only `ClaudeChatModel` gets explicit cache breakpoints.
 
 **Suggested order for 76–78** (from the 2026-12-05 CAD pass, FORK.md §61). 76 first: its
 checks are offline and catch defects that pass today. 77 next, starting with the hardware

@@ -3134,7 +3134,8 @@ documents:
 # results into durable per-thread state (`ThreadState.tool_artifacts`) so they
 # survive context compaction. The model references artifacts by short handles
 # (`art_xxxxxxxx`) that are resolved to real references before tool execution.
-# Handles are listed in the model context and rendered as badges in the UI.
+# Handles are rendered as badges in the UI, and listed in the model context once
+# no tool result in the request still shows their reference (after compaction).
 
 tool_artifacts:
   enabled: true
@@ -3143,7 +3144,8 @@ tool_artifacts:
   max_entries: 100
   # Conservatively scan free-text tool results for sandbox paths / remote file URLs.
   detect_refs_in_text: true
-  # Project available artifact handles into the model request as durable context.
+  # Project artifact handles into the model request as durable context, each
+  # once no tool result in the request shows its reference.
   inject_model_context: true
   # Resolve artifact handles found in tool arguments to real references before execution.
   resolve_handles_in_args: true

@@ -15,7 +15,8 @@ import httpx
 import pytest
 from _agent_e2e_helpers import FakeToolCallingModel
 from langchain.agents import create_agent
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain.agents.middleware import AgentMiddleware
+from langchain_core.messages import AIMessage, HumanMessage, RemoveMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.prebuilt.tool_node import ToolCallRequest
@@ -49,14 +50,17 @@ class RecordingToolCallingModel(FakeToolCallingModel):
         return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
 
-@tool("make_file", parse_docstring=True)
-def make_file(name: str) -> str:
+@tool("make_file", parse_docstring=True, response_format="content_and_artifact")
+def make_file(name: str) -> tuple[str, dict]:
     """Create a report file.
 
     Args:
         name: file name to create.
     """
-    return f"Saved {REAL_REF} successfully"
+    # The path rides in structured content only, so the model cannot read it in
+    # the result and the registry lists its handle while the result is in view
+    # (a path the result prints is listed only once compaction removes it).
+    return "Saved successfully", {"structured_content": {"file": REAL_REF}}
 
 
 @tool("read_file", parse_docstring=True)
@@ -68,6 +72,21 @@ def spy_read_file(path: str) -> str:
     """
     seen_read_args.append({"path": path})
     return f"contents of {path}"
+
+
+class _CompactAfterTheFirstResult(AgentMiddleware):
+    """A stand-in for compaction after the first round: its call and result leave the messages for a summary.
+
+    The registry lists a handle for a path a result prints only once that
+    result has left the request (roadmap item 79, B1), so the model that names
+    the handle sees the summary and the handle, not the result.
+    """
+
+    def before_model(self, state, runtime):  # noqa: ANN001, ANN201
+        messages = state["messages"]
+        if state.get("summary_text") or len(messages) != 3 or not isinstance(messages[-1], ToolMessage):
+            return None
+        return {"messages": [RemoveMessage(id=message.id) for message in messages[1:]], "summary_text": "A report was created."}
 
 
 def _cycle_model() -> RecordingToolCallingModel:
@@ -167,7 +186,7 @@ def test_remote_url_survives_capture_checkpoint_and_resolved_download(url, closi
     agent = create_agent(
         model=_cycle_model(),
         tools=[remote_report, download_report],
-        middleware=[DurableContextMiddleware(), ArtifactCaptureMiddleware(), ArtifactResolutionMiddleware()],
+        middleware=[DurableContextMiddleware(), ArtifactCaptureMiddleware(), ArtifactResolutionMiddleware(), _CompactAfterTheFirstResult()],
         state_schema=ThreadState,
         checkpointer=InMemorySaver(),
     )
@@ -212,7 +231,7 @@ def test_glob_directory_survives_capture_checkpoint_and_resolved_listing(tmp_pat
     agent = create_agent(
         model=model,
         tools=[glob_directory, list_directory],
-        middleware=[DurableContextMiddleware(), ArtifactCaptureMiddleware(), ArtifactResolutionMiddleware()],
+        middleware=[DurableContextMiddleware(), ArtifactCaptureMiddleware(), ArtifactResolutionMiddleware(), _CompactAfterTheFirstResult()],
         state_schema=ThreadState,
         checkpointer=InMemorySaver(),
     )

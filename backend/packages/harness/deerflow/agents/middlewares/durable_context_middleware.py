@@ -34,7 +34,7 @@ from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.config.summarization_config import DEFAULT_SKILL_FILE_READ_TOOL_NAMES
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.runtime.context_keys import CURRENT_RUN_PRE_EXISTING_MESSAGE_IDS_KEY
-from deerflow.tools.artifact_registry import render_artifact_registry
+from deerflow.tools.artifact_registry import artifacts_out_of_view, render_artifact_registry
 from deerflow.utils.context_budget import resolve_context_budget
 
 _DURABLE_CONTEXT_DATA_KEY = "durable_context_data"
@@ -489,7 +489,10 @@ class DurableContextMiddleware(AgentMiddleware[AgentState]):
         goal_objective = redact_text(_active_goal_objective(state.get("goal")), self._pii_redaction_config)
         artifacts = []
         if self._inject_tool_artifacts:
-            for entry in state.get("tool_artifacts") or []:
+            # Only handles the model cannot read in this request: a path still
+            # shown in its result would otherwise rewrite this message, near the
+            # front, after every render and drop Claude's preserved thinking.
+            for entry in artifacts_out_of_view(state.get("tool_artifacts") or [], list(request.messages)):
                 # Redact raw labels before HTML escaping; state and real_ref
                 # remain intact for server-side resolution. Handles are generated.
                 projected = dict(entry)
