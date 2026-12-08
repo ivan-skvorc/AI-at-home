@@ -307,10 +307,10 @@ on the model you picked for another one.
   and 58 in Ultra and Plus Ultracode (counted on the stock agent, 2026-12-08;
   a check that sends the model back costs more). A fix takes about four turns
   with `cycle`, so one message buys about 14 fix cycles. Design runs used to
-  get 250, the default for runs that do
-  not ask for a number, so a complex design stopped at its step limit where
-  the same mode in the chat went on. The server's `max_recursion_limit` (1000
-  by default) caps it as it caps the chat's; **Steps for background runs** in
+  get 250, the default for runs that do not ask for a number, so a complex
+  design stopped at its step limit where the same mode in the chat went on.
+  The server's `max_recursion_limit` (1000 by default) caps it as it caps the
+  chat's; **Steps for background runs** in
   Settings → Run limits sets the number for runs that ask for none, so it
   changes neither chats nor designs. Double Plus Ultracode has no step limit
   here either and runs until it is done; only a spending cap stops it.
@@ -362,8 +362,9 @@ server, so it holds in every browser, and only the design's owner can turn it on
   reasoning, text, tool calls, token counts, the model that answered, how long
   the call took, and every retry. Each call also records the model as it was
   built, with the reasoning effort it was sent: the effort you picked is what
-  the run asked for, and a model without effort control is sent none. A system prompt or tool list is stored once
-  per design, and a message or an image once however many calls resend it.
+  the run asked for, and a model without effort control is sent none. A
+  system prompt or tool list is stored once per design, and a message or an
+  image once however many calls resend it.
 - **What is not recorded.** Runs started before the switch went on. Subagent
   calls (Ultra delegates to them) and the steps a Script workflow runs in
   conversations of their own: only the main model of the design's own

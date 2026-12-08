@@ -128,7 +128,10 @@ def _effort(model: Any) -> str | None:
     fields the chat classes use, in order: ``effort`` (ChatAnthropic),
     ``reasoning_effort`` (ChatOpenAI), ``output_config.effort``, and
     ``reasoning``'s ``effort`` or, as ChatOllama spells a level, ``reasoning``
-    itself; ChatOllama's ``reasoning=True`` is a switch, not an effort.
+    itself; ChatOllama's ``reasoning=True`` is a switch, not an effort. Last,
+    an ``effort`` or ``reasoning_effort`` key in ``extra_body`` or
+    ``model_kwargs``, at most two levels down: where a contract's custom
+    ``effort.path`` (``extra_body.thinking.effort``) puts it.
     """
     for attribute in ("effort", "reasoning_effort", "output_config", "reasoning"):
         value = getattr(model, attribute, None)
@@ -136,6 +139,26 @@ def _effort(model: Any) -> str | None:
             value = value.get("effort") if attribute in ("output_config", "reasoning") else None
         if isinstance(value, str) and EFFORT.fullmatch(value):
             return value
+    for attribute in ("extra_body", "model_kwargs"):
+        value = _effort_in(getattr(model, attribute, None), depth=2)
+        if value is not None:
+            return value
+    return None
+
+
+def _effort_in(value: Any, *, depth: int) -> str | None:
+    """An effort-shaped ``effort`` or ``reasoning_effort`` in a request mapping, *depth* levels down at most."""
+    if not isinstance(value, Mapping):
+        return None
+    for key in ("effort", "reasoning_effort"):
+        found = value.get(key)
+        if isinstance(found, str) and EFFORT.fullmatch(found):
+            return found
+    if depth > 0:
+        for nested in value.values():
+            found = _effort_in(nested, depth=depth - 1)
+            if found is not None:
+                return found
     return None
 
 

@@ -684,11 +684,12 @@ counted in turns.
 
 **Status (2026-12-08):** docs landed in this PR, measured with
 `turn_budget.count_turn_steps` on the stock lead chain: a turn costs 16 steps in Flash and
-Reasoning, 18 in the chat's Pro and 19 in its Ultra and Ultracode, plus 13 a message, so
-1000 steps buy at most about 61, 54 and 51 turns; with G5 a Pro design run gets 61 and an
-Ultra or Plus Ultracode one 58. `config.example.yaml` and the guide said a step was an LLM
-call or a round of tool calls; both now give these figures. A larger budget stays the
-owner's cost decision, after E4 and a count of `recursion_capped` design runs.
+Reasoning, 18 in the chat's Pro and 19 in its Ultra and Ultracode, plus 13 a message (15
+with plan mode), so 1000 steps buy at most about 61, 54 and 51 turns; with G5 a Pro design
+run gets 61 and an Ultra or Plus Ultracode one 58. `config.example.yaml` and the guide said
+a step was an LLM call or a round of tool calls; both now give these figures. A larger
+budget stays the owner's cost decision, after E4 and a count of `recursion_capped` design
+runs.
 
 **G2. A bash edit counts as progress.** *Checked, with a replay of the detector.* Only
 `write_file` and `str_replace` re-arm the loop counters

@@ -256,6 +256,11 @@ async def test_a_call_records_the_effort_the_model_was_built_with(designs, logge
         ({"reasoning": True}, None),
         ({"reasoning_effort": None, "effort": ""}, None),
         ({"effort": "https://example.invalid/?key=secret"}, None),
+        # A contract's custom effort.path (factory._set_dotted_setting) puts it in a request mapping.
+        ({"extra_body": {"thinking": {"type": "enabled", "effort": "max"}}}, "max"),
+        ({"extra_body": {"reasoning_effort": "high"}}, "high"),
+        ({"model_kwargs": {"reasoning_effort": "low"}}, "low"),
+        ({"extra_body": {"thinking": {"type": "disabled"}}, "model_kwargs": {"api_key": "sk-secret"}}, None),
     ):
         identity = model_identity(SimpleNamespace(model="m", **fields))
         assert identity.get("effort") == effort, fields

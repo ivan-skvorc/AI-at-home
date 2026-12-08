@@ -7223,8 +7223,8 @@ code runs **never in the Gateway, and only in the per-thread container**.
   `subagents/turn_budget.py` on the stock lead chain, 2026-12-08): a turn
   costs 16 steps in Flash, Reasoning and a Pro design run and 17 in an Ultra
   or Plus Ultracode design run (18 and 19 in the chat's Pro and Ultra, which
-  plan), plus 13 a message, so 1000 steps buy at most about 61 and 58 turns,
-  and with `cycle` a fix takes about four. A larger budget raises the worst
+  plan), plus 13 a message (15 with plan mode), so 1000 steps buy at most
+  about 61 and 58 turns, and with `cycle` a fix takes about four. A larger budget raises the worst
   case of a runaway run while the spend caps are off by default, so it waits
   for the owner and for the count of `recursion_capped` design runs after
   item 79. Silent when broken: a `prompt` that stops
@@ -7323,8 +7323,10 @@ code runs **never in the Gateway, and only in the per-thread container**.
   "medium" though it was sent none, and the traces are kept for distillation.
   `trace_middleware.model_identity` adds `effort` to each call's `model` when
   the built chat model carries one (`effort`, `reasoning_effort`,
-  `output_config.effort`, `reasoning.effort` or ChatOllama's `reasoning` level;
-  an effort-shaped token only) and leaves the key out otherwise. The record
+  `output_config.effort`, `reasoning.effort` or ChatOllama's `reasoning` level,
+  else an `effort` or `reasoning_effort` in `extra_body` or `model_kwargs`,
+  where a contract's custom `effort.path` puts it; an effort-shaped token
+  only) and leaves the key out otherwise. The record
   stays `cad-design.trace/1`: the key is optional, and `call.model` is JSON
   text in `traces.sqlite` and the record, outside the Arrow-typed training
   lines. The run metadata's effort is the harness half (`lead_agent/agent.py`).
@@ -7722,7 +7724,12 @@ mode; before those it measured 12,334, and Plus Ultracode 12,208, which now
 measures 11,911 and fits); this predates the log (the first budget
 test built the run without the Ultracode brief and without `bash`), the log
 adds nothing there, and closing it is the owner's choice: a shorter brief on
-Ultracode design runs, a shorter Ultracode brief or a larger allowance.
+Ultracode design runs, a shorter Ultracode brief or a larger allowance. The
+brief's `str_replace` (item 79 G2) meets the read-before-write gate, which a
+bash edit never did: until G3 lets a successful write stamp the read mark,
+each edit after the model's own needs a `read_file` of `model.scad` first, so
+a fix can cost one more call; the blocked call still counts as an edit for the
+loop detector, which reads only the model's message.
 
 **On an upstream sync.** The package, the image, the skill and cadkit are
 fork-only. Upstream owns every host file the page needs:
