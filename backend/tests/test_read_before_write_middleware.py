@@ -516,13 +516,15 @@ class TestWriteMarks:
         blocked, ran = self._run(mw, files, "str_replace", {"old_str": "v2", "new_str": "v3"}, [_read_marked_message(self.PATH, "v1"), forged], after="v3", call_id="e2")
         assert not ran and blocked.status == "error"
 
-    def test_a_change_outside_the_gate_still_blocks(self):
+    @pytest.mark.parametrize("outside", ["v2 and a bash heredoc", "v1"], ids=["changed", "reverted_to_the_read"])
+    def test_a_change_outside_the_gate_still_blocks(self, outside):
         files = {self.PATH: "v1"}
         mw = _middleware(files)
         read = _read_marked_message(self.PATH, "v1")
         edit, _ = self._run(mw, files, "str_replace", {"old_str": "v1", "new_str": "v2"}, [read], after="v2", call_id="e1")
         assert self._mark(edit) is not None
-        files[self.PATH] = "v2 and a bash heredoc"
+        # Only the newest mark vouches: an older read that matches a reverted file does not.
+        files[self.PATH] = outside
         blocked, ran = self._run(mw, files, "str_replace", {"old_str": "v2", "new_str": "v3"}, [read, edit], after="v3", call_id="e2")
         assert not ran and blocked.status == "error"
 

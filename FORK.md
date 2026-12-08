@@ -8238,9 +8238,11 @@ One more locked read of the file per successful overwrite or `str_replace`.
 
 Pinned by `TestWriteMarks` in `backend/tests/test_read_before_write_middleware.py`
 (chains, overwrites and new files, a chain whose read is gone, malformed marks,
-appends, outside changes, failed and no-op writes, the async path, and a blocked
-same-turn edit retried without a read). It runs in `make test` and fails loudly, so
-it has no checklist row.
+appends, outside changes including a revert to the read version, failed and no-op
+writes, the async path, and a blocked same-turn edit retried without a read), and
+the drain by `test_async_write_mark_cancellation_drains_the_read_back_before_unlocking`
+in `backend/tests/test_read_before_write_cancellation.py`. They run in `make test`
+and fail loudly, so there is no checklist row.
 
 #### On an upstream sync
 
@@ -8258,6 +8260,7 @@ undoes the item 79 change named:
 - `backend/packages/harness/deerflow/sandbox/tools.py` (G3: the read-before-write
   sentences of the `write_file` and `str_replace` docstrings; upstream's "any write
   invalidates earlier reads" sends the model to read for nothing).
-- `agents/middlewares/CHAIN.md` entry 13, `tool_output_budget_middleware.py`'s
-  module docstring and `config/tool_output_config.py`'s `elide_superseded_writes`
-  description, which state G3's rule in prose.
+- `agents/middlewares/CHAIN.md` entry 13, which states G3's rule, and
+  `tool_output_budget_middleware.py`'s module docstring and
+  `config/tool_output_config.py`'s `elide_superseded_writes` description, where
+  upstream's text says the gate forces a read before every modification.

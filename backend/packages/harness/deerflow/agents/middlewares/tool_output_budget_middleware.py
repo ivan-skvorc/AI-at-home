@@ -7,12 +7,14 @@ model context is never blown by a single large tool return.
 
 The model-call hooks also budget the other bulky side of a tool call: the
 ``content`` argument of a successful ``write_file`` call (issue #5328, step
-2). After a successful write the file on disk is the source of truth, and the
-read-before-write gate admits the next modification of that path only on a
-read or on the model's own later overwrite or ``str_replace`` of it, so once a
-*later* successful read or write of the same path exists the historical copy
-is redundant with it. Such superseded content is replaced
-by a short deterministic placeholder in the *model-bound request only*
+2). After a successful write the file on disk is the source of truth and the
+placeholder sends the model to ``read_file`` for it, so once a *later*
+successful read or write of the same path exists the historical copy is
+redundant. The read-before-write gate does not force that read before an edit
+chained to the model's own write (FORK.md §62, G3); a ``str_replace`` made
+from a stale memory fails on its ``old_str`` instead of landing. Such
+superseded content is replaced by a short deterministic placeholder in the
+*model-bound request only*
 (``request.override``): ``state["messages"]``, checkpoints, tool receipts,
 loop detection, and the run journal keep the original arguments, and nothing
 is externalized to disk (the file itself is the reference). The newest
