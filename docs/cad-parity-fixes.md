@@ -87,7 +87,7 @@ measurement.
 |---|---|---|---|
 | A1 | Compaction starts at a share of a large window, not at 32,000 | Config and a pinned test | Landed in part (2026-12-08): stock windows with a source; the rest after a model audit |
 | B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Landed (#200: handles listed once their result leaves the request) |
-| F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Landed in part (2026-12-08): the ceiling field and the `xhigh` mode ladder; the stock Claude contracts come with the model bundle |
+| F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Landed in part (#201: the ceiling field and the `xhigh` mode ladder); the stock Claude contracts come with the model bundle |
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
 | B2 | A viewed render stays in the conversation | Middleware | Checked in part; the skill's half landed (#195, step 5's sentence), the middleware half not yet |
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
@@ -636,7 +636,7 @@ only at effort `high` or below, so sending no effort keeps Flash legal
 wherever thinking is disabled, and the pinned test changes with it. It costs output tokens
 on a paid model; the spend caps stand.
 
-**Status (2026-12-08):** landed in this PR, in part. `reasoning.effort.max_without_thinking`
+**Status (2026-12-08):** landed in #201, in part. `reasoning.effort.max_without_thinking`
 lowers a request above it while thinking is off, in the shared policy so the effort
 recorded is the effort sent; a contract whose values include `xhigh` gets the ladder
 Reasoning `medium`, Pro `high`, Ultra and the modes built on it `xhigh` (`max` by hand
@@ -651,7 +651,7 @@ ChatGPT-subscription model Ultra stops at "high" even when the catalog lists "xh
 (`frontend/src/core/models/reasoning.ts:29-39`,
 `frontend/src/core/threads/run-context.ts:51-66`).
 
-**Status (2026-12-08):** the ChatGPT half landed in this PR with F1's ladder: on a catalog
+**Status (2026-12-08):** the ChatGPT half landed in #201 with F1's ladder: on a catalog
 that lists `xhigh`, Ultra, Democracy and both Ultracodes send `xhigh`, Pro `high` and
 Reasoning `medium` (`reasoning.test.ts`, and on the wire
 `test_subscription_providers.py`). The Grok half is blocked on a live check of
@@ -674,14 +674,14 @@ the label matters.
 
 **Status (2026-12-08):** landed in two halves. The extension half (#199): each logged
 call's `model` in `cad-design.trace/1` carries the `effort` its chat model was built with,
-and none when it has none. The harness half (this PR): the "Create Agent" log, the run
+and none when it has none. The harness half (#201): the "Create Agent" log, the run
 metadata and the assembly descriptor record the resolved effort, `null` for a model without
 effort control, while the factory still gets the raw request (FORK.md §62).
 
 **F5. "None" picked by hand is not turned into "medium"** on a ChatGPT-subscription model
 in a thinking mode (`H/models/factory.py:696-701`). *Checked.*
 
-**Status (2026-12-08):** landed in this PR. For a declared contract the Codex block sends
+**Status (2026-12-08):** landed in #201. For a declared contract the Codex block sends
 the resolved effort as chosen, `none` included; thinking off still forces `none`, and a
 legacy Codex profile keeps its filter and `medium` fallback (FORK.md §41).
 
