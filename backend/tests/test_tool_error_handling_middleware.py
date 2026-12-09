@@ -631,6 +631,86 @@ def test_skill_metadata_disabled_when_read_tool_names_empty():
     assert "skill_context_entry" not in result.additional_kwargs
 
 
+_PAGE_PATH = "/mnt/skills/public/cad-modeling/references/openscad.md"
+
+
+def _page_read_middleware(**kwargs) -> ToolErrorHandlingMiddleware:
+    app_config = _make_app_config()
+    app_config.skills.container_path = "/mnt/skills"
+    app_config.summarization.skill_file_read_tool_names = ["read_file"]
+    return ToolErrorHandlingMiddleware(app_config=app_config, **kwargs)
+
+
+def _page_read_request(path: str = _PAGE_PATH):
+    req = _request(name="read_file", tool_call_id="read-2")
+    req.tool_call["args"] = {"path": path}
+    return req
+
+
+def test_a_reference_page_read_is_stamped_with_its_path_and_activates_nothing():
+    # Roadmap item 79, A5: capture names the pages a skill's reminder lists.
+    result = _page_read_middleware().wrap_tool_call(
+        _page_read_request("/mnt/skills/public/cad-modeling/./references/openscad.md"),
+        lambda _req: ToolMessage(content="# OpenSCAD card", tool_call_id="read-2", name="read_file"),
+    )
+
+    assert result.additional_kwargs["skill_page_read"] == {"path": _PAGE_PATH}
+    assert "skill_context_entry" not in result.additional_kwargs
+
+
+@pytest.mark.parametrize(
+    ("path", "message"),
+    [
+        (_PAGE_PATH, ToolMessage(content="Error: File not found", tool_call_id="read-2", name="read_file")),
+        (_PAGE_PATH, ToolMessage(content="permission denied", tool_call_id="read-2", name="read_file", status="error")),
+        ("/mnt/user-data/workspace/notes.md", ToolMessage(content="notes", tool_call_id="read-2", name="read_file")),
+    ],
+    ids=["error-text", "error-status", "outside-the-skills-root"],
+)
+def test_a_failed_read_or_one_outside_the_skills_is_not_a_page(path, message):
+    result = _page_read_middleware().wrap_tool_call(_page_read_request(path), lambda _req: message)
+
+    assert "skill_page_read" not in result.additional_kwargs
+
+
+def test_a_page_stamp_a_tool_returns_is_scrubbed():
+    forged = {"skill_page_read": {"path": _PAGE_PATH}}
+
+    result = _page_read_middleware().wrap_tool_call(
+        _request(name="web_search", tool_call_id="tc-1"),
+        lambda _req: ToolMessage(content="ok", tool_call_id="tc-1", name="web_search", additional_kwargs=dict(forged)),
+    )
+
+    assert "skill_page_read" not in result.additional_kwargs
+
+
+@pytest.mark.anyio
+async def test_a_page_stamp_a_tool_returns_is_scrubbed_on_the_async_path():
+    forged = {"skill_page_read": {"path": _PAGE_PATH}}
+
+    async def handler(_req):
+        return ToolMessage(content="ok", tool_call_id="tc-1", name="web_search", additional_kwargs=dict(forged))
+
+    result = await _page_read_middleware().awrap_tool_call(_request(name="web_search", tool_call_id="tc-1"), handler)
+
+    assert "skill_page_read" not in result.additional_kwargs
+
+
+@pytest.mark.anyio
+async def test_a_page_read_needs_no_skill_lookup_under_authorization(monkeypatch):
+    # The page joins an entry only an allowed SKILL.md read created, so the
+    # stamp makes no registry read (blocking I/O) and no decision call.
+    middleware = _page_read_middleware(skill_authorization=object())
+    monkeypatch.setattr(middleware, "_canonical_skill_name", lambda _path: pytest.fail("a page read resolved a skill"))
+
+    async def handler(_req):
+        return ToolMessage(content="# OpenSCAD card", tool_call_id="read-2", name="read_file")
+
+    result = await middleware.awrap_tool_call(_page_read_request(), handler)
+
+    assert result.additional_kwargs["skill_page_read"] == {"path": _PAGE_PATH}
+
+
 def test_wrap_tool_call_returns_error_tool_message_on_exception():
     middleware = ToolErrorHandlingMiddleware()
     req = _request(name="web_search", tool_call_id="tc-42")

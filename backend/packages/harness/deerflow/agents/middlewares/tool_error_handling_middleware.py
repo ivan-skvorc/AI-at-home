@@ -17,10 +17,12 @@ from langgraph.types import Command
 from deerflow.agents.middlewares.skill_context import (
     SKILL_CONTEXT_DENIED_KEY,
     SKILL_CONTEXT_ENTRY_KEY,
+    SKILL_PAGE_READ_KEY,
     _skill_name_from_path,
     _tool_call_id,
     _tool_call_path,
     build_skill_entry_metadata_from_read,
+    build_skill_page_read_metadata,
 )
 from deerflow.agents.middlewares.skill_usage import SKILL_USAGE_KEY, build_skill_usage
 from deerflow.agents.middlewares.tool_result_meta import (
@@ -195,6 +197,13 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             return message
         entry = build_skill_entry_metadata_from_read(path, content, skills_root=self._skills_root)
         if entry is None:
+            # Another file under a skill folder, such as a reference page. The
+            # stamp alone activates nothing: capture records the page only on
+            # an entry an allowed SKILL.md read created, so it needs no
+            # authorization lookup here (roadmap item 79, A5).
+            page = build_skill_page_read_metadata(path, content, skills_root=self._skills_root)
+            if page is not None:
+                message.additional_kwargs = {**(message.additional_kwargs or {}), SKILL_PAGE_READ_KEY: page}
             return message
         # Phase 3: a completed SKILL.md read only *activates* a skill (durable
         # skill_context entry, autonomous secret binding)
@@ -258,6 +267,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             # skill evidence after checking the configured producer and path.
             existing = dict(message.additional_kwargs or {})
             existing.pop(SKILL_CONTEXT_ENTRY_KEY, None)
+            existing.pop(SKILL_PAGE_READ_KEY, None)
             existing.pop(SKILL_USAGE_KEY, None)
             message.additional_kwargs = existing
             if tool_call_id is None or str(message.tool_call_id) == tool_call_id:
@@ -316,6 +326,7 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             # skill evidence after checking the configured producer and path.
             existing = dict(message.additional_kwargs or {})
             existing.pop(SKILL_CONTEXT_ENTRY_KEY, None)
+            existing.pop(SKILL_PAGE_READ_KEY, None)
             existing.pop(SKILL_USAGE_KEY, None)
             message.additional_kwargs = existing
             if tool_call_id is None or str(message.tool_call_id) == tool_call_id:

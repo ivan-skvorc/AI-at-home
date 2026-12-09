@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 1, "item 79 view retain: a lead agent on a window over 64K keeps each look's images in place on later requests, so the model keeps the picture and Claude keeps its thinking"
+Synced by change cycle: 2026-12-08, level 1, "item 79 skill pages: after compaction a skill's reminder line names the reference pages read, each only once its first read has left the request"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

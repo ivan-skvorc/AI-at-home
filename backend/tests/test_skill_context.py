@@ -503,3 +503,29 @@ class TestRenderSkillContext:
         out = render_skill_context(entries)
 
         assert len(out) < 800
+
+    def test_an_entry_without_pages_renders_as_before(self):
+        entries = [{"name": "x", "path": "/mnt/skills/public/x/SKILL.md", "description": "d", "loaded_at": 0}]
+
+        assert render_skill_context(entries) == "## Active skills (loaded earlier - re-read the file before applying its instructions)\n- x: d -> /mnt/skills/public/x/SKILL.md"
+
+    def test_pages_read_follow_the_skill_path(self):
+        # Roadmap item 79, A5: the pages a compaction removed are named, so
+        # the model re-reads them with the SKILL.md the line points at.
+        entries = [
+            {
+                "name": "cad-modeling",
+                "path": "/mnt/skills/public/cad-modeling/SKILL.md",
+                "description": "",
+                "loaded_at": 0,
+                "pages": [
+                    {"page": "references/openscad.md", "tool_call_id": "r2"},
+                    {"page": "references/<fdm>.md", "tool_call_id": "r3"},
+                    {"page": "../escape.md", "tool_call_id": "r4"},
+                ],
+            }
+        ]
+
+        out = render_skill_context(entries)
+
+        assert out.endswith("- cad-modeling -> /mnt/skills/public/cad-modeling/SKILL.md (pages read: references/openscad.md, references/&lt;fdm&gt;.md)")

@@ -1,4 +1,5 @@
 import copy
+import posixpath
 import uuid
 from collections.abc import Mapping, Sequence
 from functools import cache
@@ -305,6 +306,25 @@ def merge_delegations(existing: list[DelegationEntry] | None, new: list[Delegati
 
 _SKILL_CONTEXT_MAX_ENTRIES = 8
 _SKILL_DESCRIPTION_MAX_CHARS = 500
+# Reference pages read per skill (roadmap item 79, A5). A skill has a handful;
+# the cap bounds what a long thread or a forged state write can render.
+_SKILL_PAGES_MAX_ENTRIES = 12
+_SKILL_PAGE_MAX_CHARS = 120
+# An update item that adds page reads to the entry at ``path`` without
+# replacing it or refreshing its recency. Never stored.
+SKILL_PAGES_UPDATE_OP = "add_pages"
+
+
+class SkillPageRead(TypedDict):
+    """A reference page read under a skill's folder, and the read that first did it.
+
+    ``page`` is relative to the folder of the skill's ``SKILL.md``. The first
+    read's ``tool_call_id`` is kept, so the page is listed once that result
+    leaves the request and a later re-read does not unlist it.
+    """
+
+    page: str
+    tool_call_id: str
 
 
 class SkillEntry(TypedDict):
@@ -312,18 +332,66 @@ class SkillEntry(TypedDict):
     path: str
     description: str
     loaded_at: int
+    pages: NotRequired[list[SkillPageRead]]
+
+
+def normalize_skill_page(page: object) -> str | None:
+    """A page path safe to store and render, or None.
+
+    Persisted state is untrusted: a page must stay below its skill's folder
+    and on one line, so it cannot point elsewhere or forge a reminder line.
+    """
+    if not isinstance(page, str) or not page or len(page) > _SKILL_PAGE_MAX_CHARS or not page.isprintable():
+        return None
+    if page.startswith("/") or "\\" in page or posixpath.normpath(page) != page or ".." in page.split("/"):
+        return None
+    return page
+
+
+def _normalize_skill_pages(raw: object) -> list[SkillPageRead]:
+    """Valid page reads in first-read order, one per page, the newest 12."""
+    if not isinstance(raw, list):
+        return []
+    pages: list[SkillPageRead] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, Mapping):
+            continue
+        page = normalize_skill_page(item.get("page"))
+        if page is None or page in seen:
+            continue
+        seen.add(page)
+        tool_call_id = item.get("tool_call_id")
+        pages.append({"page": page, "tool_call_id": tool_call_id if isinstance(tool_call_id, str) else ""})
+    return pages[-_SKILL_PAGES_MAX_ENTRIES:]
 
 
 def _normalize_skill_entry(entry: Mapping[str, object]) -> SkillEntry:
     """Drop legacy payload keys before storing skill_context back to state."""
     description = entry.get("description")
     loaded_at = entry.get("loaded_at")
-    return {
+    normalized: SkillEntry = {
         "name": str(entry.get("name") or ""),
         "path": str(entry["path"]),
         "description": " ".join(description.split())[:_SKILL_DESCRIPTION_MAX_CHARS] if isinstance(description, str) else "",
         "loaded_at": loaded_at if isinstance(loaded_at, int) else 0,
     }
+    # Only an entry with pages carries the key, so one without stays as before.
+    pages = _normalize_skill_pages(entry.get("pages"))
+    if pages:
+        normalized["pages"] = pages
+    return normalized
+
+
+def _with_pages(entry: SkillEntry, *page_lists: object) -> SkillEntry:
+    pages = _normalize_skill_pages([item for raw in page_lists if isinstance(raw, list) for item in raw])
+    if not pages:
+        return entry
+    return {**entry, "pages": pages}
+
+
+def _is_skill_pages_update(entry: object) -> bool:
+    return isinstance(entry, Mapping) and entry.get("op") == SKILL_PAGES_UPDATE_OP
 
 
 def merge_skill_context(existing: list[SkillEntry] | None, new: list[SkillEntry] | None) -> list[SkillEntry]:
@@ -331,11 +399,14 @@ def merge_skill_context(existing: list[SkillEntry] | None, new: list[SkillEntry]
 
     - new None/empty -> preserve existing.
     - legacy entries are normalized to references; verbatim body keys are dropped.
-    - dedup by ``path``; later reads refresh recency and replace the reference.
+    - dedup by ``path``; later reads refresh recency and replace the reference,
+      keeping the pages already read.
+    - an ``add_pages`` item adds page reads to the entry at its path, in place;
+      a page keeps its first read, and a page for a skill with no entry is dropped.
     - cap by keeping the most recently read entries. ``loaded_at`` is
       observational only because message indices reset after compaction.
     """
-    normalized_existing = [_normalize_skill_entry(entry) for entry in existing or []]
+    normalized_existing = [_normalize_skill_entry(entry) for entry in existing or [] if not _is_skill_pages_update(entry)]
     if not new:
         return normalized_existing
 
@@ -347,12 +418,22 @@ def merge_skill_context(existing: list[SkillEntry] | None, new: list[SkillEntry]
             order.append(path)
         by_path[path] = entry
 
-    for entry in (_normalize_skill_entry(entry) for entry in new):
+    page_updates = [entry for entry in new if _is_skill_pages_update(entry)]
+    for entry in (_normalize_skill_entry(entry) for entry in new if not _is_skill_pages_update(entry)):
         path = entry["path"]
-        if path in by_path:
+        previous = by_path.get(path)
+        if previous is not None:
             order.remove(path)
+            # The earlier pages come first, so each keeps its first read.
+            entry = _with_pages(entry, previous.get("pages"), entry.get("pages"))
         order.append(path)
         by_path[path] = entry
+
+    # After the entries, so a page read in the same step as its SKILL.md lands.
+    for update in page_updates:
+        target = by_path.get(update.get("path")) if isinstance(update.get("path"), str) else None
+        if target is not None:
+            by_path[target["path"]] = _with_pages(target, target.get("pages"), update.get("pages"))
 
     merged = [by_path[path] for path in order]
     if len(merged) > _SKILL_CONTEXT_MAX_ENTRIES:

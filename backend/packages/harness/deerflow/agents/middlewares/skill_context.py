@@ -12,7 +12,7 @@ from typing import Any, TypedDict
 import yaml
 from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 
-from deerflow.agents.thread_state import _SKILL_DESCRIPTION_MAX_CHARS, SkillEntry
+from deerflow.agents.thread_state import _SKILL_DESCRIPTION_MAX_CHARS, SKILL_PAGES_UPDATE_OP, SkillEntry, _normalize_skill_pages, normalize_skill_page
 
 _SKILL_FILE_NAME = "SKILL.md"
 # `\ufeff` is the UTF-8 byte-order mark a Windows-saved SKILL.md can carry. The loader and
@@ -27,6 +27,11 @@ SKILL_CONTEXT_ENTRY_KEY = "skill_context_entry"
 # extract_skills uses it to skip the entry without the "missing skill read
 # metadata" warning that an unstamped read would otherwise produce.
 SKILL_CONTEXT_DENIED_KEY = "skill_context_denied"
+# Stamped on a successful read of any other file under the skills root, such
+# as a skill's ``references/*.md``: ``{"path": <normalized path>}``. Capture
+# records it on the entry of the skill whose folder holds it (roadmap item 79,
+# A5), so the reminder can name the pages read once compaction removes them.
+SKILL_PAGE_READ_KEY = "skill_page_read"
 logger = logging.getLogger(__name__)
 
 
@@ -112,6 +117,25 @@ def build_skill_entry_metadata_from_read(
         "path": normalized_path,
         "description": _parse_description(content),
     }
+
+
+def build_skill_page_read_metadata(path: str, content: str, *, skills_root: str) -> dict[str, str] | None:
+    """The page-read stamp for a successful read of a non-``SKILL.md`` file under the skills root."""
+    normalized_root = posixpath.normpath(skills_root.rstrip("/") or "/")
+    normalized_path = _normalize_under_root(path, normalized_root)
+    if normalized_path is None or normalized_path == normalized_root or _is_skill_file(normalized_path) or _is_tool_error_text(content):
+        return None
+    return {"path": normalized_path}
+
+
+def read_skill_page_path(additional_kwargs: Mapping[str, object] | None) -> str | None:
+    if not additional_kwargs:
+        return None
+    raw = additional_kwargs.get(SKILL_PAGE_READ_KEY)
+    if not isinstance(raw, Mapping):
+        return None
+    path = raw.get("path")
+    return path if isinstance(path, str) and path else None
 
 
 def read_skill_entry_metadata(additional_kwargs: Mapping[str, object] | None) -> SkillEntryMetadata | None:
@@ -208,8 +232,119 @@ def extract_skills(
     return entries
 
 
+def extract_skill_pages(
+    messages: list[AnyMessage],
+    *,
+    skills_root: str,
+    read_tool_names: Collection[str],
+) -> list[tuple[str, str]]:
+    """``(path, tool_call_id)`` of each successful page read, in message order.
+
+    A page read is a read call for a file under the skills root other than a
+    ``SKILL.md`` whose result carries the page stamp for the same path. It
+    pairs with the nearest preceding AIMessage, as ``extract_skills`` does.
+    """
+    normalized_root = posixpath.normpath(skills_root.rstrip("/") or "/")
+    read_names = frozenset(read_tool_names)
+    reads: list[tuple[str, str]] = []
+    page_paths_by_id: dict[str, str] = {}
+    for message in messages:
+        if isinstance(message, AIMessage):
+            page_paths_by_id = {}
+            for tool_call in message.tool_calls or []:
+                if _tool_call_name(tool_call) not in read_names:
+                    continue
+                tool_call_id = _tool_call_id(tool_call)
+                raw_path = _tool_call_path(tool_call)
+                path = _normalize_under_root(raw_path, normalized_root) if raw_path else None
+                if tool_call_id and path and path != normalized_root and not _is_skill_file(path):
+                    page_paths_by_id[tool_call_id] = path
+            continue
+        if not isinstance(message, ToolMessage) or getattr(message, "status", "success") == "error":
+            continue
+        tool_call_id = str(message.tool_call_id) if message.tool_call_id else ""
+        expected_path = page_paths_by_id.get(tool_call_id)
+        if expected_path is not None and read_skill_page_path(message.additional_kwargs) == expected_path:
+            reads.append((expected_path, tool_call_id))
+    return reads
+
+
+def skill_page_updates(entries: list, page_reads: list[tuple[str, str]], *, skills_root: str) -> list[dict]:
+    """``add_pages`` items for the page reads that no entry records yet.
+
+    A page belongs to the entry whose ``SKILL.md`` folder is its nearest
+    ancestor under the skills root. A page under no entry's folder is dropped:
+    its skill was not activated, or its activation was denied, so it has no
+    reminder line to carry it.
+    """
+    if not page_reads:
+        return []
+    normalized_root = posixpath.normpath(skills_root.rstrip("/") or "/")
+    entry_by_folder: dict[str, str] = {}
+    recorded: dict[str, set[str]] = {}
+    for entry in entries:
+        path = entry.get("path") if isinstance(entry, Mapping) else None
+        if not isinstance(path, str) or not path:
+            continue
+        entry_by_folder[posixpath.dirname(posixpath.normpath(path))] = path
+        pages = entry.get("pages")
+        if isinstance(pages, list):
+            recorded.setdefault(path, set()).update(item.get("page") for item in pages if isinstance(item, Mapping))
+    added: dict[str, list[dict[str, str]]] = {}
+    for page_path, tool_call_id in page_reads:
+        folder = posixpath.dirname(page_path)
+        while folder not in entry_by_folder and _normalize_under_root(folder, normalized_root) is not None and folder != normalized_root:
+            folder = posixpath.dirname(folder)
+        skill_path = entry_by_folder.get(folder)
+        page = normalize_skill_page(posixpath.relpath(page_path, folder)) if skill_path is not None else None
+        if skill_path is None or page is None:
+            continue
+        seen = recorded.setdefault(skill_path, set())
+        if page in seen:
+            continue
+        seen.add(page)
+        added.setdefault(skill_path, []).append({"page": page, "tool_call_id": tool_call_id})
+    return [{"op": SKILL_PAGES_UPDATE_OP, "path": path, "pages": pages} for path, pages in added.items()]
+
+
+def skill_pages_out_of_view(entries: list, messages: list[Any]) -> list:
+    """Each entry with only the pages the model cannot read in ``messages``.
+
+    A page is in view while the request holds the stamped result of the read
+    that first recorded it (the same call id and path). Listing it would only
+    repeat a path the model can see, and would change the durable-context
+    message at the front of the request after a page read, which drops
+    Claude's preserved thinking and the cached prefix (roadmap item 79, A5, as
+    ``artifacts_out_of_view`` does for B1). So a page is listed once
+    compaction removes that result, and a later re-read leaves it listed.
+    """
+    if not any(isinstance(entry, Mapping) and entry.get("pages") for entry in entries):
+        return list(entries)
+    shown: set[tuple[str, str]] = set()
+    for message in messages:
+        if isinstance(message, ToolMessage) and message.tool_call_id and getattr(message, "status", "success") != "error":
+            path = read_skill_page_path(message.additional_kwargs)
+            if path is not None:
+                shown.add((str(message.tool_call_id), path))
+    projected = []
+    for entry in entries:
+        pages = entry.get("pages") if isinstance(entry, Mapping) else None
+        path = entry.get("path") if isinstance(entry, Mapping) else None
+        if not isinstance(pages, list) or not pages or not isinstance(path, str):
+            projected.append(entry)
+            continue
+        folder = posixpath.dirname(posixpath.normpath(path))
+        listed = [item for item in pages if isinstance(item, Mapping) and isinstance(item.get("page"), str) and (item.get("tool_call_id"), posixpath.join(folder, item["page"])) not in shown]
+        projected.append({**entry, "pages": listed})
+    return projected
+
+
 def render_skill_context(entries: list[SkillEntry]) -> str:
-    """Render active-skill references as a compact reminder, not the body."""
+    """Render active-skill references as a compact reminder, not the body.
+
+    An entry's ``pages`` render after its path as ``(pages read: ...)``; the
+    durable-context middleware passes only pages out of view.
+    """
     if not entries:
         return ""
 
@@ -222,5 +357,7 @@ def render_skill_context(entries: list[SkillEntry]) -> str:
             raw_description = " ".join(raw_description.split())[:_SKILL_DESCRIPTION_MAX_CHARS]
         description = _escape_context_text(raw_description)
         suffix = f": {description}" if description else ""
-        lines.append(f"- {name}{suffix} -> {path}")
+        pages = [_escape_context_text(item["page"]) for item in _normalize_skill_pages(entry.get("pages"))]
+        pages_suffix = f" (pages read: {', '.join(pages)})" if pages else ""
+        lines.append(f"- {name}{suffix} -> {path}{pages_suffix}")
     return "\n".join(lines)

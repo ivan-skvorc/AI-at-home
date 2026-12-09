@@ -26,7 +26,7 @@ from langgraph.runtime import Runtime
 from deerflow.agents.middlewares.delegation_ledger import extract_delegations, render_delegation_ledger
 from deerflow.agents.middlewares.message_utils import insert_after_leading_system_messages
 from deerflow.agents.middlewares.pii_redaction_middleware import redact_text
-from deerflow.agents.middlewares.skill_context import extract_skills, render_skill_context
+from deerflow.agents.middlewares.skill_context import extract_skill_pages, extract_skills, render_skill_context, skill_page_updates, skill_pages_out_of_view
 from deerflow.agents.middlewares.tool_call_args import pair_tool_call_results
 from deerflow.agents.task_continuity.state import normalize_task_history, normalize_task_notes
 from deerflow.agents.thread_state import _DELEGATION_LEDGER_MAX_ENTRIES, TERMINAL_STATUSES, delegation_key, find_delegation_key
@@ -480,8 +480,12 @@ class DurableContextMiddleware(AgentMiddleware[AgentState]):
         if delegation_update:
             updates.update(delegation_update)
         skills = extract_skills(messages, skills_root=self._skills_root, read_tool_names=self._skill_read_tool_names)
-        if skills:
-            updates["skill_context"] = skills
+        # Reference pages join the entry of their skill, in state or read in
+        # this step; the reducer adds them in place, so the entry order stays.
+        page_reads = extract_skill_pages(messages, skills_root=self._skills_root, read_tool_names=self._skill_read_tool_names)
+        pages = skill_page_updates([*(state.get("skill_context") or []), *skills], page_reads, skills_root=self._skills_root)
+        if skills or pages:
+            updates["skill_context"] = [*skills, *pages]
         return updates or None
 
     def _inject(self, request: ModelRequest) -> ModelRequest:
@@ -504,7 +508,9 @@ class DurableContextMiddleware(AgentMiddleware[AgentState]):
         data_block = _render_durable_context_data(
             summary_text,
             state.get("delegations") or [],
-            self._renderable_skills(request, state.get("skill_context") or []),
+            # Pages whose first read is still in the request are not listed, so
+            # a page read leaves this message unchanged until compaction.
+            skill_pages_out_of_view(self._renderable_skills(request, state.get("skill_context") or []), list(request.messages)),
             (state.get("task_notes") or {}) if self._task_continuity_enabled else None,
             state.get("task_history") if self._task_continuity_enabled else None,
             artifacts=artifacts,

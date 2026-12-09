@@ -342,6 +342,10 @@ the model is sent on its next turn; the page still shows everything.
   declared window (GPT-6.2 Astra today) it starts at 32,000 tokens, keeps 16,000
   and cuts a summary over 6,000 characters in the middle; adding the model's
   `context_window` to its entry lifts all three.
+  The skill's reminder line keeps the path of its `SKILL.md` and, after a
+  compaction, names the skill's pages the model had read, such as
+  `references/openscad.md`, so it re-reads them before applying them. Before
+  a compaction the line gains nothing.
 - **Without a stored history.** With `run_events.backend: memory` the history
   is gone after a Gateway restart, and with `database.backend: memory` the
   Gateway cannot serve it; the page then shows the conversation's working copy
