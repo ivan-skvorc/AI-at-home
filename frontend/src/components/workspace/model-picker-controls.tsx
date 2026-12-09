@@ -245,7 +245,6 @@ export function ModelPickerRow({
     parts.size,
     parts.contextWindow &&
       `${parts.contextWindow} ${t.inputBox.modelContextSuffix}`,
-    parts.vision && t.inputBox.modelVisionLabel,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -270,10 +269,17 @@ export function ModelPickerRow({
         )}
       </ModelSelectorName>
       <span
-        className="text-muted-foreground truncate text-[10px]"
+        className="text-muted-foreground flex min-w-0 text-[10px]"
         title={t.inputBox.modelMetaTitle}
       >
-        {meta}
+        <span className="min-w-0 truncate">{meta}</span>
+        {/* Its own shrink-0 span: a long id truncates, the image mark stays. */}
+        {parts.vision && (
+          <span className="shrink-0 whitespace-pre" data-model-vision="">
+            {meta ? " · " : ""}
+            {t.inputBox.modelVisionLabel}
+          </span>
+        )}
       </span>
     </div>
   );

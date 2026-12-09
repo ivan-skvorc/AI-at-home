@@ -263,3 +263,11 @@ test("a model that reads images says so on its second line", () => {
   expect(row("alpha").textContent).not.toContain("reads images");
   expect(row("mid").textContent).not.toContain("reads images");
 });
+
+test("the image mark sits outside the truncating id, so a long id cannot hide it", () => {
+  open();
+  const mark = row("zeta").querySelector("[data-model-vision]");
+  expect(mark?.textContent).toBe(" · reads images");
+  expect(mark?.className).toContain("shrink-0");
+  expect(mark?.closest(".truncate")).toBeNull();
+});
