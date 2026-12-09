@@ -558,7 +558,7 @@ Then confirm each fork feature end-to-end:
 | **CAD design page** (§58) | `cd examples/deerflow-extension-cad-design && node --test && ../../backend/.venv/bin/python -m pytest tests -q`, `cd backend && uv run pytest tests/test_bundled_cad_design_extension.py tests/test_cad_design_end_to_end.py tests/test_sandbox_cad_image.py tests/test_extension_agent_runs.py -q`, `cd frontend && pnpm test composer-controls plugin-composer-controls plugin-thread-usage model-selector-overflow surfaces && pnpm test:e2e cad-design`; tokens in the first critical check. Silent when broken: the brief lost in the host's isolation wrapper and the version folders unread through the host routes (`test_cad_design_end_to_end.py`), the image's `FROM` off the pin, snapshot drift, a page-wide `composerControls.mount` or a shared `storageKey` (`cad-design.spec.ts` "each design keeps its own model…"), `initial` not forwarded by `surfaces.ts`, a merging hold or a repair that stores a held selection (`surfaces.dom.test.ts`, `plugin-composer-controls.dom.test.tsx`), `messages` back on the checkpoint, a cursor computed from the filtered rows or a page that clears its history (`test_actions.py` `test_messages_survive_compaction` and `test_the_cursor_comes_from_the_host_page`, `history.test.mjs`), the log's flag taken from the page or reaching a non-design run, or a recorder that changes the request (`test_traces.py`, `test_actions.py::test_the_detailed_switch_is_the_stores_never_the_pages`, `test_a_logged_design_run_records_what_the_model_received`), an export that trains on a request's rewritten copy of an answer or on an earlier run's turns again (`test_traces.py::test_a_trainable_turn_is_the_answer_as_recorded_not_a_rewritten_copy`, `library.test.mjs` "ShareGPT makes each answer a target once"), a ShareGPT line that drops a `view_image` call or flattens a run into text, or an OpenAI line with a trained turn before its last user message (`library.test.mjs` "ShareGPT keeps a view_image call…" and "…one structured line…", `test_traces.py::test_a_message_the_host_adds_for_one_request_ends_a_segment_and_the_next_one_continues`), a run split by the host's durable-context message (`test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation`), an export a `datasets` loader refuses past its first block (`library.test.mjs` "every line has the types of the first…"), a capped or partly logged run kept by Only finished runs (`test_traces.py::test_a_run_the_host_capped_carries_its_stop_reason`, `library.test.mjs` "…pick the teacher's finished runs"), a compaction read as a continuation (`test_traces.py::test_a_compaction_that_keeps_only_the_prompt_and_the_last_answer_does_not_continue`), the narration note coming and going within a run near a cap, or "Log full" only on the design that ran last at the owner cap (`test_near_a_cap_the_narration_note_holds_for_the_whole_run`, `test_at_the_owner_cap_every_logged_design_reads_full_before_it_runs`), `threadUsage` dropped from `plugin-surfaces.tsx` (`plugin-composer-controls.dom.test.tsx`), no banner after a run that made no version, nor after a reload, a reopen or a failed run (`cad-design.spec.ts` "reopening a design after its run ended…"), a design run that no longer names its shown folder, failing every render not presented (`test_a_design_run_that_renders_without_present_files_ends_as_a_success`), a client's own `deerflow_surface_presented_paths` surviving admission, so a browser relaxes its delivery check (`test_extension_agent_runs.py::test_surface_claim_reaches_the_run_only_through_start_and_a_failed_run_says_why`), a failed run's notice without the host's reason or the step limit's way on, a step-limit stop headlined as a failure, its way on or the host's sentence said twice, or "kept" for what it never made (`cad-design.spec.ts` "a run the step limit stopped…", `outcomes.test.mjs`, `test_the_notice_folds_the_workers_step_limit_sentence_into_its_own_line`), a design run back on 250 steps or in plan mode (`test_a_design_run_gets_the_chats_step_budget`, `test_a_design_run_asks_for_the_chats_step_budget`, `test_a_design_run_never_runs_in_plan_mode`), a brief or `SKILL.md` path outside `outputs/design` (`test_middleware.py`, `tests/skills/test_cad_modeling.py`), and a question shown as a closed tool result (`cad-design.spec.ts` "a run that asks a question…"). A sync must not restore `cad_build` or the browser renderer (§51). |
 | **CAD image smoke** (§58) | `make sandbox-cad-image && bash docker/sandbox-cad/smoke.sh` (Docker; CI `sandbox-cad-image.yml`): the cadkit loop inside the image as uid 1000 (render through `export --zip`, `cycle`, `guide`, `study`, `testpiece`, `compare`), which no offline test runs. |
 | **CAD image sets itself up** (§58) | `cd backend && uv run pytest tests/test_sandbox_cad_image_script.py tests/test_sandbox_toggle.py tests/test_setup_wizard.py -q && uv run pytest tests/test_config_upgrade_script.py -q -k SandboxCadImageMigration`. Silent when broken: a launcher that stops calling `sandbox_cad_image.sh ensure` (a sync rewriting `serve.sh`, `sandbox-preflight.sh`, `deploy.sh`, `docker.sh` or `setup-sandbox.sh`; the two Docker launchers pass `--docker`) leaves a config on the local-only tag with no image after the next update, and every sandbox fails to start; an upstream move of the AIO pin moves the image's base, so the pin in `sandbox_toggle.py`, `config_upgrade.py`, `sandbox_cad_image.sh`, the Makefile and the Dockerfile moves together, and migration 80 matches only the old pin. |
-| **A request's front stays put** (§62) | `cd backend && uv run pytest tests/test_preserved_thinking.py tests/test_lead_agent_model_resolution.py -q`. Silent: a render or a look drops Claude's thinking (`test_a_render_that_prints_its_path_keeps_the_earlier_thinking`, `test_a_look_keeps_its_picture_and_the_thinking_after_it`), or a bare `ViewImageMiddleware()` in the lead chain keeps a look's pictures for one call (`test_a_vision_model_keeps_viewed_images_unless_its_window_is_small`). |
+| **A request's front stays put** (§62) | `cd backend && uv run pytest tests/test_preserved_thinking.py tests/test_lead_agent_model_resolution.py tests/test_durable_context_middleware.py -q`. Silent: a render or a look drops Claude's thinking (`test_a_render_that_prints_its_path_keeps_the_earlier_thinking`, `test_a_look_keeps_its_picture_and_the_thinking_after_it`), a bare `ViewImageMiddleware()` in the lead chain keeps a look's pictures for one call (`test_a_vision_model_keeps_viewed_images_unless_its_window_is_small`), or compaction forgets the skill pages read (`TestSkillPagesAreListedOnceOutOfView`). |
 
 **Integration points that tend to need a hand** (where upstream refactors collide with fork additions — check these first when tests fail): the AIO sandbox provider (upstream's cross-instance ownership store adds instance attributes that minimal test fixtures built via `__new__` must seed), the skills tool-policy path (upstream's dynamic `SkillToolPolicyMiddleware` vs. any fork static filtering — reconcile onto the middleware and drop dead build-time filters), `scripts/check.py`'s Docker diagnostics (any upstream test that mocks `run_command` with a strict dict must tolerate the extra `docker` calls), and the `task_tool.py` / `input-box.tsx` model-override plumbing.
 
@@ -8636,8 +8636,8 @@ because each one writes a new version folder; and pinning each handle next to it
 result, which costs tokens on every result whose path is already shown. What still
 changes the front: compaction, a reference captured outside a result's text (listed
 at once), a listed handle's first use (`[consumed]`), eviction past `max_entries`, a
-skill read, a goal, task note or delegation-ledger change, and the one-time system
-passages. Accepted: on a small window an old result
+skill read (and, between compactions, a page read past a skill's twelfth, A5 below), a
+goal, task note or delegation-ledger change, and the one-time system passages. Accepted: on a small window an old result
 that `ContextWindowGuardMiddleware` (inner) elides leaves its path neither shown nor
 listed until compaction; naming the handle in the guard's placeholder would touch a
 critical-check middleware. The handle contract of upstream #4676 narrows: a path in
@@ -8818,6 +8818,57 @@ turns' thinking on the request after the look's answer; before this, none),
 `test_traces.py::test_a_look_the_host_keeps_and_later_drops_still_continues_the_conversation`.
 Not shown live: no key was used.
 
+#### The skill's reference pages are named after compaction (A5)
+
+`DurableContextMiddleware` captured only a `SKILL.md` read, which comes back after
+compaction as one line of name, description and path. A skill's other files, such
+as `references/openscad.md`, left no trace, so a compacted design run had no pointer
+back to the pages it had applied, and re-reading the whole skill costs 12,000 to
+15,000 tokens. `ToolErrorHandlingMiddleware` now stamps `skill_page_read`
+(`{"path": ...}`) on a successful read of any other file under the skills root, and
+scrubs one a tool returns, as it does the entry key. Capture
+(`skill_context.extract_skill_pages`, `skill_page_updates`) records the page, relative
+to its folder, on the `skill_context` entry of the skill whose folder is its nearest
+ancestor, with the call id of the read that first recorded it. The reducer adds
+pages in place through an `add_pages` item: a page read never moves its skill, a
+page keeps its first read, a skill keeps its newest 12 pages by first read and keeps
+them across a `SKILL.md` re-read, and a page whose skill has no entry is dropped. So
+the page needs no authorization lookup at the stamp: an entry exists only for an
+allowed `SKILL.md` read, and `_renderable_skills` hides a denied skill's line with
+its pages. Capture offers only a skill's newest 12, so a page the cap evicted, whose
+read is still in the request, is not added back to evict the next on every step.
+The line gains ` (pages read: references/openscad.md, ...)` only for pages out of
+view: `skill_context.skill_pages_out_of_view` drops a page while the request holds
+the stamped result of its first read, as B1 does for handles. So a page read changes
+nothing before compaction, and a re-read after it, being another call, leaves the
+line as it was. Persisted pages are untrusted: `thread_state.normalize_skill_page`
+keeps a relative, normalized, printable path of at most 120 characters with no `..`.
+An entry without pages is stored and rendered byte for byte as before.
+
+Rejected: keeping the pages a design run has read in the reminder, 12,000 to 15,000
+tokens on every later call; listing a page as soon as it is read, which changes the
+message at the front after each page read (B1); moving a page to its latest read,
+which unlists it while a re-read is in view and lists it again at the next
+compaction, two more front changes; resolving the page's skill from the registry at
+the stamp, a skill-tree read per page for a decision the entry already carries. What
+still changes the line between compactions: a page read past a skill's twelfth,
+which evicts a listed one. Accepted: the mechanism is generic, so any run that read
+a skill's pages, not only a design run, pays the line after compaction; before
+compaction it pays nothing. On a small window the guard's elision of a first read leaves the page neither shown nor
+listed until compaction, as with B1. What it costs: 0 fixed request tokens and 0
+before compaction; after it, about 11 tokens for the first page listed and 5 to 8
+for each further one (characters / 3.3), at most 12 pages a skill. No config key,
+`config_version` or release-policy change. Pinned by
+`TestSkillPagesAreListedOnceOutOfView` (`test_durable_context_middleware.py`: the
+message byte for byte across a page read and the page named after a real
+compaction, a re-read that leaves it listed, a page joining its skill in state
+without moving it, thirteen pages read settling on the newest 12 with no write on
+the next step, and no page recorded for a denied or unread skill or a failed or
+unstamped read), `TestSkillPages` (`test_thread_state_reducers.py`),
+`test_pages_read_follow_the_skill_path` and `test_an_entry_without_pages_renders_as_before`
+(`test_skill_context.py`), and the page stamp, scrub and no-lookup tests in
+`test_tool_error_handling_middleware.py`.
+
 #### On an upstream sync
 
 Upstream owns these files. A sync that takes upstream's version back silently
@@ -8825,7 +8876,9 @@ undoes the item 79 change named:
 
 - `backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py`:
   the `app_config` argument, `_summary_char_budget` and the 32,000-character limit;
-  the registry entries passed through `artifacts_out_of_view` before rendering.
+  the registry entries passed through `artifacts_out_of_view` before rendering;
+  the page capture in `_capture` and the skill entries passed through
+  `skill_pages_out_of_view`.
 - `backend/packages/harness/deerflow/tools/artifact_registry.py`:
   `artifacts_out_of_view` and the registry header's second line. A sync that lists
   every entry again breaks Claude's preserved thinking with no error.
@@ -8863,3 +8916,9 @@ undoes the item 79 change named:
 - `backend/packages/harness/deerflow/agents/lead_agent/agent.py`: the lead chain
   builds `ViewImageMiddleware(retain_viewed_images=...)` from
   `configured_model_budget`; a bare `ViewImageMiddleware()` there turns retention off.
+- `agents/middlewares/skill_context.py` and `agents/thread_state.py`: the page
+  stamp key, `extract_skill_pages`, `skill_page_updates`, `skill_pages_out_of_view`,
+  the `(pages read: ...)` suffix, `SkillEntry.pages`, `normalize_skill_page` and the
+  reducer's `add_pages` item; `tool_error_handling_middleware.py` stamps the page
+  and scrubs a returned one in both `stamp` closures. A sync that lists a page at
+  its read breaks Claude's preserved thinking with no error.

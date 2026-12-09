@@ -1786,6 +1786,149 @@ class TestTheFrontStaysWhileAResultIsInView:
         assert entry["handle"] in data([HumanMessage(content="Continue.")])
 
 
+_CAD_SKILL = "/mnt/skills/public/cad-modeling/SKILL.md"
+_CAD_PAGE = "/mnt/skills/public/cad-modeling/references/openscad.md"
+_PAGES_LISTED = "(pages read: references/openscad.md)"
+
+
+@tool("read_file", parse_docstring=True)
+def fake_read_skill_file(path: str) -> str:
+    """Read a file.
+
+    Args:
+        path: absolute path to read.
+    """
+    if path.endswith("/SKILL.md"):
+        return "---\nname: cad-modeling\ndescription: Model a part.\n---\n# CAD\nRead references/openscad.md first.\n"
+    return "# OpenSCAD card\nOPENSCAD_CARD_SENTINEL\n"
+
+
+def _read(call_id: str, path: str) -> AIMessage:
+    return AIMessage(content="", tool_calls=[{"name": "read_file", "args": {"path": path}, "id": call_id, "type": "tool_call"}])
+
+
+def _page_result(call_id: str, path: str = _CAD_PAGE) -> ToolMessage:
+    return ToolMessage(content="# OpenSCAD card", tool_call_id=call_id, name="read_file", additional_kwargs={"skill_page_read": {"path": path}})
+
+
+def _cad_entry(*pages: dict) -> dict:
+    entry = {"name": "cad-modeling", "path": _CAD_SKILL, "description": "Model a part.", "loaded_at": 1}
+    return {**entry, "pages": list(pages)} if pages else entry
+
+
+class TestSkillPagesAreListedOnceOutOfView:
+    """The reminder names a skill's reference pages after compaction (roadmap item 79, A5).
+
+    Only a SKILL.md read was captured, so a compacted design run lost the
+    pages it had read and had no pointer back to them. A page is listed only
+    once its first read leaves the request, so before compaction the message
+    at the front stays byte for byte and costs no token (B1).
+    """
+
+    def test_a_page_read_is_named_after_compaction_and_changes_nothing_before(self):
+        model = RecordingFakeModel(
+            responses=[
+                _read("r1", _CAD_SKILL),
+                _read("r2", _CAD_PAGE),
+                AIMessage(content="v1 is done."),
+                AIMessage(content="v2 is done."),
+            ]
+        )
+        summary_model = FakeToolCallingModel(responses=[AIMessage(content="A 30 mm plate, v1 rendered.")])
+        agent = create_agent(
+            model=model,
+            tools=[fake_read_skill_file],
+            middleware=[
+                ToolErrorHandlingMiddleware(),
+                DurableContextMiddleware(),
+                DeerFlowSummarizationMiddleware(model=summary_model, trigger=("messages", 6), keep=("messages", 2), token_counter=len),
+            ],
+            state_schema=ThreadState,
+            checkpointer=InMemorySaver(),
+        )
+        config = {"configurable": {"thread_id": "skill-pages"}}
+
+        first = agent.invoke({"messages": [HumanMessage(content="Design a plate.")]}, config)
+
+        assert first["skill_context"][0]["pages"] == [{"page": "references/openscad.md", "tool_call_id": "r2"}]
+        after_skill, after_page = (_goal_data_messages(received) for received in model.received[1:3])
+        assert after_page[0].content == after_skill[0].content, "a page read changed the front before compaction"
+        assert "pages read" not in after_page[0].content
+
+        second = agent.invoke({"messages": [HumanMessage(content="Make it 40 mm.")]}, config)
+
+        assert not any(isinstance(message, ToolMessage) and message.tool_call_id == "r2" for message in second["messages"]), "the page read was not compacted"
+        (data,) = _goal_data_messages(model.received[-1])
+        assert f"-> {_CAD_SKILL} {_PAGES_LISTED}" in data.content
+        assert "OPENSCAD_CARD_SENTINEL" not in data.content
+
+    def _data(self, messages: list, skill_context: list) -> str:
+        model = RecordingFakeModel(responses=[AIMessage(content="ok")])
+        agent = create_agent(model=model, tools=[], middleware=[DurableContextMiddleware()], state_schema=ThreadState)
+        agent.invoke({"messages": messages, "summary_text": "Earlier: a plate.", "skill_context": skill_context})
+        (message,) = _goal_data_messages(model.received[-1])
+        return message.content
+
+    def test_a_reread_page_stays_listed_so_the_front_holds(self):
+        entry = _cad_entry({"page": "references/openscad.md", "tool_call_id": "r2"})
+
+        assert _PAGES_LISTED not in self._data([HumanMessage(content="Go."), _read("r2", _CAD_PAGE), _page_result("r2")], [entry])
+        assert _PAGES_LISTED in self._data([HumanMessage(content="Go.")], [entry])
+        # A re-read after compaction is another call: the line it had stays.
+        assert _PAGES_LISTED in self._data([HumanMessage(content="Go."), _read("r9", _CAD_PAGE), _page_result("r9")], [entry])
+        # A reused call id shows the page only when its result is that page.
+        other = "/mnt/skills/public/cad-modeling/references/fdm.md"
+        assert _PAGES_LISTED in self._data([HumanMessage(content="Go."), _read("r2", other), _page_result("r2", other)], [entry])
+
+    def test_a_page_joins_its_skill_in_state_without_moving_it(self):
+        other = {"name": "b", "path": "/mnt/skills/public/b/SKILL.md", "description": "", "loaded_at": 2}
+        state = {"messages": [HumanMessage(content="Go."), _read("r5", _CAD_PAGE), _page_result("r5")], "skill_context": [_cad_entry(), other]}
+
+        out = DurableContextMiddleware().before_model(state, None)
+
+        merged = thread_state_module.merge_skill_context(state["skill_context"], out["skill_context"])
+        assert [entry["path"] for entry in merged] == [_CAD_SKILL, other["path"]]
+        assert merged[0]["pages"] == [{"page": "references/openscad.md", "tool_call_id": "r5"}]
+        # Recorded once: the next step writes nothing for it.
+        assert DurableContextMiddleware().before_model({**state, "skill_context": merged}, None) is None
+
+    def test_a_thirteenth_page_settles_on_the_newest_twelve(self):
+        # Capture sees every page read still in the request on each step. If
+        # it re-added the page the cap evicted, that evicted the next one: the
+        # pages rotated on every step, and after a partial compaction the
+        # listed ones changed the front on every call.
+        names = [f"references/p{index}.md" for index in range(13)]
+        messages: list = [HumanMessage(content="Go.")]
+        for index, name in enumerate(names):
+            page = f"/mnt/skills/public/cad-modeling/{name}"
+            messages += [_read(f"r{index}", page), _page_result(f"r{index}", page)]
+        state = {"messages": messages, "skill_context": [_cad_entry()]}
+
+        for _step in range(3):
+            out = DurableContextMiddleware().before_model(state, None)
+            if out is not None:
+                state = {**state, "skill_context": thread_state_module.merge_skill_context(state["skill_context"], out["skill_context"])}
+
+        assert [page["page"] for page in state["skill_context"][0]["pages"]] == names[1:]
+        assert DurableContextMiddleware().before_model(state, None) is None
+
+    def test_a_page_of_a_denied_or_unread_skill_is_not_recorded(self):
+        denied = ToolMessage(content="---\nname: cad-modeling\n---\n", tool_call_id="r1", name="read_file", additional_kwargs={"skill_context_denied": True})
+        messages = [HumanMessage(content="Go."), _read("r1", _CAD_SKILL), denied, _read("r2", _CAD_PAGE), _page_result("r2")]
+
+        assert DurableContextMiddleware().before_model({"messages": messages}, None) is None
+        assert DurableContextMiddleware().before_model({"messages": [HumanMessage(content="Go."), _read("r2", _CAD_PAGE), _page_result("r2")]}, None) is None
+
+    def test_a_failed_or_unstamped_page_read_is_not_recorded(self):
+        state_entry = [_cad_entry()]
+        failed = ToolMessage(content="Error: File not found", tool_call_id="r2", name="read_file", status="error", additional_kwargs={"skill_page_read": {"path": _CAD_PAGE}})
+        unstamped = ToolMessage(content="# OpenSCAD card", tool_call_id="r2", name="read_file")
+        mismatched = _page_result("r2", "/mnt/skills/public/cad-modeling/references/fdm.md")
+
+        for result in (failed, unstamped, mismatched):
+            assert DurableContextMiddleware().before_model({"messages": [HumanMessage(content="Go."), _read("r2", _CAD_PAGE), result], "skill_context": state_entry}, None) is None
+
+
 def test_artifact_projection_coexists_with_task_notes_and_summary():
     model = RecordingFakeModel(responses=[AIMessage(content="ok")])
     middleware = DurableContextMiddleware(task_continuity_enabled=True)

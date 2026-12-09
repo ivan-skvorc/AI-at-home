@@ -4272,6 +4272,8 @@ summarization:
   # captured into the durable skill_context channel and re-injected after
   # compaction as name/path/description reminders. The full skill body is not
   # persisted; the agent should re-read the file before applying instructions.
+  # Other files read under a skill's folder (its reference pages) are named on
+  # that line once compaction has removed their read.
   # Tool names counted as skill reads:
   # Legacy preserve_recent_skill_* summarization settings are no longer used;
   # skill retention is handled by this durable reference channel instead. Set
