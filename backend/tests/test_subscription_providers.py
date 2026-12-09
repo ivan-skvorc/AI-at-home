@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from types import SimpleNamespace
 
 import httpx
@@ -126,6 +127,44 @@ def test_chatgpt_disables_reasoning_only_when_the_catalog_supports_none(wire, al
     assert payload.get("reasoning") == ({"effort": "none"} if allow_none else None)
 
 
+_IMAGE_BASE64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAI"
+_IMAGE_DATA_URL = f"data:image/png;base64,{_IMAGE_BASE64}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize(
+    ("block", "detail"),
+    [
+        ({"type": "image_url", "image_url": {"url": _IMAGE_DATA_URL}}, "auto"),
+        ({"type": "image_url", "image_url": {"url": _IMAGE_DATA_URL, "detail": "high"}}, "high"),
+        ({"type": "image_url", "image_url": _IMAGE_DATA_URL}, "auto"),
+        ({"type": "image", "base64": _IMAGE_BASE64, "mime_type": "image/png"}, "auto"),
+        ({"type": "image", "url": _IMAGE_DATA_URL}, "auto"),
+    ],
+    ids=["view-image", "detail", "string-url", "standard-base64", "standard-url"],
+)
+async def test_chatgpt_sends_a_viewed_image_as_an_input_image_part(wire, asynchronous, block, detail):
+    """An image block used to be JSON-dumped into the user text, base64 and all."""
+    model = providers.ChatGPTSubscriptionChatModel(model="account-model")
+    history = [SystemMessage(content="Look"), HumanMessage(content=[{"type": "text", "text": "Make a bracket"}, "with a hole"]), HumanMessage(content=[{"type": "text", "text": "Here are the images you've viewed:"}, block])]
+    await model.ainvoke(history) if asynchronous else model.invoke(history)
+    body = wire.requests[0][1]
+    assert body["instructions"] == "Look"
+    assert body["input"] == [
+        # Text-only content is sent as before: one string.
+        {"role": "user", "content": "Make a bracket\nwith a hole"},
+        {"role": "user", "content": [{"type": "input_text", "text": "Here are the images you've viewed:"}, {"type": "input_image", "image_url": _IMAGE_DATA_URL, "detail": detail}]},
+    ]
+
+
+def test_chatgpt_keeps_an_image_it_cannot_fetch_as_text(wire):
+    """A sandbox path is no URL the endpoint can fetch, so it never becomes an input_image part."""
+    block = {"type": "image_url", "image_url": {"url": "/mnt/user-data/outputs/part.png"}}
+    providers.ChatGPTSubscriptionChatModel(model="account-model").invoke([HumanMessage(content=[{"type": "text", "text": "Look"}, block])])
+    assert wire.requests[0][1]["input"] == [{"role": "user", "content": "Look\n" + json.dumps(block)}]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider,model_name,endpoint", [("grok", "grok-code", "https://cli-chat-proxy.grok.com/v1/chat/completions"), ("kimi", "kimi-for-coding", "https://api.kimi.ai/coding/v1/chat/completions")])
 @pytest.mark.parametrize("mode", ["invoke", "ainvoke", "stream", "astream"])
@@ -176,6 +215,26 @@ async def test_proxy_tools_always_stream_refresh_and_preserve_kimi_reasoning(wir
     serialized = json.dumps(model.to_json(), default=str)
     assert "subscription-secret" not in serialized
     assert "accidental-paid-key" not in serialized
+
+
+@pytest.mark.parametrize("provider", ["grok", "kimi"])
+def test_reasoning_replay_is_one_switch_on_the_shared_base(wire, monkeypatch, provider):
+    """Grok's proxy stays display-only until a live check shows it takes the field back."""
+    assert providers.GrokSubscriptionChatModel.replay_reasoning_content is False
+    # The Responses route carries its reasoning as encrypted items instead.
+    assert providers.GrokResponsesSubscriptionChatModel.replay_reasoning_content is False
+    assert providers.KimiSubscriptionChatModel.replay_reasoning_content is True
+    monkeypatch.setattr(providers.GrokSubscriptionChatModel, "replay_reasoning_content", True)
+    cls = providers.GrokSubscriptionChatModel if provider == "grok" else providers.KimiSubscriptionChatModel
+    bound = cls(model="test").bind_tools([TOOL])
+    history = [HumanMessage(content="Find the value")]
+    first = bound.invoke(history)
+    history.extend([first, ToolMessage(content="42", tool_call_id="call-one")])
+    assert bound.invoke(history).content == "Done"
+    assistant = next(message for message in wire.requests[1][1]["messages"] if message["role"] == "assistant")
+    tool_calls = [{"id": "call-one", "type": "function", "function": {"name": "lookup", "arguments": "{}"}}]
+    # Kimi's empty-content fix stays Kimi's own; the switch moves only the field.
+    assert assistant == {"role": "assistant", "content": "" if provider == "kimi" else None, "tool_calls": tool_calls, "reasoning_content": "Checking the value."}
 
 
 @pytest.mark.parametrize("cls_name", ["GrokSubscriptionChatModel", "GrokResponsesSubscriptionChatModel", "KimiSubscriptionChatModel"])
@@ -342,3 +401,29 @@ async def test_grok_responses_models_replay_reasoning_on_xais_public_api(monkeyp
         assert body["store"] is False and body["include"] == ["reasoning.encrypted_content"]
     serialized = json.dumps(model.to_json(), default=str)
     assert "grok-secret" not in serialized and "accidental-paid-key" not in serialized
+
+
+@pytest.mark.live
+@pytest.mark.skipif(
+    os.getenv("DEER_FLOW_RUN_LIVE_TESTS") != "1" or not os.getenv("GROK_SUBSCRIPTION_TEST_MODEL") or bool(os.getenv("CI")),
+    reason="Needs the live opt-in, a connected Grok subscription and GROK_SUBSCRIPTION_TEST_MODEL; never runs in CI",
+)
+def test_grok_proxy_takes_its_reasoning_back_live(monkeypatch):
+    """B3's live check (docs/cad-parity-fixes.md): uses plan usage, prints no token.
+
+    Run on the host that holds the grant, with DEER_FLOW_HOME pointing at its
+    runtime home. A proxy that rejects the field fails the follow-up with a 400.
+    """
+    bound = providers.GrokSubscriptionChatModel(model=os.environ["GROK_SUBSCRIPTION_TEST_MODEL"]).bind_tools([TOOL])
+    history = [HumanMessage(content="Call the lookup tool once, then tell me the value it returned.")]
+    first = bound.invoke(history)
+    streamed = bool(first.additional_kwargs.get("reasoning_content"))
+    print(f"\nGrok proxy streamed reasoning_content: {streamed}")
+    assert first.tool_calls, "The model answered without calling the tool; run again or choose a model that calls tools"
+    if not streamed:
+        pytest.skip("The proxy streamed no reasoning_content for this model, so there is nothing to send back")
+    monkeypatch.setattr(providers.GrokSubscriptionChatModel, "replay_reasoning_content", True)
+    history.extend([first, ToolMessage(content="42", tool_call_id=first.tool_calls[0]["id"])])
+    second = bound.invoke(history)
+    print("Grok proxy accepted its reasoning_content back: True")
+    assert second.content or second.tool_calls

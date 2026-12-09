@@ -16,7 +16,7 @@ import httpx
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel, agenerate_from_stream, generate_from_stream
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, SystemMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_core.runnables.config import RunnableConfig, ensure_config
 from langchain_openai import ChatOpenAI
@@ -42,6 +42,31 @@ def get_access_token(provider: str) -> str:
     return resolve_token(provider)
 
 
+def _image_url(block: Any) -> str | None:
+    """The URL of an image block, if the Responses API can fetch it.
+
+    Accepts the ``image_url`` block (dict or string form) that view_image and
+    OCR emit, and LangChain's standard ``image`` block by URL or base64. Only a
+    ``data:`` or ``http(s)`` URL counts, as in the content-compatibility
+    middleware; anything else stays text.
+    """
+    if not isinstance(block, dict):
+        return None
+    if block.get("type") == "image_url":
+        value = block.get("image_url")
+        url = value.get("url") if isinstance(value, dict) else value
+    elif block.get("type") == "image":
+        url = block.get("url")
+        if url is None and isinstance(block.get("base64"), str) and isinstance(block.get("mime_type"), str):
+            url = f"data:{block['mime_type']};base64,{block['base64']}"
+    else:
+        return None
+    if not isinstance(url, str):
+        return None
+    scheme, colon, _ = url.partition(":")
+    return url if colon and scheme.lower() in {"data", "http", "https"} else None
+
+
 class ChatGPTSubscriptionChatModel(CodexChatModel):
     """Public Responses API with the selected account's ChatGPT plan token."""
 
@@ -64,6 +89,29 @@ class ChatGPTSubscriptionChatModel(CodexChatModel):
         self.retry_max_attempts = 1
         BaseChatModel.model_post_init(self, __context)
 
+    def _image_parts(self, content: Any) -> list[dict] | None:
+        """Responses input parts for user content that holds an image, else None.
+
+        Upstream's ``_normalize_content`` flattens every block to text, so an
+        image would reach the model as its base64 in the prompt. Content with
+        no image keeps that flattening, byte for byte.
+        """
+        if not isinstance(content, list) or not any(_image_url(block) for block in content):
+            return None
+        parts = []
+        for block in content:
+            url = _image_url(block)
+            if url is None:
+                text = self._normalize_content(block)
+                if text:
+                    parts.append({"type": "input_text", "text": text})
+                continue
+            image = block.get("image_url")
+            detail = image.get("detail") if isinstance(image, dict) else None
+            # The SDK marks `detail` required, and the preview endpoint is strict.
+            parts.append({"type": "input_image", "image_url": url, "detail": detail if detail in {"low", "high", "auto"} else "auto"})
+        return parts
+
     def _convert_messages(self, messages: list[BaseMessage]) -> tuple[str, list[dict]]:
         instructions = []
         input_items = []
@@ -72,6 +120,10 @@ class ChatGPTSubscriptionChatModel(CodexChatModel):
                 content = self._normalize_content(message.content)
                 if content:
                     instructions.append(content)
+                continue
+            parts = self._image_parts(message.content) if isinstance(message, HumanMessage) else None
+            if parts is not None:
+                input_items.append({"role": "user", "content": parts})
                 continue
             if isinstance(message, AIMessage):
                 # With store=false the caller supplies reasoning items again on
@@ -143,6 +195,10 @@ class _SubscriptionChatOpenAI(ChatOpenAI):
     subscription_provider: ClassVar[str]
     subscription_endpoint: ClassVar[str]
     subscription_responses_api: ClassVar[bool] = False
+    # Send a reasoning model's `reasoning_content` back on its assistant
+    # messages. Off unless the provider is known to take it back: an endpoint
+    # that rejects the field would fail every tool follow-up.
+    replay_reasoning_content: ClassVar[bool] = False
 
     def __init__(self, **kwargs: Any) -> None:
         kwargs.pop("subscription_provider", None)
@@ -179,14 +235,25 @@ class _SubscriptionChatOpenAI(ChatOpenAI):
             # Keep subscription usage separate from separately billed API aliases.
             result.generation_info["model_name"] = subscription_model_name(self.subscription_provider, self.model_name)
         # langchain-openai drops this field. Without it a reasoning model shows
-        # nothing for its whole thinking phase. Display only: sending it back
-        # is a per-provider choice (Kimi's payload override below).
+        # nothing for its whole thinking phase. Sending it back is a
+        # per-provider choice (`replay_reasoning_content`).
         choices = chunk.get("choices") or []
         if result is not None and choices:
             reasoning = (choices[0].get("delta") or {}).get("reasoning_content")
             if reasoning is not None:
                 result.message.additional_kwargs["reasoning_content"] = reasoning
         return result
+
+    def _restore_assistant_payload(self, message: dict, original: AIMessage) -> None:
+        restore_reasoning_content(message, original)
+
+    def _get_request_payload(self, input_: LanguageModelInput, *, stop: list[str] | None = None, **kwargs: Any) -> dict:
+        if not self.replay_reasoning_content:
+            return super()._get_request_payload(input_, stop=stop, **kwargs)
+        messages = self._convert_input(input_).to_messages()
+        payload = super()._get_request_payload(messages, stop=stop, **kwargs)
+        restore_assistant_payloads(payload.get("messages", []), messages, self._restore_assistant_payload)
+        return payload
 
     def _stream(self, messages: list[BaseMessage], stop: list[str] | None = None, run_manager: CallbackManagerForLLMRun | None = None, **kwargs: Any) -> Iterator[ChatGenerationChunk]:
         self._check_subscription_use()
@@ -214,6 +281,9 @@ class GrokSubscriptionChatModel(_SubscriptionChatOpenAI):
 
     subscription_provider: ClassVar[str] = "grok"
     subscription_endpoint: ClassVar[str] = "https://cli-chat-proxy.grok.com/v1"
+    # Display only until a live check shows the proxy streams the field and
+    # takes it back (docs/cad-parity-fixes.md B3).
+    replay_reasoning_content: ClassVar[bool] = False
 
     def _subscription_headers(self, access_token: str) -> dict[str, str]:
         return {**super()._subscription_headers(access_token), "X-XAI-Token-Auth": "xai-grok-cli", "x-grok-model-override": self.model_name}
@@ -258,6 +328,7 @@ class KimiSubscriptionChatModel(_SubscriptionChatOpenAI):
 
     subscription_provider: ClassVar[str] = "kimi"
     subscription_endpoint: ClassVar[str] = "https://api.kimi.ai/coding/v1"
+    replay_reasoning_content: ClassVar[bool] = True
 
     def _check_subscription_use(self, config: RunnableConfig | None = None) -> None:
         policy_config = dict(ensure_config(config))
@@ -288,14 +359,7 @@ class KimiSubscriptionChatModel(_SubscriptionChatOpenAI):
         async for chunk in super().astream(input, config=config, stop=stop, **kwargs):
             yield chunk
 
-    def _get_request_payload(self, input_: LanguageModelInput, *, stop: list[str] | None = None, **kwargs: Any) -> dict:
-        messages = self._convert_input(input_).to_messages()
-        payload = super()._get_request_payload(messages, stop=stop, **kwargs)
-
-        def restore(message: dict, original: AIMessage) -> None:
-            restore_reasoning_content(message, original)
-            if message.get("tool_calls") and message.get("content") is None:
-                message["content"] = ""
-
-        restore_assistant_payloads(payload.get("messages", []), messages, restore)
-        return payload
+    def _restore_assistant_payload(self, message: dict, original: AIMessage) -> None:
+        super()._restore_assistant_payload(message, original)
+        if message.get("tool_calls") and message.get("content") is None:
+            message["content"] = ""
