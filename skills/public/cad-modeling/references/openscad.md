@@ -129,9 +129,13 @@ render.
   `translate(p) rotate(a) translate(-p)`.
 - **A clearance is a variable, applied once.** A 5 mm pin in a hole with a
   0.25 mm gap per side is a 5.5 mm hole; write `d = pin_d + 2 * pin_gap`.
+- **Round edges in 2D.** `offset(r = r) offset(delta = -r)` rounds an
+  outline's outer corners to r at the same size. Extruded, its vertical edges
+  are round, and `offset(delta = -wall)` of it is an even wall (`example.md`,
+  the tray).
 - **Slow operations.** `minkowski`, `hull` of many parts and a high `$fn` on
-  many small cylinders make CGAL renders take minutes. Prefer `offset` on 2D
-  shapes and `linear_extrude`; keep `$fn` low until the export.
+  many small cylinders make CGAL renders take minutes; keep `$fn` low until
+  the export.
 - **A slow body that others only cut with or line up against.** Render it
   once, and have the others `import()` its STL from that version folder, as in
   `import("/mnt/user-data/outputs/<design>/v3/housing.stl")`, instead of

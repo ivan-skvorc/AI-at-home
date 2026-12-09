@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 1, "CAD fixes D1, E4, G4: depth-buffered views, one cadkit cycle command, bodies rendered side by side"
+Synced by change cycle: 2026-12-08, level 1, "CAD fixes E5, E6, C3, C4, B2 (skill half): the first version before any question, a rounded-edge idiom and tray, the cuts as numbers for every model"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

@@ -89,12 +89,12 @@ measurement.
 | B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Checked in part |
 | F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Checked |
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
-| B2 | A viewed render stays in the conversation | Middleware | Checked in part |
+| B2 | A viewed render stays in the conversation | Middleware | Checked in part; the skill's half landed (#195, step 5's sentence), the middleware half not yet |
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
 | C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Checked; the fix needs a live check |
 | G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Checked |
 | G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
-| E6 | The skill shows how to round an edge | Skill text | Checked |
+| E6 | The skill shows how to round an edge | Skill text | Landed (#195) |
 | E2 | A current OpenSCAD with the Manifold backend | Image | Checked in part |
 | G1 | The step budget counts turns | Config or runtime | Checked in part |
 | E1 | A B-rep body where OpenSCAD cannot make the shape | Owner's decision | Checked |
@@ -296,6 +296,11 @@ The fix: store a viewed image as real message content, with a cap on how many ar
 The cheaper half: say in the skill's step 5 that the picture is there for one reply, so
 the model writes down what it saw.
 
+**Status (2026-12-08):** the cheaper half landed in #195: step 5 says "Write down what
+you saw; older pictures leave the conversation", which holds before and after the
+middleware half, so it does not say "one reply". The middleware half is not in #195
+(FORK.md §61).
+
 **B3. Grok on the CLI proxy is sent its own reasoning back.** *Checked; the fix needs a
 live check.* A Grok subscription has two routes. The CLI-proxy route keeps
 `reasoning_content` for display and never sends it back
@@ -330,11 +335,22 @@ elsewhere it comes up only for measuring a hole (`S/references/elements.md:24-26
 a stress calculation (`S/references/strength.md:98-100`). Offer it to vision models in
 that step too.
 
+**Status (2026-12-08):** landed in #195: step 5 sends every model to `cadkit.py section`
+after the pictures, because its numbers stay in the conversation; without `view_image`
+they are all the model sees (FORK.md §61).
+
 **C4. A text-only model says it could not look, or asks one that can.** *Checked.* The
 model is told to look (`S/scripts/cadkit.py:842-844`) and to report "Checks by eye"
 (`S/SKILL.md:189`) whether or not it has pixels. A subagent on a vision model shares the
 sandbox and could look and report (`H/tools/builtins/task_tool.py:1241-1267`); nothing in
 the skill or the brief suggests it.
+
+**Status (2026-12-08):** the report half landed in #195: *Checks by eye* is what the
+images and `section` showed, or that the model could not look. The subagent half is
+declined: the lead cannot tell which subagent models read images, so a delegation can be
+wasted; `task` exists only in modes with subagents; and a line in the brief would cost
+every design run and change item 69's `standard` brief. Revisit it when the brief or
+`task` names the models that read images, which C5 may make possible (FORK.md §61).
 
 **C5. The Designs page shows which models can see.** *Checked.* `/api/models` has no vision
 field (`backend/app/gateway/routers/models.py:84-98`), so a model that cannot inspect its
@@ -413,6 +429,10 @@ for this review.
 **E3. Threads, gears and hardware.** Covered by roadmap item 77; no library is allowed
 (`S/SKILL.md:84-85`), so they are hand-built from formulas today.
 
+**Status (2026-12-08):** moved to roadmap item 77 (`cadkit.py hardware`, `coupon`, and
+library-free thread and gear modules), as item 79's *Done when* allows. Item 79 changes
+nothing for it.
+
 **E4. One command for the check cycle.** *Checked.* Before a first version counts as
 checked the model runs 7 commands, writes 2 side files, makes 2 `view_image` calls and
 reads 4 to 7 skill pages; every fix repeats 6 commands and 2 views (`S/SKILL.md:157-158`).
@@ -437,18 +457,27 @@ pick" (`20`), so a first turn can end with a question and no part. Let the model
 pick and build it, and offer the others in the report. See H1 and H2 for why the question
 is easy to miss, or is not waited for.
 
+**Status (2026-12-08):** landed in #195: step 1 builds the mechanism the numbers favour,
+ends the turn with the others, one line each, and asks its questions after the draft; the
+skill's description, its loop and the CAD guide say the same (FORK.md §61).
+
 **E6. How to round an edge.** *Checked.* The skill never shows how to round an edge in
 OpenSCAD. Its mentions of chamfers and fillets are a 0.5 mm bed-edge chamfer "not a fillet"
 (`S/references/fdm.md:45-46`), a 45 degree chamfer under a ledge (`43-44`,
 `S/references/checks.md:182-183`), entry chamfers, a root fillet for strength, and a limit
 on fillet size on the CadQuery page, which covers only the opt-in STEP
 (`S/references/cadquery.md:25-27`). Neither worked example rounds an edge: one is a box and
-lid made of cubes (`S/references/example.md:29-40`), the other a knob turned from a
+lid made of cubes (`S/references/example.md:30-41`), the other a knob turned from a
 straight-sided profile with `rotate_extrude()` and cut with cylinders (`136-142`). The
 skill warns that `minkowski` and a `hull` of many parts are slow and says to prefer
 `offset` on 2D shapes (`S/references/openscad.md:132-134`), but never shows `offset`
 rounding a corner, so the text steers every model toward boxy parts. Add an idiom for
 rounded edges that renders fast, and one worked example that uses it.
+
+**Status (2026-12-08):** landed in #195: `openscad.md` shows
+`offset(r = r) offset(delta = -r)` (8,492 of its 8,500 bytes, cap unchanged), and
+`example.md` ends with a tray rounded that way, which renders in 0.1 s on OpenSCAD 2021.01;
+an end-to-end test renders it, and `smoke.sh` does in the image (FORK.md §61).
 
 **E7. The general prompt stops arguing with the brief.** *Checked in part.* A design run
 gets the whole lead prompt with the brief appended (`X/middleware.py:146-157`). Two of

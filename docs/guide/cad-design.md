@@ -110,8 +110,10 @@ original. A custom `image:` is never touched.
    workflows is on) and the reasoning effort. They belong to this design, apart
    from any chat's choice and any other design's: the design reopens on the
    model, mode and effort its last message ran with
-   ([below](#each-design-keeps-its-model)). For a mechanism the assistant may
-   first offer two or three ways to build it and ask you to pick.
+   ([below](#each-design-keeps-its-model)). For a mechanism the assistant
+   builds the way the numbers favour first and names the others in its answer;
+   ask for one and it builds that next. It does not wait for answers before
+   the first version: what you left out it chooses and lists as assumptions.
 2. **Watch it work.** The conversation follows the run live, with each tool call
    as one line. The bar at the top shows the design conversation's tokens and
    cost, the same indicator the chat header shows, and updates after each step. Every time the assistant renders, a new version appears on the
@@ -645,7 +647,11 @@ change is rendered and checked the same way.
   loads you named (a tablet on the rest), must stay inside the footprint.
 - **Views**: the sections and the shaded render (four orthographic views with
   hidden faces removed, edges drawn and a scale bar) are for the assistant to
-  look at (when its model reads images) and for you to check by eye.
+  look at (when its model reads images) and for you to check by eye. Every
+  model also reads the cuts as numbers (`cadkit.py section`: each cut's area,
+  holes and their centres), which stay in the conversation where a picture
+  does not, and a model that cannot read images says in its report that it
+  could not look.
 - **Print**: the print layout sits on the bed with a flat face; overhangs,
   bridges, one-sided ledges, thin walls and bodies close enough to fuse are
   named, the layout must fit the bed, and PrusaSlicer slices it without supports

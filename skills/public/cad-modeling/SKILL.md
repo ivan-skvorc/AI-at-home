@@ -1,6 +1,6 @@
 ---
 name: cad-modeling
-description: Use this skill when the user asks for a physical part, mechanism or 3D model as a file (a stand, bracket, enclosure, hinge, clip, adapter or knob to print; "make me an STL of…", "I need a STEP of…"), or to change one made earlier. Runs a loop in the conversation's container that proposes the mechanism, gets the user's pick, writes multi-body OpenSCAD, renders each body, checks clashes through every pose and swing by numbers, looks at sections and a shaded render, checks print and strength, fixes, re-renders and delivers. Needs a shell with openscad (the CAD sandbox image); not for images, diagrams or 2D drawings.
+description: Use this skill when the user asks for a physical part, mechanism or 3D model as a file (a stand, bracket, enclosure, hinge, clip, adapter or knob to print; "make me an STL of…", "I need a STEP of…"), or to change one made earlier. Runs a loop in the conversation's container that picks the mechanism, writes multi-body OpenSCAD, renders each body, checks clashes through every pose and swing by numbers, looks at sections and a shaded render, checks print and strength, fixes, re-renders and delivers. Needs a shell with openscad (the CAD sandbox image); not for images, diagrams or 2D drawings.
 ---
 
 # CAD Modeling
@@ -17,7 +17,7 @@ guide and a zip. You decide what to build, read every result, and fix what
 failed. Every version runs the same loop until every check passes or a check
 shows the idea cannot work:
 
-1. requirements, the concept, the user's pick;
+1. requirements, and the concept you pick;
 2. write the OpenSCAD;
 3. render each body and compare it with the requirements;
 4. check by numbers: clashes and gaps in every pose and swing;
@@ -56,11 +56,12 @@ measurable ones to `/mnt/user-data/workspace/<design>/spec.json`
 the fit is checked; mark real strength as not checked.
 
 For anything that moves or carries a load, settle the concept by numbers before
-any code: the force on each link, the travel, whether it tips. Offer two or
-three mechanisms when they differ in a way the user would care about, one line
-each with the number that separates them, and ask the user to pick. Ask at most
-three questions, only about what decides the shape; never ask for printer facts.
-Choose the rest, list them as assumptions, and build a draft.
+any code: the force on each link, the travel, whether it tips. When two or three
+mechanisms differ in a way the user would care about, build the one the numbers
+favour and end the turn with the others, one line each with the number that
+separates them. Do not wait for answers before the first version: choose what is
+missing, list it as assumptions, and ask at most three questions, only about
+what decides the shape, after the draft; never ask for printer facts.
 
 ## Step 2: Write the OpenSCAD
 
@@ -128,12 +129,13 @@ size decides between a clash and a fit, try several in one run:
 
 Open `views/shaded.png` and `views/sections.png` with `view_image` and look: a
 feature on the wrong face, a floating part, a thin neck, a hole that does not
-go through. Put sections through every joint, pin and slot with `--sections
-z=5,y=0,x=12` on `cycle`; `cadkit.py views /mnt/user-data/outputs/<design>
---poses /mnt/user-data/workspace/<design>/poses.json --pose "<name>"` draws one
-pose. Without `view_image`, read
-`cadkit.py section /mnt/user-data/outputs/<design> --at z=5,y=0` instead: each
-cut's area, holes and their centres, as numbers.
+go through. Write down what you saw; older pictures leave the conversation.
+Put sections through every joint, pin and slot with `--sections z=5,y=0,x=12`
+on `cycle`; `cadkit.py views /mnt/user-data/outputs/<design> --poses
+/mnt/user-data/workspace/<design>/poses.json --pose "<name>"` draws one pose.
+Then read the cuts as numbers, which stay in the conversation:
+`cadkit.py section /mnt/user-data/outputs/<design> --at z=5,y=0` (each cut's
+area, holes and centres). Without `view_image`, they are all you can see.
 
 ## Step 6: Print and strength
 
@@ -181,7 +183,8 @@ the 3MF, the STEP, `model.scad` and the two view images. Then report:
   dropped or shrunk feature is a different design, so say so.
 - **Checks by numbers**: each requirement against its `spec` line, poses and
   sweeps checked, clashes found and fixed, the smallest gap.
-- **Checks by eye**: what the sections and the render showed.
+- **Checks by eye**: what the images and `section` showed, or that you could not
+  look.
 - **Print and strength**: grams and time, overhangs, loads and safety factors.
 - **Parameters**: the five to eight variables the user may change, with the
   range `study` passed.

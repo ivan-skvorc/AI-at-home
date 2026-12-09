@@ -2,13 +2,15 @@
 
 references/example.md quotes a model, its poses, the cadkit commands and the
 lines cadkit prints, then a round part (a knob) with its spec.json and the
-spec lines it gets; references/cadquery.md quotes a CadQuery template that
+spec lines it gets, then a tray whose edges are rounded in 2D and the line its
+render prints; references/cadquery.md quotes a CadQuery template that
 rebuilds the example's lid. A page whose model no longer renders, or that
 quotes a line cadkit no longer prints, teaches the model a wrong answer to
 expect. The offline tests read the pages and cadkit's source; the end-to-end
 group renders the example and needs openscad, trimesh and manifold3d (and
 cadquery for the STEP), so Skill Review CI skips it the way it skips
-test_cadkit.py's. docker/sandbox-cad/smoke.sh renders the example in the image.
+test_cadkit.py's. docker/sandbox-cad/smoke.sh renders the example and the tray
+in the image.
 """
 
 from __future__ import annotations
@@ -62,16 +64,18 @@ def _blocks(path: Path, language: str) -> list[str]:
     return re.findall(rf"```{language}\n(.*?)```", _read(path), flags=re.DOTALL)
 
 
-#: Where example.md's round part starts: the box's lines come before it, the knob's after.
+#: Where example.md's round part and its rounded tray start: the box's lines come first, then the knob's, then the tray's.
 ROUND = "## A round part"
+TRAY = "## Round edges"
 
 
 def _quoted_lines(path: Path, part: str | None = None) -> list[str]:
-    """The lines a page quotes as cadkit's output: every line of its text blocks, or those of example.md's box or knob."""
+    """The lines a page quotes as cadkit's output: every line of its text blocks, or those of example.md's box, knob or tray."""
     text = _read(path)
     if part is not None:
-        box, knob = text.split(ROUND, 1)
-        text = box if part == "box" else knob
+        box, rest = text.split(ROUND, 1)
+        knob, tray = rest.split(TRAY, 1)
+        text = {"box": box, "knob": knob, "tray": tray}[part]
     blocks = re.findall(r"```text\n(.*?)```", text, flags=re.DOTALL)
     return [line.rstrip() for block in blocks for line in block.splitlines() if line.strip()]
 
@@ -113,7 +117,7 @@ PARSER = _parser()
 
 
 def test_the_example_holds_one_model_one_poses_file_and_the_loop_on_absolute_paths():
-    model, _knob = _blocks(EXAMPLE, "openscad")
+    model, _knob, _tray = _blocks(EXAMPLE, "openscad")
     poses, _spec = _blocks(EXAMPLE, "json")
     bodies = cadkit._bodies_of(model, None)
     assert bodies == ["box", "lid"]
@@ -151,6 +155,21 @@ def test_the_round_example_is_turned_and_its_spec_counts_its_holes(tmp_path):
     path.write_text(_blocks(EXAMPLE, "json")[1])
     items = cadkit._read_spec(path)
     assert {key for item in items for key in item} >= {"through_holes", "holes", "at", "exact"}
+
+
+def test_the_tray_rounds_its_corners_in_2d_and_insets_the_same_outline():
+    """No page showed a round edge, which steered every model to boxy parts (docs/cad-parity-fixes.md E6)."""
+    tray = _blocks(EXAMPLE, "openscad")[2]
+    assert cadkit._bodies_of(tray, None) == ["tray"]
+    # Rounded in 2D, then extruded: the outline keeps its drawn size, the bed edges get no fillet as fdm.md asks, and the
+    # same outline moved in by the wall cuts an even pocket. No 3D rounding, which is slow on CGAL, and no box.
+    assert "offset(r = r) offset(delta = -r)" in tray and "offset(delta = -inset)" in tray and "linear_extrude(" in tray
+    assert not re.search(r"\b(minkowski|hull|cube)\s*\(", tray)
+    assert re.search(r"^r = \d+;\s*// \[\d+:1:\d+\]", tray, flags=re.MULTILINE) and "r > wall" in tray
+    card = " ".join(_read(SKILL / "references" / "openscad.md").split())
+    assert "`offset(r = r) offset(delta = -r)`" in card and "(`example.md`, the tray)" in card
+    # The opening rounds only the outer corners: an L's inside corner, where a fillet matters most, stays sharp.
+    assert "rounds an outline's outer corners" in card
 
 
 @pytest.mark.parametrize("page", [EXAMPLE, CADQUERY], ids=lambda path: path.name)
@@ -252,6 +271,24 @@ def test_the_round_example_renders_and_spec_catches_the_bore_through_the_top(tmp
         assert line in answers, f"example.md quotes a line cadkit did not print: {line}"
     # The page's arithmetic: a 6.3 mm bore through 2 mm more takes pi d^2 t / 4.
     assert f"vol -{math.pi * 6.3**2 * 2 / 4:.1f} mm3" in answers
+
+
+@needs_cad
+def test_the_rounded_tray_renders_at_its_drawn_size(tmp_path, capsys):
+    work = tmp_path / "workspace" / "tray"
+    work.mkdir(parents=True)
+    (work / "model.scad").write_text(_blocks(EXAMPLE, "openscad")[2])
+    design = tmp_path / "outputs" / "tray"
+    code, out = _run(capsys, "render", work / "model.scad", "--design", design)
+    assert code == 0, out
+    body = json.loads((design / "v1" / "report.json").read_text())["bodies"]["tray"]
+    assert body["watertight"] and body["shells"] == 1, body
+    # The rounding took the corners, not the length: the box is the one drawn, as the page says.
+    assert body["size_mm"] == [90, 60, 25], body
+    lines = _quoted_lines(EXAMPLE, "tray")
+    assert lines
+    for line in lines:
+        assert line in out, f"example.md quotes a line cadkit did not print: {line}"
 
 
 @needs_cad

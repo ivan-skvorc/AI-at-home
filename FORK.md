@@ -8068,8 +8068,8 @@ move the model's hand work into code; roadmap items 76–78 hold the rest.
   closed solid has no weight, so the check refuses rather than leave it out.
   The skill runs it on every check.
 - `section` gives each cut's area, centroid, second moments and section modulus
-  per in-plane axis, and its holes; a text-only model reads it in place of the
-  images, and `calc` takes its `I` and `c`.
+  per in-plane axis, and its holes; every model reads it after the pictures, a
+  text-only model in their place, and `calc` takes its `I` and `c`.
 - `calc beam|snap|pin|flex` works out `strength.md`'s formulas and prints each
   step, the limit and PASS or FAIL against a safety factor of 3 (5 with
   `--cycled`, 10 with `--fatigue`). Its material table (`MATERIALS`) is the page's table; a test
@@ -8265,6 +8265,64 @@ end: a cycle on the slider and `--jobs 2` matching `--jobs 1`),
 cycle's stages cover every command) and the extension's `test_middleware.py`
 (the brief names `cycle` and stays under its cap). `smoke.sh` runs `cycle` in
 the image with `--cpus 2`, so the cgroup path runs there too.
+
+#### Item 79's skill-text pass: the first version first, a rounded edge, the cuts as numbers
+
+**What.** Five entries of `docs/cad-parity-fixes.md` change the `cad-modeling`
+pages only. `cadkit.py` is untouched, so no preapproval was needed.
+
+- **E5, the first version does not wait.** Step 1 no longer ends on "ask the
+  user to pick". When two or three mechanisms differ in a way the user would
+  care about, the model builds the one the numbers favour, ends the turn with
+  the others (one line each, with the number that separates them) and asks its
+  at most three questions after the draft. The frontmatter description ("picks
+  the mechanism") and loop item 1 say the same. Step 7's stop-and-ask after the
+  third failure of one check is unchanged.
+- **E6, a rounded edge.** `references/openscad.md` shows the idiom
+  `offset(r = r) offset(delta = -r)`: it rounds an outline's outer corners at
+  the same size (an inside corner stays sharp), extruded its vertical edges are
+  round, and `offset(delta = -wall)` of it is an even wall.
+  `references/example.md` gains a third worked part, a 90 × 60 × 25 mm tray
+  built that way, with the line cadkit prints for it. Rounded in 2D, the bed
+  edges get no fillet, as `fdm.md` asks, and the tray renders in 0.1 s on
+  2021.01; a `minkowski` or a `hull` of spheres would round the bed edge too
+  and render slower.
+- **C3, the cuts as numbers for every model.** Step 5 sends every model to
+  `cadkit.py section ... --at` after the pictures, because its numbers stay in
+  the conversation; before, only a model without `view_image` was.
+- **B2, the cheap half.** Step 5 tells the model to write down what it saw,
+  because older pictures leave the conversation. The sentence holds whether or
+  not B2's middleware half (a viewed render kept past one reply) lands.
+- **C4, the report half.** The report's *Checks by eye* line is what the images
+  and `section` showed, or that the model could not look. The other half,
+  asking a subagent on a vision model to look, was declined: the lead cannot
+  tell which subagent models have vision, `task` exists only in modes with
+  subagents, and a brief line would cost every design run.
+
+**Why.** A first turn that ends on a question shows no part, and the design
+page has no view for a question (H1). Every worked example was a box or a
+turned profile, and the one hint on rounding said "prefer `offset`" without
+showing it, which steered models to boxy parts. A text-only model was told to
+look at pictures it never gets and to report what they showed.
+
+**What it costs.** No fixed tokens: no tool description or brief text changed,
+so `test_context_fit_critical.py` is untouched, and the skill description,
+listed with each large-window request, is 25 characters shorter. On demand,
+`SKILL.md` went from 10,025 to 10,233 bytes of its 10,240 cap and
+`openscad.md` from 8,304 to 8,492 of its 8,500; both caps are unchanged,
+because the fixes replace text. `example.md`, which has no cap, went from 6,593
+to 8,070 bytes, about 370 tokens more on the Step 2 reading path; the tray is
+last, so item 69's compact path can leave it out. Vision runs now also run
+`section`, whose few hundred tokens a round stay in the thread.
+
+Pinned by `tests/skills/test_cad_modeling.py` (the description, loop item 1
+and Step 1 never wait for the user's pick; Step 5 offers `section` outside the
+`view_image` clause and says to write down what was seen; the report line
+names `section` and the model that could not look; OpenSCAD's `-r` and `-wall`
+are not cadkit flags) and `tests/skills/test_cad_worked_example.py` (the tray
+rounds in 2D and insets the same outline; end to end it renders closed, one
+shell, at its drawn 90 × 60 × 25 mm, with the line the page quotes).
+`smoke.sh` renders the tray in the image.
 
 ### 62. Design runs as good as the vendor's app (roadmap item 79)
 
