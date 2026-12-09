@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 
 import {
+  effortForSelection,
   getReasoningCapabilities,
   getReasoningEffortOptions,
   getResolvedMode,
@@ -47,6 +48,35 @@ const optionalNoEffort = model({
   reasoning: {
     thinking: "optional",
     effort: null,
+    history: null,
+    source: "contract",
+  },
+});
+
+// Five levels with xhigh and max, no default: the API's own default applies
+// when nothing is chosen (the stock Claude shape).
+const xhighContract = model({
+  reasoning: {
+    thinking: "optional",
+    effort: {
+      values: ["low", "medium", "high", "xhigh", "max"],
+      default: null,
+      aliases: { minimal: "low" },
+    },
+    history: null,
+    source: "contract",
+  },
+});
+
+// A ChatGPT-subscription catalog: its own levels, a default, no aliases.
+const chatgptCatalog = model({
+  reasoning: {
+    thinking: "optional",
+    effort: {
+      values: ["none", "low", "medium", "high", "xhigh"],
+      default: "medium",
+      aliases: {},
+    },
     history: null,
     source: "contract",
   },
@@ -159,5 +189,51 @@ describe("reasoningEffortForMode", () => {
     expect(reasoningEffortForMode("thinking", glm)).toBe("low");
     expect(reasoningEffortForMode("pro", glm)).toBe("high");
     expect(reasoningEffortForMode("ultra", glm)).toBe("high");
+  });
+});
+
+describe("the mode ladder on a contract that lists xhigh", () => {
+  it("a contract listing xhigh climbs medium, high, xhigh", () => {
+    // Flash keeps `minimal`, which the contract's aliases map to `low`.
+    expect(reasoningEffortForMode("flash", xhighContract)).toBe("low");
+    expect(reasoningEffortForMode("thinking", xhighContract)).toBe("medium");
+    expect(reasoningEffortForMode("pro", xhighContract)).toBe("high");
+    for (const mode of [
+      "ultra",
+      "democracy",
+      "ultracode",
+      "double_ultracode",
+    ] as const) {
+      expect(reasoningEffortForMode(mode, xhighContract)).toBe("xhigh");
+    }
+  });
+
+  it("a ChatGPT-subscription contract listing xhigh sends xhigh in Ultra and high in Pro", () => {
+    expect(reasoningEffortForMode("ultra", chatgptCatalog)).toBe("xhigh");
+    expect(reasoningEffortForMode("pro", chatgptCatalog)).toBe("high");
+    expect(reasoningEffortForMode("thinking", chatgptCatalog)).toBe("medium");
+  });
+});
+
+describe("effortForSelection", () => {
+  it("keeps a remembered effort the model accepts", () => {
+    expect(effortForSelection(xhighContract, "pro", "low")).toBe("low");
+    expect(effortForSelection(chatgptCatalog, "ultra", "none")).toBe("none");
+  });
+
+  it("gives a contract model with no remembered effort its mode's rung", () => {
+    expect(effortForSelection(xhighContract, "pro", undefined)).toBe("high");
+    expect(effortForSelection(xhighContract, "ultra", undefined)).toBe("xhigh");
+    expect(effortForSelection(glm, "pro", undefined)).toBe("high");
+  });
+
+  it("leaves a legacy model's unset effort to the run-context default", () => {
+    expect(effortForSelection(legacyThinking, "pro", undefined)).toBe(
+      undefined,
+    );
+    expect(effortForSelection(legacyThinking, "pro", "xhigh")).toBe(undefined);
+    expect(effortForSelection(optionalNoEffort, "ultra", undefined)).toBe(
+      undefined,
+    );
   });
 });

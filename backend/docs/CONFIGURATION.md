@@ -312,6 +312,22 @@ models:
           type: enabled
 ```
 
+A model whose provider contract differs from these generic switches declares a
+`reasoning:` block instead (shape and validation in `config.example.yaml`).
+Its `effort.max_without_thinking` names the highest effort the provider accepts
+while thinking is off: a higher request with thinking off is lowered to it (by
+position in `values`, so list them lowest first), and the lowered value is sent
+and recorded. On a contract whose `effort.values`
+include `xhigh`, the chat's modes climb one rung (Reasoning `medium`, Pro `high`,
+Ultra and the modes built on it `xhigh`); other models keep minimal, low,
+medium and high. A ChatGPT-subscription model is sent the value picked from its
+catalog in every thinking mode, `none` included. A run's metadata, its "Create Agent" log
+line and its assembly descriptor record the effort the reasoning policy resolved
+for the model, not the mode's preset: `null` for a model without effort control.
+The provider's own switches still win on the wire: a disable template's
+`reasoning_effort: none`, and the Codex provider's `none` with thinking off and
+its `medium` fallback on a legacy profile.
+
 #### Models registered through the Web
 
 An administrator can open **Settings → Models → Add model**, select a provider,

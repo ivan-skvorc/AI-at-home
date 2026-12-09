@@ -89,11 +89,11 @@ import {
 } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
 import {
+  effortForSelection,
   getResolvedMode,
   type InputMode,
   type ReasoningEffortValue,
   reasoningEffortForMode,
-  resolveReasoningEffort,
 } from "@/core/models/reasoning";
 import { attachProjectDocument } from "@/core/projects/api";
 import {
@@ -873,9 +873,11 @@ export function InputBox({
     const nextModelName = fallbackModel.name;
     const nextMode = getResolvedMode(context.mode, fallbackModel);
     // A remembered effort may not exist in this model's contract (issue #5073);
-    // map it through the aliases / default instead of sending it verbatim.
-    const nextEffort = resolveReasoningEffort(
+    // map it through the aliases / default instead of sending it verbatim, and
+    // give a contract model with none remembered its mode's rung.
+    const nextEffort = effortForSelection(
       fallbackModel,
+      nextMode,
       context.reasoning_effort,
     );
 
@@ -1218,8 +1220,9 @@ export function InputBox({
         return;
       }
       const mode = getResolvedMode(context.mode, model);
-      const reasoning_effort = resolveReasoningEffort(
+      const reasoning_effort = effortForSelection(
         model,
+        mode,
         context.reasoning_effort,
       );
       onContextChange?.({

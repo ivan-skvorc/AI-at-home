@@ -54,7 +54,8 @@ class EffortContract:
 
     ``strict`` distinguishes a declared contract (unknown values never reach the
     provider) from the legacy projection (values are forwarded verbatim, as
-    they always were).
+    they always were). ``max_without_thinking`` caps the value while thinking
+    is off, by position in ``values``.
     """
 
     values: tuple[str, ...]
@@ -62,6 +63,7 @@ class EffortContract:
     aliases: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     path: str = DEFAULT_EFFORT_PATH
     strict: bool = True
+    max_without_thinking: str | None = None
 
 
 @dataclass(frozen=True)
@@ -94,7 +96,8 @@ class ResolvedReasoning:
 
     ``adjustments`` lists what the contract changed about the request so
     callers can log it: ``thinking_unsupported``, ``thinking_forced_on``,
-    ``effort_unsupported``, ``effort_aliased``, ``effort_unsupported_value``.
+    ``effort_unsupported``, ``effort_aliased``, ``effort_unsupported_value``,
+    ``effort_lowered_without_thinking``.
     """
 
     thinking_enabled: bool
@@ -120,6 +123,7 @@ def resolve_reasoning_contract(model_config: Any) -> ReasoningContract:
                 aliases=MappingProxyType(dict(declared.effort.aliases)),
                 path=declared.effort.path,
                 strict=True,
+                max_without_thinking=declared.effort.max_without_thinking,
             )
         return ReasoningContract(
             thinking=declared.thinking,
@@ -183,6 +187,14 @@ def resolve_reasoning_request(contract: ReasoningContract, *, thinking_enabled: 
     else:
         adjustments.append("effort_unsupported_value")
         effective_effort = effort.default
+
+    # Applied here, not in the factory, so the effort a caller records is the
+    # effort the factory sends: the lead agent, subagents and the factory all
+    # resolve through this function.
+    if effort is not None and effort.max_without_thinking is not None and not effective_thinking and effective_effort in effort.values:
+        if effort.values.index(effective_effort) > effort.values.index(effort.max_without_thinking):
+            adjustments.append("effort_lowered_without_thinking")
+            effective_effort = effort.max_without_thinking
 
     return ResolvedReasoning(thinking_enabled=effective_thinking, reasoning_effort=effective_effort, adjustments=tuple(adjustments))
 

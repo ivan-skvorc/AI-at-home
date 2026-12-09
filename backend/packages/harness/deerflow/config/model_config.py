@@ -64,6 +64,9 @@ class ReasoningEffortCapabilities(BaseModel):
     provider unmapped. ``path`` is where the value is serialized: the default
     ``reasoning_effort`` constructor keyword, or a dotted path such as
     ``extra_body.thinking.effort`` for providers that nest it.
+    ``max_without_thinking`` is the highest value the provider accepts while
+    thinking is off; a higher request is lowered to it, for providers that
+    reject their top levels once thinking is disabled.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -71,6 +74,7 @@ class ReasoningEffortCapabilities(BaseModel):
     default: str | None = Field(default=None, description="Effort used when the caller does not choose one")
     aliases: dict[str, str] = Field(default_factory=dict, description="Generic DeerFlow value -> provider value")
     path: str = Field(default="reasoning_effort", pattern=_EFFORT_PATH_PATTERN, description="Dotted model-settings path the value is written to")
+    max_without_thinking: str | None = Field(default=None, description="Highest accepted value while thinking is off; a higher request is lowered to it")
 
     @field_validator("path")
     @classmethod
@@ -95,6 +99,8 @@ class ReasoningEffortCapabilities(BaseModel):
     def _default_and_aliases_point_at_values(self) -> "ReasoningEffortCapabilities":
         if self.default is not None and self.default not in self.values:
             raise ValueError(f"effort default {self.default!r} is not one of the declared values {self.values}")
+        if self.max_without_thinking is not None and self.max_without_thinking not in self.values:
+            raise ValueError(f"effort max_without_thinking {self.max_without_thinking!r} is not one of the declared values {self.values}")
         for generic, provider in self.aliases.items():
             if generic in self.values:
                 raise ValueError(f"effort alias {generic!r} is already a declared value; aliases may only map generic values onto the provider vocabulary")

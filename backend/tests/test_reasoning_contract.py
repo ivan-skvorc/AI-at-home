@@ -400,6 +400,63 @@ def test_unknown_effort_without_default_is_dropped():
     assert "effort_unsupported_value" in resolved.adjustments
 
 
+def _ceiling_contract(thinking: str = "optional") -> dict:
+    """Claude-shaped: five levels, and nothing above high once thinking is off."""
+    return {
+        "thinking": thinking,
+        "dialect": "anthropic",
+        "effort": {"values": ["low", "medium", "high", "xhigh", "max"], "aliases": {"minimal": "low"}, "path": "effort", "max_without_thinking": "high"},
+    }
+
+
+@pytest.mark.parametrize("requested", ["xhigh", "max"])
+def test_effort_above_the_ceiling_is_lowered_when_thinking_is_off(requested):
+    contract = resolve_reasoning_contract(_model(reasoning=_ceiling_contract()))
+    resolved = resolve_reasoning_request(contract, thinking_enabled=False, reasoning_effort=requested)
+
+    assert resolved.thinking_enabled is False
+    assert resolved.reasoning_effort == "high"
+    assert "effort_lowered_without_thinking" in resolved.adjustments
+
+
+@pytest.mark.parametrize(
+    ("thinking_enabled", "requested", "expected"),
+    [
+        pytest.param(True, "xhigh", "xhigh", id="thinking-on-keeps-xhigh"),
+        pytest.param(True, "max", "max", id="thinking-on-keeps-max"),
+        pytest.param(False, "high", "high", id="at-the-ceiling"),
+        pytest.param(False, "low", "low", id="below-the-ceiling"),
+        pytest.param(False, "minimal", "low", id="aliased-below-the-ceiling"),
+        pytest.param(False, None, None, id="no-request-keeps-the-api-default"),
+    ],
+)
+def test_the_ceiling_leaves_thinking_runs_and_lower_efforts_alone(thinking_enabled, requested, expected):
+    contract = resolve_reasoning_contract(_model(reasoning=_ceiling_contract()))
+    resolved = resolve_reasoning_request(contract, thinking_enabled=thinking_enabled, reasoning_effort=requested)
+
+    assert resolved.reasoning_effort == expected
+    assert "effort_lowered_without_thinking" not in resolved.adjustments
+
+
+def test_the_ceiling_never_lowers_a_required_thinking_model():
+    """Required thinking is never off, so its ceiling never lowers a request."""
+    contract = resolve_reasoning_contract(_model(reasoning=_ceiling_contract("required")))
+    resolved = resolve_reasoning_request(contract, thinking_enabled=False, reasoning_effort="max")
+
+    assert resolved.thinking_enabled is True
+    assert resolved.reasoning_effort == "max"
+
+
+def test_the_ceiling_must_be_one_of_the_values():
+    contract = _ceiling_contract()
+    contract["effort"]["max_without_thinking"] = "ultra"
+
+    with pytest.raises(ValidationError, match="max_without_thinking"):
+        _model(reasoning=contract)
+
+    assert resolve_reasoning_contract(_model(reasoning=_ceiling_contract())).effort.max_without_thinking == "high"
+
+
 def test_effort_resolution_is_idempotent():
     """Callers may resolve before the factory resolves again; a provider value must survive."""
     contract = resolve_reasoning_contract(_model(reasoning=_glm_contract()))

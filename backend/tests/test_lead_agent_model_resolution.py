@@ -1639,3 +1639,48 @@ def test_internal_make_lead_agent_applies_the_required_thinking_contract(monkeyp
     assert captured == {"thinking_enabled": True, "reasoning_effort": "low"}
     assert config["metadata"]["thinking_enabled"] is True
     assert config["metadata"]["reasoning_effort"] == "low"
+
+
+@pytest.mark.parametrize(("supports_reasoning_effort", "recorded"), [pytest.param(False, None, id="no-effort-control"), pytest.param(True, "medium", id="legacy-effort-control")])
+def test_a_model_without_effort_control_records_no_effort(monkeypatch, supports_reasoning_effort, recorded):
+    """The run records the effort the model is sent, not the composer's preset.
+
+    A legacy profile still hands the factory the raw request (the factory strips
+    what it cannot honor), but the metadata and the assembly descriptor (whose
+    effort feeds the evidence's model digest) say what reached the provider."""
+    from deerflow.runtime.assembly_evidence import capture_assembly
+
+    model = ModelConfig(
+        name="legacy-model",
+        display_name="legacy-model",
+        description=None,
+        use="langchain_openai:ChatOpenAI",
+        model="legacy-model",
+        supports_thinking=True,
+        supports_reasoning_effort=supports_reasoning_effort,
+        supports_vision=False,
+    )
+    app_config = _make_app_config([model])
+
+    import deerflow.tools as tools_module
+
+    monkeypatch.setattr(lead_agent_module, "get_app_config", lambda: app_config)
+    monkeypatch.setattr(tools_module, "get_available_tools", lambda **kwargs: [])
+    monkeypatch.setattr(lead_agent_module, "build_middlewares", lambda config, model_name, agent_name=None, **kwargs: [])
+
+    captured: dict[str, object] = {}
+
+    def _fake_create_chat_model(*, name, thinking_enabled, reasoning_effort=None, app_config=None, attach_tracing=True, model_overrides=None):
+        captured["reasoning_effort"] = reasoning_effort
+        return object()
+
+    monkeypatch.setattr(lead_agent_module, "create_chat_model", _fake_create_chat_model)
+    monkeypatch.setattr(lead_agent_module, "create_agent", lambda **kwargs: kwargs)
+
+    config: dict = {"configurable": {"model_name": "legacy-model", "thinking_enabled": True, "reasoning_effort": "medium"}}
+    with capture_assembly():
+        assembly = lead_agent_module._assemble_lead_agent(config, app_config=app_config)
+
+    assert captured == {"reasoning_effort": "medium"}
+    assert config["metadata"]["reasoning_effort"] == recorded
+    assert assembly.descriptor.reasoning_effort == recorded

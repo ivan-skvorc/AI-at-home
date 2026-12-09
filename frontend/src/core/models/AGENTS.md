@@ -13,6 +13,10 @@ cd frontend && pnpm rstest run core/models
   through local settings and account preferences unchanged. The custom agent
   dialog offers only the values that the per-agent schema also allows.
 - **A required-thinking model never resolves to the mode without thinking.**
+- **Re-resolve a stored effort with `effortForSelection`.** `deriveModeContext`
+  fills an unset effort with a generic value that ignores the model, so
+  `resolveReasoningEffort` alone sends Pro's `medium` where the contract's
+  ladder says `high`.
 - **`management.ts` allows a fixed set of editable fields**, so source metadata
   and `has_api_key` are never posted. Entries from YAML are read-only.
 - **A draft credential lives in editor state only**, never in the query cache

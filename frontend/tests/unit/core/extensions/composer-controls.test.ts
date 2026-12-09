@@ -25,7 +25,19 @@ const SMART = model("smart", {
   supports_reasoning_effort: true,
 });
 const PLAIN = model("plain");
-const MODELS = [SMART, PLAIN];
+const XHIGH = model("xhigh-contract", {
+  reasoning: {
+    thinking: "optional",
+    effort: {
+      values: ["low", "medium", "high", "xhigh", "max"],
+      default: null,
+      aliases: { minimal: "low" },
+    },
+    history: null,
+    source: "contract",
+  },
+});
+const MODELS = [SMART, PLAIN, XHIGH];
 const LOADED = { loaded: true, available: false };
 const WITH_WORKFLOWS = { loaded: true, available: true };
 
@@ -208,6 +220,18 @@ describe("the run context", () => {
       });
     },
   );
+
+  it("Pro on an xhigh contract with no remembered effort sends high", () => {
+    const run = (mode: "pro" | "ultra", reasoning_effort?: string) =>
+      pluginRunContext(
+        context({ model_name: "xhigh-contract", mode, reasoning_effort }),
+        MODELS,
+        LOADED,
+      ).reasoning_effort;
+    expect(run("pro")).toBe("high");
+    expect(run("ultra")).toBe("xhigh");
+    expect(run("pro", "low")).toBe("low");
+  });
 
   it("sends the subagent model only on a run that can delegate", () => {
     const stored = { model_name: "smart", subagent_model_name: "plain" };

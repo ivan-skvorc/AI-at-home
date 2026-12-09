@@ -4618,6 +4618,19 @@ the steps are in docs/cad-parity-fixes.md C1. Pins:
 `test_subscription_providers.py::test_chatgpt_sends_a_viewed_image_as_an_input_image_part`
 and `::test_chatgpt_keeps_an_image_it_cannot_fetch_as_text`.
 
+**A chosen `none` is sent in a thinking mode (2026-12-08, roadmap item 79 F5).**
+A catalog that lists `none` offers it in the effort menu, and the discovered
+profile's contract accepts it, but the factory's Codex block let only `low`,
+`medium`, `high` and `xhigh` through when thinking was on and sent `medium` for
+anything else. For a declared contract the block now sends the resolved value
+verbatim: `resolve_reasoning_request` has already checked it against the catalog,
+and `ChatGPTSubscriptionChatModel` sends `none` only with `allow_reasoning_none`.
+Thinking off still forces `none`; a legacy Codex profile keeps the filter and the
+`medium` fallback. Pinned by
+`test_model_factory.py::test_contract_codex_keeps_a_chosen_none_in_a_thinking_mode`
+and, on the wire,
+`test_subscription_providers.py::test_chatgpt_sends_the_catalog_effort_chosen_in_a_thinking_mode`.
+
 Coverage: `test_subscriptions.py`, `test_chatgpt_subscription_auth.py`, and
 `test_subscription_providers.py`; settings tests extend
 `model-settings-page.dom.test.tsx`, with the browser workflow in
@@ -7272,7 +7285,8 @@ code runs **never in the Gateway, and only in the per-thread container**.
   kept turns it back on, and after the type check, so `{"is_plan_mode": 1}` is
   still refused. `mode` and the recorded choice stay, so the composer still
   shows Pro or Ultra; on the Designs page Pro now differs from Reasoning only
-  by its default effort until F2. Core does not change, and chats keep plan
+  by its default effort (`high` against `medium` on a contract that lists
+  `xhigh`, with F1's ladder). Core does not change, and chats keep plan
   mode. Every Pro, Ultra and Ultracode design run's fixed request is 335
   tokens smaller (Pro 8,115 to 7,780 on the stock config with that day's
   brief), and each turn 2 steps shorter. Rejected: waiting for item 69's
@@ -8634,6 +8648,50 @@ request; before this, none on the second), the helper's cases in
 `test_cad_design_end_to_end.py::test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation`
 (the render's call joins the skill read's segment). Not shown live: no key was used.
 
+#### A mode buys more effort where the contract offers it (F1, F2)
+
+The mode presets stopped at `high`: Ultra on a ChatGPT-subscription catalog that
+lists `xhigh` sent `high`, and once Claude is sent an effort (the model-bundle
+half of F1), Pro would send `medium`, below the API's usual `high`. A second
+preset table in `frontend/src/core/models/reasoning.ts` applies to a declared
+contract (`source: contract`) whose values include `xhigh`: Flash `minimal`,
+Reasoning `medium`, Pro `high`, Ultra, Democracy and both Ultracodes `xhigh`.
+`max` stays a manual pick. Legacy profiles and contracts without `xhigh` keep the
+old table, which the democracy and ultracode tests pin. `deriveModeContext` fills
+an unset effort with a generic value that ignores the model, so the seven places
+that re-resolve a stored effort (the composer's auto-select and model switch, the
+plugin composer controls and their host half, the Side Chat) call
+`effortForSelection`: the stored value mapped onto the model, else the mode's rung
+on a contract with effort control, else unset as before. A stored value the model
+accepts wins, so an effort remembered from another model's preset (a legacy
+model's Pro `medium`) stays until a mode is picked again. Rejected: a per-contract
+`modes` map (a new config key and API field).
+
+Some providers reject their top efforts once thinking is off. A contract's
+`effort.max_without_thinking` names the highest value allowed then, and
+`resolve_reasoning_request` lowers a higher one to it with the adjustment
+`effort_lowered_without_thinking`. It lives in the shared policy, not the factory,
+because the lead agent, subagents and the factory all resolve through it, so the
+effort recorded is the effort sent. The `/api/models` projection is unchanged.
+What it costs: 0 prompt tokens; on contracts that list `xhigh`, more reasoning
+tokens in Reasoning, Pro and Ultra (the spend caps hold). Pinned by
+`reasoning.test.ts` (*the mode ladder on a contract that lists xhigh*,
+*effortForSelection*), `composer-controls.test.ts` (*Pro on an xhigh contract with
+no remembered effort sends high*), and the ceiling tests in
+`test_reasoning_contract.py` and `test_model_factory.py`.
+
+#### The run records the effort it sent (F4, harness half)
+
+A legacy profile without effort control was handed the raw request, which the
+factory drops, and `agent.py` recorded that raw value in the "Create Agent" log,
+the run metadata and the assembly descriptor, so a run in Pro read "medium" though
+nothing was sent. All three now record `resolve_reasoning_request`'s value, `None`
+there; the factory still receives the raw request, as
+`test_make_lead_agent_reads_runtime_options_from_context` pins. A legacy Codex
+profile without `supports_reasoning_effort` still gets the factory's `medium` while
+the record says `None`. Pinned by
+`test_lead_agent_model_resolution.py::test_a_model_without_effort_control_records_no_effort`.
+
 #### On an upstream sync
 
 Upstream owns these files. A sync that takes upstream's version back silently
@@ -8658,3 +8716,13 @@ undoes the item 79 change named:
   `tool_output_budget_middleware.py`'s module docstring and
   `config/tool_output_config.py`'s `elide_superseded_writes` description, where
   upstream's text says the gate forces a read before every modification.
+- `backend/packages/harness/deerflow/models/reasoning.py` and
+  `config/model_config.py`: `max_without_thinking` and the lowering in
+  `resolve_reasoning_request`; an upstream contract rewrite that drops the field
+  fails config load for any block that sets it.
+- `backend/packages/harness/deerflow/agents/lead_agent/agent.py`: `recorded_effort`
+  in the log, the metadata and the descriptor.
+- `frontend/src/core/models/reasoning.ts` (the `xhigh` table, `effortForSelection`)
+  and its seven callers in `input-box.tsx`, `plugin-composer-controls.tsx`,
+  `sidecar-panel.tsx` and `core/extensions/composer-controls.ts`; a caller back on
+  `resolveReasoningEffort` silently sends Pro's generic `medium` again.
