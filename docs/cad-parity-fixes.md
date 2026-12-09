@@ -670,6 +670,11 @@ Reasoning `medium` (`reasoning.test.ts`, and on the wire
 `test_subscription_providers.py`). The Grok half is blocked on a live check of
 api.x.ai: which `reasoning_effort` values grok-4.7 and grok-4.3 accept, if any.
 
+**Status (2026-12-08):** the Claude half landed in this PR with F1's stock contracts: the
+six stock Claude blocks send Flash `low`, Reasoning `medium`, Pro `high` and Ultra `xhigh`
+as `output_config.effort`, where every mode ran at the API default before
+(`test_stock_claude_blocks_send_the_requested_effort`).
+
 **F3. Flash does not stick to new designs.** *Checked.* A new design copies the last
 choice (`X/store.py:193`, `U/page.js:1365-1369`), so one Flash run starts later designs in
 Flash: thinking disabled on `claude-opus-5`, `claude-sonnet-5` and `claude-haiku-5-5`,
