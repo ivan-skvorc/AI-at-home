@@ -212,7 +212,7 @@ re-read costs another 12,000 to 14,000 tokens against the same ceiling. Either l
 reference pages in the reminder, or keep the pages a design run has read. Roadmap item
 69's loop card does part of this for local models.
 
-**Status (2026-12-08):** landed in this PR. The reminder lists the pages: a successful read
+**Status (2026-12-08):** landed in #204. The reminder lists the pages: a successful read
 of any file under a skill's folder is recorded on that skill's line, and after compaction
 the line ends `(pages read: references/openscad.md, ...)`. A page is named only once its
 first read has left the request, so nothing changes before compaction (B1). Keeping the
