@@ -281,14 +281,18 @@ checks are offline and catch defects that pass today. 77 next, starting with the
 generator, which removes the commonest miscount. 78 last: each part needs a new waiver or
 an image change. Every one lands as two pull requests, the waiver preapproval first.
 
-**Suggested order for 79** (from the 2026-12-08 review,
-[docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)). The settings first, because they
-are config and test changes: the compaction trigger (A1) and Claude's effort (F1). Then
-what the model keeps and sees: a front of the conversation that stops changing (B1), a
-render that stays (B2), the picture (D1). Then the loop: one cycle command (E4) and the
-two guards (G2, G3). Vision on the subscription routes (C1, C2) waits on a live check of
-each endpoint. A B-rep body (E1) and an attached sketch (C6) wait on the owner: the first
-reopens an entry under *Deliberately not*, the second a line FORK.md §58 draws.
+**Suggested order for 79** (what is left after #191 to #204; see *Where item 79 stands*
+in [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)). The live checks first: of what is
+left, only A1's other windows rank above C1 in the table, and C1's transport is built but
+switched off. Check C1's image parts and catalog keys (the key list should also answer A2)
+and C2's catalogs, so that C1's flag and C2's keys land together; then the Grok halves of
+B3 (the CLI proxy) and F2 (api.x.ai). Then the image, once OpenSCAD has a stable release
+after 2021.01 (or the owner pins 2026.11's release candidate): a current OpenSCAD (E2), and
+G4's memory and CPU limits measured in it. A1's other windows come with the next model audit.
+The owner's decisions can come at any point: a B-rep body (E1) reopens an entry under
+*Deliberately not*, an attached sketch (C6, H3) a line FORK.md §58 draws, and a larger step
+budget (G1) follows a count of `recursion_capped` design runs. Item 69's bench then
+measures the gain, and the owner's comparison closes the item.
 
 **69**'s shared skill pass landed (FORK.md §61). Next, in order: the model signal, the
 selector and the bench, each its own pull request. Item 37 should take the same model signal rather than
@@ -1025,6 +1029,12 @@ in the PR.
   over `FIXED_REQUEST_ALLOWANCE_TOKENS` on a small window.
 - **Visible and reversible**: Settings → System prompt shows which profile each model gets,
   and an administrator can switch profiles off and fall back to standard.
+- **A design run's lead prompt (moved here from item 79, E7, on 2026-12-08).** The lead
+  prompt's "Think concisely" pulls against a CAD design run's work
+  ([docs/cad-parity-fixes.md](docs/cad-parity-fixes.md), E7). The design brief can only
+  append, so dropping the line is a change to the standard prompt or to a family's profile,
+  which reaches every run on it, not only design runs; item 69's bench measures what it does
+  to design runs.
 
 **Key files** — `backend/packages/harness/deerflow/agents/lead_agent/prompt.py`,
 `backend/packages/harness/deerflow/agents/lead_agent/system_prompt_store.py`,
@@ -2249,7 +2259,8 @@ checks; this item removes what stands between a frontier model and using them.
 
 **Depends on** — item 69's bench for the measurement in *Done when*; it is not built yet
 (the model signal and the selector come before it). The fixes themselves wait on nothing
-unshipped. The waiver order in FORK.md §61 applies to every cadkit change, and the rule
+unshipped here; E2 waits on OpenSCAD's next stable release, or the owner's pick of a 2026.11
+release candidate. The waiver order in FORK.md §61 applies to every cadkit change, and the rule
 that a CAD change states its cost per request applies to every prompt change. Two entries
 need the owner's decision first: E1 reopens *Deliberately not → CadQuery or build123d as
 the language the model writes*, and C6 reopens FORK.md §58's "a page has no business with
@@ -2289,6 +2300,21 @@ blocks), `agents/middlewares/` (`summarization_middleware.py`,
 `docker/sandbox-cad/`, `examples/deerflow-extension-cad-design/` (the design extension's
 source; `backend/extensions/sources/deerflow-extension-cad-design/` is its bundled copy),
 `frontend/src/core/models/reasoning.ts`, `frontend/src/core/threads/run-context.ts`.
+
+**Status (2026-12-09)** — Most fixes landed, whole or in part, in #191 to #204;
+[docs/cad-parity-fixes.md](docs/cad-parity-fixes.md) has a row for every entry and a
+section on what is left. Still open: E1, C6 (with H3) and G1's larger step budget wait for
+the owner's decision; C1's flag, C2, A2's ChatGPT tag and the Grok halves of B3 and F2
+wait for a live check of each endpoint; A1's other model windows wait for a model audit;
+and E2, with G4's image limits after it, waits for a stable OpenSCAD release after 2021.01
+(or the owner's pick of a 2026.11 release candidate) and a host with Docker that reaches
+files.openscad.org; CI builds and smoke-tests the image. A7 moved to item 69, E3 to item
+77, E7's "Think concisely" to item 37 and E4's parse pass to item 78; C4's subagent half is
+declined under *Deliberately not*. B2, though landed, leaves two questions: whether its
+four-image cap rises (item 69's bench), and a fallback chain's non-vision model now gets
+images on more calls. The item stays until every entry is landed, declined or moved, item
+69's bench shows the gain, and the owner's own comparison prompts come out as well here as
+in Claude's app on the Claude API route (*Done when*).
 
 **Done when** — every entry in `docs/cad-parity-fixes.md` is landed, declined under
 *Deliberately not*, or moved to an item of its own; item 69's bench shows no fall on any
@@ -2449,3 +2475,10 @@ mode has about 190 tokens to spare (measured 2026-12-01: 188 under the 12,000 al
 Double Plus Ultracode with `shared_workspace: read`, through `test_context_fit_critical.py`'s
 own helpers). It would also split `cadkit.py`'s documentation in two, and drift. Item 69 keeps one skill and varies the brief that points into it. A generic
 `SKILL.<profile>.md` sibling waits until a second skill needs text per model.
+
+**A subagent on a vision model looking at a render for a text-only lead (item 79, C4).** The
+lead cannot tell which subagent models read images, so a delegation can be wasted; `task`
+exists only in modes with subagents; and a line in the design brief would cost every design
+run and change item 69's `standard` brief (FORK.md §61). A text-only model says in its
+report that it could not look instead. Revisit once the brief or `task` names the models that
+read images, which `supports_vision` on `/api/models` (item 79, C5) may make possible.
