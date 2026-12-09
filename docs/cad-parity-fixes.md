@@ -89,7 +89,7 @@ measurement.
 | B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Landed (#200: handles listed once their result leaves the request) |
 | F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Landed (#201: the ceiling field and the `xhigh` mode ladder; #202: the stock Claude contracts) |
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
-| B2 | A viewed render stays in the conversation | Middleware | Landed in part; the skill's half landed (#195, step 5's sentence), the middleware half not yet (2026-12-08): the middleware half; the skill sentence is the skill-text change |
+| B2 | A viewed render stays in the conversation | Middleware | Landed (#195: the skill's step 5 sentence; #@P09@: the middleware half) |
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
 | C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Transport landed (#198); the flag waits for a live check |
 | G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Landed (#199: the brief line; the detector unchanged) |
@@ -327,8 +327,7 @@ bytes under a per-round id, while the newest whole rounds fit the existing four-
 one-call message. Shown offline through the guarded Anthropic client (both earlier turns'
 thinking sent after a look; before, none); no live run. The cap stays four (whether to raise
 it waits for item 69's bench), and a fallback chain's non-vision model now gets images on more
-calls (open). The skill's step 5 sentence is the cheaper half, in the skill-text change.
-FORK.md §62.
+calls (open). The skill's step 5 sentence, the cheaper half, landed in #195. FORK.md §62.
 
 **B3. Grok on the CLI proxy is sent its own reasoning back.** *Checked; the fix needs a
 live check.* A Grok subscription has two routes. The CLI-proxy route keeps
