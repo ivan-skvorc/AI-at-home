@@ -556,7 +556,7 @@ Then confirm each fork feature end-to-end:
 | **Tiered voice input** (§24)                                                                            | `cd backend && uv run pytest tests/test_voice_stt.py` plus `python3 scripts/pnpm.py rstest run voice-input`. The asserts that are silent when broken: `voice.allow_cloud_fallback` and `voice.stt.enabled` both default **false** and `resolveVoiceInputTier` returns `null` rather than `"cloud"` when neither local tier is available; `DEFAULT_VOICE_SERVER_CONFIG` keeps cloud off when `/api/voice/config` errors or is unreachable (fail closed, not open); `is_local_endpoint` treats Tailscale CGNAT `100.64.0.0/10` as local, so a tailnet STT service is not mislabelled as off-machine; the upload size cap refuses **before** the STT service is called; error text never echoes the service body (a transcript is speech); and `recorder.test.ts` proves the microphone track is stopped on all four exits — success, recorder error, failed construction, and abandonment. A regression in the first two reads as "voice still works" while audio goes back to the vendor.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | **CAD model preview** (§56) | `cd examples/deerflow-extension-cad-preview && node --test` and `cd frontend && pnpm test:e2e cad-preview`. Silent when broken: `twenty file switches leave one live context…` (a leaked WebGL context blanks old previews only after about sixteen switches; §56 says why) and the bounding box against `report.json` (1000× off if the GLB is not read as metres). |
 | **CAD design page** (§58) | `cd examples/deerflow-extension-cad-design && node --test && ../../backend/.venv/bin/python -m pytest tests -q`, `cd backend && uv run pytest tests/test_bundled_cad_design_extension.py tests/test_cad_design_end_to_end.py tests/test_sandbox_cad_image.py tests/test_extension_agent_runs.py -q`, `cd frontend && pnpm test composer-controls plugin-composer-controls plugin-thread-usage model-selector-overflow surfaces && pnpm test:e2e cad-design`; tokens in the first critical check. Silent when broken: the brief lost in the host's isolation wrapper and the version folders unread through the host routes (`test_cad_design_end_to_end.py`), the image's `FROM` off the pin, snapshot drift, a page-wide `composerControls.mount` or a shared `storageKey` (`cad-design.spec.ts` "each design keeps its own model…"), `initial` not forwarded by `surfaces.ts`, a merging hold or a repair that stores a held selection (`surfaces.dom.test.ts`, `plugin-composer-controls.dom.test.tsx`), `messages` back on the checkpoint, a cursor computed from the filtered rows or a page that clears its history (`test_actions.py` `test_messages_survive_compaction` and `test_the_cursor_comes_from_the_host_page`, `history.test.mjs`), the detailed log's flag taken from the page or reaching a non-design run, or a recorder that changes the request (`test_traces.py`, `test_actions.py::test_the_detailed_switch_is_the_stores_never_the_pages`, `test_cad_design_end_to_end.py::test_a_logged_design_run_records_what_the_model_received`), an export that trains on a request's rewritten copy of an answer or on an earlier run's turns again (`test_traces.py::test_a_trainable_turn_is_the_answer_as_recorded_not_a_rewritten_copy`, `library.test.mjs` "ShareGPT makes each answer a target once"), a ShareGPT line that drops a `view_image` call or flattens a run into text, or an OpenAI line with a trained turn before its last user message (`library.test.mjs` "ShareGPT keeps a view_image call…" and "…one structured line…", `test_traces.py::test_a_message_the_host_adds_for_one_request_ends_a_segment_and_the_next_one_continues`), a run split by the host's durable-context message (`test_cad_design_end_to_end.py::test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation`), an export a `datasets` loader refuses past its first block (`library.test.mjs` "every line has the types of the first…"), a capped or partly logged run kept by Only finished runs (`test_traces.py::test_a_run_the_host_capped_carries_its_stop_reason`, `library.test.mjs` "…pick the teacher's finished runs"), a compaction read as a continuation (`test_traces.py::test_a_compaction_that_keeps_only_the_prompt_and_the_last_answer_does_not_continue`), the narration note coming and going within a run near a cap, or "Log full" only on the design that ran last at the owner cap (`test_near_a_cap_the_narration_note_holds_for_the_whole_run`, `test_at_the_owner_cap_every_logged_design_reads_full_before_it_runs`), the note beside the Ultracode brief (`test_a_detailed_cad_design_run_fits_in_every_mode`), `threadUsage` dropped from `plugin-surfaces.tsx` (`plugin-composer-controls.dom.test.tsx`), no banner after a run that made no version, or none after a reload, a reopen or a failed run (`cad-design.spec.ts` "reopening a design after its run ended…"), a design run that no longer names its shown folder, which fails every render the model did not `present_files` (`test_cad_design_end_to_end.py::test_a_design_run_that_renders_without_present_files_ends_as_a_success`), a client's own `deerflow_surface_presented_paths` surviving admission, which lets a browser relax its runs' delivery check (`test_extension_agent_runs.py::test_surface_claim_reaches_the_run_only_through_start_and_a_failed_run_says_why`), a failed run's notice without the host's reason or the step limit's way on, or a step-limit stop headlined as a failure, saying its way on twice, repeating the host's step-limit sentence under its own line or calling kept what it never made (`cad-design.spec.ts` "a run the step limit stopped…", `outcomes.test.mjs`, `test_bundled_cad_design_extension.py::test_the_notice_folds_the_workers_step_limit_sentence_into_its_own_line`), a design run back on the host default of 250 steps instead of the chat's 1000 (`test_cad_design_end_to_end.py::test_a_design_run_gets_the_chats_step_budget`, `test_bundled_cad_design_extension.py::test_a_design_run_asks_for_the_chats_step_budget`), and a brief or `SKILL.md` path outside `outputs/design` (`test_middleware.py`, `tests/skills/test_cad_modeling.py`). A sync must not restore `cad_build` or the browser renderer (§51). |
-| **CAD image smoke** (§58) | `make sandbox-cad-image && bash docker/sandbox-cad/smoke.sh` (Docker; CI `sandbox-cad-image.yml`): the cadkit loop inside the image as uid 1000 (render through `export --zip`, `guide`, `study`, `testpiece`, `compare`), which no offline test runs. |
+| **CAD image smoke** (§58) | `make sandbox-cad-image && bash docker/sandbox-cad/smoke.sh` (Docker; CI `sandbox-cad-image.yml`): the cadkit loop inside the image as uid 1000 (render through `export --zip`, `cycle`, `guide`, `study`, `testpiece`, `compare`), which no offline test runs. |
 | **CAD image sets itself up** (§58) | `cd backend && uv run pytest tests/test_sandbox_cad_image_script.py tests/test_sandbox_toggle.py tests/test_setup_wizard.py -q && uv run pytest tests/test_config_upgrade_script.py -q -k SandboxCadImageMigration`. Silent when broken: a launcher that stops calling `sandbox_cad_image.sh ensure` (a sync rewriting `serve.sh`, `sandbox-preflight.sh`, `deploy.sh`, `docker.sh` or `setup-sandbox.sh`; the two Docker launchers pass `--docker`) leaves a config on the local-only tag with no image after the next update, and every sandbox fails to start; an upstream move of the AIO pin moves the image's base, so the pin in `sandbox_toggle.py`, `config_upgrade.py`, `sandbox_cad_image.sh`, the Makefile and the Dockerfile moves together, and migration 80 matches only the old pin. |
 
 **Integration points that tend to need a hand** (where upstream refactors collide with fork additions — check these first when tests fail): the AIO sandbox provider (upstream's cross-instance ownership store adds instance attributes that minimal test fixtures built via `__new__` must seed), the skills tool-policy path (upstream's dynamic `SkillToolPolicyMiddleware` vs. any fork static filtering — reconcile onto the middleware and drop dead build-time filters), `scripts/check.py`'s Docker diagnostics (any upstream test that mocks `run_command` with a strict dict must tolerate the extra `docker` calls), and the `task_tool.py` / `input-box.tsx` model-override plumbing.
@@ -6642,7 +6642,9 @@ code runs **never in the Gateway, and only in the per-thread container**.
   names that version (`v<N> · <time>`), or it says "No render yet". CSS crops
   the image to its top-left quarter, the iso view of cadkit's 2×2 shaded figure;
   `ui/style.js` notes the coupling, and a changed figure layout shows the wrong
-  quarter, visibly. An IntersectionObserver rooted at the list (200px margin)
+  quarter, visibly. cadkit's depth-buffered pictures (2026-12-08, §61) kept the
+  1320×990 size and the 2×2 layout with iso top left, so the crop holds
+  (`tests/skills/test_cadkit.py` pins the size). An IntersectionObserver rooted at the list (200px margin)
   starts a lookup only for a card near view, at most three at once
   (`THUMB_CONCURRENCY`), so a long list pays only for the cards the user can
   see. Finished results are cached in memory per design and `updated_at`;
@@ -6885,20 +6887,24 @@ code runs **never in the Gateway, and only in the per-thread container**.
 - **Versions are folders.** A design's thread always works in
   `/mnt/user-data/outputs/design`: the model edits
   `/mnt/user-data/workspace/design/model.scad` in place, and every
-  `cadkit.py render --design /mnt/user-data/outputs/design --print-layout`
-  writes the next `v<N>/` (the `.scad`, one STL per body, `assembly.glb`,
-  `report.json` and `print/`; `check`, `views` and `export` then add
-  `check.json`, `views/`, the STEP files and `bodies.3mf`).
+  `cadkit.py cycle --design /mnt/user-data/outputs/design` (since 2026-12-08;
+  `render --print-layout` before) writes the next `v<N>/` (the `.scad`, one STL
+  per body, `assembly.glb`, `report.json` and `print/`) and runs `spec`,
+  `check`, `views` and `print` on it, which add `spec.json`, `check.json`,
+  `views/` and `print/print.json`; `export` adds the STEP files and
+  `bodies.3mf`.
 - **The brief.** A lead middleware at `MODEL_LOGICAL` (`DesignMode`) appends a
-  short brief (1,065 characters since 2026-12-05, 808 before) to the system
+  short brief (1,041 characters since 2026-12-08, 1,065 from 2026-12-05, 808
+  before) to the system
   message of a design run: the page shows only the newest version folder under
   `/mnt/user-data/outputs/design` and no other folder; follow the
   `cad-modeling` skill with absolute paths only, where the skill's `<design>`
-  and cadkit's example `stand` both mean `design`; the whole render command
-  (`python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render
+  and cadkit's example `stand` both mean `design`; the whole command that
+  checks each change (`python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py cycle
   /mnt/user-data/workspace/design/model.scad --design
-  /mnt/user-data/outputs/design --print-layout`), whose `--design` never ends
-  in `v<N>`; read the newest `report.json` before changing anything; end
+  /mnt/user-data/outputs/design`, which renders the next version, then runs
+  spec, check, views and print on it), whose `--design` never ends
+  in `v<N>`; export when the user asks for files or is happy; read the newest `report.json` before changing anything; end
   each turn with what changed, which checks pass and what is left,
   and begin with "No new version:" and why when a turn that should have made a
   version printed no `v<N>: ... -> /mnt/user-data/outputs/design/v<N>`, never
@@ -7149,6 +7155,26 @@ code runs **never in the Gateway, and only in the per-thread container**.
   `test_extension_api_contracts.py::test_start_and_resume_take_an_optional_step_budget`
   and the package's `test_actions.py`, `outcomes.test.mjs` and
   `text.test.mjs`.
+- **One command checks each version (2026-12-08, roadmap item 79, E4).** The
+  owner reported that a fairly complex part comes out worse here than in the
+  vendors' own apps on the same model. One cause the review found
+  (`docs/cad-parity-fixes.md`): a version took render, spec, check, views and
+  print, five commands, each its own model turn that re-sends the whole
+  request, and every fix repeated them. The brief's render line became the
+  `cadkit.py cycle` line, which renders the next version with its print layout
+  and runs the four checks on it in one command (§61), and its "Run check,
+  views and print" line became "Export when the user asks for files or is
+  happy". A fix is now about four turns (edit, parse, cycle, the two images)
+  instead of about eight. The brief is 24 characters shorter: 1,041, and 1,316
+  with the no-container line against the 1,350 cap in `test_middleware.py`,
+  about 6 tokens fewer on a design run and 0 on any other. Roadmap item 69's
+  `standard` brief, unbuilt, keeps "today's brief byte for byte", so it takes
+  this text as its baseline. Rejected: leaving the brief alone, which would keep
+  sending the model through five commands per version; folding the parse into
+  `cycle`, which needs a new `subprocess` call no waiver can cover (item 78).
+  Pinned by the package's `test_middleware.py`
+  (`test_the_brief_leaves_no_other_folder_to_render_into` names the whole
+  command) and `backend/tests/test_context_fit_critical.py`.
 - **The CAD image.** `docker/sandbox-cad/Dockerfile` with `requirements.txt`:
   `FROM` the pinned `ghcr.io/agent-infra/sandbox:1.11.0` (Ubuntu 22.04, Python
   3.10), apt `openscad` (2021.01), `prusa-slicer` (2.4), `fonts-dejavu-core` and
@@ -7157,8 +7183,8 @@ code runs **never in the Gateway, and only in the per-thread container**.
   `python3`, every package the image already ships held at its version by a
   constraints file. Its local tag is `deerflow-sandbox-cad:local`.
   `docker/sandbox-cad/smoke.sh` runs the whole cadkit loop in the image
-  as uid 1000 without capabilities, under the default memory cap and with no
-  network; `.github/workflows/sandbox-cad-image.yml` builds the image and runs
+  as uid 1000 without capabilities, under the default memory and CPU caps and
+  with no network; `.github/workflows/sandbox-cad-image.yml` builds the image and runs
   the smoke when `docker/sandbox-cad/**`, `skills/public/cad-modeling/**`, the
   toggle or `scripts/sandbox_cad_image.sh` change. The operator's half is in
   `backend/docs/CONFIGURATION.md` (*The shipped example: the CAD image*).
@@ -8062,7 +8088,7 @@ base revision's manifest can waive. So the new code adds no `subprocess` call,
 rather than by edits above line 977, and the docstring was rewrapped to keep
 lines 427, 509 and 977 where they were. The change landed as two pull
 requests: a manifest-only one adding the new hash to
-`preapproved_file_sha256s`, then this one. Items 76–78 follow the same order.
+`preapproved_file_sha256s`, then this one. Items 76–79 follow the same order.
 
 **The shared skill pass** (report recommendations; item 69's first phase):
 
@@ -8159,6 +8185,86 @@ holes, a sealed ring channel counted as a through-hole, an open body blamed on
 `ignore`, and an unreadable STL raising a traceback. Each fix has a test that
 fails on the code before it, the last end to end on one model with all four
 shapes.
+
+#### Item 79's cadkit pass: a picture with depth and edges, one cycle command, bodies side by side
+
+**What.** Three fixes from `docs/cad-parity-fixes.md` land as one cadkit
+revision, so they cost one preapproved hash:
+
+- **D1, the picture.** `views/shaded.png` (and the same picture in `guide.pdf`
+  and `study`'s `compare.png`) is drawn by a numpy scanline depth buffer over the
+  meshes cadkit already measured (`_raster`), not by one matplotlib 3D
+  collection: the nearest face wins each pixel, faces are lit from the camera,
+  and edges are drawn where the body or background changes, where faces fold by
+  more than 30 degrees, or where the depth steps more than the face's own slope
+  allows, so a boss shows its outline in the top view. The front, right and
+  top views are orthographic and titled with their directions; each panel has a
+  scale bar and fits the part to about 88 % of its quarter. The image stays
+  1320×990 in 2×2 quarters with the iso view top-left, which the design page's
+  card crop relies on. Colours now follow the body order in `report.json`, so a
+  body that failed no longer shifts the others' colours. `views`' note on a
+  model over 150,000 triangles no longer calls the picture slow; it says render
+  and check take longer and to lower `$fn` for a draft only.
+- **E4, one command per version.** `cadkit.py cycle model.scad --design
+  <folder>` runs `render --print-layout`, then `spec` (with `spec.json` beside
+  the model, else skipped), `check --stability` (with `poses.json` beside the
+  model, else as modelled), `views` and `print` on the version it made. Each
+  stage starts with a `-- <command> (<note>)` header, prints and flushes on its
+  own, and the run ends with one verdict line such as `cycle v3: render 0, spec
+  0, check 1, views 0, print 0 -> exit 1`; the exit status is the worst stage's.
+  A render that made no usable version stops the cycle with exit 2. Stage flags
+  (`--load`, `--sections`, `--slice`, `--jobs`, `-D`) pass through, and each
+  stage parses its arguments with cadkit's own parser. `SKILL.md` steps 3–7 and
+  the design brief now name `cycle`; `guide` and `export` stay separate.
+- **G4, the cadkit half.** `render` renders bodies side by side, as many at a
+  time as the container's CPU quota allows (`--jobs`, cgroup v2 `cpu.max`
+  first, at most 4; one at a time with `--backend=manifold`, which is threaded
+  already). A body killed with `openscad exited -9` (the memory cap, with two
+  CGAL processes in 2 GiB) is rendered again alone; a second kill names the
+  memory. The timeout message now reads `render took longer than N s; keep the
+  feature: ...` and points to a higher `--timeout` rather than to dropping
+  detail. The limits half (memory and CPUs for the CAD image alone) waits for
+  E2 and a render measured in the image.
+
+**Why.** Re-created on 2026-12-08 with a two-body enclosure (12,484
+triangles): the old figure shattered faces, showed inner faces through outer
+ones, filled about half of each panel and took 6.8 s; the depth-buffered one
+takes 0.7 s, and 164k triangles take 1.9 s at 280 MB peak memory. OpenSCAD's
+own PNG export was ruled out: it needs a display in 2021.01, a new
+`subprocess` call the waiver order cannot allow, and it draws the `.scad`
+rather than the measured meshes that `views --pose`, `study` and `testpiece`
+use. The cycle replaces five tool calls and four model turns per fix with one,
+and its headers keep what a shell timeout cut off readable. Two bodies of the
+enclosure rendered side by side took 6.2 s against 8.2 s one at a time.
+
+**The waiver pin held.** New code sits below line 977. The `_draw_shaded`
+block above it was rewritten in place to the same 53 lines, the docstring
+merged two lines to make room for the `cycle` line, and the timeout message,
+`views`' large-model note and the two render calls were edited in place, so the three waived `subprocess.run`
+calls stay at 427, 509 and 977, side-by-side renders reuse the call at 509, and
+only the file hash needs preapproval (the lead's manifest-only pull request
+lands first). `test_the_three_waived_calls_stay_on_their_lines` checks this
+with an AST scan before Skill Review CI does: exactly those three calls, no
+other process call, no `subprocess` alias and no `http(s)://` constant.
+
+**What it costs.** No fixed tokens outside design runs. On a design run the
+brief is 24 characters shorter (1,041; about 6 tokens fewer). `SKILL.md`, read
+on demand, went from 10,104 to 10,025 bytes. A viewed render is still one
+1320×990 PNG.
+
+Pinned by `tests/skills/test_cadkit.py` (the nearer body in front whatever the
+order, within a batch of triangles and across batches, no line inside a face
+split into many triangles, folds and steps outlined, the view basis against the
+panel titles, the PNG's size, each body's colour from its place in
+`report.json`; the cycle's stage order, stop on no version, a stage that fails,
+cannot run or breaks reported and passed, side files found or skipped; side-by-side bodies merged in order, one job as
+before, a killed body retried alone, the CPU budget from the cgroup quota,
+`--jobs` refused below 1, the timeout message from a fake `openscad`; end to
+end: a cycle on the slider and `--jobs 2` matching `--jobs 1`),
+`test_cad_modeling.py` (the skill runs `cycle`, `guide` and `export`, and the
+cycle's stages cover every command) and the extension's `test_middleware.py`
+(the brief names `cycle` and stays under its cap). `smoke.sh` runs `cycle` in
+the image with `--cpus 2`, so the cgroup path runs there too.
 
 ### 62. Design runs as good as the vendor's app (roadmap item 79)
 

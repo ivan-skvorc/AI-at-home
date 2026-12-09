@@ -5,7 +5,8 @@ Runs inside the conversation's sandbox container (the CAD image), never in the G
 writes one version folder, so a design keeps its history: ``render`` makes ``<design>/v<N>/`` and the other
 commands take that folder, or the design folder for its newest version.
 
-    cadkit.py render    model.scad --design /mnt/user-data/outputs/stand [-D name=value ...]
+    cadkit.py render    model.scad --design /mnt/user-data/outputs/stand [-D name=value ...] [--jobs 2]
+    cadkit.py cycle     model.scad --design /mnt/user-data/outputs/stand [--spec spec.json] [--poses poses.json] [--slice]
     cadkit.py check     /mnt/user-data/outputs/stand [--poses poses.json] [--clearance 0.3] [--stability [--load x,y,z:N]]
     cadkit.py views     /mnt/user-data/outputs/stand [--sections z=5,y=0] [--poses p.json --pose NAME [--at 40]]
     cadkit.py print     /mnt/user-data/outputs/stand/print [--bed 250x210x220] [--slice]
@@ -29,8 +30,7 @@ Units are millimetres, Z up, as OpenSCAD writes them. A model of several bodies 
     if (part == "base" || part == "all") base();
     if (part == "strut" || part == "all") strut();
 
-Each command prints a short summary for the model to read and writes the full result as JSON next to the meshes.
-Exit status: 0 pass, 1 a check failed, 2 the command could not run (bad input, a render error, a missing tool).
+Each command prints a short summary for the model to read and writes the full result as JSON next to the meshes. Exit status: 0 pass, 1 a check failed, 2 the command could not run (bad input, a render error, a missing tool).
 """
 
 from __future__ import annotations
@@ -508,7 +508,7 @@ def _render_set(exe: str, flags: list[str], source_path: Path, folder: Path, bod
         try:
             run = subprocess.run(command, capture_output=True, text=True, timeout=timeout, cwd=source_path.parent)
         except subprocess.TimeoutExpired:
-            report["bodies"][name] = {"error": f"render took longer than {timeout} s; lower $fn or simplify (minkowski and hull of many parts are slow)."}
+            report["bodies"][name] = {"error": f"render took longer than {timeout} s; keep the feature: render again with a higher --timeout, lower $fn for a draft only, and avoid minkowski and hulls of many parts."}
             continue
         log = (run.stdout + run.stderr).splitlines()
         report["warnings"] += [f"{name}: {line}" for line in log if line.startswith(("WARNING", "DEPRECATED"))]
@@ -551,7 +551,7 @@ def cmd_render(args) -> int:
     flags = _openscad_flags(exe)
     version = _next_version(Path(args.design).resolve())
     shutil.copyfile(source_path, version / "model.scad")
-    report = {"version": version.name, **_render_set(exe, flags, source_path, version, bodies, args.define, args.timeout)}
+    report = {"version": version.name, **_render_bodies(exe, flags, source_path, version, bodies, args.define, args.timeout, args.jobs)}
     meshes = {n: trimesh.load(version / i["file"], force="mesh") for n, i in report["bodies"].items() if "error" not in i}
     if meshes:
         _assembly_glb(meshes, version / "assembly.glb")
@@ -563,7 +563,7 @@ def cmd_render(args) -> int:
     if args.print_layout:
         folder = version / "print"
         folder.mkdir()
-        layout = {"version": f"{version.name}/print", **_render_set(exe, flags, source_path, folder, _made_names(bodies), [*args.define, 'layout="print"'], args.timeout)}
+        layout = {"version": f"{version.name}/print", **_render_bodies(exe, flags, source_path, folder, _made_names(bodies), [*args.define, 'layout="print"'], args.timeout, args.jobs)}
         _write_json(folder / "report.json", layout)
     _write_json(version / "report.json", report)
 
@@ -681,56 +681,56 @@ def _bounds(meshes: dict):
 
 
 def _draw_shaded(ax, meshes: dict, elev: float, azim: float, bounds=None, colours: dict | None = None) -> None:
-    """The bodies as lit flat-shaded triangles on one 3D axis, equal scale on every axis."""
-    np, _ = _lazy_imports()
-    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+    """The bodies on a 2D axis as an orthographic picture with a depth buffer and edge lines, and a scale bar.
 
-    lo, hi = bounds if bounds is not None else _bounds(meshes)
-    span = float(np.maximum(hi - lo, 1e-6).max())
-    light = np.array([0.4, -0.5, 0.75])
-    light /= np.linalg.norm(light)
-    triangles, faces = [], []
-    for colour_index, (name, mesh) in enumerate(meshes.items()):
-        colour = (colours or {}).get(name, PALETTE[colour_index % len(PALETTE)])
-        base = np.array([int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)])
-        shade = 0.35 + 0.65 * np.clip(mesh.face_normals @ light, 0, 1)
-        triangles.append(mesh.triangles)
-        faces.append(np.clip(base[None, :] * shade[:, None], 0, 1))
-        ax.plot([], [], color=base, label=name, linewidth=6)
-    # One collection for every body: matplotlib sorts a collection's faces by depth, but whole collections
-    # only as a block, so a body drawn as its own collection can be painted over one in front of it.
-    # Rasterized: in a PDF page the triangles become one image, not tens of thousands of vector paths.
-    ax.add_collection3d(Poly3DCollection(np.concatenate(triangles), facecolors=np.concatenate(faces), edgecolors="none", linewidths=0, rasterized=True))
-    ax.set_xlim(lo[0], lo[0] + span)
-    ax.set_ylim(lo[1], lo[1] + span)
-    ax.set_zlim(lo[2], lo[2] + span)
-    ax.set_box_aspect((1, 1, 1))
-    ax.view_init(elev=elev, azim=azim)
+    The picture is rasterised at the axis's own size in pixels (_raster, under "picture"), so it shows 1:1: every
+    face hides what is behind it, a flat face cut into many triangles shows no line inside it, and creases, steps
+    and outlines are drawn. matplotlib's 3D axis sorted whole triangles by depth with no depth buffer, so faces
+    shattered and inner faces showed through outer ones. *bounds* frames the picture on a box, so pictures drawn
+    side by side share a scale; without it the picture fits the bodies. The legend's proxies are the colours used.
+    """
+    fig = ax.figure
+    # The axis's size in pixels at the figure's dpi: the picture is drawn for exactly that box.
+    box = ax.get_position()
+    width = max(int(round(box.width * fig.get_figwidth() * fig.dpi)), 32)
+    height = max(int(round(box.height * fig.get_figheight() * fig.dpi)), 32)
+    names = list(meshes)
+    palette = [(colours or {}).get(name, PALETTE[index % len(PALETTE)]) for index, name in enumerate(names)]
+    rgb, _, _, mm_per_px = _raster([meshes[name] for name in names], elev, azim, width, height, bounds, palette)
+    # Pixel coordinates, y down as in the picture: the scale bar is drawn in the same units.
+    ax.imshow(rgb, interpolation="nearest", extent=(0, width, height, 0))
+    for name, colour in zip(names, palette):
+        ax.plot([], [], color=colour, label=name, linewidth=6)
+    _scale_bar(ax, mm_per_px, width, height)
+    ax.set_xlim(0, width)
+    ax.set_ylim(height, 0)
+    ax.set_axis_off()
 
 
-def _shaded(meshes: dict, target: Path) -> None:
+def _shaded(meshes: dict, target: Path, colours: dict | None = None) -> None:
+    """shaded.png: iso, front, right and top on one 1320 x 990 image, each an orthographic picture with a scale bar.
+
+    Four fixed quarters of 660 x 495 pixels, iso top left with the legend, and a title strip over each picture that
+    names its directions, so a feature on the wrong face reads from the picture, not from axis ticks. No
+    tight_layout: each picture maps 1:1 to its pixels at the figure's 110 dpi, and the design page's card, which
+    crops the image to its top-left quarter (ui/style.js), shows the iso view. One image rather than four keeps
+    the model to one view_image call per version, and to one of the few images the conversation keeps in view.
+    The section pictures stay in sections.png (_sections): a cut shows what no outside view can.
+    """
     plt = _plt()
     bounds = _bounds(meshes)
-    views = [("iso", 28, -58), ("front (looking +Y)", 0, -90), ("right (looking -X)", 0, 0), ("top (looking -Z)", 90, -90)]
     fig = plt.figure(figsize=(12, 9), dpi=110)
-    for index, (title, elev, azim) in enumerate(views, 1):
-        ax = fig.add_subplot(2, 2, index, projection="3d")
-        _draw_shaded(ax, meshes, elev, azim, bounds)
-        if index > 1:
-            # Axis views are orthographic, so lengths on screen compare; the depth axis has no ticks.
-            ax.set_proj_type("ortho")
-            hidden = {2: ax.yaxis, 3: ax.xaxis, 4: ax.zaxis}[index]
-            hidden.set_ticklabels([])
-            hidden.label.set_visible(False)
-        for axis, label in ((ax.xaxis, "x mm"), (ax.yaxis, "y mm"), (ax.zaxis, "z mm")):
-            if axis.label.get_visible():
-                axis.set_label_text(label)
-        ax.set_title(title)
-        if index == 1:
+    # A quarter is 660 x 495 pixels: the strip at its top holds the title, the picture the rest.
+    strip = SHADED_TITLE_PX / (9 * 110)
+    for index, (title, elev, azim) in enumerate(SHADED_VIEWS):
+        left, bottom = index % 2 / 2, 0.5 - index // 2 / 2
+        ax = fig.add_axes((left, bottom, 0.5, 0.5 - strip))
+        # Every panel is framed on the same box, so a posed part keeps its place in the picture from view to view.
+        _draw_shaded(ax, meshes, elev, azim, bounds, colours)
+        fig.text(left + 0.008, bottom + 0.5 - strip / 2, title, fontsize=11, va="center", parse_math=False)
+        if index == 0:
             ax.legend(loc="upper left", fontsize=8)
-    with warnings_module.catch_warnings():
-        warnings_module.simplefilter("ignore")
-        fig.tight_layout()
+    # savefig keeps the figure's dpi, the one each picture was sized for, so nothing is resampled.
     fig.savefig(target)
     plt.close(fig)
 
@@ -836,8 +836,8 @@ def cmd_views(args) -> int:
     sections = folder / f"sections{suffix}.png"
     triangles = sum(len(m.faces) for m in meshes.values())
     if triangles > 150000:
-        print(f"  note: {triangles} triangles; the shaded view is slow at this size, lower $fn for drafts.")
-    _shaded(meshes, shaded)
+        print(f"  note: {triangles} triangles; render and check take longer at this size: lower $fn for a draft only, not on the version you deliver.")
+    _shaded(meshes, shaded, _colours(_load_report(version)))
     summary = _sections(meshes, _parse_sections(args.sections, meshes), sections)
     print(f"{_label(version)}: views written. Look at both images before judging the part:")
     print(f"  {shaded}  (iso, front, right, top)")
@@ -1732,7 +1732,7 @@ def cmd_guide(args) -> int:
             fig = guide.page()
             fig.text(0.07, 0.93, title, fontsize=24, weight="bold", va="top", parse_math=False)
             guide.text(fig, [f"Print and assembly guide · design {design}, version {version.name} · {date} (UTC)", f"{len(meshes)} bodies: {', '.join(meshes)}"], top=0.88, size=11, width=85)
-            ax = fig.add_axes([0.03, 0.1, 0.94, 0.7], projection="3d")
+            ax = fig.add_axes([0.03, 0.1, 0.94, 0.7])
             _draw_shaded(ax, meshes, 28, -58, colours=colours)
             ax.legend(loc="upper left", fontsize=8)
             ax.set_title("assembled", fontsize=10)
@@ -1786,7 +1786,7 @@ def cmd_guide(args) -> int:
                     lines.append(note + ".")
                     lines += [f"Problem: {p}" for p in _problems_of(name, printed.get("problems"))] or ["No print problem found for this body."]
                 rest = guide.text(fig, lines, top=0.9)
-                ax = fig.add_axes([0.05, 0.06, 0.9, 0.62], projection="3d")
+                ax = fig.add_axes([0.05, 0.06, 0.9, 0.62])
                 shown = {name: layout[name]} if name in layout else {name: mesh}
                 _draw_shaded(ax, shown, 28, -58, colours=colours)
                 ax.set_title("laid out for printing (the print layout)" if name in layout else "as assembled (no print layout)", fontsize=10)
@@ -1805,7 +1805,7 @@ def cmd_guide(args) -> int:
             while first or rest:
                 fig = guide.page("Assembly" if first else "Assembly (continued)")
                 if first:
-                    ax = fig.add_axes([0.47, 0.35, 0.52, 0.55], projection="3d")
+                    ax = fig.add_axes([0.47, 0.35, 0.52, 0.55])
                     _draw_shaded(ax, meshes, 28, -58, colours=colours)
                     ax.legend(loc="upper left", fontsize=7)
                 rest = guide.text(fig, rest, top=0.9, width=10_000, size=10)
@@ -1864,21 +1864,26 @@ def _study_sheet(name: str, drawn: list[tuple[str, dict]], plane: tuple[str, flo
     limits = ((lo[u] - pad, hi[u] + pad), (lo[v] - pad, hi[v] + pad))
     columns = len(drawn)
     fig = plt.figure(figsize=(3.4 * columns + 0.6, 7.4), dpi=90)
+    pictures = []
     for index, (label, meshes) in enumerate(drawn):
-        top = fig.add_subplot(2, columns, index + 1, projection="3d")
+        top = fig.add_subplot(2, columns, index + 1)
         bottom = fig.add_subplot(2, columns, columns + index + 1)
         top.set_title(f"{name} = {label}", parse_math=False)
+        top.set_axis_off()
         if not meshes:
             bottom.text(0.5, 0.5, "render error", ha="center", va="center", transform=bottom.transAxes)
             continue
-        _draw_shaded(top, meshes, 28, -58, (lo, hi), colours)
-        if index == 0:
-            top.legend(loc="upper left", fontsize=7)
+        pictures.append((top, meshes))
         cut = _draw_section(bottom, meshes, axis, value, colours, limits)
         bottom.set_title(f"{SECTION_NAMES[axis]} section at {axis} = {value:g}" + ("" if cut else " (cuts nothing)"), fontsize=9)
     with warnings_module.catch_warnings():
         warnings_module.simplefilter("ignore")
         fig.tight_layout()
+    # Drawn once the layout is final, so each picture is rasterised at its own box's size; every column on one box.
+    for index, (top, meshes) in enumerate(pictures):
+        _draw_shaded(top, meshes, 28, -58, (lo, hi), colours)
+        if index == 0:
+            top.legend(loc="upper left", fontsize=7)
     fig.savefig(target)
     plt.close(fig)
     return axis, value
@@ -1917,7 +1922,7 @@ def cmd_study(args) -> int:
     for value, folder_name in values:
         folder = root / folder_name
         folder.mkdir()
-        report = {"version": f"studies/{name}/{folder_name}", "study": {name: value}, **_render_set(exe, flags, source_path, folder, bodies, [*args.define, f"{name}={value}"], args.timeout)}
+        report = {"version": f"studies/{name}/{folder_name}", "study": {name: value}, **_render_bodies(exe, flags, source_path, folder, bodies, [*args.define, f"{name}={value}"], args.timeout, None)}
         _write_json(folder / "report.json", report)
         meshes = {n: trimesh.load(folder / i["file"], force="mesh") for n, i in report["bodies"].items() if "error" not in i}
         errors = {n: i["error"] for n, i in report["bodies"].items() if "error" in i}
@@ -3285,10 +3290,295 @@ def _spec_gap_lines(item: dict, report: dict, version: Path | None, cache: dict 
     return [(passed, f"{rid} {a} / {b} gap {gap:g} mm at [{state}] ({want}){verdict}")]
 
 
+# ---------------------------------------------------------------- picture
+
+#: The four pictures of shaded.png, iso top left: (title, elevation, azimuth), each orthographic.
+SHADED_VIEWS = [
+    ("iso", 28, -58),
+    ("front (looking +Y): x right, z up", 0, -90),
+    ("right (looking -X): y right, z up", 0, 0),
+    ("top (looking -Z): x right, y up", 90, -90),
+]
+SHADED_TITLE_PX = 24
+#: A crease sharper than this between two faces is drawn as a line; cad-preview's FEATURE_FOLD is the same angle.
+EDGE_FOLD_DEG = 30.0
+#: The space left around the bodies, as a share of the picture's width and height on each side.
+PICTURE_MARGIN = 0.06
+#: Triangles are rasterised in batches whose bounding boxes cover at most this many pixels, to bound the memory.
+RASTER_BATCH_PX = 1_500_000
+
+
+def _view_basis(elev: float, azim: float):
+    """(right, up, eye) of a view: unit vectors in model space; eye points from the part toward the viewer."""
+    np, _ = _lazy_imports()
+    e, a = math.radians(elev), math.radians(azim)
+    eye = np.array([math.cos(e) * math.cos(a), math.cos(e) * math.sin(a), math.sin(e)])
+    right = np.array([-math.sin(a), math.cos(a), 0.0])
+    return right, np.cross(eye, right), eye
+
+
+def _ramp(counts):
+    """0..n-1 for each n in *counts*, end to end: the offsets of the items np.repeat makes."""
+    np, _ = _lazy_imports()
+    return np.arange(int(counts.sum())) - np.repeat(np.cumsum(counts) - counts, counts)
+
+
+def _raster(bodies, elev: float, azim: float, width: int, height: int, bounds=None, colours=None):
+    """The bodies drawn orthographic into a width x height picture with a depth buffer: (rgb, body ids, edges, mm per pixel).
+
+    A body needs only ``triangles`` (n, 3, 3) in mm. Each pixel keeps the nearest triangle under its centre, so an
+    inner face never shows through an outer one, whatever the order of the bodies. Lines come from the picture, not
+    from the triangles: where the body or the background changes, where the surface folds by more than
+    EDGE_FOLD_DEG, and where the depth jumps by more than the face's own slope explains (a boss seen from above).
+    So a flat face cut into many triangles shows none. Shading is Lambert from a light fixed to the camera. The
+    picture fits the bodies' projected outline, or the corners of *bounds* when given, inside PICTURE_MARGIN.
+    """
+    np, _ = _lazy_imports()
+    turn = np.stack(_view_basis(elev, azim))
+    parts = [np.asarray(body.triangles, dtype=float).reshape(-1, 3, 3) for body in bodies]
+    owner = np.concatenate([np.full(len(part), index, dtype=np.int64) for index, part in enumerate(parts)] + [np.zeros(0, dtype=np.int64)])
+    tris = np.concatenate([*parts, np.zeros((0, 3, 3))]) @ turn.T
+    if bounds is not None:
+        lo, hi = (np.asarray(corner, dtype=float) for corner in bounds)
+        corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])]) @ turn.T
+    else:
+        corners = tris.reshape(-1, 3) if len(tris) else np.zeros((1, 3))
+    low, high = corners.min(axis=0), corners.max(axis=0)
+    scale = (1 - 2 * PICTURE_MARGIN) * min(width / max(high[0] - low[0], 1e-9), height / max(high[1] - low[1], 1e-9))
+    middle = (low + high) / 2
+    x = (tris[..., 0] - middle[0]) * scale + width / 2
+    y = height / 2 - (tris[..., 1] - middle[1]) * scale
+    z = tris[..., 2]
+    normals = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    normals /= np.maximum(np.linalg.norm(normals, axis=1), 1e-12)[:, None]
+    normals *= np.where(normals[:, 2] < 0, -1.0, 1.0)[:, None]  # toward the viewer, whichever way the mesh winds
+    # Each triangle's plane in the picture, depth = a x + b y + c in pixels; larger is nearer.
+    (x0, x1, x2), (y0, y1, y2), (z0, z1, z2) = x.T, y.T, z.T
+    det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+    live = (np.abs(det) > 1e-9) & np.isfinite(x).all(axis=1) & np.isfinite(y).all(axis=1) & np.isfinite(z).all(axis=1)
+    safe = np.where(live, det, 1.0)
+    a = np.where(live, ((z1 - z0) * (y2 - y0) - (z2 - z0) * (y1 - y0)) / safe, 0.0)
+    b = np.where(live, ((x1 - x0) * (z2 - z0) - (x2 - x0) * (z1 - z0)) / safe, 0.0)
+    c = np.where(live, z0 - a * x0 - b * y0, 0.0)
+    index = np.flatnonzero(live)
+    top = np.clip(np.ceil(y[index].min(axis=1) - 0.5), 0, height).astype(np.int64)
+    rows = np.maximum(np.clip(np.floor(y[index].max(axis=1) - 0.5), -1, height - 1).astype(np.int64) - top + 1, 0)
+    cost = rows * (np.clip(np.ceil(x[index].max(axis=1)), 0, width) - np.clip(np.floor(x[index].min(axis=1)), 0, width) + 1)
+    face = np.full(width * height, -1, dtype=np.int64)
+    depth = np.full(width * height, -np.inf)
+    # Rows, then the span of each row, so the work follows the pixels covered, not each triangle's bounding box.
+    for chunk in np.split(np.arange(len(index)), np.flatnonzero(np.diff(np.cumsum(cost) // RASTER_BATCH_PX)) + 1):
+        if not len(chunk) or not rows[chunk].any():
+            continue
+        row_tri = np.repeat(index[chunk], rows[chunk])
+        row_y = np.repeat(top[chunk], rows[chunk]) + _ramp(rows[chunk])
+        centre = row_y + 0.5
+        lo_x, hi_x = np.full(len(row_y), np.inf), np.full(len(row_y), -np.inf)
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            # Each edge from its lower end to its higher one, so a shared edge cuts a row at the same x in both triangles.
+            swap = y[row_tri, j] < y[row_tri, i]
+            ya, yb = np.where(swap, y[row_tri, j], y[row_tri, i]), np.where(swap, y[row_tri, i], y[row_tri, j])
+            xa, xb = np.where(swap, x[row_tri, j], x[row_tri, i]), np.where(swap, x[row_tri, i], x[row_tri, j])
+            crosses = (ya <= centre) & (centre <= yb) & (ya < yb)
+            at = xa + (centre - ya) / np.where(crosses, yb - ya, 1.0) * (xb - xa)
+            lo_x, hi_x = np.where(crosses, np.minimum(lo_x, at), lo_x), np.where(crosses, np.maximum(hi_x, at), hi_x)
+        first = np.clip(np.ceil(lo_x - 0.5), 0, width).astype(np.int64)
+        span = np.maximum(np.clip(np.floor(hi_x - 0.5), -1, width - 1).astype(np.int64) - first + 1, 0)
+        tri = np.repeat(row_tri, span)
+        px, py = np.repeat(first, span) + _ramp(span), np.repeat(row_y, span)
+        near = a[tri] * (px + 0.5) + b[tri] * (py + 0.5) + c[tri]
+        pixel = py * width + px
+        order = np.lexsort((-near, pixel))
+        win = order[np.unique(pixel[order], return_index=True)[1]]
+        better = near[win] > depth[pixel[win]]
+        depth[pixel[win][better]] = near[win][better]
+        face[pixel[win][better]] = tri[win][better]
+    face, depth = face.reshape(height, width), depth.reshape(height, width)
+    filled = face >= 0
+    mm_per_px = 1 / scale
+    if not filled.any():
+        return np.ones((height, width, 3)), np.full((height, width), -1), np.zeros((height, width), dtype=bool), mm_per_px
+    hit = np.maximum(face, 0)
+    ids = np.where(filled, owner[hit], -1)
+    n = np.where(filled[..., None], normals[hit], 0.0)
+    depth = np.where(filled, depth, 0.0)
+    fold = math.cos(math.radians(EDGE_FOLD_DEG))
+    edges = np.zeros((height, width), dtype=bool)
+    for slope, here, there in ((np.abs(a)[hit], np.s_[:, :-1], np.s_[:, 1:]), (np.abs(b)[hit], np.s_[:-1, :], np.s_[1:, :])):
+        both = filled[here] & filled[there]
+        allowed = 1.5 * mm_per_px + 1.5 * np.minimum(np.maximum(slope[here], slope[there]), 20 * mm_per_px)
+        line = (ids[here] != ids[there]) | (both & ((n[here] * n[there]).sum(axis=-1) < fold)) | (both & (np.abs(depth[here] - depth[there]) > allowed))
+        edges[here] |= line
+        edges[there] |= line
+    light = np.array([-0.3, 0.5, 0.6]) / math.sqrt(0.7)
+    shade = 0.35 + 0.65 * np.clip(np.abs(n @ light), 0, 1)
+    palette = np.array([[int(colour[i : i + 2], 16) / 255 for i in (1, 3, 5)] for colour in (colours or [PALETTE[k % len(PALETTE)] for k in range(len(parts))])])
+    rgb = np.ones((height, width, 3))
+    rgb[filled] = palette[ids[filled]] * shade[filled][:, None]
+    rgb[edges] = 0.12
+    return rgb, ids, edges, mm_per_px
+
+
+def _scale_bar(ax, mm_per_px: float, width: int, height: int) -> None:
+    """A bar of a round length at the picture's bottom left, in its pixels: what a length in the screen plane is in mm."""
+    target = 0.2 * width * mm_per_px
+    length = max((m * 10.0**e for e in range(-3, 7) for m in (1, 2, 5) if m * 10.0**e <= target), default=target)
+    x0, y0 = 0.02 * width, 0.975 * height
+    ax.plot([x0, x0 + length / mm_per_px], [y0, y0], color="#222222", linewidth=2, solid_capstyle="butt")
+    ax.text(x0, y0 - 0.012 * height, f"{length:g} mm", fontsize=8, color="#222222", va="bottom", parse_math=False)
+
+
+# ---------------------------------------------------------------- bodies side by side
+
+#: At most this many bodies render at once, whatever the CPUs: each CGAL render holds its own memory.
+MAX_RENDER_JOBS = 4
+#: cgroup v2's CPU quota of this container: "<quota> <period>", or "max <period>" for none.
+CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
+KILLED = "openscad exited -9"
+
+
+def _jobs(text: str) -> int:
+    """--jobs: how many bodies render at once."""
+    value = int(text) if re.fullmatch(r"\s*\d+\s*", text) else 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"{text!r}: a whole number, 1 or more")
+    return value
+
+
+def _cpu_budget(flags: list[str], cpu_max: Path = CGROUP_CPU_MAX) -> int:
+    """How many bodies to render at once: the container's CPU quota, else the CPUs it may use, at most MAX_RENDER_JOBS.
+
+    The quota comes first because os.cpu_count() counts the host's CPUs. Manifold renders are threaded and fast,
+    so with --backend=manifold the bodies go one at a time.
+    """
+    if "--backend=manifold" in flags:
+        return 1
+    count = 0
+    with contextlib.suppress(OSError, ValueError, ZeroDivisionError):
+        quota, period = cpu_max.read_text().split()[:2]
+        count = math.ceil(int(quota) / int(period)) if quota != "max" else 0
+    if count < 1:
+        try:
+            count = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            count = os.cpu_count() or 1
+    return max(1, min(count, MAX_RENDER_JOBS))
+
+
+def _render_bodies(exe: str, flags: list[str], source_path: Path, folder: Path, bodies: list[str], defines: list[str], timeout: int, jobs: int | None = None) -> dict:
+    """_render_set with the bodies side by side, *jobs* at a time (default: _cpu_budget); the report in body order.
+
+    Each body is one _render_set call, so each is still its own openscad process with its own timeout. A body the
+    kernel killed (exit -9: two CGAL renders can run out of the container's memory together) renders again alone
+    afterwards; killed again, its error says so. Seconds are the wall time of the whole set.
+    """
+    jobs = _cpu_budget(flags) if jobs is None else jobs
+    if jobs <= 1 or len(bodies) < 2:
+        return _render_set(exe, flags, source_path, folder, bodies, defines, timeout)
+    from concurrent.futures import ThreadPoolExecutor
+
+    started = time.monotonic()
+    jobs = min(jobs, len(bodies))
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        parts = list(pool.map(lambda name: _render_set(exe, flags, source_path, folder, [name], defines, timeout), bodies))
+    for index, name in enumerate(bodies):
+        if parts[index]["bodies"][name].get("error") == KILLED:
+            parts[index] = _render_set(exe, flags, source_path, folder, [name], defines, timeout)
+            if parts[index]["bodies"][name].get("error") == KILLED:
+                parts[index]["bodies"][name]["error"] = f"{KILLED}: killed, most likely out of memory, even rendering alone; lower $fn for a draft, or give the sandbox more memory (DEER_FLOW_SANDBOX_MEMORY=4g)"
+    report = {"model": str(source_path), "defines": defines, "bodies": {}, "warnings": [], "echo": []}
+    for name, part in zip(bodies, parts):
+        report["bodies"][name] = part["bodies"][name]
+        report["warnings"] += part["warnings"]
+        report["echo"] += part["echo"]
+    report["seconds"] = _r(time.monotonic() - started, 1)
+    report["jobs"] = jobs
+    return report
+
+
+# ---------------------------------------------------------------- cycle
+
+#: The commands cycle runs, in this order, on the version its render makes.
+CYCLE_STAGES = ("render", "spec", "check", "views", "print")
+
+
+def _side_file(model: Path, name: str, given: str | None) -> Path | None:
+    """A file cycle hands a stage: the one given, else the one of that name beside the model when there is one."""
+    if given:
+        return Path(given).resolve()
+    beside = model.parent / name
+    return beside if beside.is_file() else None
+
+
+def _stage(command: str, note: str, argv: list[str]) -> int:
+    """One stage of cycle, run as its own command would be; a FAIL or ERROR line ends the stage, not the cycle.
+
+    The header names no path, so the summary adds none of its own; stdout is flushed after each stage, so a bash
+    deadline keeps the stages that finished.
+    """
+    print(f"-- {command}" + (f" ({note})" if note else ""), flush=True)
+    try:
+        args = _parser().parse_args([command, *argv])
+        code = args.run(args)
+    except Failed as exc:
+        print(f"  FAIL: {exc}")
+        code = 1
+    except Unusable as exc:
+        print(f"  ERROR: {exc}")
+        code = 2
+    except SystemExit as exc:  # argparse refused an argument; it said why on stderr
+        code = exc.code if isinstance(exc.code, int) else 2
+    except Exception as exc:  # a stage that broke on this model still leaves the next stages and the verdict line
+        print(f"  ERROR: {command} stopped: {type(exc).__name__}: {exc}")
+        code = 2
+    sys.stdout.flush()
+    return code
+
+
+def cmd_cycle(args) -> int:
+    """render the next version with its print layout, then spec, check --stability, views and print on it.
+
+    Each stage prints its own summary under a header, and a stage that fails or cannot run does not stop the next.
+    A render that made no usable version stops the cycle: there is nothing to check. spec.json and poses.json are
+    read from beside the model unless given. The last line is the verdict, and the exit status the worst stage's.
+    """
+    model = Path(args.model).resolve()
+    design = Path(args.design).resolve()
+    spec = _side_file(model, "spec.json", args.spec)
+    poses = _side_file(model, "poses.json", args.poses)
+    before = {p.name for p in _numbered_versions(design)}
+    render = [str(model), f"--design={design}", "--print-layout", f"--timeout={args.timeout}", f"--clearance={args.clearance}"]
+    if args.bodies:
+        render.append(f"--bodies={args.bodies}")
+    if args.jobs:
+        render.append(f"--jobs={args.jobs}")
+    for define in args.define:
+        render += ["-D", define]
+    codes: dict[str, int | None] = {"render": _stage("render", "", render)}
+    made = [p for p in _numbered_versions(design) if p.name not in before]
+    if codes["render"] == 2 or not made:
+        print("cycle: no usable version; nothing else ran")
+        return 2
+    version = made[-1]
+    if spec is None:
+        print("-- spec skipped: no spec.json beside the model")
+        codes["spec"] = None
+    else:
+        codes["spec"] = _stage("spec", spec.name + ("" if args.spec else " beside the model"), [str(version), f"--spec={spec}"])
+    check = [str(version), "--stability", f"--clearance={args.clearance}", *([f"--poses={poses}"] if poses else []), *(f"--load={load}" for load in args.load)]
+    codes["check"] = _stage("check", (poses.name + ("" if args.poses else " beside the model")) if poses else "as modelled: no poses.json beside the model", check)
+    codes["views"] = _stage("views", "", [str(version), *([f"--sections={args.sections}"] if args.sections else [])])
+    codes["print"] = _stage("print", "the print layout" + (", sliced" if args.slice else ""), [str(version / "print"), *(["--slice"] if args.slice else [])])
+    worst = max(code for code in codes.values() if code is not None)
+    print(f"cycle {version.name}: " + ", ".join(f"{name} {'skipped' if code is None else code}" for name, code in codes.items()) + f" -> exit {worst}")
+    return worst
+
+
 # ---------------------------------------------------------------- main
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
+    """cadkit's command line: main parses with it, and cycle builds each stage's arguments with it, defaults and all."""
     parser = argparse.ArgumentParser(prog="cadkit.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -3300,7 +3590,23 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("--timeout", type=int, default=600, help="seconds per body")
     render.add_argument("--clearance", type=float, default=0.3, help="report gaps below this, mm")
     render.add_argument("--print-layout", action="store_true", help='also render each body with layout="print" into <version>/print')
+    render.add_argument("--jobs", type=_jobs, help=f"bodies rendered at once (default: the container's CPUs, at most {MAX_RENDER_JOBS}; 1 with Manifold)")
     render.set_defaults(run=cmd_render_checked)
+
+    cycle = sub.add_parser("cycle", help="render the next version, then spec, check --stability, views and print on it, in one report")
+    cycle.add_argument("model", help="the .scad file")
+    cycle.add_argument("--design", required=True, help="the design folder; the render goes into its next v<N>")
+    cycle.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file)")
+    cycle.add_argument("-D", dest="define", action="append", default=[], help="name=value passed to openscad, repeatable")
+    cycle.add_argument("--timeout", type=int, default=600, help="seconds per body")
+    cycle.add_argument("--clearance", type=float, default=0.3, help="report and flag gaps below this, mm")
+    cycle.add_argument("--jobs", type=_jobs, help=f"bodies rendered at once (default: the container's CPUs, at most {MAX_RENDER_JOBS})")
+    cycle.add_argument("--spec", help="requirements JSON (default: spec.json beside the model, when there is one)")
+    cycle.add_argument("--poses", help="poses JSON (default: poses.json beside the model; without one, the bodies as modelled)")
+    cycle.add_argument("--load", action="append", default=[], help="for the stability check: x,y,z:N, or body@x,y,z:N; repeatable")
+    cycle.add_argument("--sections", help="the planes of sections.png, like z=5,y=0,x=12.5 (default: the middle of each axis)")
+    cycle.add_argument("--slice", action="store_true", help="print runs PrusaSlicer for grams and time")
+    cycle.set_defaults(run=cmd_cycle)
 
     check = sub.add_parser("check", help="overlap and clearance of the bodies in each pose and sweep")
     check.add_argument("path", help="a version folder, or a design folder for its newest version")
@@ -3413,8 +3719,11 @@ def main(argv: list[str] | None = None) -> int:
     orient.add_argument("--max-bridge", type=float, default=15.0, help="longest flat bridge, mm")
     orient.add_argument("--narrow", type=float, default=6.0, help="overhang strips this narrow and under 1.5 mm tall print anyway, mm")
     orient.set_defaults(run=cmd_orient)
+    return parser
 
-    args = parser.parse_args(argv)
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
     try:
         return args.run(args)
     except Failed as exc:

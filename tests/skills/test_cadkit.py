@@ -9,6 +9,8 @@ local environment that has them. Every test writes under tmp_path.
 
 from __future__ import annotations
 
+import ast
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -16,8 +18,11 @@ import math
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import threading
+import time
 import types
 import zipfile
 from pathlib import Path
@@ -612,6 +617,8 @@ def test_views_write_a_shaded_render_and_sections(tmp_path, capsys):
     folder = design / "v1" / "views"
     for name in ("shaded.png", "sections.png"):
         assert (folder / name).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", name
+    # The design page's card shows the top-left quarter of a 1320 x 990 shaded.png, the iso view (ui/style.js).
+    assert struct.unpack(">II", (folder / "shaded.png").read_bytes()[16:24]) == (1320, 990)
     swing = poses(tmp_path, {"poses": [{"name": "swing", "sweep": {"body": "slider", "axis": [0, 0, 1], "about": [15, 0, 0], "from": 0, "to": -90}}]})
     code, _, _ = run(capsys, "views", design, "--poses", swing, "--pose", "swing", "--at", "-90")
     assert code == 0 and (folder / "shaded-swing--90.png").is_file() and (folder / "sections-swing--90.png").is_file()
@@ -1917,3 +1924,381 @@ def test_spec_finds_the_files_d_in_a_default_teardrop_and_a_d_hole(tmp_path, cap
     requirement = {"id": "R1", "body": "block", "at": "y=10", "holes": [{"d": 8, "centre": [10, 10]}, {"d": 5, "centre": [30, 10]}], "exact": True}
     code, out, _ = run(capsys, "spec", design, "--spec", _spec(tmp_path, [requirement]))
     assert code == 0 and out.count("SPEC OK   R1") == 3, out
+
+
+# ---------------------------------------------------------------- the picture, cycle, bodies side by side (FORK.md §61, item 79)
+
+
+def test_the_three_waived_calls_stay_on_their_lines():
+    """Skill Review CI waives cadkit's three subprocess.run calls by file hash and line (.github/skill-review-waivers.v1.json).
+
+    A call moved off its line, or a new one, is an error no manifest can waive; this fails in the skill tests before
+    the review job does. The env-dump-plus-network-sink rule is a blocker that cannot be waived at all: cadkit reads
+    os.environ, so it holds no http(s):// string.
+    """
+    tree = ast.parse(CADKIT.read_text(encoding="utf-8"))
+    calls = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+            owner, name = node.func.value.id, node.func.attr
+            if owner == "subprocess" or (owner == "os" and (name in ("system", "popen") or name.startswith(("exec", "spawn")))):
+                calls.append((node.lineno, f"{owner}.{name}"))
+    assert sorted(calls) == [(427, "subprocess.run"), (509, "subprocess.run"), (977, "subprocess.run")]
+    imports = [alias for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names]
+    assert all(alias.asname is None for alias in imports if alias.name.startswith("subprocess"))
+    assert not any(isinstance(node, ast.ImportFrom) and node.module == "subprocess" for node in ast.walk(tree))
+    constants = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+    assert not [text for text in constants if re.search(r"https?://", text)]
+
+
+def _box(lo, hi):
+    """An axis-aligned box as the 12 triangles _raster reads, wound outward."""
+    import numpy as np
+
+    (x0, y0, z0), (x1, y1, z1) = lo, hi
+    corners = np.array([[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], dtype=float)
+    faces = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4), (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7)]
+    return types.SimpleNamespace(triangles=corners[np.array(faces)])
+
+
+def _pixel(point, view, bounds, size, mm_per_px):
+    """Where a point lands in a picture framed on *bounds*: the box's centre is the picture's centre."""
+    import numpy as np
+
+    right, up, _ = cadkit._view_basis(*view)
+    offset = np.asarray(point, dtype=float) - (np.asarray(bounds[0], dtype=float) + np.asarray(bounds[1], dtype=float)) / 2
+    width, height = size
+    return int(height / 2 - offset @ up / mm_per_px), int(width / 2 + offset @ right / mm_per_px)
+
+
+@pytest.mark.parametrize("batch", [cadkit.RASTER_BATCH_PX, 1])
+def test_the_picture_puts_the_nearer_body_in_front_whatever_the_order(numpy_only, monkeypatch, batch):
+    # A batch of 1 pixel puts each triangle in a batch of its own, so the depth buffer decides across batches too.
+    monkeypatch.setattr(cadkit, "RASTER_BATCH_PX", batch)
+    # Looking +Y: the small box at y 0..10 hides the middle of the larger one at y 20..30 behind it.
+    near, far = _box((0, 0, 0), (10, 10, 10)), _box((-5, 20, -5), (15, 30, 15))
+    for bodies, front, back in (([near, far], 0, 1), ([far, near], 1, 0)):
+        _, ids, _, mm_per_px = cadkit._raster(bodies, 0, -90, 64, 48)
+        assert ids[24, 32] == front
+        # 15 pixels right of the middle is x 12, beside the small box: the far one shows there.
+        assert ids[24, 32 + 15] == back and 5 + 15 * mm_per_px > 10
+        assert ids[0, 0] == -1
+
+
+def test_a_face_split_into_many_triangles_draws_no_line_inside_it(numpy_only):
+    """The defect of the old picture: a flat face cut into triangles shattered. A fan of 16, half wound backwards."""
+    import numpy as np
+
+    side = [(0, 0), (2.5, 0), (5, 0), (7.5, 0)]
+    rim = side + [(10, x) for x, _ in side] + [(10 - x, 10) for x, _ in side] + [(0, 10 - x) for x, _ in side]
+    fan = []
+    for k, (x, z) in enumerate(rim):
+        nx, nz = rim[(k + 1) % len(rim)]
+        triangle = [(5, 0, 5), (x, 0, z), (nx, 0, nz)]
+        fan.append(triangle if k % 2 else triangle[::-1])
+    rgb, ids, edges, _ = cadkit._raster([types.SimpleNamespace(triangles=np.array(fan, dtype=float))], 0, -90, 60, 60)
+    # The square spans pixels 3.6 to 56.4 each way.
+    assert (ids[8:52, 8:52] == 0).all()
+    assert not edges[6:54, 6:54].any()
+    assert edges[30, 2:6].any() and edges[30, 54:58].any() and edges[2:6, 30].any() and edges[54:58, 30].any()
+    assert (rgb[30, 30] < 1).any() and (rgb[0, 0] == 1).all()
+
+
+def test_a_fold_and_a_step_are_outlined(numpy_only):
+    import numpy as np
+
+    # A cube in iso: the crease between its front and right faces is a line, the middle of a face is not.
+    bounds = ((0, 0, 0), (10, 10, 10))
+    _, ids, edges, mm_per_px = cadkit._raster([_box(*bounds)], 28, -58, 120, 100, bounds)
+    row, column = _pixel((10, 0, 5), (28, -58), bounds, (120, 100), mm_per_px)
+    assert ids[row, column] == 0 and edges[row - 1 : row + 2, column - 1 : column + 2].any()
+    row, column = _pixel((5, 0, 5), (28, -58), bounds, (120, 100), mm_per_px)
+    assert ids[row, column] == 0 and not edges[row - 2 : row + 3, column - 2 : column + 3].any()
+    # One body, seen from above: a slab and a boss on it. Both tops face up and it is one body, so only the jump in
+    # depth at the boss's side can draw its outline.
+    slab, boss = _box((0, 0, 0), (20, 20, 5)), _box((5, 5, 5), (15, 15, 10))
+    block = types.SimpleNamespace(triangles=np.concatenate([slab.triangles, boss.triangles]))
+    bounds = ((0, 0, 0), (20, 20, 10))
+    _, ids, edges, mm_per_px = cadkit._raster([block], 90, -90, 100, 100, bounds)
+    assert set(np.unique(ids)) == {-1, 0}
+    row, column = _pixel((5, 10, 10), (90, -90), bounds, (100, 100), mm_per_px)
+    assert edges[row - 1 : row + 2, column - 1 : column + 2].any()
+    for point in ((2.5, 10, 5), (10, 10, 10)):
+        row, column = _pixel(point, (90, -90), bounds, (100, 100), mm_per_px)
+        assert ids[row, column] == 0 and not edges[row - 2 : row + 3, column - 2 : column + 3].any(), point
+
+
+@pytest.mark.parametrize("name", ["front", "right", "top"])
+def test_the_view_basis_matches_the_panel_titles(numpy_only, name):
+    import numpy as np
+
+    title, elev, azim = next(view for view in cadkit.SHADED_VIEWS if view[0].startswith(name))
+    right, up, eye = cadkit._view_basis(elev, azim)
+    assert {"front": ((1, 0, 0), (0, 0, 1)), "right": ((0, 1, 0), (0, 0, 1)), "top": ((1, 0, 0), (0, 1, 0))}[name] == (
+        tuple(int(round(v)) for v in right),
+        tuple(int(round(v)) for v in up),
+    )
+    assert np.allclose(np.cross(right, up), eye) and np.isclose(np.abs(eye).max(), 1)
+    axis = int(np.abs(eye).argmax())
+    looking = ("+" if eye[axis] < 0 else "-") + "XYZ"[axis]
+    assert f"(looking {looking}): {'xyz'[int(np.abs(right).argmax())]} right, {'xyz'[int(np.abs(up).argmax())]} up" in title
+    assert cadkit.SHADED_VIEWS[0][0] == "iso"
+
+
+def test_views_colour_each_body_by_its_place_in_the_report(tmp_path, capsys, monkeypatch):
+    # The first body failed to render: the second keeps the colour it has in assembly.glb and on the page.
+    version = tmp_path / "v1"
+    version.mkdir()
+    (version / "report.json").write_text(json.dumps({"bodies": {"base": {"error": "render took longer than 600 s"}, "strut": {"file": "strut.stl"}}}))
+    drawn = {}
+    monkeypatch.setattr(cadkit, "_placed_meshes", lambda version, args: {"strut": types.SimpleNamespace(faces=[0])})
+    monkeypatch.setattr(cadkit, "_shaded", lambda meshes, target, colours=None: drawn.update(colours=colours))
+    monkeypatch.setattr(cadkit, "_parse_sections", lambda text, meshes: [])
+    monkeypatch.setattr(cadkit, "_sections", lambda meshes, specs, target: [])
+    code, _, _ = run(capsys, "views", version)
+    assert code == 0 and (drawn["colours"] or {}).get("strut") == cadkit.PALETTE[1]
+
+
+# A render cycle runs with each stage replaced by a recorder; the fake render makes the next v<N> as render does.
+def _cycle(monkeypatch, codes=None, raises=None, renders=True):
+    calls = []
+
+    def stage(name):
+        def fake(args):
+            calls.append((name, args))
+            if raises and name in raises:
+                raise raises[name]
+            return (codes or {}).get(name, 0)
+
+        return fake
+
+    def render(args):
+        calls.append(("render", args))
+        if raises and "render" in raises:
+            raise raises["render"]
+        design = Path(args.design)
+        version = design / f"v{len(list(design.glob('v*'))) + 1}"
+        if renders:
+            (version / "print").mkdir(parents=True)
+            (version / "report.json").write_text("{}")
+            (version / "print" / "report.json").write_text("{}")
+            print(f"{version.name}: 2/2 bodies rendered in 1.0 s -> {version}")
+        return (codes or {}).get("render", 0)
+
+    monkeypatch.setattr(cadkit, "cmd_render_checked", render)
+    for name, function in (("spec", "cmd_spec"), ("check", "cmd_check_all"), ("views", "cmd_views"), ("print", "cmd_print")):
+        monkeypatch.setattr(cadkit, function, stage(name))
+    return calls
+
+
+def _workspace(tmp_path, *side_files):
+    work = tmp_path / "workspace"
+    work.mkdir(exist_ok=True)
+    (work / "model.scad").write_text("cube(1);")
+    for name in side_files:
+        (work / name).write_text("{}")
+    return work / "model.scad", tmp_path / "outputs" / "design"
+
+
+def test_cycle_runs_render_spec_check_views_print_in_order_on_the_new_version(tmp_path, capsys, monkeypatch):
+    model, design = _workspace(tmp_path, "spec.json", "poses.json")
+    (design / "v1").mkdir(parents=True)
+    (design / "v1" / "report.json").write_text("{}")
+    calls = _cycle(monkeypatch, codes={"spec": 1, "print": 1})
+    argv = ["cycle", model, "--design", design, "--clearance", "0.2", "-D", "w=2", "--jobs", "2", "--sections", "z=5", "--slice", "--load=-5,0,2:3"]
+    code, out, _ = run(capsys, *argv)
+    assert [name for name, _ in calls] == list(cadkit.CYCLE_STAGES) == ["render", "spec", "check", "views", "print"]
+    args = dict(calls)
+    version = str(design.resolve() / "v2")
+    assert args["render"].print_layout and args["render"].design == str(design.resolve()) and args["render"].model == str(model.resolve())
+    assert (args["render"].define, args["render"].jobs, args["render"].clearance, args["render"].timeout) == (["w=2"], 2, 0.2, 600)
+    assert (args["spec"].path, args["spec"].spec) == (version, str(model.parent / "spec.json"))
+    assert args["check"].stability and (args["check"].path, args["check"].poses, args["check"].clearance, args["check"].load) == (version, str(model.parent / "poses.json"), 0.2, ["-5,0,2:3"])
+    assert (args["views"].path, args["views"].sections) == (version, "z=5")
+    assert (args["print"].path, args["print"].slice) == (version + "/print", True)
+    # Every other default is the stage command's own: cycle parses each stage with cadkit's parser.
+    assert (args["print"].bed, args["print"].min_wall, args["check"].load) == ("250x210x220", 0.8, ["-5,0,2:3"])
+    lines = out.splitlines()
+    # The design page reads render's own line from column 0 (ui/library.js); the headers name no path.
+    assert re.search(r"^v2: 2/2 bodies rendered", out, flags=re.MULTILINE)
+    headers = [line for line in lines if line.startswith("-- ")]
+    assert headers == ["-- render", "-- spec (spec.json beside the model)", "-- check (poses.json beside the model)", "-- views", "-- print (the print layout, sliced)"]
+    assert lines[-1] == "cycle v2: render 0, spec 1, check 0, views 0, print 1 -> exit 1" and code == 1
+
+
+@pytest.mark.parametrize(
+    ("codes", "raises", "renders", "line"),
+    [
+        ({"render": 2}, None, True, None),
+        (None, {"render": cadkit.Unusable("openscad is not installed here.")}, False, "  ERROR: openscad is not installed here."),
+        (None, None, False, None),
+    ],
+)
+def test_cycle_stops_after_a_render_that_made_no_usable_version(tmp_path, capsys, monkeypatch, codes, raises, renders, line):
+    model, design = _workspace(tmp_path, "spec.json", "poses.json")
+    calls = _cycle(monkeypatch, codes=codes, raises=raises, renders=renders)
+    code, out, _ = run(capsys, "cycle", model, "--design", design)
+    assert code == 2 and [name for name, _ in calls] == ["render"]
+    assert out.splitlines()[-1] == "cycle: no usable version; nothing else ran"
+    assert line is None or line in out.splitlines()
+
+
+def test_cycle_reports_a_stage_that_could_not_run_and_goes_on(tmp_path, capsys, monkeypatch):
+    model, design = _workspace(tmp_path, "spec.json", "poses.json")
+    calls = _cycle(monkeypatch, raises={"check": cadkit.Unusable("poses.json: pose 1 has no name."), "spec": cadkit.Failed("R1 is not met")})
+    code, out, _ = run(capsys, "cycle", model, "--design", design)
+    assert [name for name, _ in calls] == ["render", "spec", "check", "views", "print"]
+    assert "  ERROR: poses.json: pose 1 has no name." in out.splitlines() and "  FAIL: R1 is not met" in out.splitlines()
+    assert out.splitlines()[-1] == "cycle v1: render 0, spec 1, check 2, views 0, print 0 -> exit 2" and code == 2
+    # A stage that breaks on the model (a traceback on its own) still leaves print and the verdict line.
+    calls = _cycle(monkeypatch, raises={"views": ValueError("no faces to draw")})
+    code, out, _ = run(capsys, "cycle", model, "--design", design)
+    assert [name for name, _ in calls] == ["render", "spec", "check", "views", "print"]
+    assert "  ERROR: views stopped: ValueError: no faces to draw" in out.splitlines()
+    assert out.splitlines()[-1] == "cycle v2: render 0, spec 0, check 0, views 2, print 0 -> exit 2" and code == 2
+
+
+def test_cycle_finds_spec_and_poses_beside_the_model_or_skips_them(tmp_path, capsys, monkeypatch):
+    model, design = _workspace(tmp_path)
+    assert cadkit._side_file(model, "spec.json", None) is None
+    calls = _cycle(monkeypatch)
+    code, out, _ = run(capsys, "cycle", model, "--design", design)
+    assert code == 0 and [name for name, _ in calls] == ["render", "check", "views", "print"]
+    assert dict(calls)["check"].poses is None and dict(calls)["check"].stability
+    assert "-- spec skipped: no spec.json beside the model" in out and "-- check (as modelled: no poses.json beside the model)" in out
+    assert out.splitlines()[-1] == "cycle v1: render 0, spec skipped, check 0, views 0, print 0 -> exit 0"
+    # Given files win over the ones beside the model, which are found once they exist.
+    _workspace(tmp_path, "spec.json", "poses.json")
+    other = tmp_path / "other.json"
+    other.write_text("{}")
+    calls = _cycle(monkeypatch)
+    code, out, _ = run(capsys, "cycle", model, "--design", design, "--spec", other)
+    args = dict(calls)
+    assert (args["spec"].spec, args["check"].poses) == (str(other), str(model.parent / "poses.json"))
+    assert "-- spec (other.json)" in out and out.splitlines()[-1].startswith("cycle v2: ")
+
+
+def _one_body_reports(calls, kills=(), sleep=None, meet=None):
+    """A stand-in for _render_set: one report per call, each body's own; *kills* names the calls that are OOM-killed."""
+    lock = threading.Lock()
+    state = {"now": 0, "peak": 0}
+
+    def fake(exe, flags, source_path, folder, bodies, defines, timeout):
+        with lock:
+            calls.append(list(bodies))
+            state["now"] += 1
+            state["peak"] = max(state["peak"], state["now"])
+            first_two = len(calls) <= 2
+        if meet is not None and first_two:
+            with contextlib.suppress(threading.BrokenBarrierError):
+                meet.wait()
+        if sleep and bodies[0] in sleep:
+            time.sleep(sleep[bodies[0]])
+        with lock:
+            state["now"] -= 1
+        bodies_out = {}
+        for name in bodies or ["part"]:
+            killed = (name, sum(1 for call in calls if name in call)) in kills
+            bodies_out[name] = {"error": cadkit.KILLED, "file": f"{name}.stl"} if killed else {"file": f"{name}.stl", "triangles": 12}
+        return {"model": str(source_path), "defines": defines, "bodies": bodies_out, "warnings": [f"{b}: WARNING w" for b in bodies], "echo": [f"{b}: e" for b in bodies], "seconds": 0.1}
+
+    return fake, state
+
+
+def test_bodies_render_side_by_side_and_merge_in_body_order(tmp_path, monkeypatch):
+    calls = []
+    fake, state = _one_body_reports(calls, sleep={"a": 0.2}, meet=threading.Barrier(2, timeout=10))
+    monkeypatch.setattr(cadkit, "_render_set", fake)
+    report = cadkit._render_bodies("openscad", [], tmp_path / "m.scad", tmp_path, ["a", "b", "c"], ["w=2"], 600, jobs=2)
+    # The first two ran at once, never more than two; a finished first does not reorder the report.
+    assert state["peak"] == 2 and sorted(calls) == [["a"], ["b"], ["c"]]
+    assert list(report["bodies"]) == ["a", "b", "c"] and report["jobs"] == 2 and report["defines"] == ["w=2"]
+    assert report["warnings"] == ["a: WARNING w", "b: WARNING w", "c: WARNING w"] and report["echo"] == ["a: e", "b: e", "c: e"]
+
+
+@pytest.mark.parametrize(("bodies", "jobs"), [(["a", "b", "c"], 1), (["a"], 4), ([], 4)])
+def test_one_job_renders_as_before(tmp_path, monkeypatch, bodies, jobs):
+    calls = []
+    fake, _ = _one_body_reports(calls)
+    monkeypatch.setattr(cadkit, "_render_set", fake)
+    report = cadkit._render_bodies("openscad", [], tmp_path / "m.scad", tmp_path, bodies, [], 600, jobs=jobs)
+    assert calls == [bodies] and "jobs" not in report and list(report["bodies"]) == (bodies or ["part"])
+
+
+def test_a_body_killed_in_parallel_is_rendered_again_alone(tmp_path, monkeypatch):
+    calls = []
+    fake, _ = _one_body_reports(calls, kills={("b", 1)})
+    monkeypatch.setattr(cadkit, "_render_set", fake)
+    report = cadkit._render_bodies("openscad", [], tmp_path / "m.scad", tmp_path, ["a", "b"], [], 600, jobs=2)
+    assert sorted(calls[:2]) == [["a"], ["b"]] and calls[2:] == [["b"]]
+    assert report["bodies"]["b"] == {"file": "b.stl", "triangles": 12}
+    # Killed alone as well: the error says it was memory, and what to do.
+    calls.clear()
+    fake, _ = _one_body_reports(calls, kills={("b", 1), ("b", 2)})
+    monkeypatch.setattr(cadkit, "_render_set", fake)
+    error = cadkit._render_bodies("openscad", [], tmp_path / "m.scad", tmp_path, ["a", "b"], [], 600, jobs=2)["bodies"]["b"]["error"]
+    assert error.startswith(cadkit.KILLED) and "out of memory, even rendering alone" in error and "DEER_FLOW_SANDBOX_MEMORY" in error
+
+
+@pytest.mark.parametrize(("text", "jobs"), [("200000 100000\n", 2), ("150000 100000", 2), ("800000 100000", 4), ("max 100000", 3), (None, 3), ("garbage", 3)])
+def test_the_cpu_budget_follows_the_cgroup_quota(tmp_path, monkeypatch, text, jobs):
+    # The quota first: os.cpu_count() counts the host's CPUs, not the container's.
+    monkeypatch.setattr(os, "sched_getaffinity", lambda pid: {0, 1, 2}, raising=False)
+    cpu_max = tmp_path / "cpu.max"
+    if text is not None:
+        cpu_max.write_text(text)
+    assert cadkit._cpu_budget([], cpu_max) == jobs
+    # Manifold renders are threaded: one body at a time.
+    assert cadkit._cpu_budget(["--backend=manifold"], cpu_max) == 1
+
+
+@pytest.mark.parametrize("text", ["0", "-1", "two", "1.5"])
+def test_jobs_is_a_whole_number_of_one_or_more(capsys, text):
+    with pytest.raises(SystemExit):
+        cadkit.main(["render", "m.scad", "--design", "d", f"--jobs={text}"])
+    assert "a whole number, 1 or more" in capsys.readouterr().err
+
+
+def test_a_render_past_its_timeout_says_how_to_keep_the_feature(tmp_path, numpy_only):
+    # Dropping a fillet or a hole to get under the limit is a different design; the message says how to keep it.
+    slow = tmp_path / "openscad"
+    slow.write_text("#!/bin/sh\nexec sleep 30\n")
+    slow.chmod(0o755)
+    (tmp_path / "m.scad").write_text("cube(1);")
+    report = cadkit._render_set(str(slow), [], tmp_path / "m.scad", tmp_path, ["a"], [], 1)
+    error = report["bodies"]["a"]["error"]
+    assert error.startswith("render took longer than 1 s; keep the feature: render again with a higher --timeout")
+    assert "lower $fn for a draft only" in error and "simplify" not in error
+
+
+@needs_cad
+def test_cycle_checks_a_version_end_to_end(tmp_path, capsys):
+    pytest.importorskip("matplotlib")
+    model, design = _workspace(tmp_path)
+    model.write_text(SLIDER)
+    poses(tmp_path, {"poses": [{"name": "slide", "sweep": {"body": "slider", "direction": [1, 0, 0], "from": 0, "to": 5, "steps": 3}}]})
+    (model.parent / "spec.json").write_text(json.dumps({"requirements": [{"id": "R1", "body": "slider", "size": [10, 10, 10]}]}))
+    code, out, err = run(capsys, "cycle", model, "--design", design)
+    assert code == 0, out + err
+    assert re.search(r"^v1: 2/2 bodies rendered", out, flags=re.MULTILINE)
+    assert "SPEC OK   R1 slider x 10 mm" in out and "PASS: no overlap in any state" in out and "PASS: stands in every state" in out
+    assert "views written" in out and "PASS: prints without supports" in out
+    assert out.splitlines()[-1] == "cycle v1: render 0, spec 0, check 0, views 0, print 0 -> exit 0"
+    for name in ("spec.json", "check.json", "stability.json", "views/shaded.png", "views/sections.png", "print/report.json", "print/print.json"):
+        assert (design / "v1" / name).is_file(), name
+    assert json.loads((design / "v1" / "check.json").read_text())["states"] == 3
+
+
+@needs_cad
+def test_render_with_two_jobs_matches_one_job(tmp_path, capsys):
+    design, code, out, err = render(capsys, tmp_path, TWO_BOXES, "--print-layout", "--jobs", "2")
+    assert code == 0 and out.startswith("v1: 2/2 bodies rendered"), out + err
+    _, code, out, _ = render(capsys, tmp_path, TWO_BOXES, "--print-layout", "--jobs", "1")
+    assert code == 0 and out.startswith("v2: 2/2 bodies rendered")
+    for folder in ("", "print"):
+        two, one = (json.loads((design / version / folder / "report.json").read_text()) for version in ("v1", "v2"))
+        assert two["jobs"] == 2 and "jobs" not in one
+        assert list(two["bodies"]) == list(one["bodies"]) == ["a", "b"]
+        for name in ("a", "b"):
+            keys = ("size_mm", "min_mm", "max_mm", "volume_mm3", "triangles", "shells")
+            assert {k: two["bodies"][name][k] for k in keys} == {k: one["bodies"][name][k] for k in keys}, (folder, name)

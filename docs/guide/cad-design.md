@@ -88,8 +88,10 @@ original. A custom `image:` is never touched.
   [the CAD image](../../backend/docs/CONFIGURATION.md#the-shipped-example-the-cad-image).
 - **Each design's conversation gets its own container**, with the usual
   container-mode limits: 2 GiB of memory by default, an idle timeout, and the
-  shell's own network. A STEP export of a large body can need more memory; set
-  `DEER_FLOW_SANDBOX_MEMORY=4g` in the Gateway's environment.
+  shell's own network. Bodies render side by side, so two renders share those
+  2 GiB; a body the memory cap stops is rendered again alone. A STEP export of
+  a large body, or a model whose bodies run out of memory even alone, can need
+  more; set `DEER_FLOW_SANDBOX_MEMORY=4g` in the Gateway's environment.
 - **Without container mode, the page says so.** When this DeerFlow does not run
   sandbox containers, the page shows a banner with the command above. A design
   run that has no shell is told to give you the same command and stop, so it
@@ -192,11 +194,15 @@ as it was, even when the assistant's answer says it is done. The page says so.
   holds, and asks you to have the assistant render again.
 
 **Where the files must go.** The design's instructions give the assistant the
-whole render command, with absolute paths:
+whole command that checks each change, with absolute paths:
 
 ```bash
-python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py render /mnt/user-data/workspace/design/model.scad --design /mnt/user-data/outputs/design --print-layout
+python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py cycle /mnt/user-data/workspace/design/model.scad --design /mnt/user-data/outputs/design
 ```
+
+It renders the next version with its print layout, then runs the spec, clash
+and tipping, views and print checks on it, each under its own header, and ends
+with one line that gives each stage's result.
 
 Every command the assistant runs starts in `/mnt/user-data/workspace`, so a
 relative path, or the folder names of the skill's and cadkit's own examples
@@ -603,7 +609,7 @@ in place, and every render writes the next folder, `design/v<N>/`:
 | `spec.json` | Each numbered requirement the model was measured against, with OK or FAIL |
 | `stability.json` | Whether the assembly tips over in each pose, with your loads |
 | `section.json`, `orient-<body>.json` | Cut areas, centroids, second moments and holes; ranked ways to lay a body on the bed |
-| `views/shaded*.png`, `views/sections*.png` | The shaded render and the cross-sections |
+| `views/shaded*.png`, `views/sections*.png` | The shaded render, four orthographic views with hidden faces removed, edges drawn and a scale bar, and the cross-sections |
 | `print/` | Every body laid flat for printing: its STLs, `report.json`, `print.json` and the slicer's `print.gcode` |
 | `<body>.step`, `bodies.3mf` | Written on export and read back: one STEP per body and a 3MF of the bodies |
 | `export.json` | What export read back: each STL, STEP and the 3MF against the body it came from |
@@ -620,7 +626,9 @@ only the design owner's own outputs and work while a run is still going.
 
 ## What the checks mean
 
-Every check runs on the model in the container; none of them is a print.
+Every check runs on the model in the container; none of them is a print. The
+assistant runs them as one `cadkit.py cycle` command per version, so each
+change is rendered and checked the same way.
 
 - **Render**: every body renders, is a closed solid and is one piece unless meant
   otherwise; two bodies that overlap where they sit are a clash as modelled. A
@@ -635,8 +643,9 @@ Every check runs on the model in the container; none of them is a print.
   clearance you asked for are marked tight, and the smallest gap is reported.
   The same poses are checked for tipping: the bodies' centre of mass, with the
   loads you named (a tablet on the rest), must stay inside the footprint.
-- **Views**: the sections and the shaded render are for the assistant to look at
-  (when its model reads images) and for you to check by eye.
+- **Views**: the sections and the shaded render (four orthographic views with
+  hidden faces removed, edges drawn and a scale bar) are for the assistant to
+  look at (when its model reads images) and for you to check by eye.
 - **Print**: the print layout sits on the bed with a flat face; overhangs,
   bridges, one-sided ledges, thin walls and bodies close enough to fuse are
   named, the layout must fit the bed, and PrusaSlicer slices it without supports
@@ -673,7 +682,9 @@ OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
 - **OpenSCAD 2021.01 is slow on curves.** The version in the image's Ubuntu
   release renders booleans with CGAL, without the newer Manifold backend, so a
   body with many curved cuts, `minkowski` or a large `hull` can take minutes. A
-  body gets 600 seconds per render.
+  body gets 600 seconds per render, and bodies render side by side, as many at
+  once as the container's CPUs allow (2 by default). A render that runs out of
+  time says to render again with more time, not to drop the feature.
 - **2 GiB of memory by default** for the whole container, as above.
 - **Two font families.** `text()` can draw with DejaVu and Liberation only.
 - **Designs made before this version** keep their conversation, but their

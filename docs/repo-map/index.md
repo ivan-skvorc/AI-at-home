@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 1, "write gate: the agent's own overwrite or str_replace counts as a read (item 79 G3)"
+Synced by change cycle: 2026-12-08, level 1, "CAD fixes D1, E4, G4: depth-buffered views, one cadkit cycle command, bodies rendered side by side"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
