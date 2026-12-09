@@ -87,7 +87,7 @@ measurement.
 |---|---|---|---|
 | A1 | Compaction starts at a share of a large window, not at 32,000 | Config and a pinned test | Landed in part (2026-12-08): stock windows with a source; the rest after a model audit |
 | B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Landed (#200: handles listed once their result leaves the request) |
-| F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Landed (#201: the ceiling field and the `xhigh` mode ladder; #@P04@: the stock Claude contracts) |
+| F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Landed (#201: the ceiling field and the `xhigh` mode ladder; #202: the stock Claude contracts) |
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
 | B2 | A viewed render stays in the conversation | Middleware | Checked in part; the skill's half landed (#195, step 5's sentence), the middleware half not yet |
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
@@ -642,10 +642,10 @@ recorded is the effort sent; a contract whose values include `xhigh` gets the la
 Reasoning `medium`, Pro `high`, Ultra and the modes built on it `xhigh` (`max` by hand
 only), and `effortForSelection` gives a contract model with no remembered effort its
 mode's rung at the seven places a stored effort is resolved. The stock Claude contracts,
-the wizard bundle, the comments and their migration come with the model-bundle PR
-(F7, F8). FORK.md §62.
+the wizard bundle, the comments and their migration came with #202 (F7, F8). FORK.md
+§62.
 
-**Status (2026-12-08):** landed in this PR: the rest. The six stock Claude blocks in
+**Status (2026-12-08):** landed in #202: the rest. The six stock Claude blocks in
 `config.example.yaml` and the `make setup` bundle declare
 `reasoning: {thinking: optional, dialect: anthropic, effort: {path: effort, values: [low,
 medium, high, xhigh, max], aliases: {minimal: low}}}`, with no default, so a caller that
@@ -670,7 +670,7 @@ Reasoning `medium` (`reasoning.test.ts`, and on the wire
 `test_subscription_providers.py`). The Grok half is blocked on a live check of
 api.x.ai: which `reasoning_effort` values grok-4.7 and grok-4.3 accept, if any.
 
-**Status (2026-12-08):** the Claude half landed in this PR with F1's stock contracts: the
+**Status (2026-12-08):** the Claude half landed in #202 with F1's stock contracts: the
 six stock Claude blocks send Flash `low`, Reasoning `medium`, Pro `high` and Ultra `xhigh`
 as `output_config.effort`, where every mode ran at the API default before
 (`test_stock_claude_blocks_send_the_requested_effort`).
@@ -708,7 +708,7 @@ maximum output tokens field is filled in, and thinking "unsupported" for every i
 three Claude 4 and 4.5 ids (`H/config/managed_model_providers.py:39`, `110-112`).
 *Checked; outside the stock config.*
 
-**Status (2026-12-08):** landed in this PR. The six current Claude ids get vision,
+**Status (2026-12-08):** landed in #202. The six current Claude ids get vision,
 `max_tokens` 64,000 (the form's field still wins), adaptive summarized thinking and the
 stock blocks' effort contract. Fable 5.2, Opus 5.5 and Sonnet 5.5 are `required` there,
 because the connection probe forces a tool choice on any model that is not and these
@@ -719,7 +719,7 @@ preset (`test_managed_provider_presets.py`). FORK.md §62.
 **F7. The direct OpenAI key block sends no effort** (`config.example.yaml:853-925`).
 *Checked.*
 
-**Status (2026-12-08):** landed in this PR. The four direct GPT-6 blocks and the
+**Status (2026-12-08):** landed in #202. The four direct GPT-6 blocks and the
 `make setup` bundle carry the Settings → Models preset's contract,
 `_capabilities("openai", id)`: Astra and Sol always reason, at `medium` unless the mode
 picks another effort; Terra and Luna can turn reasoning off, which sends
@@ -737,7 +737,7 @@ earlier in the run stay
 design turn reaches it was not measured. It ties to F1: the bundled reference asks for at
 least 64,000 at the two highest effort levels.
 
-**Status (2026-12-08):** landed in this PR for the six direct Claude blocks only: their
+**Status (2026-12-08):** landed in #202 for the six direct Claude blocks only: their
 `max_tokens` is 64,000 in `config.example.yaml`, the `make setup` bundle and the managed
 Claude presets, since they now take `xhigh` and `max`. Migration 82 moves a block that
 still holds the shipped 32,000; a limit the operator chose stays. The other stock blocks
