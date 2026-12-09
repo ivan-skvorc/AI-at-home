@@ -9,6 +9,7 @@ from langchain_core.messages.content import create_file_block, create_image_bloc
 from deerflow.agents.thread_state import merge_tool_artifacts
 from deerflow.tools.artifact_registry import (
     _detect_refs_in_text,
+    artifacts_out_of_view,
     extract_artifacts_from_result,
     generate_handle,
 )
@@ -916,3 +917,63 @@ def test_raw_json_text_preserves_a_quoted_sandbox_path(text_block):
 
     assert [entry["real_ref"] for entry in entries] == [path]
     assert entries[0]["display_name"] == "quarterly report.pdf"
+
+
+# The registry lists only what the model cannot read in the request (roadmap
+# item 79, B1): a handle printed by a result still in view would change the
+# durable-context message at the front after every render.
+_RENDER = "/mnt/user-data/outputs/design/v1"
+
+
+def _rendered(content, call_id: str = "call-render") -> ToolMessage:
+    return ToolMessage(content=content, tool_call_id=call_id, name="bash", id=f"msg-{call_id}")
+
+
+def test_an_entry_is_listed_only_once_its_result_leaves_the_request():
+    result = _rendered(f"v1: 1/1 bodies rendered in 0.1 s -> {_RENDER}")
+    entries = extract_artifacts_from_result(result, thread_id="t")
+    assert [entry["real_ref"] for entry in entries] == [_RENDER]
+
+    assert artifacts_out_of_view(entries, [result]) == []
+    # Compaction removed the result: the handle is the only way back to the path.
+    assert artifacts_out_of_view(entries, []) == entries
+
+
+def test_the_text_blocks_of_a_list_result_are_what_the_model_reads():
+    result = _rendered([{"type": "text", "text": "rendered"}, {"type": "text", "text": f"-> {_RENDER}"}])
+    entries = extract_artifacts_from_result(result, thread_id="t")
+
+    assert artifacts_out_of_view(entries, [result]) == []
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param(ToolMessage(content="Saved successfully", tool_call_id="call-render", name="export", artifact={"structured_content": {"file": _RENDER}}), id="structured-content"),
+        pytest.param(_rendered([{"type": "text", "text": "rendered"}, {"type": "image", "url": f"{_RENDER}/front.png"}]), id="image-block"),
+        pytest.param(ToolMessage(content="1 link", tool_call_id="call-render", name="mcp", artifact={"resource_links": [{"name": "model", "uri": f"{_RENDER}/model.stl"}]}), id="resource-link"),
+    ],
+)
+def test_a_reference_the_result_text_does_not_print_stays_listed(result):
+    entries = extract_artifacts_from_result(result, thread_id="t")
+    assert entries
+
+    assert artifacts_out_of_view(entries, [result]) == entries
+
+
+def test_only_the_entrys_own_result_puts_it_in_view():
+    entry = extract_artifacts_from_result(_rendered(f"-> {_RENDER}"), thread_id="t")[0]
+    other = _rendered(f"ls: {_RENDER}", call_id="call-ls")
+
+    assert artifacts_out_of_view([entry], [other]) == [entry]
+
+
+@pytest.mark.parametrize("tool_call_id", ["", None], ids=["empty", "legacy"])
+def test_an_entry_without_a_call_id_stays_listed(tool_call_id):
+    entry = {**_entry("art_00000001", 1), "real_ref": _RENDER}
+    if tool_call_id is None:
+        del entry["tool_call_id"]
+    else:
+        entry["tool_call_id"] = tool_call_id
+
+    assert artifacts_out_of_view([entry], [_rendered(f"-> {_RENDER}", call_id="")]) == [entry]

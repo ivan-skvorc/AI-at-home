@@ -12,8 +12,9 @@ converts it to a file format. Its parts:
   message added. Compaction, a new date reminder, a system text that grew (the
   host adds its tool-result note once a request holds a tool result), the
   host's durable-context message changing (it lists the skills the model read
-  and the files tool output named, so it appears after the skill read and
-  changes after each render) or a message the host adds for one request (the
+  and the files named by tool output no longer in the request, so it appears
+  after the skill read and changes at compaction, not at a render, whose
+  result shows its own folder) or a message the host adds for one request (the
   images a view_image call loaded, a loop or budget warning) start the next
   one. So every trainable turn of a segment comes after its last user message,
   where Qwen-style chat templates write reasoning. Its ``messages`` are the
@@ -340,8 +341,8 @@ def _link(first: Mapping[str, Any], previous: Mapping[str, Any], bodies: Mapping
     them is history a compaction summarized away, as when the kept tail starts
     at that very answer behind the rescued prompt. The host's durable-context
     message is left out on both sides: it is rebuilt for every request,
-    appears once a skill is read and changes whenever tool output names a new
-    file (and holds the compaction's summary).
+    appears once a skill is read and changes when a file tool output named
+    leaves the request (and holds the compaction's summary).
     """
     answer = bodies[previous["response_sha"]]
     answer_id = answer.get("id") if isinstance(answer, Mapping) else None

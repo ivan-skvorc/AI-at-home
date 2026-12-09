@@ -620,8 +620,10 @@ async def test_the_hosts_durable_context_does_not_end_the_conversation(designs, 
     Once the skill is read the host puts its durable-context message at the
     head of every request and adds two passages to the system text at once
     (the tool-result note before the date, its authority contract at the
-    end); each render's output path adds a handle to that message. None of
-    this is the conversation: every segment after the first continues it.
+    end); here each render's output path adds a handle to that message, as the
+    host did before it listed only handles out of view (roadmap item 79, B1),
+    and a delegation or a used handle still can. None of this is the
+    conversation: every segment after the first continues it.
     """
     design = await logged()
     wrapper, _ = recorder(designs)

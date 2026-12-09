@@ -14,6 +14,7 @@ from langgraph.types import Command
 
 from deerflow.agents import thread_state as thread_state_module
 from deerflow.agents.lead_agent import agent as lead_agent_module
+from deerflow.agents.middlewares.artifact_capture_middleware import ArtifactCaptureMiddleware
 from deerflow.agents.middlewares.durable_context_middleware import DurableContextMiddleware
 from deerflow.agents.middlewares.subagent_limit_middleware import SubagentLimitMiddleware
 from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware
@@ -1727,6 +1728,62 @@ class TestArtifactRegistryProjection:
 
         data = [message for message in model.received[-1] if isinstance(message, HumanMessage) and message.additional_kwargs.get("durable_context_data")]
         assert all("art_a1b2c3d4" not in message.content for message in data)
+
+
+_RENDER_PATH = "/mnt/user-data/outputs/design/v1"
+
+
+@tool("bash", parse_docstring=True)
+def fake_render(command: str) -> str:
+    """Run a render.
+
+    Args:
+        command: the command to run.
+    """
+    return f"v1: 1/1 bodies rendered in 0.1 s -> {_RENDER_PATH}"
+
+
+class TestTheFrontStaysWhileAResultIsInView:
+    """The durable message lists only handles the model cannot read (roadmap item 79, B1).
+
+    It sits right after the system prompt, so every change to it drops Claude's
+    preserved thinking of the turns before and empties a cached prefix. A
+    render's result prints its path, so listing that path again changed the
+    message after every render for nothing.
+    """
+
+    def test_a_result_that_prints_its_path_leaves_the_message_byte_identical(self):
+        model = RecordingFakeModel(
+            responses=[
+                AIMessage(content="", tool_calls=[{"name": "bash", "args": {"command": "render"}, "id": "call_render", "type": "tool_call"}]),
+                AIMessage(content="v1 is done."),
+            ]
+        )
+        agent = create_agent(model=model, tools=[fake_render], middleware=[DurableContextMiddleware(), ArtifactCaptureMiddleware()], state_schema=ThreadState, checkpointer=InMemorySaver())
+        config = {"configurable": {"thread_id": "stable-front"}}
+
+        result = agent.invoke({"messages": [HumanMessage(content="Render it.")], "summary_text": "A 30 mm plate was asked for."}, config, context={"thread_id": "stable-front"})
+
+        assert [entry["real_ref"] for entry in result["tool_artifacts"]] == [_RENDER_PATH], "the render was not captured"
+        before, after = (_goal_data_messages(received) for received in model.received)
+        assert len(before) == len(after) == 1
+        assert after[0].content == before[0].content
+        assert after[0].additional_kwargs == before[0].additional_kwargs
+
+    def test_a_handle_whose_result_was_compacted_away_is_listed(self):
+        entry = TestArtifactRegistryProjection()._artifact_entry()
+        shown = ToolMessage(content=f"Wrote {entry['real_ref']}", tool_call_id=entry["tool_call_id"], name="mcp_server_analyze")
+        call = AIMessage(content="", tool_calls=[{"name": "mcp_server_analyze", "args": {}, "id": entry["tool_call_id"], "type": "tool_call"}])
+
+        def data(messages: list) -> str:
+            model = RecordingFakeModel(responses=[AIMessage(content="ok")])
+            agent = create_agent(model=model, tools=[], middleware=[DurableContextMiddleware()], state_schema=ThreadState)
+            agent.invoke({"messages": messages, "summary_text": "Earlier: an analysis report.", "tool_artifacts": [entry]})
+            (message,) = _goal_data_messages(model.received[-1])
+            return message.content
+
+        assert entry["handle"] not in data([HumanMessage(content="Analyze."), call, shown])
+        assert entry["handle"] in data([HumanMessage(content="Continue.")])
 
 
 def test_artifact_projection_coexists_with_task_notes_and_summary():

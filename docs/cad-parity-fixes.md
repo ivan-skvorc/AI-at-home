@@ -86,7 +86,7 @@ measurement.
 | # | Fix | Size | Status |
 |---|---|---|---|
 | A1 | Compaction starts at a share of a large window, not at 32,000 | Config and a pinned test | Landed in part (2026-12-08): stock windows with a source; the rest after a model audit |
-| B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Checked in part |
+| B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Landed (#200: handles listed once their result leaves the request) |
 | F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Checked |
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
 | B2 | A viewed render stays in the conversation | Middleware | Checked in part; the skill's half landed (#195, step 5's sentence), the middleware half not yet |
@@ -283,6 +283,17 @@ its reasoning as encrypted items (`H/models/subscription_providers.py:76-81`, `1
 and is unaffected too. The roadmap's note under *Suggested order for 70–75* says a stable,
 cacheable prefix already ships. That holds for the system prompt; the message placed right
 after it is the part that changes, and that note is corrected when this lands.
+
+**Status (2026-12-08):** landed in #200, by neither fix proposed above: appending inside
+the front message still changes its bytes, and a tail block rebuilt per request is in every
+turn's prefix and gone from the next request. The registry now lists only handles whose
+reference no tool result in the request shows (`artifacts_out_of_view`), so a render, a
+views result or a skill-page read leaves the message unchanged until compaction removes the
+result; structured-only references are listed at once, as before. The other sources that
+still change the front (compaction, a skill read, goal, task-note and ledger changes, a
+listed handle's first use, the one-time system passages, request-only reminders at the
+tail) are unchanged. Shown offline through the guarded Anthropic client; no live run. The
+roadmap note is corrected. FORK.md §62.
 
 **B2. A viewed render stays in the conversation.** *Checked in part.* `view_image` stores
 only metadata and returns "Successfully read image"

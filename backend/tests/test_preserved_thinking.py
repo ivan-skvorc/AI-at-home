@@ -9,8 +9,14 @@ import json
 
 import httpx
 import pytest
+from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import tool
+from langgraph.checkpoint.memory import InMemorySaver
 
+from deerflow.agents.middlewares.artifact_capture_middleware import ArtifactCaptureMiddleware
+from deerflow.agents.middlewares.durable_context_middleware import DurableContextMiddleware
+from deerflow.agents.thread_state import ThreadState
 from deerflow.models.preserved_thinking import BINDING_BETA, RECORD_KEY, GuardedChatAnthropic, has_preserved_thinking
 
 THINKING = {"type": "adaptive", "display": "summarized"}
@@ -103,6 +109,32 @@ def test_the_newest_valid_run_is_kept_after_a_change():
 
     # sig1 is still bound to "context v1"; sig2 was produced without it and stays valid.
     assert _sent_thinking(endpoint.bodies[2]) == ["sig2"]
+
+
+def test_a_render_that_prints_its_path_keeps_the_earlier_thinking():
+    """Through the durable-context and artifact-capture middlewares (roadmap item 79, B1).
+
+    Each render prints its output path. The artifact registry used to list
+    that path in the durable message at the front of the request, so every
+    render changed the prefix and the guard left out all earlier thinking.
+    """
+    versions = iter(("v1", "v2"))
+
+    @tool("lookup")
+    def render() -> str:
+        """Render the next version."""
+        return f"rendered -> /mnt/user-data/outputs/{next(versions)}/x.png"
+
+    final = {**_answer("sig3", "unused"), "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"}
+    endpoint = _Anthropic(_ok("sig1", "toolu_1"), _ok("sig2", "toolu_2"), httpx.Response(200, json=final))
+    agent = create_agent(model=_model(endpoint), tools=[render], middleware=[DurableContextMiddleware(), ArtifactCaptureMiddleware()], state_schema=ThreadState, checkpointer=InMemorySaver())
+
+    result = agent.invoke({"messages": [HumanMessage("Render it twice.")]}, {"configurable": {"thread_id": "renders"}}, context={"thread_id": "renders"})
+
+    assert len(endpoint.bodies) == 3
+    assert [entry["real_ref"] for entry in result["tool_artifacts"]] == ["/mnt/user-data/outputs/v1/x.png", "/mnt/user-data/outputs/v2/x.png"]
+    assert _sent_thinking(endpoint.bodies[1]) == ["sig1"]
+    assert _sent_thinking(endpoint.bodies[2]) == ["sig1", "sig2"]
 
 
 def test_a_model_without_preserved_thinking_is_left_alone():

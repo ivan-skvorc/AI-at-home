@@ -501,8 +501,9 @@ will run without it), and shows an image as `[image]`.
   result (from a design's first run's second call on); once the model has read
   a skill (the design brief's first step), it puts its durable-context message
   at the head of every request, a hidden user message listing the skills read
-  and the files tool output named, so it changes after each render, and adds a
-  passage about it at the end of the system prompt; it adds the images a
+  and the files named by tool output no longer in the request (a render's
+  result shows its own folder, so a render leaves the message as it was), and
+  adds a passage about it at the end of the system prompt; it adds the images a
   `view_image` call loaded or a loop or budget warning for one request only;
   and compaction rewrites the context. So every trained
   turn of a line comes after the line's last user message, where Qwen-style

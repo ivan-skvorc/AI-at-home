@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 2, "CAD fixes G2, G5, A6, E7, F3, F4, G1: design runs never plan, the brief names str_replace and spec.json, a new design does not start in Flash, the log records the effort sent"
+Synced by change cycle: 2026-12-08, level 1, "item 79 stable front: the durable-context message lists an artifact handle only once its result leaves the request, so Claude keeps its thinking across renders"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
