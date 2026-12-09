@@ -409,10 +409,10 @@ def test_a_detailed_cad_design_run_fits_in_every_mode(stock_config, mode):
     Known gap, measured here and reported: in container mode a Double Plus
     Ultracode design run with the workflows options is over the allowance
     already without the note (the design brief plus bash's schema on top of the
-    Ultracode brief): 12,036 tokens on 2026-12-08. That is the brief's cost, not
+    Ultracode brief): 12,028 tokens on 2026-12-09. That is the brief's cost, not
     the log's, so this test pins the log's share there (none) and the fit in
     every other mode. Ultracode fits since design runs stopped running in plan
-    mode (item 79 G5: 12,208 to 11,911 tokens, with that day's longer brief).
+    mode (item 79 G5: 12,208 to 11,903 tokens, with that day's longer brief).
     """
     from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER
 

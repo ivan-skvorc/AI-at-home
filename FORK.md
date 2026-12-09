@@ -7270,7 +7270,7 @@ code runs **never in the Gateway, and only in the per-thread container**.
   shows Pro or Ultra; on the Designs page Pro now differs from Reasoning only
   by its default effort until F2. Core does not change, and chats keep plan
   mode. Every Pro, Ultra and Ultracode design run's fixed request is 335
-  tokens smaller (Pro 8,123 to 7,788 on the stock config with that day's
+  tokens smaller (Pro 8,115 to 7,780 on the stock config with that day's
   brief), and each turn 2 steps shorter. Rejected: waiting for item 69's
   bench, since the page cannot show the list either way. Pinned by the
   package's `test_actions.py::test_a_design_run_never_runs_in_plan_mode`,
@@ -7718,10 +7718,10 @@ name that tool although the provider was not sent it; the fix belongs in the
 anchors of `extensions/stack.py` or that middleware's position. A newest-history
 load walks back at most 10 pages (1,000 messages) to meet the rows shown, and
 the per-design history cache is in memory only. In container mode, a design run in Double Plus Ultracode
-with the workflows options the page forwards measures 12,036 fixed tokens
-against the 12,000 allowance (2026-12-08, with item 79's brief and no plan
-mode; before those it measured 12,334, and Plus Ultracode 12,208, which now
-measures 11,911 and fits); this predates the log (the first budget
+with the workflows options the page forwards measures 12,028 fixed tokens
+against the 12,000 allowance (2026-12-09, with item 79's brief, its shorter
+edit-tool descriptions and no plan mode; before those it measured 12,334, and
+Plus Ultracode 12,208, which now measures 11,903 and fits); this predates the log (the first budget
 test built the run without the Ultracode brief and without `bash`), the log
 adds nothing there, and closing it is the owner's choice: a shorter brief on
 Ultracode design runs, a shorter Ultracode brief or a larger allowance. The

@@ -758,8 +758,8 @@ design run here was not tested.
 **Status (2026-12-08):** landed in this PR: `design_run_context` sets `is_plan_mode` False
 on every design run, so Pro, Ultra and the Ultracode modes lose `write_todos` and its
 reminders there (335 tokens a request and 2 steps a turn fewer); a Plus Ultracode design
-run in container mode now fits the 12,000 allowance (11,911), and Double Plus is still 36
-over (12,036). H2 then concerns chats only.
+run in container mode now fits the 12,000 allowance (11,903), and Double Plus is still 28
+over (12,028). H2 then concerns chats only.
 
 ## H. Asking the user
 
