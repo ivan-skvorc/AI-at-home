@@ -204,8 +204,8 @@ export function ModelDisplayName({
 
 /**
  * One model's row in the open picker: **provider, then name, then the price
- * pinned to the right edge**, with the model id, its weights, and its context
- * window on a second line.
+ * pinned to the right edge**, with the model id, its weights, its context
+ * window, and whether it reads images on a second line.
  *
  * The row used to be a single flowing string — `Claude Sonnet 5 (Anthropic)
  * ($3/15)` — so the one number worth comparing across a couple of dozen models
@@ -269,10 +269,17 @@ export function ModelPickerRow({
         )}
       </ModelSelectorName>
       <span
-        className="text-muted-foreground truncate text-[10px]"
+        className="text-muted-foreground flex min-w-0 text-[10px]"
         title={t.inputBox.modelMetaTitle}
       >
-        {meta}
+        <span className="min-w-0 truncate">{meta}</span>
+        {/* Its own shrink-0 span: a long id truncates, the image mark stays. */}
+        {parts.vision && (
+          <span className="shrink-0 whitespace-pre" data-model-vision="">
+            {meta ? " · " : ""}
+            {t.inputBox.modelVisionLabel}
+          </span>
+        )}
       </span>
     </div>
   );

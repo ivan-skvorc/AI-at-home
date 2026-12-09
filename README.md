@@ -70,7 +70,7 @@
 > - 🧩 **Per-thread subagent model** — in Ultra mode, route `task` subagents to a cheaper or local model (defaults to "Follow lead").
 > - 🪃 **Model fallback chains** — a retryable failure (daemon down, context overflow, no tool support, provider 5xx) degrades to the next model you listed. Cancels, spend caps and guardrail refusals never fall back.
 > - 📜 **The system prompt is visible and editable** — Settings → System prompt shows the template in force, an Edit tab, and a Preview with every placeholder filled in. Saved beside your other state, applied with no restart, admin-gated. The built-in prompt answers **overview-first** in every mode — the result, then detail only when you ask — and puts every command in its own copy-pasteable block.
-> - 🔃 **A sortable, grouped model picker on every screen that picks a model** — sort by name or price, group by provider, search, with prices as one right-aligned column and a local model's weights and context window under its id. Remembered per browser and shared across all of them.
+> - 🔃 **A sortable, grouped model picker on every screen that picks a model** — sort by name or price, group by provider, search, with prices as one right-aligned column, and under its id a local model's weights and context window and *reads images* on a model that can look at an image. Remembered per browser and shared across all of them.
 > - 🎙️ **Dictation that stops shipping your voice to Google** — Chrome's on-device recognition first, then a Whisper-compatible service on **your** machine. The vendor cloud is `voice.allow_cloud_fallback: true`, off by default.
 >
 > **Keeping it healthy**

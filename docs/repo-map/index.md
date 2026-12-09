@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 1, "CAD fixes E5, E6, C3, C4, B2 (skill half): the first version before any question, a rounded-edge idiom and tray, the cuts as numbers for every model"
+Synced by change cycle: 2026-12-08, level 1, "model pickers mark the models that read images (roadmap item 79, C5)"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

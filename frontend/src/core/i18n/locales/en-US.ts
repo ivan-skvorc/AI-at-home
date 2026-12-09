@@ -708,7 +708,8 @@ export const enUS: Translations = {
     groupByProvider: "Group by provider",
     modelProviderOther: "Other",
     modelContextSuffix: "ctx",
-    modelMetaTitle: "Model id · weights on disk · context window",
+    modelMetaTitle: "Model id · weights on disk · context window · image input",
+    modelVisionLabel: "reads images",
     reasoningEffortXhigh: "Extra High",
     reasoningEffortXhighDescription:
       "Extended deduction beyond High; slowest, most thorough",

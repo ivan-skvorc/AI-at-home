@@ -439,11 +439,13 @@ export interface ModelRowParts {
   size: string | null;
   /** Context window, e.g. `32K`. Null when the deployment configured none. */
   contextWindow: string | null;
+  /** The model takes image input. False when the flag is false or absent. */
+  vision: boolean;
 }
 
 export type RowModel = Pick<
   Model,
-  "display_name" | "price" | "size_bytes" | "context_window"
+  "display_name" | "price" | "size_bytes" | "context_window" | "supports_vision"
 >;
 
 /**
@@ -479,6 +481,7 @@ export function modelRowParts(model: RowModel): ModelRowParts {
     price: structured.length > 0 ? structured : legacy,
     size: formatModelSize(model.size_bytes),
     contextWindow: formatContextWindow(model.context_window),
+    vision: model.supports_vision === true,
   };
 }
 

@@ -44,7 +44,9 @@ rs.mock("@/core/i18n/hooks", () => ({
         groupByProvider: "Group by provider",
         modelProviderOther: "Other",
         modelContextSuffix: "ctx",
-        modelMetaTitle: "Model id · weights on disk · context window",
+        modelMetaTitle:
+          "Model id · weights on disk · context window · image input",
+        modelVisionLabel: "reads images",
       },
     },
     changeLocale: rs.fn(),
@@ -80,6 +82,7 @@ const MODELS: Model[] = [
     name: "zeta",
     display_name: "Zeta ($5/25) (Anthropic)",
     price: { currency: "USD", input: 5, output: 25 },
+    supports_vision: true,
   }),
   model({
     name: "alpha",
@@ -248,4 +251,23 @@ test("a local model shows its weights and context window beside the model id", (
   // A hosted model has neither, and shows the id alone rather than empty slots.
   expect(row("zeta").textContent).toContain("zeta");
   expect(row("zeta").textContent).not.toContain("GiB");
+});
+
+test("a model that reads images says so on its second line", () => {
+  open();
+  // Only a model that takes image input is offered `view_image`, so only it
+  // can look at a render. The mark is what tells the two apart in the list.
+  expect(row("zeta").textContent).toContain("zeta · reads images");
+  // A model without the flag shows nothing rather than a "no" label, the same
+  // as a hosted model's missing weights and window.
+  expect(row("alpha").textContent).not.toContain("reads images");
+  expect(row("mid").textContent).not.toContain("reads images");
+});
+
+test("the image mark sits outside the truncating id, so a long id cannot hide it", () => {
+  open();
+  const mark = row("zeta").querySelector("[data-model-vision]");
+  expect(mark?.textContent).toBe(" · reads images");
+  expect(mark?.className).toContain("shrink-0");
+  expect(mark?.closest(".truncate")).toBeNull();
 });

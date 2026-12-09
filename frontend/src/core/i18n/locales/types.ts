@@ -605,6 +605,7 @@ export interface Translations {
     modelProviderOther: string;
     modelContextSuffix: string;
     modelMetaTitle: string;
+    modelVisionLabel: string;
     reasoningEffortXhigh: string;
     reasoningEffortXhighDescription: string;
     reasoningEffortMax: string;

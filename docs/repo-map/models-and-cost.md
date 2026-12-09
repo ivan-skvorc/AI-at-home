@@ -109,7 +109,7 @@ External: LLM provider APIs
 Tests: backend/tests/test_model_factory.py, backend/tests/test_managed_models.py, backend/tests/test_claude_provider_thinking.py, backend/tests/test_preserved_thinking.py, backend/tests/test_patched_openai.py, backend/tests/test_vllm_provider.py, frontend/tests/unit/core/models/api.test.ts, frontend/tests/e2e/model-management.spec.ts
 
 ### Sortable model picker
-What: every screen that picks a model uses one picker: sort by name or price, group by provider, search, prices in one column and a local model's weights and window under its id.
+What: every screen that picks a model uses one picker: sort by name or price, group by provider, search, prices in one column, and under its id a local model's weights and window and "reads images" on a model with vision.
 Entry points: composer model picker, every settings model dropdown
 Files: frontend/src/components/workspace/model-select.tsx, frontend/src/components/workspace/model-picker-content.tsx, frontend/src/components/workspace/model-picker-controls.tsx, frontend/src/components/ai-elements/model-selector.tsx, frontend/src/core/models/sorting.ts, frontend/src/core/models/favorites.ts, backend/packages/harness/deerflow/pricing.py
 Data: per-browser picker preferences
