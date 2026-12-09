@@ -423,6 +423,21 @@ effort uses `medium`. Generic `minimal` maps to `low`. Image input is enabled.
 Explicit capability overrides remain supported; routing stays provider-owned.
 Unknown IDs, older OpenAI presets and custom endpoints keep their existing
 behavior. See OpenAI's [GPT-6 protocol and parameter guide](https://developers.openai.com/api/docs/guides/latest-model).
+The direct GPT-6 key blocks in `config.example.yaml` declare the same contract.
+
+The `anthropic` preset recognizes the exact IDs `claude-fable-5-2`,
+`claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-sonnet-5` and
+`claude-haiku-5-5`, the six stock key blocks. They get image input, a
+64,000-token output limit (the profile's own maximum output tokens still win),
+adaptive thinking with summarized display, and the stock blocks' effort contract:
+`low`, `medium`, `high`, `xhigh` and `max`, sent as `output_config.effort`, no
+default (a caller that chooses no effort sends none and the API default applies),
+and generic `minimal` mapped to `low`. Fable 5.2, Opus 5.5 and Sonnet 5.5 require
+thinking: they reject disabled thinking and a forced tool choice, so their
+connection probe lets the model choose. Opus 5, Sonnet 5 and Haiku 5.5 can turn
+thinking off; Opus 5 and Haiku 5.5 then send at most `high`, the highest effort
+they accept without thinking. The Claude 4 and 4.5 IDs keep their budget-thinking
+preset, and other IDs get the provider's 4096-token default and no thinking.
 
 The `moonshot-cn` preset recognizes the exact IDs `kimi-k3.1-pro` and
 `kimi-k3.1-pro-highspeed`. Both require thinking, preserve reasoning history,
@@ -471,7 +486,8 @@ endpoint or infer DeepSeek capabilities for those vendors. MiniMax keeps its
 existing adapter for reasoning fields and user-message name normalization and
 uses its documented `max_tokens` wire parameter. MiniMax defaults to temperature
 1.0; Anthropic has a default output budget of 4096 because Messages requires an
-output cap. These request defaults are separate from model capability rules.
+output cap, which the current Claude IDs above raise to 64,000. These request
+defaults are separate from model capability rules.
 
 To add a preset, append a stable ID and verified endpoint, adapter, protocol,
 authentication/SDK parameter mapping and required request defaults to `PROVIDERS`.

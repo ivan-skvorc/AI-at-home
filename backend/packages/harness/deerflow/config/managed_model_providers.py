@@ -14,6 +14,11 @@ _DEEPSEEK = "deerflow.models.patched_deepseek:PatchedChatDeepSeek"
 _MINIMAX = "deerflow.models.patched_minimax:PatchedChatMiniMax"
 _STEPFUN = "deerflow.models.patched_stepfun:PatchedChatStepFun"
 MOONSHOT_K31_MODELS = frozenset({"kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"})
+# Current Claude ids with adaptive thinking and five effort levels. The first
+# three reject `thinking: {type: disabled}` and a forced tool choice; Opus 5 and
+# Haiku 5.5 accept disabled thinking only at effort `high` or below.
+ANTHROPIC_ALWAYS_ON_THINKING_MODELS = frozenset({"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"})
+ANTHROPIC_ADAPTIVE_MODELS = ANTHROPIC_ALWAYS_ON_THINKING_MODELS | {"claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5"}
 OPENAI_GPT6_MODELS = frozenset({"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"})
 
 
@@ -107,6 +112,23 @@ def _capabilities(provider: str, model: str) -> dict[str, Any]:
             result["when_thinking_disabled"] = {"reasoning_effort": "none"}
     elif provider == "openai" and model in {"gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano"}:
         result["supports_vision"] = True
+    elif provider == "anthropic" and model in ANTHROPIC_ADAPTIVE_MODELS:
+        # The direct key blocks' contract (config.example.yaml), with one
+        # difference: the always-on three are `required`, because the connection
+        # probe forces a tool choice for any model that is not, and they reject
+        # it. 64,000 output tokens is the room Anthropic asks for at xhigh and max.
+        effort: dict[str, Any] = {"values": ["low", "medium", "high", "xhigh", "max"], "aliases": {"minimal": "low"}, "path": "effort"}
+        required = model in ANTHROPIC_ALWAYS_ON_THINKING_MODELS
+        result.update(
+            supports_vision=True,
+            max_tokens=64000,
+            reasoning={"thinking": "required" if required else "optional", "dialect": "anthropic", "effort": effort},
+            when_thinking_enabled={"thinking": {"type": "adaptive", "display": "summarized"}},
+        )
+        if not required:
+            result["when_thinking_disabled"] = {"thinking": {"type": "disabled"}}
+        if model in {"claude-opus-5", "claude-haiku-5-5"}:
+            effort["max_without_thinking"] = "high"
     elif provider == "anthropic" and model in {"claude-sonnet-4-20250514", "claude-opus-4-20250514", "claude-sonnet-4-5-20250929"}:
         result.update(
             supports_vision=True, reasoning={"thinking": "optional", "dialect": "anthropic"}, when_thinking_enabled={"thinking": {"type": "enabled", "budget_tokens": 1024}}, when_thinking_disabled={"thinking": {"type": "disabled"}}

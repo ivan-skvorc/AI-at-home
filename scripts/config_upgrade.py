@@ -442,6 +442,293 @@ def raise_stock_compaction(raw_text: str) -> tuple[str, list[str]]:
     return migrated, changes
 
 
+# The stock model blocks are sent an effort (roadmap item 79, F1, F7, F8). The
+# six direct Claude blocks and the four direct GPT-6 blocks shipped with no
+# `reasoning:` contract, so a mode's effort never reached the API, and the
+# Claude blocks kept 32,000 output tokens where Anthropic asks for 64,000 at
+# `xhigh` and `max`. A dict merge never enters `models:`, so migration 82
+# inserts the contract lines into each block that still holds the shipped
+# thinking setup and no effort setting of its own, active or commented between
+# the key-sync markers, and leaves every other line and comment where it was.
+_ANTHROPIC_CHAT = "langchain_anthropic:ChatAnthropic"
+_OPENAI_CHAT = "langchain_openai:ChatOpenAI"
+_OPENAI_BASE_URL = "https://api.openai.com/v1"
+_ALWAYS_ON_CLAUDE = frozenset({"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"})
+_STOCK_CLAUDE = _ALWAYS_ON_CLAUDE | {"claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5"}
+_CEILING_CLAUDE = frozenset({"claude-opus-5", "claude-haiku-5-5"})
+_ALWAYS_REASONING_GPT6 = frozenset({"gpt-6.2-astra", "gpt-6.2-sol"})
+_STOCK_GPT6 = _ALWAYS_REASONING_GPT6 | {"gpt-6.1-terra", "gpt-6-luna"}
+_ADAPTIVE_THINKING = {"thinking": {"type": "adaptive", "display": "summarized"}}
+_OWN_EFFORT_KEYS = ("reasoning", "supports_reasoning_effort", "reasoning_effort", "effort", "output_config", "thinking")
+_CLAUDE_OLD_MAX_TOKENS = 32000
+_CLAUDE_NEW_MAX_TOKENS = 64000
+_CLAUDE_CONTRACT = (
+    "reasoning:",
+    "  thinking: optional",
+    "  dialect: anthropic",
+    "  effort:",
+    "    path: effort",
+    "    values: [low, medium, high, xhigh, max]",
+    "    aliases: {minimal: low}",
+)
+_CLAUDE_CEILING = ("    max_without_thinking: high   # disabled thinking is accepted only at high or below",)
+_GPT6_ALWAYS_CONTRACT = (
+    "reasoning:",
+    "  thinking: required",
+    "  dialect: none",
+    "  effort:",
+    "    values: [low, medium, high, xhigh, max]",
+    "    default: medium",
+    "    aliases: {minimal: low}",
+)
+_GPT6_OPTIONAL_CONTRACT = (
+    "reasoning:",
+    "  thinking: optional",
+    "  dialect: none",
+    "  effort:",
+    "    values: [none, low, medium, high, xhigh, max]",
+    "    aliases: {minimal: low}",
+    "when_thinking_enabled:",
+    "  reasoning_effort: medium",
+    "when_thinking_disabled:",
+    "  reasoning_effort: none",
+)
+_CLAUDE_OLD_DISABLED_COMMENTS = (
+    "# accepted at effort <= high; DeerFlow sends no effort param, so the API default (high) applies",
+    "# accepted at effort <= high; DeerFlow sends no effort param, so the API default (medium) applies",
+)
+_CLAUDE_NEW_DISABLED_COMMENT = "# accepted at effort <= high; max_without_thinking lowers xhigh and max to high"
+# The example's prose above the anthropic key block, before and after.
+_CLAUDE_OLD_NOTE = """\
+  # Opus 5 / Haiku 5.5 note: they accept `thinking: {type: disabled}` only at reasoning effort
+  # `high` or below (400 at `xhigh`/`max`). DeerFlow never sends an effort /
+  # `output_config` parameter to ChatAnthropic (`reasoning_effort` is forwarded
+  # only for models that set `supports_reasoning_effort`, which these do not), so
+  # the API default (`high` on Opus 5, `medium` on Haiku 5.5) applies and the
+  # disable path stays legal.
+"""
+_CLAUDE_NEW_NOTE = """\
+  # Effort: each block's `reasoning:` contract sends the mode's effort as
+  # `output_config.effort` (Flash low, Reasoning medium, Pro high, Ultra xhigh;
+  # `max` only when picked by hand). Opus 5 / Haiku 5.5 accept
+  # `thinking: {type: disabled}` only at effort `high` or below (400 at
+  # `xhigh`/`max`), so their `max_without_thinking: high` lowers a higher request
+  # while thinking is off. A caller that chooses no effort (titles, summaries,
+  # memory, IM channels) sends none, and the API default applies (`medium` on
+  # Opus 5.5 and Haiku 5.5, `high` on the others). `max_tokens: 64000` is the
+  # room Anthropic asks for at `xhigh` and `max`, where thinking and the answer
+  # share one limit.
+"""
+_KEY_SYNC_REGIONS = ("anthropic", "openai")
+_MODELS_SECTION = re.compile(r"^models:[ \t]*(#.*)?$")
+_ITEM_START = re.compile(r"^( *)-( +)\S")
+
+
+def _stock_effort_contract(entry: object) -> tuple[str, ...] | None:
+    """The lines a stock Claude or direct GPT-6 entry gains, or None when the entry is not stock."""
+    if not isinstance(entry, dict) or entry.get("supports_thinking") is not True or any(key in entry for key in _OWN_EFFORT_KEYS):
+        return None
+    model = entry.get("model")
+    if entry.get("use") == _ANTHROPIC_CHAT and model in _STOCK_CLAUDE:
+        disabled = _ADAPTIVE_THINKING if model in _ALWAYS_ON_CLAUDE else {"thinking": {"type": "disabled"}}
+        if entry.get("when_thinking_enabled") != _ADAPTIVE_THINKING or entry.get("when_thinking_disabled") != disabled:
+            return None
+        return _CLAUDE_CONTRACT + (_CLAUDE_CEILING if model in _CEILING_CLAUDE else ())
+    if entry.get("use") == _OPENAI_CHAT and model in _STOCK_GPT6 and str(entry.get("base_url", "")).rstrip("/") == _OPENAI_BASE_URL:
+        if "when_thinking_enabled" in entry or "when_thinking_disabled" in entry:
+            return None
+        return _GPT6_ALWAYS_CONTRACT if model in _ALWAYS_REASONING_GPT6 else _GPT6_OPTIONAL_CONTRACT
+    return None
+
+
+def _item_spans(view: list[str], start: int, end: int) -> list[tuple[int, int]] | None:
+    """``(first, end)`` line spans of the block-sequence items in ``view[start:end]``; None for any other shape."""
+    spans: list[tuple[int, int]] = []
+    item_indent = None
+    for i in range(start, end):
+        stripped = view[i].lstrip(" ")
+        if not stripped.strip() or stripped.startswith("#"):
+            continue
+        indent = len(view[i]) - len(stripped)
+        if item_indent is None:
+            item_indent = indent
+        if indent < item_indent:
+            return None
+        if indent == item_indent:
+            if not (stripped.rstrip() == "-" or stripped.startswith("- ")):
+                return None
+            if spans:
+                spans[-1] = (spans[-1][0], i)
+            spans.append((i, end))
+    return spans
+
+
+def _contract_edits(entry: dict, contract: tuple[str, ...], lines: list[str], view: list[str], span: tuple[int, int]) -> tuple[dict[int, list[str]], dict] | None:
+    """The line edits that give one stock item its contract, and the entry they make; None when the lines are not found."""
+    start = _ITEM_START.match(view[span[0]])
+    if start is None:
+        return None
+    key_indent = " " * (len(start.group(1)) + 1 + len(start.group(2)))
+    anchors = [i for i in range(span[0] + 1, span[1]) if view[i].startswith(f"{key_indent}supports_thinking:")]
+    if len(anchors) != 1:
+        return None
+    anchor = anchors[0]
+    body = lines[anchor].rstrip("\r\n")
+    ending = lines[anchor][len(body) :]
+    prefix = body[: body.index("supports_thinking:")]
+    inserted = [f"{prefix}{line}" for line in contract]
+    edits = {anchor: [body + (ending or "\n"), *(line + (ending or "\n") for line in inserted[:-1]), inserted[-1] + ending]}
+    expected = dict(entry)
+    expected.update(yaml.safe_load("\n".join(contract)))
+    if entry["use"] != _ANTHROPIC_CHAT:
+        return edits, expected
+    if entry.get("max_tokens") == _CLAUDE_OLD_MAX_TOKENS:
+        limit = re.compile(rf"^{key_indent}max_tokens:[ \t]*{_CLAUDE_OLD_MAX_TOKENS}[ \t]*(#.*)?$")
+        hits = [i for i in range(span[0] + 1, span[1]) if limit.match(view[i].rstrip("\r\n"))]
+        if len(hits) == 1:
+            body = lines[hits[0]].rstrip("\r\n")
+            match = re.match(rf"^(?P<lead>.*?max_tokens:[ \t]*){_CLAUDE_OLD_MAX_TOKENS}(?P<rest>[ \t]*(#.*)?)$", body)
+            if match is not None:
+                edits[hits[0]] = [f"{match.group('lead')}{_CLAUDE_NEW_MAX_TOKENS}{match.group('rest')}" + lines[hits[0]][len(body) :]]
+                expected["max_tokens"] = _CLAUDE_NEW_MAX_TOKENS
+    for i in range(span[0] + 1, span[1]):
+        body = lines[i].rstrip("\r\n")
+        if view[i].startswith(f"{key_indent}when_thinking_disabled:"):
+            for old in _CLAUDE_OLD_DISABLED_COMMENTS:
+                if body.endswith(old):
+                    edits[i] = [body[: -len(old)] + _CLAUDE_NEW_DISABLED_COMMENT + lines[i][len(body) :]]
+    return edits, expected
+
+
+def _apply_edits(lines: list[str], edits: dict[int, list[str]]) -> list[str]:
+    result = list(lines)
+    for index in sorted(edits, reverse=True):
+        result[index : index + 1] = edits[index]
+    return result
+
+
+def _describe(entry: dict, place: str) -> str:
+    name = entry.get("name") or entry.get("model")
+    if entry["use"] == _ANTHROPIC_CHAT:
+        return f"{place}{name}: reasoning contract added (the mode's effort is sent as output_config.effort)"
+    return f"{place}{name}: reasoning contract added (the same effort as the managed OpenAI preset)"
+
+
+def _uncomment_like_the_key_sync(line: str) -> str:
+    """scripts/sync-api-key-models.py's ``uncomment_line``, which a commented block must survive."""
+    new = re.sub(r"^(\s*)#\s?", r"\1", line, count=1)
+    return "" if new.strip() == "" else new
+
+
+def add_stock_model_effort_contracts(raw_text: str) -> tuple[str, list[str]]:
+    """Give the stock Claude and direct GPT-6 blocks their ``reasoning:`` contract, and the Claude blocks 64,000 output tokens.
+
+    A block qualifies when it still holds the shipped client, model id and
+    thinking templates and sets no effort of its own. Its lines are inserted
+    right after its ``supports_thinking: true`` in that line's own prefix, so a
+    commented block between the anthropic or openai key-sync markers stays a
+    block the key sync can uncomment whole. A Claude block's limit moves only
+    from the shipped 32,000, and its shipped comments are reworded. Each pass is
+    checked by parsing: the active ``models:`` must change by exactly the
+    inserted keys, and so must the commented region as the key sync would
+    uncomment it; a pass that does not is dropped.
+    """
+    try:
+        data = yaml.safe_load(raw_text)
+    except yaml.YAMLError:
+        return raw_text, []
+    if not isinstance(data, dict):
+        return raw_text, []
+    lines = raw_text.splitlines(keepends=True)
+    view = [line.rstrip("\r\n") for line in lines]
+    accepted: dict[int, list[str]] = {}
+    changes: list[str] = []
+    claude_changed = False
+
+    models = data.get("models")
+    heads = [i for i, line in enumerate(view) if _MODELS_SECTION.match(line)]
+    if isinstance(models, list) and len(heads) == 1:
+        end = next((i for i in range(heads[0] + 1, len(view)) if _TOP_LEVEL_KEY.match(view[i])), len(view))
+        spans = _item_spans(view, heads[0] + 1, end)
+        if spans is not None and len(spans) == len(models):
+            edits: dict[int, list[str]] = {}
+            expected = list(models)
+            described: list[str] = []
+            for position, (entry, span) in enumerate(zip(models, spans)):
+                contract = _stock_effort_contract(entry)
+                found = _contract_edits(entry, contract, lines, view, span) if contract else None
+                if found is not None:
+                    edits.update(found[0])
+                    expected[position] = found[1]
+                    described.append(_describe(entry, "models: "))
+            if edits:
+                try:
+                    result = yaml.safe_load("".join(_apply_edits(lines, edits)))
+                except yaml.YAMLError:
+                    result = None
+                if isinstance(result, dict) and result.get("models") == expected and {k: v for k, v in result.items() if k != "models"} == {k: v for k, v in data.items() if k != "models"}:
+                    accepted.update(edits)
+                    changes.extend(described)
+                    claude_changed = any(entry.get("use") == _ANTHROPIC_CHAT for entry, new in zip(models, expected) if entry is not new)
+
+    for slug in _KEY_SYNC_REGIONS:
+        begin = next((i for i, line in enumerate(view) if f"BEGIN auto-model-config: {slug}" in line), None)
+        if begin is None:
+            continue
+        end = next((i for i in range(begin + 1, len(view)) if f"END auto-model-config: {slug}" in view[i]), None)
+        if end is None:
+            continue
+        region = [_uncomment_like_the_key_sync(line) for line in view]
+        try:
+            entries = yaml.safe_load("\n".join(region[begin + 1 : end]))
+        except yaml.YAMLError:
+            continue
+        spans = _item_spans(region, begin + 1, end)
+        if not isinstance(entries, list) or spans is None or len(spans) != len(entries):
+            continue
+        edits = {}
+        expected = list(entries)
+        described = []
+        for position, (entry, span) in enumerate(zip(entries, spans)):
+            commented = all(not line.strip() or line.lstrip().startswith("#") for line in view[span[0] : span[1]])
+            contract = _stock_effort_contract(entry) if commented else None
+            found = _contract_edits(entry, contract, lines, region, span) if contract else None
+            if found is not None:
+                edits.update(found[0])
+                expected[position] = found[1]
+                described.append(_describe(entry, f"{slug} key block (commented): "))
+        if not edits:
+            continue
+        edited = _apply_edits(lines, edits)
+        shift = sum(len(replacement) - 1 for index, replacement in edits.items() if index < end)
+        try:
+            result = yaml.safe_load("\n".join(_uncomment_like_the_key_sync(line.rstrip("\r\n")) for line in edited[begin + 1 : end + shift]))
+        except yaml.YAMLError:
+            continue
+        if result == expected:
+            accepted.update(edits)
+            changes.extend(described)
+            claude_changed = claude_changed or any(entry.get("use") == _ANTHROPIC_CHAT for entry, new in zip(entries, expected) if entry is not new)
+
+    if not accepted:
+        return raw_text, []
+    migrated = _apply_edits(lines, accepted)
+    if claude_changed:
+        migrated = _reword_note(migrated)
+    return "".join(migrated), changes
+
+
+def _reword_note(lines: list[str]) -> list[str]:
+    """Swap the example's old Opus 5 / Haiku 5.5 note for the effort note, whatever the line endings."""
+    old = _CLAUDE_OLD_NOTE.splitlines()
+    bodies = [line.rstrip("\r\n") for line in lines]
+    for i in range(len(lines) - len(old) + 1):
+        if bodies[i : i + len(old)] == old:
+            ending = lines[i + len(old) - 1][len(bodies[i + len(old) - 1]) :] or "\n"
+            return lines[:i] + [line + ending for line in _CLAUDE_NEW_NOTE.splitlines()] + lines[i + len(old) :]
+    return lines
+
+
 MIGRATIONS = {
     1: {
         "description": "Rename src.* module paths to deerflow.*",
@@ -526,6 +813,14 @@ MIGRATIONS = {
         # change, line by line, so the user's comments survive.
         "description": "Raise the shipped compaction trigger to a 150,000-token ceiling and keep 30,000 tokens",
         "text_transform": raise_stock_compaction,
+    },
+    82: {
+        # The stock Claude and direct GPT-6 blocks sent no effort, and the
+        # Claude blocks kept 32,000 output tokens (roadmap item 79, FORK.md
+        # §62). Only blocks that still hold the shipped thinking setup change,
+        # by inserted lines, so the user's comments survive.
+        "description": "Give the stock Claude and direct GPT-6 blocks their effort contract and the Claude blocks 64,000 output tokens",
+        "text_transform": add_stock_model_effort_contracts,
     },
     # Future migrations go here:
     # 60: {

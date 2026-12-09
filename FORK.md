@@ -629,6 +629,7 @@ Provider APIs change model IDs and request-shape rules faster than upstream Deer
 - **Thinking config matches the model family** — the adaptive Claude models (every bundled one: Fable 5.2, Opus 5.5, Opus 5, Sonnet 5.5, Sonnet 5, Haiku 5.5) reject the old `thinking: {type: enabled, budget_tokens: N}` form with a 400; use `type: adaptive`. Only pre-adaptive models (Haiku 4.5 and older, none bundled) still take `budget_tokens` (min 1024, `< max_tokens`). Fable 5.2, Opus 5.5 and Sonnet 5.5 additionally reject `type: disabled`, so their disabled state must stay on adaptive. Sampling params (`temperature`/`top_p`/`top_k`) are rejected on the newest Claude models — don't add them to those entries.
 - **No deprecated fields** — drop anything the provider has removed (e.g. `budget_tokens` on adaptive models, `output_format` in favour of `output_config.format`, retired tool-version strings). If a `supports_*` flag no longer maps to a real capability, remove it.
 - **`supports_thinking: true` is load-bearing** — without it DeerFlow silently runs the model in non-thinking mode even with the UI toggle on.
+- **The key blocks carry an effort contract** — the six direct Claude blocks and the four direct GPT-6 blocks declare `reasoning:`, so a mode's effort reaches the API (§62). A new Claude block copies the Claude contract: `effort.path: effort`, no `default` (a caller that chooses no effort sends none), and `max_without_thinking: high` on a model that accepts `thinking: {type: disabled}` only at `high` or below. A direct GPT-6 block copies the Settings → Models preset, `_capabilities("openai", id)`. A Claude block that offers `xhigh` sets `max_tokens: 64000`, the room Anthropic asks for there. The wizard bundle matches the example field for field: `test_the_anthropic_wizard_bundle_matches_the_example`, `test_direct_gpt6_entries_declare_the_managed_preset_contract` and `test_claude_blocks_that_offer_xhigh_allow_64000_output` fail on drift.
 - **Pricing uses one currency** — the console cost display sums across models, so every priced entry must share a currency; mixed currencies disable the feature. Write the price as `price:` (`input` / `output`, optional `cache_hit`, optional `currency`) with an optional `discount:` beside it (§17); the older `pricing:` block (`input_per_million` / `output_per_million` / `input_cache_hit_per_million`) is still read for configs written before that. Prices are per 1M tokens either way. `TestBundledModelPricing::test_price_blocks_are_well_formed_and_single_currency` pins the rule across the whole bundle.
 - **Regression-test the change** — `python3 scripts/sync-api-key-models.py --dry-run` must still uncomment the block cleanly, and `cd backend && uv run pytest tests/test_sync_api_key_models.py tests/test_config_integrity.py` must stay green.
 
@@ -975,7 +976,7 @@ A companion to the Ollama sync for **cloud** models. `scripts/sync-api-key-model
 
 The first two rows are the aggregators; the rest are **first-party "home" API blocks**, one per big-name lab that ships its own API. This mirrors how Anthropic is handled — a lab's full lineup lives on the lab's own key, and the flagship is _doubled_: it's reachable through both its home API AND OpenRouter (the direct copy carries no `(p)` privacy caveat) — with Anthropic and OpenAI doubling a **pair**, per step 3 of the audit. So with a lab's own key set, its cheaper siblings light up on the home API only, while its flagship exists on both. OpenRouter keeps its trim "one flagship per lab" set unchanged — except where a smaller sibling is acclaimed in its own right (step 2), which is why **DeepSeek V4.1 Flash** is routed beside V4 Pro.
 
-Every block is independent: each key present enables its own block, and blocks never collide because their `name:`s are provider-prefixed (`openai-gpt-6.2-sol` on the direct block vs. `openrouter-gpt-6.2-sol` on the routed one, just as **Fable 5.2** appears once direct and once via OpenRouter). The adaptive Claude models (Fable 5.2, Opus 5.5, Opus 5, Sonnet 5.5, Sonnet 5) use adaptive thinking — always on for Fable 5.2, Opus 5.5 and Sonnet 5.5 (Haiku takes an explicit budget); DeepSeek and Moonshot home entries ship the OpenAI-compatible `extra_body` thinking toggle, and every thinking-capable entry ships `supports_thinking: true` so DeerFlow's thinking toggle actually engages. (Gemini's home entries go through the native SDK, which has no thinking toggle here — use the OpenRouter Gemini entry or a `gemini_openai_gateway` for Gemini thinking; Mistral Large is not a reasoning model, matching its OpenRouter entry.)
+Every block is independent: each key present enables its own block, and blocks never collide because their `name:`s are provider-prefixed (`openai-gpt-6.2-sol` on the direct block vs. `openrouter-gpt-6.2-sol` on the routed one, just as **Fable 5.2** appears once direct and once via OpenRouter). The Claude models (Fable 5.2, Opus 5.5, Opus 5, Sonnet 5.5, Sonnet 5, Haiku 5.5) use adaptive thinking, always on for Fable 5.2, Opus 5.5 and Sonnet 5.5, with an effort contract (§62); DeepSeek and Moonshot home entries ship the OpenAI-compatible `extra_body` thinking toggle, and every thinking-capable entry ships `supports_thinking: true` so DeerFlow's thinking toggle actually engages. (Gemini's home entries go through the native SDK, which has no thinking toggle here — use the OpenRouter Gemini entry or a `gemini_openai_gateway` for Gemini thinking; Mistral Large is not a reasoning model, matching its OpenRouter entry.)
 
 **Bounded and idempotent — safe on a hand-edited config.** The script owns only the model entries between a provider's `# === BEGIN auto-model-config: <provider> ===` / `# === END … ===` markers in `config.yaml` (shipped in `config.example.yaml`, so `make config` copies them in). It:
 
@@ -8692,6 +8693,64 @@ profile without `supports_reasoning_effort` still gets the factory's `medium` wh
 the record says `None`. Pinned by
 `test_lead_agent_model_resolution.py::test_a_model_without_effort_control_records_no_effort`.
 
+#### The stock Claude and GPT-6 blocks are sent an effort (F1, F6, F7, F8)
+
+The six direct Claude blocks and the four direct GPT-6 blocks declared no
+`reasoning:` contract, so no mode's effort reached either API: Claude ran at its
+API default in every mode, and the GPT-6 blocks never sent `reasoning_effort`. The
+Claude blocks in `config.example.yaml` and in `make setup`'s
+`ANTHROPIC_BUNDLE_MODELS` now declare `thinking: optional`, `dialect: anthropic`
+and `effort: {path: effort, values: [low, medium, high, xhigh, max], aliases:
+{minimal: low}}`, so ChatAnthropic sends the mode's rung as
+`output_config.effort`. The contract has no `default`: a caller that chooses no
+effort (titles, summaries, memory, IM channels) sends none, and the API default
+applies as before. Opus 5 and Haiku 5.5 accept `thinking: {type: disabled}` only at
+`high` or below, so they add `max_without_thinking: high`, which keeps Flash, and
+Ultra with thinking off, legal. All six Claude blocks' `max_tokens` rises from
+32,000 to 64,000, the room Anthropic asks for at `xhigh` and `max`, where thinking
+and the answer share one limit; the other stock blocks keep theirs. The direct GPT-6 blocks and
+`OPENAI_HOME_BUNDLE_MODELS` copy the Settings → Models preset,
+`_capabilities("openai", id)`: Astra and Sol always reason, at `medium` unless a
+mode picks another effort; Terra and Luna send `reasoning_effort: none` with
+thinking off.
+
+Settings → Models had the same gap for Claude (F6): a current Claude id got
+`max_tokens` 4096 unless the form's field was filled in, and thinking
+`unsupported`. `_capabilities("anthropic", id)` now gives the six current ids
+vision, 64,000 output tokens (the form's field still wins), adaptive summarized
+thinking and the same effort contract. Fable 5.2, Opus 5.5 and Sonnet 5.5 are
+`required` there rather than `optional`: the connection probe in
+`app/gateway/routers/managed_models.py` forces a tool choice on any model that is
+not, and these three reject a forced tool choice and disabled thinking alike. The
+three Claude 4 and 4.5 ids keep their preset.
+
+A dict merge never enters `models:`, so migration 82 (`config_version` 82) carries
+the change to existing installs as text: a stock Claude or direct GPT-6 block that
+still holds the shipped client, model id and thinking templates and sets no effort
+of its own gains the contract lines right after its `supports_thinking: true`, in
+that line's own prefix. A commented block between the anthropic or openai key-sync
+markers gains them too, so the key sync still uncomments it whole; a Claude block's
+limit moves only from the shipped 32,000, and the shipped comments are reworded.
+Each pass is checked by parsing, the commented one as the key sync would uncomment
+it, and is dropped when anything but the inserted keys would change. Rejected: a
+`data_transform`, whose re-dump drops every comment in the file. What it costs: 0
+prompt tokens. Against the API default (`high`, `medium` on Opus 5.5 and Haiku
+5.5), Reasoning sends `medium`, Pro `high` and Ultra `xhigh`, so Ultra spends more
+reasoning tokens and Reasoning fewer on most Claude models; the spend caps hold.
+The larger output limit is paid only when used. On GPT-6, Ultra sends `xhigh`;
+Astra and Sol lose Flash, as in Settings → Models, and send `medium` on a call that
+chooses no effort; Terra and Luna send `none` in Flash and on those calls. Pinned by
+`test_sync_api_key_models.py` (`test_anthropic_entries_declare_the_effort_contract`,
+`test_stock_claude_blocks_send_the_requested_effort`, which reads
+`output_config.effort` off each built client,
+`test_claude_blocks_that_offer_xhigh_allow_64000_output`,
+`test_the_anthropic_wizard_bundle_matches_the_example`),
+`test_config_integrity.py::TestBundledGpt6Routing::test_direct_gpt6_entries_declare_the_managed_preset_contract`,
+`test_managed_provider_presets.py` (the six ids, the probe, the ceiling) and
+`test_config_upgrade_script.py::TestModelBundleEffortMigration` (the previous
+example migrates to exactly today's blocks, a `make setup` config with YAML anchors
+ends on today's bundle, and a block the user changed stays as it is).
+
 #### On an upstream sync
 
 Upstream owns these files. A sync that takes upstream's version back silently
@@ -8726,3 +8785,7 @@ undoes the item 79 change named:
   and its seven callers in `input-box.tsx`, `plugin-composer-controls.tsx`,
   `sidecar-panel.tsx` and `core/extensions/composer-controls.ts`; a caller back on
   `resolveReasoningEffort` silently sends Pro's generic `medium` again.
+- `backend/packages/harness/deerflow/config/managed_model_providers.py`:
+  `ANTHROPIC_ADAPTIVE_MODELS` and the anthropic branch of `_capabilities`; an
+  upstream preset rewrite that drops it puts Settings → Models Claude back on
+  4096 output tokens with thinking off.

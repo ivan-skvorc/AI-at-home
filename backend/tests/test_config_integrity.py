@@ -258,6 +258,36 @@ class TestBundledGpt6Routing:
             assert settings.get("use_responses_api") is True, f"{entry['name']} would send gpt-6 tool calls to /v1/chat/completions"
             assert entry["model"] in OPENAI_GPT6_MODELS, f"{entry['name']}: {entry['model']} is outside OPENAI_GPT6_MODELS, so the factory would not strip sampling parameters for it"
 
+    def test_direct_gpt6_entries_declare_the_managed_preset_contract(self):
+        """A direct GPT-6 key block reasons exactly as the same model added in Settings → Models.
+
+        Without a contract the legacy path drops every effort the modes send, so
+        Ultra and Flash reached GPT-6 as the API default (roadmap item 79, F7).
+        The managed preset (`_capabilities`) is the reference: required thinking
+        with `default: medium` on Astra and Sol, optional thinking with `none`
+        and per-state templates on Terra and Luna. Both sources must hold it, and
+        each entry must still load.
+        """
+        import sys
+
+        from deerflow.config.managed_model_providers import _capabilities
+        from deerflow.config.model_config import ModelConfig
+
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        from wizard.providers import HOME_API_BUNDLES
+
+        example = [entry for entries in TestBundledModelPricing._marker_blocks().values() for entry in entries]
+        wizard = [entry for _, bundle in HOME_API_BUNDLES.values() for entry in bundle]
+        direct = [entry for entry in example + wizard if str(entry.get("model", "")).startswith("gpt-6") and "api.openai.com" in str(entry.get("base_url", ""))]
+        assert len(direct) == 8, "expected the OpenAI home block's four gpt-6 entries in both sources"
+        for entry in direct:
+            preset = _capabilities("openai", entry["model"])
+            assert entry.get("reasoning") == preset["reasoning"], entry["name"]
+            assert entry.get("when_thinking_enabled") == preset.get("when_thinking_enabled"), entry["name"]
+            assert entry.get("when_thinking_disabled") == preset.get("when_thinking_disabled"), entry["name"]
+            loaded = ModelConfig.model_validate(entry)
+            assert loaded.supports_thinking and loaded.supports_reasoning_effort, entry["name"]
+
 
 class TestSandboxKeyLint:
     def test_unknown_sandbox_key_warns_with_did_you_mean(self):

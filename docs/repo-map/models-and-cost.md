@@ -85,7 +85,7 @@ External: Ollama daemon (/api/tags, /api/show)
 Tests: backend/tests/test_sync_ollama_models.py, backend/tests/test_ollama_lifecycle.py, backend/tests/test_docker_ollama_sync.py, backend/tests/test_context_fit_critical.py
 
 ### API-key model auto-config
-What: a cloud API key in .env uncomments the matching model block in config.yaml on the next launch, one flagship per lab plus a routed OpenRouter set; a block declares `context_window` only where a source gives it, identically in both synced sources.
+What: a cloud API key in .env uncomments the matching model block in config.yaml on the next launch, one flagship per lab plus a routed OpenRouter set; a block declares `context_window` only where a source gives it, identically in both synced sources, and the direct Claude and GPT-6 blocks declare the effort contract that sends the mode's effort.
 Entry points: launch-time sync, python3 scripts/sync-api-key-models.py
 Files: scripts/sync-api-key-models.py, config.example.yaml, scripts/wizard/providers.py
 Data: writes the models: block of config.yaml
@@ -101,12 +101,12 @@ External: ChatGPT, xAI Grok and Kimi Code plan endpoints
 Tests: backend/tests/test_subscriptions.py, backend/tests/test_subscription_providers.py, backend/tests/test_chatgpt_subscription_auth.py, frontend/tests/unit/components/workspace/settings/model-settings-page.dom.test.tsx, frontend/tests/e2e/subscription-models.spec.ts
 
 ### Model providers
-What: talk to any configured LLM (OpenAI-compatible, Claude, vLLM, MindIE, DeepSeek and other patched providers) and add or edit models from Settings: Models through managed models and the model catalog. One reasoning policy maps each mode's effort onto the model's contract: a contract that lists xhigh climbs to it in Ultra, and an effort above the contract's ceiling without thinking is lowered.
+What: talk to any configured LLM (OpenAI-compatible, Claude, vLLM, MindIE, DeepSeek and other patched providers) and add or edit models from Settings: Models through managed models and the model catalog. One reasoning policy maps each mode's effort onto the model's contract: a contract that lists xhigh climbs to it in Ultra, and an effort above the contract's ceiling without thinking is lowered. Provider presets give exact model ids their capabilities, such as thinking, effort and a 64K output limit on the current Claude ids.
 Entry points: Settings: Models, /api/managed-models, POST /api/models/resolve
 Files: backend/packages/harness/deerflow/models/**, backend/app/gateway/routers/managed_models.py, backend/app/gateway/routers/models.py, backend/app/gateway/model_discovery.py, backend/packages/harness/deerflow/config/managed_models.py, frontend/src/core/models/**, frontend/src/components/workspace/settings/model-settings-page.tsx, frontend/src/components/workspace/settings/model-catalog-dialog.tsx, docker/docker-compose.cli-auth.yaml
 Data: managed model entries, encrypted provider credentials
 External: LLM provider APIs
-Tests: backend/tests/test_model_factory.py, backend/tests/test_reasoning_contract.py, frontend/tests/unit/core/models/reasoning.test.ts, backend/tests/test_managed_models.py, backend/tests/test_claude_provider_thinking.py, backend/tests/test_preserved_thinking.py, backend/tests/test_patched_openai.py, backend/tests/test_vllm_provider.py, frontend/tests/unit/core/models/api.test.ts, frontend/tests/e2e/model-management.spec.ts
+Tests: backend/tests/test_model_factory.py, backend/tests/test_managed_provider_presets.py, backend/tests/test_reasoning_contract.py, frontend/tests/unit/core/models/reasoning.test.ts, backend/tests/test_managed_models.py, backend/tests/test_claude_provider_thinking.py, backend/tests/test_preserved_thinking.py, backend/tests/test_patched_openai.py, backend/tests/test_vllm_provider.py, frontend/tests/unit/core/models/api.test.ts, frontend/tests/e2e/model-management.spec.ts
 
 ### Sortable model picker
 What: every screen that picks a model uses one picker: sort by name or price, group by provider, search, prices in one column, and under its id a local model's weights and window and "reads images" on a model with vision.

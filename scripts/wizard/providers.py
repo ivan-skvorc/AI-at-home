@@ -99,12 +99,13 @@ OPENAI_COMPAT_THINKING_CONFIG = {
 # fixed `budget_tokens` form is rejected by these models. Opus 5 / Sonnet 5 /
 # Haiku 5.5 accept an explicit `thinking: {type: disabled}` when the toggle is off.
 #
-# Opus 5 caveat: it accepts `thinking: {type: disabled}` only at reasoning effort
-# `high` or below (400 at `xhigh`/`max`). DeerFlow never sends an effort/
-# `output_config` parameter to `langchain_anthropic:ChatAnthropic` — the factory
-# only forwards `reasoning_effort` for models that opt in via
-# `supports_reasoning_effort`, which these entries do not — so the API default
-# (`high`) applies and the disable path stays legal.
+# Effort: each bundle entry carries `_anthropic_effort_contract()`, so the mode's
+# effort is sent as `output_config.effort`. Opus 5 and Haiku 5.5 accept
+# `thinking: {type: disabled}` only at effort `high` or below (400 at
+# `xhigh`/`max`), so their contract's `max_without_thinking: high` lowers a
+# higher request while thinking is off. The contract has no `default`: a caller
+# that chooses no effort (titles, summaries, memory, IM channels) sends none and
+# the API default applies.
 #
 # `display: summarized` is required for multi-turn tool use. These models default
 # `thinking.display` to `"omitted"`, which returns thinking blocks whose `thinking`
@@ -174,6 +175,19 @@ ANTHROPIC_BUDGET_THINKING_CONFIG = {
 # retained for backward compatibility (older callers / the `other` gateway path).
 ANTHROPIC_THINKING_CONFIG = ANTHROPIC_BUDGET_THINKING_CONFIG
 
+
+def _anthropic_effort_contract(*, max_without_thinking: str | None = None) -> dict:
+    """The bundled Claude entries' ``reasoning:`` contract (config.example.yaml's anthropic block).
+
+    A fresh dict per entry, so ``make setup``'s YAML dump writes it out in full
+    rather than as an anchor and aliases.
+    """
+    effort: dict = {"path": "effort", "values": ["low", "medium", "high", "xhigh", "max"], "aliases": {"minimal": "low"}}
+    if max_without_thinking is not None:
+        effort["max_without_thinking"] = max_without_thinking
+    return {"thinking": "optional", "dialect": "anthropic", "effort": effort}
+
+
 # Latest Claude models, enabled together when the user has an ANTHROPIC_API_KEY.
 # Opus and Sonnet each ship their previous generation alongside the current one
 # (Opus 5 + Opus 5.5, Sonnet 5 + Sonnet 5.5); Haiku and Fable ship only the
@@ -190,9 +204,10 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
-        "max_tokens": 32000,
+        "max_tokens": 64000,
         "supports_vision": True,
         **ANTHROPIC_ALWAYS_ON_THINKING_CONFIG,
+        "reasoning": _anthropic_effort_contract(),
     },
     {
         "name": "claude-opus-5-5",
@@ -202,10 +217,11 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
-        "max_tokens": 32000,
+        "max_tokens": 64000,
         "context_window": 1000000,  # 1M (Anthropic's overview; docs/model-audit-log.md, 2026-09-26 pass)
         "supports_vision": True,
         **ANTHROPIC_ALWAYS_ON_THINKING_CONFIG,
+        "reasoning": _anthropic_effort_contract(),
     },
     {
         "name": "claude-opus-5",
@@ -215,9 +231,10 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
-        "max_tokens": 32000,
+        "max_tokens": 64000,
         "supports_vision": True,
         **ANTHROPIC_ADAPTIVE_THINKING_CONFIG,
+        "reasoning": _anthropic_effort_contract(max_without_thinking="high"),
     },
     {
         "name": "claude-sonnet-5-5",
@@ -227,10 +244,11 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
-        "max_tokens": 32000,
+        "max_tokens": 64000,
         "context_window": 1000000,  # 1M (Anthropic's overview; docs/model-audit-log.md, 2026-09-28 pass)
         "supports_vision": True,
         **ANTHROPIC_ALWAYS_ON_THINKING_CONFIG,
+        "reasoning": _anthropic_effort_contract(),
     },
     {
         "name": "claude-sonnet-5",
@@ -240,9 +258,10 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
-        "max_tokens": 32000,
+        "max_tokens": 64000,
         "supports_vision": True,
         **ANTHROPIC_ADAPTIVE_THINKING_CONFIG,
+        "reasoning": _anthropic_effort_contract(),
     },
     {
         "name": "claude-haiku-5-5",
@@ -252,11 +271,12 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
-        "max_tokens": 32000,
+        "max_tokens": 64000,
         # No `context_window`: a prompt past 100K bills 5x, and the 150,000 trigger a
         # declared 1M window reaches would make that tier routine, so Haiku compacts at 32,000.
         "supports_vision": True,
         **ANTHROPIC_ADAPTIVE_THINKING_CONFIG,
+        "reasoning": _anthropic_effort_contract(max_without_thinking="high"),
     },
 ]
 
@@ -400,6 +420,7 @@ def _home_openai_compat_model(
     temperature: float | None = None,
     responses_api: bool = False,
     context_window: int | None = None,
+    effort_contract: dict | None = None,
 ) -> dict:
     """Build one first-party OpenAI-compatible (`ChatOpenAI` + base_url) entry.
 
@@ -416,6 +437,9 @@ def _home_openai_compat_model(
 
     ``context_window`` is set only where a provider page or the audit log gives
     the window, as for ``_openrouter_model``.
+
+    ``effort_contract`` holds the entry's ``reasoning:`` contract and any
+    ``when_thinking_*`` templates that go with it (``_openai_gpt6_effort_contract``).
     """
     entry: dict = {
         "name": name,
@@ -441,7 +465,27 @@ def _home_openai_compat_model(
             entry.update(OPENAI_COMPAT_THINKING_CONFIG)
         else:
             entry["supports_thinking"] = True
+    if effort_contract is not None:
+        entry.update(effort_contract)
     return entry
+
+
+def _openai_gpt6_effort_contract(*, always_reasons: bool) -> dict:
+    """The direct GPT-6 entries' contract, the same as the Settings → Models preset.
+
+    Astra and Sol always reason, at `medium` unless a mode picks another effort.
+    Terra and Luna can turn reasoning off, which sends `reasoning_effort: none`.
+    """
+    effort: dict = {"values": ["low", "medium", "high", "xhigh", "max"], "aliases": {"minimal": "low"}}
+    if always_reasons:
+        effort["default"] = "medium"
+        return {"reasoning": {"thinking": "required", "dialect": "none", "effort": effort}}
+    effort["values"].insert(0, "none")
+    return {
+        "reasoning": {"thinking": "optional", "dialect": "none", "effort": effort},
+        "when_thinking_enabled": {"reasoning_effort": "medium"},
+        "when_thinking_disabled": {"reasoning_effort": "none"},
+    }
 
 
 def _home_deepseek_style_model(
@@ -509,12 +553,50 @@ def _home_gemini_model(name: str, display_name: str, model: str, *, max_tokens: 
 # Luna rather than a `-mini`/`-nano` pair, so `gpt-5.6-mini` never existed —
 # Terra is the tier that took `mini`'s place and Luna the one below it.
 # GPT-6.1 Terra (2026-10-26) replaced GPT-5.6 Terra in that tier, and GPT-6.2
-# Astra and Sol (2026-11-21) replaced GPT-6 Astra and GPT-6.1 Sol.
+# Astra and Sol (2026-11-21) replaced GPT-6 Astra and GPT-6.1 Sol. Their effort
+# contracts mirror the Settings → Models preset (`_capabilities("openai", id)`).
 OPENAI_HOME_BUNDLE_MODELS: list[dict] = [
-    _home_openai_compat_model("openai-gpt-6.2-astra", "GPT-6.2 Astra (OpenAI)", "gpt-6.2-astra", api_key_env="OPENAI_API_KEY", base_url="https://api.openai.com/v1", supports_vision=True, responses_api=True),
-    _home_openai_compat_model("openai-gpt-6.2-sol", "GPT-6.2 Sol (OpenAI)", "gpt-6.2-sol", api_key_env="OPENAI_API_KEY", base_url="https://api.openai.com/v1", supports_vision=True, responses_api=True),
-    _home_openai_compat_model("openai-gpt-6.1-terra", "GPT-6.1 Terra (OpenAI)", "gpt-6.1-terra", api_key_env="OPENAI_API_KEY", base_url="https://api.openai.com/v1", supports_vision=True, responses_api=True),
-    _home_openai_compat_model("openai-gpt-6-luna", "GPT-6 Luna (OpenAI)", "gpt-6-luna", api_key_env="OPENAI_API_KEY", base_url="https://api.openai.com/v1", supports_vision=True, max_tokens=16000, responses_api=True),
+    _home_openai_compat_model(
+        "openai-gpt-6.2-astra",
+        "GPT-6.2 Astra (OpenAI)",
+        "gpt-6.2-astra",
+        api_key_env="OPENAI_API_KEY",
+        base_url="https://api.openai.com/v1",
+        supports_vision=True,
+        responses_api=True,
+        effort_contract=_openai_gpt6_effort_contract(always_reasons=True),
+    ),
+    _home_openai_compat_model(
+        "openai-gpt-6.2-sol",
+        "GPT-6.2 Sol (OpenAI)",
+        "gpt-6.2-sol",
+        api_key_env="OPENAI_API_KEY",
+        base_url="https://api.openai.com/v1",
+        supports_vision=True,
+        responses_api=True,
+        effort_contract=_openai_gpt6_effort_contract(always_reasons=True),
+    ),
+    _home_openai_compat_model(
+        "openai-gpt-6.1-terra",
+        "GPT-6.1 Terra (OpenAI)",
+        "gpt-6.1-terra",
+        api_key_env="OPENAI_API_KEY",
+        base_url="https://api.openai.com/v1",
+        supports_vision=True,
+        responses_api=True,
+        effort_contract=_openai_gpt6_effort_contract(always_reasons=False),
+    ),
+    _home_openai_compat_model(
+        "openai-gpt-6-luna",
+        "GPT-6 Luna (OpenAI)",
+        "gpt-6-luna",
+        api_key_env="OPENAI_API_KEY",
+        base_url="https://api.openai.com/v1",
+        supports_vision=True,
+        max_tokens=16000,
+        responses_api=True,
+        effort_contract=_openai_gpt6_effort_contract(always_reasons=False),
+    ),
 ]
 
 # xAI: Grok 4.7 (flagship) + Grok 4.3 (the cheaper, 1M-context tier). There is

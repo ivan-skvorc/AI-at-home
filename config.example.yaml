@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 81
+config_version: 82
 
 # Optional operator-owned literal prompt extensions (see CONFIGURATION.md):
 # lead_prompt_overlay:
@@ -368,12 +368,16 @@ models:
   # `thinking: {type: disabled}` with a 400, so their disabled state stays on
   # adaptive+summarized, while Opus 5 / Sonnet 5 / Haiku 5.5 accept `type: disabled`. `supports_thinking: true` is required or DeerFlow silently
   # falls back to non-thinking mode even with the UI toggle on.
-  # Opus 5 / Haiku 5.5 note: they accept `thinking: {type: disabled}` only at reasoning effort
-  # `high` or below (400 at `xhigh`/`max`). DeerFlow never sends an effort /
-  # `output_config` parameter to ChatAnthropic (`reasoning_effort` is forwarded
-  # only for models that set `supports_reasoning_effort`, which these do not), so
-  # the API default (`high` on Opus 5, `medium` on Haiku 5.5) applies and the
-  # disable path stays legal.
+  # Effort: each block's `reasoning:` contract sends the mode's effort as
+  # `output_config.effort` (Flash low, Reasoning medium, Pro high, Ultra xhigh;
+  # `max` only when picked by hand). Opus 5 / Haiku 5.5 accept
+  # `thinking: {type: disabled}` only at effort `high` or below (400 at
+  # `xhigh`/`max`), so their `max_without_thinking: high` lowers a higher request
+  # while thinking is off. A caller that chooses no effort (titles, summaries,
+  # memory, IM channels) sends none, and the API default applies (`medium` on
+  # Opus 5.5 and Haiku 5.5, `high` on the others). `max_tokens: 64000` is the
+  # room Anthropic asks for at `xhigh` and `max`, where thinking and the answer
+  # share one limit.
   # The startup auto-config (scripts/sync-api-key-models.py) uncomments the entries
   # between the markers below when it finds a real ANTHROPIC_API_KEY in your .env;
   # you can also uncomment them by hand.
@@ -385,9 +389,16 @@ models:
   #   api_key: $ANTHROPIC_API_KEY
   #   default_request_timeout: 600.0
   #   max_retries: 2
-  #   max_tokens: 32000
+  #   max_tokens: 64000
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: optional
+  #     dialect: anthropic
+  #     effort:
+  #       path: effort
+  #       values: [low, medium, high, xhigh, max]
+  #       aliases: {minimal: low}
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 8.0
@@ -409,10 +420,17 @@ models:
   #   api_key: $ANTHROPIC_API_KEY
   #   default_request_timeout: 600.0
   #   max_retries: 2
-  #   max_tokens: 32000
+  #   max_tokens: 64000
   #   context_window: 1000000      # 1M (Anthropic's overview; docs/model-audit-log.md, 2026-09-26 pass)
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: optional
+  #     dialect: anthropic
+  #     effort:
+  #       path: effort
+  #       values: [low, medium, high, xhigh, max]
+  #       aliases: {minimal: low}
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 4.0
@@ -434,9 +452,17 @@ models:
   #   api_key: $ANTHROPIC_API_KEY
   #   default_request_timeout: 600.0
   #   max_retries: 2
-  #   max_tokens: 32000
+  #   max_tokens: 64000
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: optional
+  #     dialect: anthropic
+  #     effort:
+  #       path: effort
+  #       values: [low, medium, high, xhigh, max]
+  #       aliases: {minimal: low}
+  #       max_without_thinking: high   # disabled thinking is accepted only at high or below
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 5.0
@@ -446,7 +472,7 @@ models:
   #     thinking:
   #       type: adaptive
   #       display: summarized       # summarized thinking text round-trips on multi-turn tool use; omitted (the default) drops the text and 400s on replay
-  #   when_thinking_disabled:       # accepted at effort <= high; DeerFlow sends no effort param, so the API default (high) applies
+  #   when_thinking_disabled:       # accepted at effort <= high; max_without_thinking lowers xhigh and max to high
   #     thinking:
   #       type: disabled
   #
@@ -457,10 +483,17 @@ models:
   #   api_key: $ANTHROPIC_API_KEY
   #   default_request_timeout: 600.0
   #   max_retries: 2
-  #   max_tokens: 32000
+  #   max_tokens: 64000
   #   context_window: 1000000      # 1M (Anthropic's overview; docs/model-audit-log.md, 2026-09-28 pass)
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: optional
+  #     dialect: anthropic
+  #     effort:
+  #       path: effort
+  #       values: [low, medium, high, xhigh, max]
+  #       aliases: {minimal: low}
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 2.0
@@ -482,9 +515,16 @@ models:
   #   api_key: $ANTHROPIC_API_KEY
   #   default_request_timeout: 600.0
   #   max_retries: 2
-  #   max_tokens: 32000
+  #   max_tokens: 64000
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: optional
+  #     dialect: anthropic
+  #     effort:
+  #       path: effort
+  #       values: [low, medium, high, xhigh, max]
+  #       aliases: {minimal: low}
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 2.0                      # the launch "introductory" rate is now the standard price
@@ -505,11 +545,19 @@ models:
   #   api_key: $ANTHROPIC_API_KEY
   #   default_request_timeout: 600.0
   #   max_retries: 2
-  #   max_tokens: 32000
+  #   max_tokens: 64000
   #   # No `context_window`: a prompt past 100K bills 5x, and the 150,000 trigger a declared
   #   # 1M window reaches would make that tier routine, so Haiku compacts at 32,000.
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: optional
+  #     dialect: anthropic
+  #     effort:
+  #       path: effort
+  #       values: [low, medium, high, xhigh, max]
+  #       aliases: {minimal: low}
+  #       max_without_thinking: high   # disabled thinking is accepted only at high or below
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 0.1                      # prompts up to 100K tokens; a longer prompt bills $0.50/$2.50
@@ -519,7 +567,7 @@ models:
   #     thinking:
   #       type: adaptive
   #       display: summarized       # summarized thinking text round-trips on multi-turn tool use; omitted (the default) drops the text and 400s on replay
-  #   when_thinking_disabled:       # accepted at effort <= high; DeerFlow sends no effort param, so the API default (medium) applies
+  #   when_thinking_disabled:       # accepted at effort <= high; max_without_thinking lowers xhigh and max to high
   #     thinking:
   #       type: disabled
   # === END auto-model-config: anthropic ===
@@ -858,7 +906,9 @@ models:
   # API. GPT-6.2 Astra and Sol replaced GPT-6 Astra and GPT-6.1 Sol on 2026-11-21.
   # GPT-5.3 Codex left on 2026-11-13: OpenAI deprecated it for GPT-6 Sol.
   # None of these tiers is a `-mini`/`-nano` pair; Terra is the tier that
-  # replaced `mini`.
+  # replaced `mini`. Each block's `reasoning:` contract is the Settings → Models
+  # preset's: Astra and Sol always reason (effort `medium` unless the mode picks
+  # another), and Terra and Luna send `reasoning_effort: none` with thinking off.
   # The startup auto-config (scripts/sync-api-key-models.py) uncomments the
   # entries below when it finds a real OPENAI_API_KEY in your .env.
   # === BEGIN auto-model-config: openai (uncommented at startup when OPENAI_API_KEY is set) ===
@@ -875,6 +925,13 @@ models:
   #   output_version: responses/v1
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: required
+  #     dialect: none
+  #     effort:
+  #       values: [low, medium, high, xhigh, max]
+  #       default: medium
+  #       aliases: {minimal: low}
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 8.0
@@ -893,6 +950,13 @@ models:
   #   output_version: responses/v1
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: required
+  #     dialect: none
+  #     effort:
+  #       values: [low, medium, high, xhigh, max]
+  #       default: medium
+  #       aliases: {minimal: low}
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 2.0
@@ -911,6 +975,16 @@ models:
   #   output_version: responses/v1
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: optional
+  #     dialect: none
+  #     effort:
+  #       values: [none, low, medium, high, xhigh, max]
+  #       aliases: {minimal: low}
+  #   when_thinking_enabled:
+  #     reasoning_effort: medium
+  #   when_thinking_disabled:
+  #     reasoning_effort: none
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 1.0                     # prompts up to 272K tokens; a longer one bills 2x input and 1.5x output
@@ -929,6 +1003,16 @@ models:
   #   output_version: responses/v1
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: optional
+  #     dialect: none
+  #     effort:
+  #       values: [none, low, medium, high, xhigh, max]
+  #       aliases: {minimal: low}
+  #   when_thinking_enabled:
+  #     reasoning_effort: medium
+  #   when_thinking_disabled:
+  #     reasoning_effort: none
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 0.1
