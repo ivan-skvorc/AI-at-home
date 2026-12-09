@@ -444,6 +444,28 @@ async def test_messages_show_any_tool_by_name_and_one_line(designs, runs):
     assert long["text"].endswith("...") and long["truncated"] is True
 
 
+async def test_a_clarification_chip_shows_its_question(designs, runs):
+    """The model may send `clarification_type` first; the chip names the question, not "approach_choice"."""
+    design = await new_design(designs, runs)
+    ask = {"clarification_type": "approach_choice", "context": "Both fit the plate.", "question": "Which bolt size should the holes take?", "options": ["M3", "M4"]}
+    asked = "🔀 Both fit the plate.\n\nWhich bolt size should the holes take?\n\n  1. M3\n  2. M4"
+    runs.state = {
+        "values": {
+            "messages": [
+                {"type": "human", "id": "1", "content": "A plate with two bolt holes"},
+                {"type": "ai", "id": "2", "content": "", "tool_calls": [{"name": "ask_clarification", "args": ask, "id": "ask-1"}]},
+                {"type": "tool", "id": "3", "name": "ask_clarification", "tool_call_id": "ask-1", "content": asked},
+            ]
+        }
+    }
+    shown = (await designs.messages({"design_id": design["id"]}, action_context("alice", runs)))["messages"]
+    assert shown[1]["tool_calls"] == [{"id": "ask-1", "name": "ask_clarification", "summary": "Which bolt size should the holes take?"}]
+    # The question row reaches the page whole, named by its tool, for the page to show as a question.
+    assert {key: shown[2][key] for key in ("role", "tool_name", "tool_call_id", "text", "truncated")} == {"role": "tool", "tool_name": "ask_clarification", "tool_call_id": "ask-1", "text": asked, "truncated": False}
+    # A bash command still names its call before anything else.
+    assert summarize_args({"question": "why?", "command": "ls -la"}) == "ls -la"
+
+
 def test_summaries_ignore_what_is_not_an_argument_map():
     assert summarize_args(None) == summarize_args(["ls"]) == summarize_args({}) == ""
     assert summarize_args({"command": "", "description": "Look around"}) == "Look around"

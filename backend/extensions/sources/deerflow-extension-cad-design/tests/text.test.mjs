@@ -96,3 +96,16 @@ test("a failed run's lines and the step limit's way on exist in both languages",
   assert.match(zh.cappedAt(1000), /步数上限（1000 步）/);
   assert.notEqual(zh.cappedAt(1000), en.cappedAt(1000));
 });
+
+test("a question's label and the waiting note exist in both languages", () => {
+  const en = strings("en");
+  const zh = strings("zh-CN");
+  for (const key of ["asks", "waitingForAnswer"]) {
+    for (const t of [en, zh])
+      assert.ok(typeof t[key] === "string" && t[key], key);
+    assert.notEqual(zh[key], en[key], key);
+  }
+  // The note says the run waits, never that it made no version.
+  assert.notEqual(en.waitingForAnswer, en.noNewVersion);
+  assert.doesNotMatch(en.waitingForAnswer, /version/);
+});

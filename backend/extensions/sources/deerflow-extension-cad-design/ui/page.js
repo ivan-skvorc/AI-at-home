@@ -27,6 +27,7 @@ import {
 import {
   emptyHistory,
   endedTurnStays,
+  isQuestion,
   liveView,
   mergeRows,
   needsOlder,
@@ -71,6 +72,7 @@ import {
   walkOutputs,
 } from "./outcomes.js";
 import {
+  askedQuestion,
   assistantMessages,
   createRunState,
   foldRunEvent,
@@ -2258,6 +2260,18 @@ export function mountPage(root, context) {
   }
 
   function historyNode(message) {
+    // A question ends the run and waits for the user: shown open, as the
+    // assistant's, with its context and numbered options (the middleware's text).
+    if (isQuestion(message)) {
+      const body = String(message.text ?? "");
+      if (!body.trim()) return null;
+      const node = element("div", "msg assistant question");
+      node.append(element("div", "who", text.asks));
+      node.append(element("div", "text", body));
+      if (message.truncated === true)
+        node.append(element("div", "muted cut", text.shortened));
+      return node;
+    }
     if (message.role === "tool") {
       const body = String(message.text ?? "");
       if (!body.trim()) return null;
@@ -2706,8 +2720,12 @@ export function mountPage(root, context) {
           ? text.runEnded.error
           : String(run.state.error),
       );
-    // A turn that made no version leaves the preview as it was: say so, not nothing.
-    if (endedWithoutVersion(run, newest())) S.note = text.noNewVersion;
+    // A run that ended on a question waits for the answer: say that, not
+    // that it made no version. A turn that made no version leaves the
+    // preview as it was: say so, not nothing.
+    if (!run.state.error && askedQuestion(toolCalls(run.state)))
+      S.note = text.waitingForAnswer;
+    else if (endedWithoutVersion(run, newest())) S.note = text.noNewVersion;
     renderMessages();
     // Every run, prompted or resumed, failed or not: the preview pane says
     // when it made no version, whatever its answer says.

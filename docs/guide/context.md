@@ -86,7 +86,10 @@ When the model gives a final answer while todos are still open, DeerFlow sends
 it back with a hidden completion reminder, at most twice per run. The reminder
 asks it to continue, and to keep an item blocked by an error it cannot fix
 `in_progress` and say plainly what is blocked, never marking or reporting that
-item as completed.
+item as completed. In an interactive run it also says that a question the model
+cannot go on without is asked with `ask_clarification`, which ends the run
+until the user answers; scheduled, webhook and autonomous runs, which have no
+one to answer, are not told of the tool.
 When loop detection, the run token budget, or a provider safety/output-length
 limit stops a run, unfinished todos are retained for a later user run; todo
 completion reminders do not restart model calls or tool execution after that stop.

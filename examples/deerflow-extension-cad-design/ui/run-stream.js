@@ -21,6 +21,7 @@ const SUMMARY_KEYS = [
   "image_path",
   "filepaths",
   "description",
+  "question",
 ];
 const MAX_SUMMARY = 200;
 
@@ -205,4 +206,15 @@ export function toolCalls(state) {
     });
   }
   return calls;
+}
+
+/**
+ * Whether the run asked the user a question: an `ask_clarification` call the
+ * host answered. ClarificationMiddleware ends the run on that call with the
+ * question as its result, and nothing follows it.
+ */
+export function askedQuestion(calls) {
+  return (Array.isArray(calls) ? calls : []).some(
+    (call) => call?.name === "ask_clarification" && call.done === true,
+  );
 }

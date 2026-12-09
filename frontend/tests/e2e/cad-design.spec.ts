@@ -9,6 +9,7 @@ import {
 } from "@playwright/test";
 
 import {
+  ASKED_TEXT,
   DesignBackend,
   FOLDER,
   mockCadDesign,
@@ -458,6 +459,52 @@ test("a turn that makes no version says so, and the next one shows it", async ({
     0,
   );
   await expect(outcome(page)).toBeHidden();
+});
+
+test("a run that asks a question shows it open as the assistant's question and says it waits for an answer", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  backend.ask = true;
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "New design" }).click();
+
+  await prompt(page).fill("A plate with two holes");
+  await send(page);
+  await expect(prompt(page)).toBeEnabled();
+  // The question, its options and who asks it are visible without a click.
+  const question = page.locator(".msg.assistant.question");
+  await expect(question).toHaveCount(1);
+  await expect(question.locator(".who")).toHaveText("The assistant asks");
+  await expect(question.locator(".text")).toHaveText(ASKED_TEXT);
+  await expect(question.getByText(/1\. M3/)).toBeVisible();
+  await expect(question.getByText(/2\. M4/)).toBeVisible();
+  // Not a closed tool result, and its chip names the question, not its type.
+  await expect(page.getByText("ask_clarification result")).toHaveCount(0);
+  await expect(page.locator("details.msg.tool")).toHaveCount(0);
+  await expect(
+    page.getByText(
+      "ask_clarification: Which bolt size should the holes take?",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(page.getByText(/approach_choice/)).toHaveCount(0);
+  // The note says the run waits for the answer, not that it made no version.
+  await expect(
+    page.getByText("The assistant asked a question; answer it below."),
+  ).toBeVisible();
+  await expect(page.getByText(/without making a new version/)).toHaveCount(0);
+
+  // The answer goes in the prompt box, and the next run renders.
+  backend.ask = false;
+  await prompt(page).fill("M4, please");
+  await send(page);
+  await expect(
+    page.getByText("v1 · 2 bodies · rendered in 2.5 s"),
+  ).toBeVisible();
+  await expect(page.getByText(/answer it below/)).toHaveCount(0);
+  // The question stays in the conversation.
+  await expect(question.locator(".text")).toHaveText(ASKED_TEXT);
 });
 
 test("a run that renders into another folder says so in the preview pane, on a phone too, and links what it wrote", async ({

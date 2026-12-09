@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   emptyHistory,
   endedTurnStays,
+  isQuestion,
   liveView,
   mergeRows,
   needsOlder,
@@ -328,4 +329,24 @@ test("an ended turn stays while its last streamed message has not reached the hi
   );
   // Nothing streamed, nothing to keep.
   assert.equal(stays(run, createRunState(), []), false);
+});
+
+test("a clarification result is a question, any other tool row is not", () => {
+  const asked = row(9, {
+    role: "tool",
+    tool_name: "ask_clarification",
+    tool_call_id: "ask-1",
+    text: "\u{1F500} Which bolt size should the holes take?\n\n  1. M3\n  2. M4",
+  });
+  assert.equal(isQuestion(asked), true);
+  // Decided by structure, never by the text.
+  assert.equal(isQuestion({ ...asked, text: "" }), true);
+  assert.equal(isQuestion({ ...asked, tool_name: "bash" }), false);
+  assert.equal(isQuestion({ ...asked, tool_name: undefined }), false);
+  assert.equal(
+    isQuestion(row(10, { text: "Which bolt size should the holes take?" })),
+    false,
+  );
+  assert.equal(isQuestion({ ...asked, role: "assistant" }), false);
+  assert.equal(isQuestion(null), false);
 });
