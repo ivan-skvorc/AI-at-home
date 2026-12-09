@@ -839,8 +839,10 @@ const durable = (...versions) => ({
  * A real design run as export.py cuts it: the brief's first step reads the
  * skill, so from call 2 on the host's durable-context message heads every
  * request (`durable_context`), and the system text gains the tool-result note
- * (C) and the host's authority contract (A) at once; the render adds a handle
- * to that message. Every later segment continues the one before.
+ * (C) and the host's authority contract (A) at once; here the render adds a
+ * handle to that message, as the host did before it listed only handles out of
+ * view (roadmap item 79, B1), and a delegation or a used handle still can.
+ * Every later segment continues the one before.
  */
 function durableRun() {
   const prompt = { role: "user", content: "A plate" };
