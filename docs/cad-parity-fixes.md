@@ -91,7 +91,7 @@ measurement.
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
 | B2 | A viewed render stays in the conversation | Middleware | Checked in part; the skill's half landed (#195, step 5's sentence), the middleware half not yet |
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
-| C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Transport landed (#@PR@); the flag waits for a live check |
+| C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Transport landed (#198); the flag waits for a live check |
 | G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Checked |
 | G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
 | E6 | The skill shows how to round an edge | Skill text | Landed (#195) |
@@ -309,7 +309,7 @@ encrypted reasoning items (`154-158`, `222-253`). Which Grok models land on whic
 comes from the live catalog (`H/models/subscriptions.py:481-487`), and whether the proxy
 would accept its reasoning back was not established.
 
-**Status (2026-12-08):** the offline half landed in this PR; Grok's proxy stays display
+**Status (2026-12-08):** the offline half landed in #198; Grok's proxy stays display
 only until the live check below. Sending `reasoning_content` back is now one class switch on
 the shared base, `replay_reasoning_content` (`H/models/subscription_providers.py`): Kimi
 turns it on and its own override keeps only its empty-content fix, so its payload is byte
@@ -345,7 +345,7 @@ offered (`H/tools/tools.py:297-299`). Flipping the flag alone makes things worse
 prompt as base64. The order is: build image input parts in the transport, confirm the
 plan-token Responses endpoint accepts them, then set the flag from the catalog.
 
-**Status (2026-12-08):** the transport half landed in this PR; the flag waits for the live
+**Status (2026-12-08):** the transport half landed in #198; the flag waits for the live
 check below. `ChatGPTSubscriptionChatModel` (the fork-owned
 `H/models/subscription_providers.py`) sends the images in a user message as Responses
 `input_image` parts, with `detail`, where it would have pasted each block's JSON into the
