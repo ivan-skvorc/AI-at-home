@@ -89,7 +89,7 @@ measurement.
 | B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Landed (#200: handles listed once their result leaves the request) |
 | F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Landed (#201: the ceiling field and the `xhigh` mode ladder; #202: the stock Claude contracts) |
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
-| B2 | A viewed render stays in the conversation | Middleware | Landed (#195: the skill's step 5 sentence; #@P09@: the middleware half) |
+| B2 | A viewed render stays in the conversation | Middleware | Landed (#195: the skill's step 5 sentence; #203: the middleware half) |
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
 | C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Transport landed (#198); the flag waits for a live check |
 | G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Landed (#199: the brief line; the detector unchanged) |
@@ -318,7 +318,7 @@ you saw; older pictures leave the conversation", which holds before and after th
 middleware half, so it does not say "one reply". The middleware half is not in #195
 (FORK.md §61).
 
-**Status (2026-12-08):** the middleware half landed in this PR, without writing the image
+**Status (2026-12-08):** the middleware half landed in #203, without writing the image
 into state, which #4267 and #4138 forbid: a lead agent on a window above 64K of prompt (or
 an unknown one) builds `ViewImageMiddleware(retain_viewed_images=True)`, which puts each
 view round's image message back right after the round's results on every request, the same
