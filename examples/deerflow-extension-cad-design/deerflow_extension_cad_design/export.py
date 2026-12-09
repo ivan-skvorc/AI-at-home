@@ -14,8 +14,10 @@ converts it to a file format. Its parts:
   host's durable-context message changing (it lists the skills the model read
   and the files named by tool output no longer in the request, so it appears
   after the skill read and changes at compaction, not at a render, whose
-  result shows its own folder) or a message the host adds for one request (the
-  images a view_image call loaded, a loop or budget warning) start the next
+  result shows its own folder), a message the host adds for one request (a
+  loop or budget warning, and on a window of 64K or less the images a
+  view_image call loaded) or one it drops (on a larger window a look's images,
+  which stay after it until a newer look's cap evicts them) start the next
   one. So every trainable turn of a segment comes after its last user message,
   where Qwen-style chat templates write reasoning. Its ``messages`` are the
   last call's request plus that call's answer, in OpenAI chat form (assistant
@@ -35,9 +37,9 @@ converts it to a file format. Its parts:
   and what the host added, come from there), or None. ``continues`` says the
   segment goes on with the previous one's conversation: the same tools, a
   system text equal or grown by passages the host added (``grew``), and the
-  messages before that answer the previous segment's, less those it had for
-  one request only (user or system messages) and the durable-context message
-  on either side. A rewritten context (compaction) does not continue, even
+  messages before that answer the previous segment's, less those the host
+  added for some requests only (user or system messages, at the end or, for a
+  look's images, earlier on) and the durable-context message on either side. A rewritten context (compaction) does not continue, even
   when it kept only the prompt and that answer.
 - ``ending``: when the run's last model call failed or was stopped, what it
   had been sent after the last answer (the results the run never answered),
@@ -335,11 +337,11 @@ def _link(first: Mapping[str, Any], previous: Mapping[str, Any], bodies: Mapping
     None when the request no longer holds it) and whether the segment goes on
     with the same conversation: same tools, a system text that only grew
     (``grew``), and the messages before the copy the previous request's own.
-    Messages the previous request had after them rode that request only, so
-    they are user or system messages the host adds for one request (the images
-    a view_image call loaded, a warning); an answer or a tool result among
-    them is history a compaction summarized away, as when the kept tail starts
-    at that very answer behind the rescued prompt. The host's durable-context
+    Messages the previous request had and this one lacks rode some requests
+    only, so they are user or system messages the host adds (the images a
+    view_image call loaded, a warning); an answer or a tool result among them
+    is history a compaction summarized away, as when the kept tail starts at
+    that very answer behind the rescued prompt. The host's durable-context
     message is left out on both sides: it is rebuilt for every request,
     appears once a skill is read and changes when a file tool output named
     leaves the request (and holds the compaction's summary).
@@ -356,9 +358,23 @@ def _link(first: Mapping[str, Any], previous: Mapping[str, Any], bodies: Mapping
     grown = isinstance(system, str) and isinstance(before, str) and grew(before, system)
     mine = [sha for sha in shas[:at] if not durable(bodies[sha])]
     theirs = [sha for sha in previous["message_shas"] if not durable(bodies[sha])]
-    dropped = theirs[len(mine) :]
-    kept = mine == theirs[: len(mine)] and not any(role_of(bodies[sha]) in ("assistant", "tool") for sha in dropped)
-    return at + 1, grown and first["tools_sha"] == previous["tools_sha"] and kept
+    return at + 1, grown and first["tools_sha"] == previous["tools_sha"] and _less_added_messages(theirs, mine, bodies)
+
+
+def _less_added_messages(theirs: Sequence[str], mine: Sequence[str], bodies: Mapping[str, Any]) -> bool:
+    """Whether ``mine`` is ``theirs`` in order, less user or system messages only.
+
+    Those rode some requests only: after the last answer (a warning, the images
+    of a look on a small window), or earlier on (on a larger window a look's
+    images stay after it until a newer look's cap drops them).
+    """
+    position = 0
+    for sha in theirs:
+        if position < len(mine) and mine[position] == sha:
+            position += 1
+        elif role_of(bodies[sha]) in ("assistant", "tool"):
+            return False
+    return position == len(mine)
 
 
 def _ending(calls: Sequence[Mapping[str, Any]], groups: Sequence[Sequence[Mapping[str, Any]]], bodies: Mapping[str, Any]) -> tuple[list[Any], str | None] | None:

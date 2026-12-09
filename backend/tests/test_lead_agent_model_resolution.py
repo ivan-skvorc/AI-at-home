@@ -808,6 +808,20 @@ def test_build_middlewares_uses_resolved_model_name_for_vision(monkeypatch):
     assert isinstance(middlewares[-1], ClarificationMiddleware)
 
 
+@pytest.mark.parametrize(("context_window", "retains"), [(32_768, False), (65_536, False), (None, True), (200_000, True)])
+def test_a_vision_model_keeps_viewed_images_unless_its_window_is_small(monkeypatch, context_window, retains):
+    """Roadmap item 79, B2: a look's pictures stay on later requests above the small-window class."""
+    vision = ModelConfig(name="vision-model", display_name="vision-model", description=None, use="langchain_openai:ChatOpenAI", model="vision-model", supports_thinking=False, supports_vision=True, context_window=context_window)
+    app_config = _make_app_config([vision])
+    monkeypatch.setattr(lead_agent_module, "_create_summarization_middleware", lambda **kwargs: None)
+    monkeypatch.setattr(lead_agent_module, "_create_todo_list_middleware", lambda is_plan_mode: None)
+
+    middlewares = lead_agent_module.build_middlewares({"configurable": {"is_plan_mode": False, "subagent_enabled": False}}, model_name="vision-model", app_config=app_config)
+
+    [view_image] = [m for m in middlewares if isinstance(m, lead_agent_module.ViewImageMiddleware)]
+    assert view_image.retain_viewed_images is retains
+
+
 def test_build_middlewares_custom_agent_memory_opt_out_keeps_dynamic_date_only(monkeypatch):
     from deerflow.agents.middlewares.dynamic_context_middleware import DynamicContextMiddleware
     from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware

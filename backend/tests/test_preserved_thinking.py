@@ -137,6 +137,58 @@ def test_a_render_that_prints_its_path_keeps_the_earlier_thinking():
     assert _sent_thinking(endpoint.bodies[2]) == ["sig1", "sig2"]
 
 
+def test_a_look_keeps_its_picture_and_the_thinking_after_it(tmp_path, monkeypatch):
+    """Through ViewImageMiddleware as a large-window lead agent builds it (roadmap item 79, B2).
+
+    The picture a view_image call loaded used to ride one request: the next
+    request lacked it, so the answer that had seen it no longer matched its
+    prefix and the guard left its thinking out.
+    """
+    from io import BytesIO
+
+    from PIL import Image
+
+    from deerflow.agents.middlewares.view_image_middleware import ViewImageMiddleware
+    from deerflow.config.paths import Paths
+    from deerflow.tools.builtins.view_image_tool import view_image_tool
+
+    paths = Paths(tmp_path)
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: paths)
+    monkeypatch.setattr("deerflow.storage.get_blob_store_if_enabled", lambda: None)
+    outputs = paths.sandbox_outputs_dir("thread-test", user_id="user-test")
+    outputs.mkdir(parents=True)
+    picture = BytesIO()
+    Image.new("RGB", (2, 2), (40, 80, 160)).save(picture, format="PNG")
+    (outputs / "v1.png").write_bytes(picture.getvalue())
+
+    @tool("lookup")
+    def edit() -> str:
+        """Edit the part."""
+        return "edited"
+
+    look = {
+        **_answer("sig1", "toolu_1"),
+        "content": [{"type": "thinking", "thinking": "plan sig1", "signature": "sig1"}, {"type": "tool_use", "id": "toolu_1", "name": "view_image", "input": {"image_path": "/mnt/user-data/outputs/v1.png"}}],
+    }
+    final = {**_answer("sig3", "unused"), "content": [{"type": "text", "text": "done"}], "stop_reason": "end_turn"}
+    endpoint = _Anthropic(httpx.Response(200, json=look), _ok("sig2", "toolu_2"), httpx.Response(200, json=final))
+    agent = create_agent(model=_model(endpoint), tools=[view_image_tool, edit], middleware=[ViewImageMiddleware(retain_viewed_images=True)], state_schema=ThreadState, checkpointer=InMemorySaver())
+
+    agent.invoke(
+        {"messages": [HumanMessage("Look at it, then fix it.")], "thread_data": {"outputs_path": str(outputs)}},
+        {"configurable": {"thread_id": "thread-test"}},
+        context={"user_id": "user-test", "thread_id": "thread-test"},
+    )
+
+    assert len(endpoint.bodies) == 3
+    # The look's results and its picture are one user turn, the same on both later requests.
+    looked = endpoint.bodies[1]["messages"][2]
+    assert [block["type"] for block in looked["content"]][0] == "tool_result" and "image" in [block["type"] for block in looked["content"]]
+    assert endpoint.bodies[2]["messages"][2] == looked
+    assert _sent_thinking(endpoint.bodies[1]) == ["sig1"]
+    assert _sent_thinking(endpoint.bodies[2]) == ["sig1", "sig2"]
+
+
 def test_a_model_without_preserved_thinking_is_left_alone():
     endpoint = _Anthropic(_ok("sig1", "toolu_1"), _ok("sig2", "toolu_2"))
     model = _model(endpoint, model="claude-opus-5")
