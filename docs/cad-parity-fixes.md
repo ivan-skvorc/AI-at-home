@@ -92,11 +92,11 @@ measurement.
 | B2 | A viewed render stays in the conversation | Middleware | Checked in part; the skill's half landed (#195, step 5's sentence), the middleware half not yet |
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
 | C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Transport landed (#198); the flag waits for a live check |
-| G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Checked; landed 2026-12-08 (the brief line; the detector unchanged) |
+| G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Landed (#@P08@: the brief line; the detector unchanged) |
 | G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
 | E6 | The skill shows how to round an edge | Skill text | Landed (#195) |
 | E2 | A current OpenSCAD with the Manifold backend | Image | Checked in part |
-| G1 | The step budget counts turns | Config or runtime | Checked in part; docs landed 2026-12-08 (the budget waits for the owner) |
+| G1 | The step budget counts turns | Config or runtime | Checked in part; docs landed (#@P08@), the budget waits for the owner |
 | E1 | A B-rep body where OpenSCAD cannot make the shape | Owner's decision | Checked |
 | — | The rest (A2–A7, B3, C2–C6, E3, E5, E7, F2–F8, G4, G5, H1–H3) | Small each | Mixed |
 
@@ -604,8 +604,9 @@ prompts) is the natural home.
 **Status (2026-12-08):** the path clause landed in this PR: the brief's absolute paths
 hold "in scripts too, whatever the general instructions prefer", after the lead prompt's
 relative-path lines. "Think concisely" moves to roadmap item 37 (model-aware prompts); the
-parallel calls close with G3; "no closing recap" is not a conflict, because the brief's
-end-of-turn report, appended last, asks for a status, not a recap of the answer.
+parallel calls were G3's (#193: a same-turn edit it blocks goes through next turn without
+a read); "no closing recap" is not a conflict, because the brief's end-of-turn report,
+appended last, asks for a status, not a recap of the answer.
 
 ## F. How hard the model thinks, and how much it may write
 

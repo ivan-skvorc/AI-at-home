@@ -7298,8 +7298,8 @@ code runs **never in the Gateway, and only in the per-thread container**.
     "in scripts too, whatever the general instructions prefer". Rejected:
     gating those upstream lines on the sandbox mode, and a hook that removes
     system text. "Think concisely" waits for item 37's model profiles, the
-    parallel calls for G3, and "no closing recap" does not conflict with the
-    brief's end-of-turn report.
+    parallel calls went to G3 (§62), and "no closing recap" does not conflict
+    with the brief's end-of-turn report.
 
   The brief is 1,193 characters, 1,468 with the no-container line against the
   `test_middleware.py` cap, raised from 1,350 to 1,470: about 38 tokens more on
