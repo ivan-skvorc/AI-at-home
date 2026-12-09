@@ -190,6 +190,13 @@ def design_run_context(raw: Any, design_id: str, *, detail: bool = False) -> dic
     (``SURFACE_PRESENTED_PATHS_CONTEXT_KEY``): the page lists every version
     under it, so a render the model did not ``present_files`` is no failed
     delivery. It is set here, never taken from the page, which cannot name it.
+
+    A design run never runs in plan mode, whatever mode the page chose: the
+    page shows no to-do list, and plan mode's tool, section and reminders cost
+    every request of the run about 335 tokens and each turn two graph steps.
+    ``is_plan_mode`` is set to False rather than dropped, so no value the
+    thread kept from an earlier run turns it back on; ``mode`` stays, so the
+    composer still shows the mode the user picked.
     """
     if raw is None:
         raw = {}
@@ -204,6 +211,7 @@ def design_run_context(raw: Any, design_id: str, *, detail: bool = False) -> dic
         raise ValueError(f"plugin_options must stay within {PLUGIN_OPTIONS_MAX_NAMESPACES} namespaces and {PLUGIN_OPTIONS_MAX_BYTES} bytes")
     context[PLUGIN_OPTIONS_CONTEXT_KEY] = options
     context[SURFACE_PRESENTED_PATHS_CONTEXT_KEY] = [FOLDER]
+    context["is_plan_mode"] = False
     return context
 
 

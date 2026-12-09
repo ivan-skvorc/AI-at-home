@@ -114,6 +114,22 @@ def test_a_design_run_asks_for_the_chats_step_budget():
     assert DESIGN_RUN_STEPS == int(chat.replace("_", ""))
 
 
+def test_the_brief_names_an_edit_tool_the_loop_detector_counts_as_progress():
+    """The design brief's edit tool is one ``LoopDetectionMiddleware`` re-arms on (item 79 G2).
+
+    The detector counts only its workspace edit tools as progress (FORK.md §42),
+    so a design run whose model edits ``model.scad`` through bash repeats the
+    same cadkit command and is told to wrap up after a few versions. The brief
+    names the tool; a rename on either side would quietly undo that.
+    """
+    from deerflow_extension_cad_design.notes import DESIGN_BRIEF
+
+    from deerflow.agents.middlewares.loop_detection_middleware import _WORKSPACE_EDIT_TOOLS
+
+    (named,) = re.findall(r"^- Edit \S+ in place with (\w+), not bash\.$", DESIGN_BRIEF, flags=re.MULTILINE)
+    assert named in _WORKSPACE_EDIT_TOOLS
+
+
 def _js_regex(source: str, name: str) -> re.Pattern[str]:
     """A regex literal the page declares (``const NAME =\n  /.../;``), compiled with Python's ``re``."""
     (literal,) = re.findall(rf"const {name} =\s*/(.+)/;$", source, flags=re.MULTILINE)

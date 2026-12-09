@@ -23,6 +23,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -38,9 +39,12 @@ from .traces import Body, Call, Traces
 
 logger = logging.getLogger(__name__)
 
-#: What the run asked for, from its context: the record keeps it beside the model that answered.
+#: What the run asked for, from its context: the record keeps it beside the model that answered,
+#: whose ``effort`` is what was sent (model_identity).
 REQUESTED_KEYS = ("model_name", "mode", "thinking_enabled", "is_plan_mode", "subagent_enabled", "reasoning_effort")
 MAX_ERROR_CHARS = 300
+#: An effort as a model config spells it (the run context's own check, actions.py EFFORT).
+EFFORT = re.compile(r"[A-Za-z0-9_.-]{1,32}")
 #: The host's view-image context message (ViewImageMiddleware): built anew for every request,
 #: its id this prefix and a random suffix.
 IMAGE_CONTEXT_ID = "view-image-context"
@@ -115,14 +119,60 @@ def tool_schema(tool: Any) -> dict[str, Any]:
         return {"type": "function", "function": {"name": str(getattr(tool, "name", type(tool).__name__))}}
 
 
+def _effort(model: Any) -> str | None:
+    """The reasoning effort the chat model was built with, where its class keeps one; else None.
+
+    The run's ``reasoning_effort`` is what the composer asked for; the factory
+    drops it for a model with no effort control and maps it for one that has,
+    so only the built model says what the provider was sent. Read from the
+    fields the chat classes use, in order: ``effort`` (ChatAnthropic),
+    ``reasoning_effort`` (ChatOpenAI), ``output_config.effort``, and
+    ``reasoning``'s ``effort`` or, as ChatOllama spells a level, ``reasoning``
+    itself; ChatOllama's ``reasoning=True`` is a switch, not an effort. Last,
+    an ``effort`` or ``reasoning_effort`` key in ``extra_body`` or
+    ``model_kwargs``, at most two levels down: where a contract's custom
+    ``effort.path`` (``extra_body.thinking.effort``) puts it.
+    """
+    for attribute in ("effort", "reasoning_effort", "output_config", "reasoning"):
+        value = getattr(model, attribute, None)
+        if isinstance(value, Mapping):
+            value = value.get("effort") if attribute in ("output_config", "reasoning") else None
+        if isinstance(value, str) and EFFORT.fullmatch(value):
+            return value
+    for attribute in ("extra_body", "model_kwargs"):
+        value = _effort_in(getattr(model, attribute, None), depth=2)
+        if value is not None:
+            return value
+    return None
+
+
+def _effort_in(value: Any, *, depth: int) -> str | None:
+    """An effort-shaped ``effort`` or ``reasoning_effort`` in a request mapping, *depth* levels down at most."""
+    if not isinstance(value, Mapping):
+        return None
+    for key in ("effort", "reasoning_effort"):
+        found = value.get(key)
+        if isinstance(found, str) and EFFORT.fullmatch(found):
+            return found
+    if depth > 0:
+        for nested in value.values():
+            found = _effort_in(nested, depth=depth - 1)
+            if found is not None:
+                return found
+    return None
+
+
 def model_identity(model: Any) -> dict[str, Any]:
-    """The chat model's class and model id; never its URL, headers or keys."""
+    """The chat model's class, model id and the effort it was built with; never its URL, headers or keys."""
     identity: dict[str, Any] = {"class": type(model).__name__}
     for attribute in ("model", "model_name", "model_id"):
         value = getattr(model, attribute, None)
         if isinstance(value, str) and value:
             identity["id"] = value
             break
+    effort = _effort(model)
+    if effort is not None:
+        identity["effort"] = effort
     return identity
 
 

@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-08, level 1, "item 79 subscriptions: ChatGPT images as input_image parts with the vision flag off until a live check, one reasoning-replay switch on the subscription base, the C1/C2/B3 live-check steps"
+Synced by change cycle: 2026-12-08, level 2, "CAD fixes G2, G5, A6, E7, F3, F4, G1: design runs never plan, the brief names str_replace and spec.json, a new design does not start in Flash, the log records the effort sent"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

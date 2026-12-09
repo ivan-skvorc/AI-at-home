@@ -38,6 +38,8 @@ from .constants import CHOICE_KEYS
 MAX_DESIGNS_PER_OWNER = 200
 MAX_TITLE_CHARS = 120
 DEFAULT_TITLE = "Untitled design"
+#: The one mode a new design never starts in (``create_design``).
+FLASH_MODE = "flash"
 FIELDS = ("id", "title", "thread_id", "run_id", "created_at", "updated_at", "deleted_at")
 
 
@@ -184,13 +186,22 @@ class Store:
     # -- writing ---------------------------------------------------------------
 
     def create_design(self, owner: str, design_id: str, title: str, thread_id: str, *, choice: Mapping[str, str] | None = None) -> dict[str, Any]:
-        """Create a design. It starts from ``choice``, else from the owner's most recent one."""
+        """Create a design. It starts from ``choice``, else from the owner's most recent one.
+
+        Flash is never carried over: a new design keeps the model (and the
+        subagent model) but opens in that model's default mode and effort.
+        Flash turns thinking off, or the effort to none, where the model allows
+        it, so one quick Flash design made every later one think less. A design
+        that runs in Flash still keeps Flash as its own choice.
+        """
         stamp = now()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT count(*) FROM designs WHERE owner=?", (owner,)).fetchone()[0] >= MAX_DESIGNS_PER_OWNER:
                 raise Conflict(f"You have {MAX_DESIGNS_PER_OWNER} designs; purge some from the trash first")
             start = dict(choice) if choice else self._recent_choice(db, owner)
+            if start and start.get("mode") == FLASH_MODE:
+                start = {key: value for key, value in start.items() if key not in ("mode", "reasoning_effort")}
             db.execute(
                 "INSERT INTO designs (id, owner, title, thread_id, created_at, updated_at) VALUES (?,?,?,?,?,?)",
                 (design_id, owner, title, thread_id, stamp, stamp),

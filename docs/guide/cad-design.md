@@ -217,7 +217,19 @@ Every command the assistant runs starts in `/mnt/user-data/workspace`, so a
 relative path, or the folder names of the skill's and cadkit's own examples
 (`<design>`, `stand`), would render where the page never looks. The
 instructions and the `cad-modeling` skill therefore use absolute paths only,
-and `--design` is always the design folder, never a `v<N>` inside it.
+in scripts too (DeerFlow's general instructions prefer relative paths in
+scripts; the design's instructions say theirs win), and `--design` is always
+the design folder, never a `v<N>` inside it.
+
+**Edits and requirements.** The instructions ask the assistant to edit
+`model.scad` with its `str_replace` file tool, not through the shell:
+DeerFlow's loop detection counts only file-tool edits as progress, so a run
+that edited through the shell repeated the same `cycle` command and was told
+to wrap up after a few versions. They also name the requirements file,
+`/mnt/user-data/workspace/design/spec.json`, to read with the newest
+`report.json` before each change: in a long conversation compaction
+summarises the message where you gave the sizes, and the file keeps them
+exact.
 
 **An honest end of turn.** The design's instructions ask for it; they cannot
 force a model to follow them, which is why the banner above judges from the
@@ -256,13 +268,12 @@ files.
   is done. When cadkit could not run (exit 2), the skill tells the assistant
   to fix the `ERROR` line and render again, and never to report a version,
   check or file that no command printed.
-- **The to-do list no longer pushes for "done".** In Pro, Ultra and the
-  Ultracode modes, an assistant that answers while its to-do list is still
-  open is reminded, at most twice per run, to continue. The reminder now lets
-  an item blocked by an error it cannot fix stay in progress, reported plainly
-  and never as completed, and lets an assistant that cannot go on without your
-  answer ask you, which ends the run on the question
-  ([context guide](context.md)).
+- **Design runs have no to-do list.** The page cannot show one, so a design
+  run never plans, whatever the mode: the assistant gets no to-do tool and no
+  to-do reminders, which saves about 335 tokens on every request of a Pro,
+  Ultra or Ultracode design run, and two of each turn's steps. The mode still
+  sets the reasoning and whether the assistant delegates; in the chat, Pro and
+  Ultra still plan ([context guide](context.md)).
 
 ## Each design keeps its model
 
@@ -280,18 +291,26 @@ on the model you picked for another one.
 - **A new design** starts from the last choice the page showed or sent. On a
   freshly loaded page it starts from the most recent choice the server
   recorded: the one a message ran with, or the one a new design started with,
-  whichever came last.
+  whichever came last. Flash is the exception: after a Flash message a new
+  design keeps the model (and subagent model) but opens in that model's
+  default mode and effort, because Flash turns thinking off where the model
+  allows it.
 - **A choice you never sent** stays in this browser only. Designs from before
   this change show your default model until their next message.
 - **The Gateway still decides.** Model access, the mode rules and the subagent
   limits apply as in the chat, and a model that is no longer configured falls
   back as in the chat.
 - **The same steps as the chat.** The modes are the chat's, and so is the
-  number of steps a run may take (each model turn and each round of tool calls
-  is a step): 1000. Design runs used to get 250, the default for runs that do
-  not ask for a number, so a complex design stopped at its step limit where
-  the same mode in the chat went on. The server's `max_recursion_limit` (1000
-  by default) caps it as it caps the chat's; **Steps for background runs** in
+  number of steps a run may take: 1000. A step is one stage of the agent's
+  graph, and one model turn with its tool calls passes through 16 or 17 of
+  them, so 1000 steps buy at most about 61 turns in Flash, Reasoning and Pro
+  and 58 in Ultra and Plus Ultracode (counted on the stock agent, 2026-12-08;
+  a check that sends the model back costs more). A fix takes about four turns
+  with `cycle`, so one message buys about 14 fix cycles. Design runs used to
+  get 250, the default for runs that do not ask for a number, so a complex
+  design stopped at its step limit where the same mode in the chat went on.
+  The server's `max_recursion_limit` (1000 by default) caps it as it caps the
+  chat's; **Steps for background runs** in
   Settings → Run limits sets the number for runs that ask for none, so it
   changes neither chats nor designs. Double Plus Ultracode has no step limit
   here either and runs until it is done; only a spending cap stops it.
@@ -341,8 +360,11 @@ server, so it holds in every browser, and only the design's owner can turn it on
   after every change DeerFlow makes to a request (the shortened tool
   descriptions of a small context window among them). With it the answer:
   reasoning, text, tool calls, token counts, the model that answered, how long
-  the call took, and every retry. A system prompt or tool list is stored once
-  per design, and a message or an image once however many calls resend it.
+  the call took, and every retry. Each call also records the model as it was
+  built, with the reasoning effort it was sent: the effort you picked is what
+  the run asked for, and a model without effort control is sent none. A
+  system prompt or tool list is stored once per design, and a message or an
+  image once however many calls resend it.
 - **What is not recorded.** Runs started before the switch went on. Subagent
   calls (Ultra delegates to them) and the steps a Script workflow runs in
   conversations of their own: only the main model of the design's own
@@ -608,7 +630,7 @@ you install before a long training run.
 The design's conversation always works in `/mnt/user-data/outputs/design`, the
 only folder the page shows ([above](#when-a-run-makes-no-version)). The
 assistant edits one working file, `/mnt/user-data/workspace/design/model.scad`,
-in place, and every render writes the next folder, `design/v<N>/`:
+in place with `str_replace`, and every render writes the next folder, `design/v<N>/`:
 
 | File | What it is |
 | --- | --- |

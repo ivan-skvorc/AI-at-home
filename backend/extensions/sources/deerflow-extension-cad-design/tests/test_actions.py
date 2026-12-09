@@ -151,7 +151,7 @@ async def test_prompt_starts_a_streaming_design_run_with_the_chosen_run_context(
     # The chat's step budget (API 0.2.18), not the host default a run that asks for none gets.
     assert started["recursion_limit"] == DESIGN_RUN_STEPS
     assert started["input"] == {"messages": [{"role": "user", "content": "make it taller"}]}
-    assert started["context"] == {**ULTRA, "plugin_options": {"cad-design": {"design_id": design["id"]}}, **SHOWN}
+    assert started["context"] == {**ULTRA, "is_plan_mode": False, "plugin_options": {"cad-design": {"design_id": design["id"]}}, **SHOWN}
     assert designs.store.get_design("alice", design["id"])["run_id"] == "run-1"
 
 
@@ -159,7 +159,27 @@ async def test_without_a_run_context_the_server_defaults_apply(designs, runs):
     design = await new_design(designs, runs)
     for payload in ({}, {"context": None}, {"context": {}}, {"context": {"model_name": None, "mode": None}}):
         await designs.prompt({"design_id": design["id"], "text": "a plate", **payload}, action_context("alice", runs))
-        assert runs.started[-1]["context"] == {"plugin_options": {"cad-design": {"design_id": design["id"]}}, **SHOWN}
+        # Plan mode is off on every design run, server default or not (test_a_design_run_never_runs_in_plan_mode).
+        assert runs.started[-1]["context"] == {"is_plan_mode": False, "plugin_options": {"cad-design": {"design_id": design["id"]}}, **SHOWN}
+
+
+@pytest.mark.parametrize("mode", ["pro", "ultra", "ultracode", "double_ultracode"])
+async def test_a_design_run_never_runs_in_plan_mode(designs, runs, mode):
+    """The modes that plan in the chat run a design without it (item 79 G5).
+
+    The page shows no to-do list, so plan mode's write_todos tool, its system
+    section and its reminders only cost each request of the run and two graph
+    steps a turn. The flag is sent as False, not dropped, so no value the thread
+    kept turns it on; the mode and the recorded choice stay what the user picked.
+    """
+    design = await new_design(designs, runs)
+    context = {**ULTRA, "mode": mode}
+    await designs.prompt({"design_id": design["id"], "text": "a plate", "context": context}, action_context("alice", runs))
+    sent = runs.started[-1]["context"]
+    assert sent["is_plan_mode"] is False
+    assert {key: sent[key] for key in ("mode", "thinking_enabled", "subagent_enabled", "reasoning_effort")} == {key: context[key] for key in ("mode", "thinking_enabled", "subagent_enabled", "reasoning_effort")}
+    assert designs.store.choice("alice", design["id"])["mode"] == mode
+    assert context["is_plan_mode"] is True, "the page's own object is not mutated"
 
 
 async def test_the_run_context_keeps_only_what_the_chat_sends(designs, runs):
@@ -666,7 +686,8 @@ async def test_a_new_design_takes_the_pages_choice_or_the_most_recent(designs, r
     first = await new_design(designs, runs)
     await designs.prompt({"design_id": first["id"], "text": "x", "context": {"model_name": "qwen3:8b", "mode": "flash"}}, context)
     copied = await designs.create_design({"title": "Copy"}, context)
-    assert copied["choice"] == {"model_name": "qwen3:8b", "mode": "flash"}
+    # The model carries over; Flash does not, so the page opens it in the model's default mode.
+    assert copied["choice"] == {"model_name": "qwen3:8b"}
     assert (await designs.get_design({"design_id": copied["design"]["id"]}, context))["choice"] == copied["choice"]
     given = await designs.create_design({"title": "Given", "choice": {"model_name": "gpt-oss:120b", "mode": "pro", "thinking_enabled": True}}, context)
     assert given["choice"] == {"model_name": "gpt-oss:120b", "mode": "pro"}

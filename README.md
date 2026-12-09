@@ -1418,7 +1418,7 @@ and renders again. The conversation follows the run live.
 design in this browser wins there; without one, the design reopens on the model
 its last message ran with, which the server records, so another browser, or one
 whose storage was cleared, opens it on that model. Two designs can run side by
-side on different models; a new design starts from your last choice. **The conversation keeps every message**: the page shows the newest 100,
+side on different models; a new design starts from your last choice, but after a Flash message in its model's default mode. **The conversation keeps every message**: the page shows the newest 100,
 and **Show earlier messages** pages back through the rest, including what
 context compaction removed from the model's view.
 

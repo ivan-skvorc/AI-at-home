@@ -11,6 +11,10 @@ NAMESPACE = "cad-design"
 FOLDER = "/mnt/user-data/outputs/design"
 #: The working file the model edits in place; every render copies it into its version.
 WORKING_FILE = "/mnt/user-data/workspace/design/model.scad"
+#: The numbered requirements the skill writes beside the working file; cadkit's ``cycle``
+#: checks each version against it (``spec``), and the brief names it so the model re-reads
+#: them once compaction has summarised the message that stated them.
+SPEC_FILE = "/mnt/user-data/workspace/design/spec.json"
 #: The tool a run needs to drive cadkit; without it the run has no container shell.
 BASH_TOOL = "bash"
 ID = re.compile(r"[0-9a-f]{32}")

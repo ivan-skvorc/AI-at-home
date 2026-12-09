@@ -340,6 +340,29 @@ def test_the_page_run_context_reaches_the_run_and_a_forged_design_flag_is_replac
     (call,) = CALLS
     assert DESIGN_BRIEF in call["system"], "the forged design flag replaced the design's own"
     assert "task" in call["tools"], "the mode-derived context did not reach the lead agent"
+    # The page sent plan mode on, as Ultra does in the chat; a design run never plans (item 79 G5).
+    assert "write_todos" not in call["tools"] and "<todo_list_system>" not in call["system"]
+
+
+@pytest.mark.parametrize("client", ["container"], indirect=True)
+def test_the_brief_overrides_the_lead_prompts_relative_paths(client):
+    """The lead prompt tells a run with bash to prefer relative paths in scripts (item 79 E7).
+
+    The brief can only append, so it states that its absolute paths win there
+    too, after the general advice. Should the lead prompt drop that advice (a
+    model-aware prompt, roadmap item 37), this test is adapted on purpose.
+    """
+    from deerflow_extension_cad_design.notes import DESIGN_BRIEF
+
+    design = _action(client, "create_design", {"title": "Block"})["design"]
+    started = _action(client, "prompt", {"design_id": design["id"], "text": "A plate", "context": FLASH})
+    assert _settle(client, design["id"], started["run_id"]) == "success"
+
+    (call,) = CALLS
+    assert "bash" in call["tools"]
+    general = call["system"].index("prefer relative paths")
+    override = call["system"].index("absolute paths only, in scripts too, whatever the general instructions prefer")
+    assert general < override and call["system"].index(DESIGN_BRIEF) < override
 
 
 def test_the_conversation_pages_the_durable_feed_and_the_design_keeps_its_choice(client):
@@ -358,9 +381,10 @@ def test_the_conversation_pages_the_durable_feed_and_the_design_keeps_its_choice
     older = _action(client, "messages", {"design_id": design["id"], "limit": 2, "before_seq": newest["next_before_seq"]})
     assert [(m["text"], m["run_id"]) for m in older["messages"]] == [("First", runs[0]), ("Done.", runs[0])]
     assert older["has_more"] is False and older["next_before_seq"] is None
-    # The design reopens on what its last prompt ran with, and a new design starts from it.
+    # The design reopens on what its last prompt ran with, and a new design starts from its
+    # model; Flash itself never carries over to a new design (item 79 F3).
     assert _action(client, "get_design", {"design_id": design["id"]})["choice"] == {"model_name": MODEL, "mode": "flash"}
-    assert _action(client, "create_design", {"title": "Next"})["choice"] == {"model_name": MODEL, "mode": "flash"}
+    assert _action(client, "create_design", {"title": "Next"})["choice"] == {"model_name": MODEL}
 
 
 @pytest.mark.parametrize("client", ["container"], indirect=True)

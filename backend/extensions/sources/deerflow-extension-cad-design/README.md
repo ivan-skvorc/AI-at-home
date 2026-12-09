@@ -110,11 +110,13 @@ each version's bodies in 3D, its view images, its checks and its files.
   prompt's model, mode and effort, recorded on the server), so another browser
   reopens each design on its own. A new design starts from the last choice the
   page showed or sent (`create_design` with `choice`), else the owner's most
-  recent one. Each prompt sends their `runContext()`
+  recent one; a Flash choice gives it only its model and subagent model, so it
+  opens in the model's default mode. Each prompt sends their `runContext()`
   as `context`; `prompt` keeps only the keys the chat sends (model, mode,
   thinking, plan mode, subagents and their limits, effort, Democracy roster,
   other plugins' `plugin_options`), checks their types and bounds, drops the
-  rest, and always sets the `cad-design` option itself. On a host without the
+  rest, and always sets the `cad-design` option itself and plan mode off: the
+  page shows no to-do list, so a design run never plans. On a host without the
   controls the page shows no choice and the server's default model and mode
   apply. The Gateway still enforces model access and the mode rules.
 - **The whole conversation stays.** `messages` pages the thread's durable
@@ -187,9 +189,13 @@ each version's bodies in 3D, its view images, its checks and its files.
   everything else, a forged option included, pays no tokens for it
   (`backend/tests/test_context_fit_critical.py`,
   `backend/tests/test_cad_design_end_to_end.py`). The brief gives the full
-  cadkit command with absolute paths and reads the skill's `<design>` and
-  cadkit's `stand` as `design`, because the page lists only
-  `/mnt/user-data/outputs/design`, and asks the model to begin its answer
+  cadkit command with absolute paths, in scripts too, and reads the skill's
+  `<design>` and cadkit's `stand` as `design`, because the page lists only
+  `/mnt/user-data/outputs/design`; names `str_replace` for the edit, which the
+  loop detector counts as progress and a bash edit is not; names the
+  requirements in `/mnt/user-data/workspace/design/spec.json` to re-read
+  before a change, since compaction summarises the message that gave them;
+  and asks the model to begin its answer
   with "No new version:" and why when a turn that should have made a version
   made none. It does not ask for `present_files`: the run names the design
   folder as shown by the page.
@@ -213,7 +219,8 @@ and asks for the chat's step budget),
 host's `error` for a failed run, cut at 2,000 characters, the run's
 `started_at` when it is the design's last run, and `log_full` once it
 ended), `cancel`, `set_detailed`, `library`, `trace_runs`, `export_run`
-(one run as the record `cad-design.trace/1`) and `clear_trace`. It needs
+(one run as the record `cad-design.trace/1`, each call's `model` with the
+effort that model was built with, when it has one) and `clear_trace`. It needs
 extension API 0.2.18 (`HostPolicySnapshot.sandbox_container`,
 `AgentRuns.list_messages`, `SURFACE_PRESENTED_PATHS_CONTEXT_KEY`,
 `AgentRun.error`, `AgentRuns.start(recursion_limit=...)`).

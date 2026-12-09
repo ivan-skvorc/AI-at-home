@@ -219,6 +219,53 @@ async def test_a_run_is_recorded_call_by_call_with_bodies_stored_once(designs, l
     assert tools[1]["function"]["description"] == "Read a file from the design folder."
 
 
+class ChatAnthropic:
+    """A model the factory built with an effort: what the provider was sent, whatever the run asked."""
+
+    model = "claude-opus-5-5"
+    effort = "xhigh"
+    api_key = "sk-ant-not-recorded"
+
+
+async def test_a_call_records_the_effort_the_model_was_built_with(designs, logged):
+    """The run's reasoning_effort is the composer's request; the call's model says what was sent (item 79 F4).
+
+    A model with no effort control is sent none, whatever the run asked, so its
+    call has no effort key; the run's ``requested`` keeps the request either way.
+    """
+    design = await logged()
+    wrapper, diagnostics = recorder(designs)
+    context = run_context(design, reasoning_effort="medium")
+    request = model_request([PROMPT], context)
+    await wrapper.awrap_model_call(request.override(model=ChatAnthropic()), answer(SECOND))
+    await wrapper.awrap_model_call(model_request([PROMPT, SECOND, HumanMessage(content="Taller.", id="h-3")], context), answer(SECOND))
+    assert not diagnostics
+    sent, unsent = designs.traces.calls(design["id"], "run-1")
+    assert sent["model"] == {"class": "ChatAnthropic", "id": "claude-opus-5-5", "effort": "xhigh"} and "sk-ant" not in json.dumps(sent)
+    assert unsent["model"] == {"class": "ChatOllama", "id": "gpt-oss:120b"}
+    (run,) = designs.traces.runs(design["id"])
+    assert run["requested"]["reasoning_effort"] == "medium"
+    # The other places a chat class keeps it, and values that are no effort.
+    from deerflow_extension_cad_design.trace_middleware import model_identity
+
+    for fields, effort in (
+        ({"reasoning_effort": "low"}, "low"),
+        ({"output_config": {"effort": "high"}}, "high"),
+        ({"reasoning": {"effort": "minimal", "summary": "auto"}}, "minimal"),
+        ({"reasoning": "medium"}, "medium"),
+        ({"reasoning": True}, None),
+        ({"reasoning_effort": None, "effort": ""}, None),
+        ({"effort": "https://example.invalid/?key=secret"}, None),
+        # A contract's custom effort.path (factory._set_dotted_setting) puts it in a request mapping.
+        ({"extra_body": {"thinking": {"type": "enabled", "effort": "max"}}}, "max"),
+        ({"extra_body": {"reasoning_effort": "high"}}, "high"),
+        ({"model_kwargs": {"reasoning_effort": "low"}}, "low"),
+        ({"extra_body": {"thinking": {"type": "disabled"}}, "model_kwargs": {"api_key": "sk-secret"}}, None),
+    ):
+        identity = model_identity(SimpleNamespace(model="m", **fields))
+        assert identity.get("effort") == effort, fields
+
+
 async def test_a_full_log_stops_storing_bodies_and_says_so(designs, runs, logged, monkeypatch):
     design = await logged()
     wrapper, _ = recorder(designs)
