@@ -92,11 +92,11 @@ measurement.
 | B2 | A viewed render stays in the conversation | Middleware | Checked in part; the skill's half landed (#195, step 5's sentence), the middleware half not yet |
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
 | C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Transport landed (#198); the flag waits for a live check |
-| G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Landed (#@P08@: the brief line; the detector unchanged) |
+| G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Landed (#199: the brief line; the detector unchanged) |
 | G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
 | E6 | The skill shows how to round an edge | Skill text | Landed (#195) |
 | E2 | A current OpenSCAD with the Manifold backend | Image | Checked in part |
-| G1 | The step budget counts turns | Config or runtime | Checked in part; docs landed (#@P08@), the budget waits for the owner |
+| G1 | The step budget counts turns | Config or runtime | Checked in part; docs landed (#199), the budget waits for the owner |
 | E1 | A B-rep body where OpenSCAD cannot make the shape | Owner's decision | Checked |
 | — | The rest (A2–A7, B3, C2–C6, E3, E5, E7, F2–F8, G4, G5, H1–H3) | Small each | Mixed |
 
@@ -219,7 +219,7 @@ turns the message with the dimensions is summarised away, and `spec.json` on dis
 the only exact record. Pin the design's first message, or have the brief name `spec.json`
 as the record to re-read.
 
-**Status (2026-12-08):** landed in this PR: the design brief names
+**Status (2026-12-08):** landed in #199: the design brief names
 `/mnt/user-data/workspace/design/spec.json` (`constants.SPEC_FILE`, the file `cycle` reads
 beside the model, checked against `SKILL.md`) to read with the newest `report.json` before
 any change. The first message is not pinned: that would reverse
@@ -601,7 +601,7 @@ left (`X/notes.py:33`). Two more pull against the work, not the brief: "Think co
 when two calls in one turn edit the same file (G3). Roadmap item 37 (model-aware system
 prompts) is the natural home.
 
-**Status (2026-12-08):** the path clause landed in this PR: the brief's absolute paths
+**Status (2026-12-08):** the path clause landed in #199: the brief's absolute paths
 hold "in scripts too, whatever the general instructions prefer", after the lead prompt's
 relative-path lines. "Think concisely" moves to roadmap item 37 (model-aware prompts); the
 parallel calls were G3's (#193: a same-turn edit it blocks goes through next turn without
@@ -636,7 +636,7 @@ choice (`X/store.py:193`, `U/page.js:1365-1369`), so one Flash run starts later 
 Flash: thinking disabled on `claude-opus-5`, `claude-sonnet-5` and `claude-haiku-5-5`,
 effort none on a ChatGPT model that lists it.
 
-**Status (2026-12-08):** landed in this PR: `Store.create_design` drops Flash's mode and
+**Status (2026-12-08):** landed in #199: `Store.create_design` drops Flash's mode and
 effort from a new design's start, from the page's choice and from the most recent alike,
 and keeps the model and subagent model; the page then opens the model's default mode. No
 bundle rebuild.
@@ -646,7 +646,7 @@ logged as "medium" though nothing is sent (`X/actions.py:209-211`,
 `H/agents/lead_agent/agent.py:1167-1171`). The design traces are kept for distillation, so
 the label matters.
 
-**Status (2026-12-08):** the extension half landed in this PR: each logged call's `model`
+**Status (2026-12-08):** the extension half landed in #199: each logged call's `model`
 in `cad-design.trace/1` carries the `effort` its chat model was built with, and none when
 it has none. The harness half (the run metadata in `lead_agent/agent.py`) goes with the
 effort fixes (F1, F5).
@@ -683,7 +683,7 @@ limit" (`H/runtime/runs/worker.py:382`, `2051-2068`). The graph was not run to c
 count. E4 cuts the turns a cycle needs to about a third; the other lever is a budget
 counted in turns.
 
-**Status (2026-12-08):** docs landed in this PR, measured with
+**Status (2026-12-08):** docs landed in #199, measured with
 `turn_budget.count_turn_steps` on the stock lead chain: a turn costs 16 steps in Flash and
 Reasoning, 18 in the chat's Pro and 19 in its Ultra and Ultracode, plus 13 a message (15
 with plan mode), so 1000 steps buy at most about 61, 54 and 51 turns; with G5 a Pro design
@@ -701,7 +701,7 @@ checks unrun. With the file tools 40 cycles replayed without a warning. The chea
 one line in the brief naming the edit tool; the full fix counts a changed file, or
 cadkit's `since v<N>` line, as progress.
 
-**Status (2026-12-08):** the brief line landed in this PR ("Edit … in place with
+**Status (2026-12-08):** the brief line landed in #199 ("Edit … in place with
 str_replace, not bash"), tied to the detector's `_WORKSPACE_EDIT_TOOLS` by a test. The
 full fix was not taken: the detector sees only the model's message, and FORK.md §42 keeps
 bash edits out of progress on purpose.
@@ -756,7 +756,7 @@ reminders, among the guards a current model no longer needs, and says to keep a 
 only where the UI shows it; the Designs page does not show the list. Whether they hurt a
 design run here was not tested.
 
-**Status (2026-12-08):** landed in this PR: `design_run_context` sets `is_plan_mode` False
+**Status (2026-12-08):** landed in #199: `design_run_context` sets `is_plan_mode` False
 on every design run, so Pro, Ultra and the Ultracode modes lose `write_todos` and its
 reminders there (335 tokens a request and 2 steps a turn fewer); a Plus Ultracode design
 run in container mode now fits the 12,000 allowance (11,903), and Double Plus is still 28
