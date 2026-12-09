@@ -7726,10 +7726,11 @@ test built the run without the Ultracode brief and without `bash`), the log
 adds nothing there, and closing it is the owner's choice: a shorter brief on
 Ultracode design runs, a shorter Ultracode brief or a larger allowance. The
 brief's `str_replace` (item 79 G2) meets the read-before-write gate, which a
-bash edit never did: until G3 lets a successful write stamp the read mark,
-each edit after the model's own needs a `read_file` of `model.scad` first, so
-a fix can cost one more call; the blocked call still counts as an edit for the
-loop detector, which reads only the model's message.
+bash edit never did; since G3 (§62) the model's own successful writes keep its
+read mark, so only an edit after a change made outside the gate or after
+compaction dropped the read needs a `read_file` of `model.scad` first; a
+blocked call still counts as an edit for the loop detector, which reads only
+the model's message.
 
 **On an upstream sync.** The package, the image, the skill and cadkit are
 fork-only. Upstream owns every host file the page needs:
