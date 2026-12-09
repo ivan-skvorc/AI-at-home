@@ -1,8 +1,9 @@
-# Worked example: a box with a lift-off lid
+# Worked examples: a box with a lift-off lid, a knob, a rounded tray
 
 Two bodies in the house convention, then what cadkit prints when the model is
 right and when it is broken. The lid's lip drops into the opening with a
-sliding gap of 0.25 mm per side.
+sliding gap of 0.25 mm per side. After it, a turned part (a knob) and a tray
+whose edges are rounded in 2D.
 
 ```openscad
 // Box with a lift-off lid, v1: first draft
