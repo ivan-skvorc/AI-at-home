@@ -976,7 +976,7 @@ A companion to the Ollama sync for **cloud** models. `scripts/sync-api-key-model
 
 The first two rows are the aggregators; the rest are **first-party "home" API blocks**, one per big-name lab that ships its own API. This mirrors how Anthropic is handled — a lab's full lineup lives on the lab's own key, and the flagship is _doubled_: it's reachable through both its home API AND OpenRouter (the direct copy carries no `(p)` privacy caveat) — with Anthropic and OpenAI doubling a **pair**, per step 3 of the audit. So with a lab's own key set, its cheaper siblings light up on the home API only, while its flagship exists on both. OpenRouter keeps its trim "one flagship per lab" set unchanged — except where a smaller sibling is acclaimed in its own right (step 2), which is why **DeepSeek V4.1 Flash** is routed beside V4 Pro.
 
-Every block is independent: each key present enables its own block, and blocks never collide because their `name:`s are provider-prefixed (`openai-gpt-6.2-sol` on the direct block vs. `openrouter-gpt-6.2-sol` on the routed one, just as **Fable 5.2** appears once direct and once via OpenRouter). The adaptive Claude models (Fable 5.2, Opus 5.5, Opus 5, Sonnet 5.5, Sonnet 5) use adaptive thinking — always on for Fable 5.2, Opus 5.5 and Sonnet 5.5 (Haiku takes an explicit budget); DeepSeek and Moonshot home entries ship the OpenAI-compatible `extra_body` thinking toggle, and every thinking-capable entry ships `supports_thinking: true` so DeerFlow's thinking toggle actually engages. (Gemini's home entries go through the native SDK, which has no thinking toggle here — use the OpenRouter Gemini entry or a `gemini_openai_gateway` for Gemini thinking; Mistral Large is not a reasoning model, matching its OpenRouter entry.)
+Every block is independent: each key present enables its own block, and blocks never collide because their `name:`s are provider-prefixed (`openai-gpt-6.2-sol` on the direct block vs. `openrouter-gpt-6.2-sol` on the routed one, just as **Fable 5.2** appears once direct and once via OpenRouter). The Claude models (Fable 5.2, Opus 5.5, Opus 5, Sonnet 5.5, Sonnet 5, Haiku 5.5) use adaptive thinking, always on for Fable 5.2, Opus 5.5 and Sonnet 5.5, with an effort contract (§62); DeepSeek and Moonshot home entries ship the OpenAI-compatible `extra_body` thinking toggle, and every thinking-capable entry ships `supports_thinking: true` so DeerFlow's thinking toggle actually engages. (Gemini's home entries go through the native SDK, which has no thinking toggle here — use the OpenRouter Gemini entry or a `gemini_openai_gateway` for Gemini thinking; Mistral Large is not a reasoning model, matching its OpenRouter entry.)
 
 **Bounded and idempotent — safe on a hand-edited config.** The script owns only the model entries between a provider's `# === BEGIN auto-model-config: <provider> ===` / `# === END … ===` markers in `config.yaml` (shipped in `config.example.yaml`, so `make config` copies them in). It:
 
@@ -8737,7 +8737,9 @@ it, and is dropped when anything but the inserted keys would change. Rejected: a
 prompt tokens. Against the API default (`high`, `medium` on Opus 5.5 and Haiku
 5.5), Reasoning sends `medium`, Pro `high` and Ultra `xhigh`, so Ultra spends more
 reasoning tokens and Reasoning fewer on most Claude models; the spend caps hold.
-The larger output limit is paid only when used. Pinned by
+The larger output limit is paid only when used. On GPT-6, Ultra sends `xhigh`;
+Astra and Sol lose Flash, as in Settings → Models, and send `medium` on a call that
+chooses no effort; Terra and Luna send `none` in Flash and on those calls. Pinned by
 `test_sync_api_key_models.py` (`test_anthropic_entries_declare_the_effort_contract`,
 `test_stock_claude_blocks_send_the_requested_effort`, which reads
 `output_config.effort` off each built client,

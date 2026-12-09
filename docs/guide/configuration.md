@@ -222,15 +222,16 @@ fences, including unclosed fences, in complete and streamed replies.
    `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol` and `gpt-6-luna` through the
    Responses API for tool calling, with model-specific thinking and
    reasoning-effort defaults. Flash mode
-   turns off reasoning for GPT-6.1 Terra, GPT-6 Sol and GPT-6 Luna.
+   turns off reasoning for GPT-6.1 Terra, GPT-6 Sol and GPT-6 Luna. The direct
+   GPT-6 key blocks (`OPENAI_API_KEY`) reason the same way.
 
    The Anthropic preset recognizes the six current Claude IDs the key block ships
    (`claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`,
    `claude-sonnet-5`, `claude-haiku-5-5`) with image input, a 64,000-token output
    limit, adaptive thinking and the mode's effort (Reasoning `medium`, Pro `high`,
-   Ultra `xhigh`). Fable 5.2, Opus 5.5 and Sonnet 5.5 always think. Other Claude
-   IDs get a 4,096-token limit and no thinking unless **Advanced settings** say
-   otherwise.
+   Ultra `xhigh`). Fable 5.2, Opus 5.5 and Sonnet 5.5 always think. The Claude 4
+   and 4.5 IDs keep their budget thinking, and other Claude IDs get a 4,096-token
+   limit and no thinking unless **Advanced settings** say otherwise.
 
    The Moonshot (China) preset recognizes `kimi-k3.1-pro` and
    `kimi-k3.1-pro-highspeed` with required thinking, image input and native
