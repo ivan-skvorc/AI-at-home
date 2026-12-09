@@ -1384,6 +1384,30 @@ class TestRetainedViewRounds:
         first_round = _image_context_messages(retained)[0]
         assert not any(paths[0] in text for text in _text_blocks(first_round.content))
 
+    def test_a_look_by_artifact_handle_keeps_the_image_it_loaded(self, budget_image_runtime):
+        """The call keeps the handle; the tool ran on the path the resolver put in its place."""
+        from langgraph.prebuilt.tool_node import ToolCallRequest
+
+        from deerflow.agents.middlewares.artifact_resolution_middleware import ArtifactResolutionMiddleware
+        from deerflow.tools.artifact_registry import generate_handle
+
+        runtime, payloads = budget_image_runtime
+        path = list(payloads)[0]
+        handle = generate_handle("thread-test", "render-0", 0)
+        runtime.state["tool_artifacts"] = [{"handle": handle, "tool_name": "bash", "tool_call_id": "render-0", "call_index": 0, "artifact_type": "file", "display_name": "0.png", "real_ref": path, "created_at": "2026-12-08T00:00:00Z"}]
+        call = _view_image_call("a-0", f"`{handle}`")
+
+        def run(request: ToolCallRequest) -> ToolMessage:
+            result = view_image_tool.func(runtime=runtime, image_path=request.tool_call["args"]["image_path"], tool_call_id=call["id"])
+            runtime.state["viewed_images"] = merge_viewed_images(runtime.state.get("viewed_images"), result.update["viewed_images"])
+            return result.update["messages"][0]
+
+        seen = ArtifactResolutionMiddleware().wrap_tool_call(ToolCallRequest(tool_call=call, tool=None, state=runtime.state, runtime=runtime), run)
+        history = [HumanMessage("Look at the render again.", id="h-0"), AIMessage(content="", id="ai-a", tool_calls=[call]), seen]
+
+        assert seen.content == "Successfully read image" and list(runtime.state["viewed_images"]) == [path]
+        assert _rounds(_retained(runtime, history)) == [("view-image-context:ai-a", "a-0", [payloads[path]])]
+
     def test_a_round_answered_by_a_legacy_image_message_gets_no_second_one(self, budget_image_runtime):
         runtime, payloads = budget_image_runtime
         paths = list(payloads)

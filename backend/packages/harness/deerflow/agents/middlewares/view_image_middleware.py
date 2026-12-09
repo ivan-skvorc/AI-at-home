@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import logging
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import override
@@ -511,7 +512,22 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         # Already added, don't add again
         return not any(self._is_legacy_image_message(msg) for msg in messages[assistant_idx + 1 :])
 
-    def _view_rounds(self, messages: list[AnyMessage], viewed_images: Mapping) -> list[tuple[int, str, list[str]]]:
+    @staticmethod
+    def _viewed_path(path: object, viewed_images: Mapping, tool_artifacts: object) -> object:
+        """The ``viewed_images`` key a call's ``image_path`` stored its image under.
+
+        ``ArtifactResolutionMiddleware`` replaces artifact handles in the
+        arguments before the tool runs, so a look by handle stored its image
+        under the real path while the call in history keeps the handle.
+        """
+        if not isinstance(path, str) or path in viewed_images or not isinstance(tool_artifacts, list):
+            return path
+        from deerflow.agents.middlewares.artifact_resolution_middleware import _HANDLE_PATTERN
+
+        handles = {str(entry["handle"]): entry["real_ref"] for entry in tool_artifacts if isinstance(entry, Mapping) and entry.get("handle") and isinstance(entry.get("real_ref"), str) and entry["real_ref"]}
+        return re.sub(_HANDLE_PATTERN, lambda match: handles.get(match.group(1) or match.group(2), match.group(0)), path) if handles else path
+
+    def _view_rounds(self, messages: list[AnyMessage], viewed_images: Mapping, tool_artifacts: object = None) -> list[tuple[int, str, list[str]]]:
         """Every completed view round, oldest first: where its message goes, its id, its paths.
 
         A round is an assistant message with ``view_image`` calls whose every
@@ -519,15 +535,17 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         number each response's calls from ``call_0``). Its message goes right
         after the last of those results, where the one-call path first put
         it. A path belongs to the newest round that viewed it, and only paths
-        with ``viewed_images`` metadata count. A round followed by an unmarked
-        legacy image message is left out, as the one-call path leaves it.
+        with ``viewed_images`` metadata count; a path given as an artifact
+        handle counts as the path ``tool_artifacts`` resolved it to. A round
+        followed by an unmarked legacy image message is left out, as the
+        one-call path leaves it.
         """
         assistants = [index for index, message in enumerate(messages) if isinstance(message, AIMessage)]
         rounds: list[tuple[int, str, list[str]]] = []
         for position, index in enumerate(assistants):
             message = messages[index]
             calls = [call for call in (message.tool_calls or []) if isinstance(call, Mapping)]
-            viewed = [call.get("args", {}).get("image_path") for call in calls if call.get("name") == "view_image" and isinstance(call.get("args"), Mapping)]
+            viewed = [self._viewed_path(call["args"].get("image_path"), viewed_images, tool_artifacts) for call in calls if call.get("name") == "view_image" and isinstance(call.get("args"), Mapping)]
             call_ids = {call.get("id") for call in calls if call.get("id")}
             if not viewed or not call_ids:
                 continue
@@ -586,7 +604,7 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         viewed_images = (state or {}).get("viewed_images")
         if not isinstance(viewed_images, Mapping) or not viewed_images:
             return []
-        return self._retained_rounds(self._view_rounds(messages, viewed_images), viewed_images)
+        return self._retained_rounds(self._view_rounds(messages, viewed_images, (state or {}).get("tool_artifacts")), viewed_images)
 
     @staticmethod
     def _create_image_context_message(content: list[str | dict], message_id: str | None = None) -> HumanMessage:

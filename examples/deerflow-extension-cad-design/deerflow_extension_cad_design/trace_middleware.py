@@ -46,7 +46,7 @@ MAX_ERROR_CHARS = 300
 #: An effort as a model config spells it (the run context's own check, actions.py EFFORT).
 EFFORT = re.compile(r"[A-Za-z0-9_.-]{1,32}")
 #: The host's view-image context message (ViewImageMiddleware): built anew for every request,
-#: its id this prefix and a random suffix, or on a window over 64K the id of its view round's call.
+#: its id this prefix and a random suffix, or on a window over 64K its view round's assistant message id.
 IMAGE_CONTEXT_ID = "view-image-context"
 IMAGE_CONTEXT_MARKER = "deerflow_view_image_context"
 

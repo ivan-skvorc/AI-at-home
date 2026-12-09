@@ -8771,13 +8771,16 @@ newest whole rounds fit the existing caps (four images, 28 MiB of base64, the
 constructor's character cap). An older round is evicted whole, never split; a
 newest round that alone exceeds a cap is admitted image by image with placeholders,
 as before. A re-viewed path belongs to its newest round, and a round followed by
-an unmarked legacy image message gets none. The bytes are re-read through the same
-digest-checked readers (blob ref, sandbox, host copy) after the same
-`sandbox:execute` check, so the message is identical from request to request, and
-nothing enters state or a checkpoint (#4267 and #4138 hold). Small windows,
-subagents (`_build_runtime_middlewares`) and the SDK's `create_deerflow_agent` keep
+an unmarked legacy image message gets none. A call that names an artifact handle
+keeps the handle in history while `ArtifactResolutionMiddleware` ran the tool on
+the real path, so its path is resolved through `tool_artifacts` the same way
+(`_viewed_path`). The bytes are re-read through the same digest-checked readers
+(blob ref, sandbox, host copy) after the same `sandbox:execute` check, so the
+message is identical from request to request, and nothing enters state or a
+checkpoint (#4267 and #4138 hold). Small windows, subagents
+(`build_subagent_runtime_middlewares`) and the SDK's `create_deerflow_agent` keep
 the one-call message. The middleware now declares `release_policy_parameters`
-(the caps and the flag), so a vision lead agent's assembly fingerprint changes
+(the caps and the flag), so every vision agent's assembly fingerprint changes
 once. The skill's step 5 sentence telling the model to write down what it saw is
 this fix's cheaper half, in the skill-text change (§61).
 
@@ -8787,21 +8790,26 @@ previous version's pair on some looks, where the one-call message shows it; and 
 larger cap on large windows, left open until item 69's bench (about 7K more input
 tokens per call). The prefix still breaks once per look after two looks fill the
 cap, at the evicted round, instead of after every look. Accepted: each retained
-call re-reads its images, which adds latency; a read that fails or changes (a file
-overwritten, a sandbox gone) changes the message once; a non-vision model in a
-fallback chain now receives images on more calls, because `fallback.py` has no
-vision check. The CAD page's export reads an evicted look's message, dropped from
-the middle of a request, as it reads one dropped after the last answer: the same
-conversation (`export._less_added_messages`, §58). What it costs: 0 fixed request
-tokens, and nothing on a window of 64K or less, so the 32K critical check is
-unchanged; on a larger window each call after a look carries up to four images,
+call re-reads its images, which adds latency; a round's message changes once (one
+prefix break) when a read fails or changes (a file overwritten, a sandbox gone),
+when a re-view takes a path out of it, or when the handle its look named is
+evicted from the registry past `max_entries`; a non-vision model in a fallback
+chain now receives images on more calls, because `fallback.py` has no vision
+check; and a vision model with no window configured counts as large, so a local
+one on a small window that config does not state keeps up to four images on every
+call until its `context_window` is set. The CAD page's export reads an evicted
+look's message, dropped from the middle of a request, as it reads one dropped
+after the last answer: the same conversation (`export._less_added_messages`,
+§58); a message that changed in place starts a new one there. What it costs: 0
+fixed request tokens, and nothing on a window of 64K or less, so the 32K critical
+check is unchanged; on a larger window each call after a look carries up to four images,
 about 1,700 tokens each for a 1320x990 render, so up to about 7K input tokens per
 call, roughly 150-200K over a 50-call design run, about $0.60-0.80 at Opus 5.5's
 configured $4 per million on the stock `ChatAnthropic` route, which sends no
 `cache_control`. Pinned by `TestRetainedViewRounds` (`test_view_image_middleware.py`:
 the same message in the same place on a later request, whole-round eviction under
-the count and byte caps, a re-view, a legacy message, and no base64 in any
-checkpoint of a graph run), `test_a_look_keeps_its_picture_and_the_thinking_after_it`
+the count and byte caps, a re-view, a look by artifact handle, a legacy message,
+and no base64 in any checkpoint of a graph run), `test_a_look_keeps_its_picture_and_the_thinking_after_it`
 (`test_preserved_thinking.py`: the guarded Anthropic client sends both earlier
 turns' thinking on the request after the look's answer; before this, none),
 `test_a_vision_model_keeps_viewed_images_unless_its_window_is_small`
@@ -8849,9 +8857,9 @@ undoes the item 79 change named:
   upstream preset rewrite that drops it puts Settings → Models Claude back on
   4096 output tokens with thinking off.
 - `backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py`:
-  `retain_viewed_images`, `_view_rounds`, `_retained_rounds` and the per-round id.
-  A sync that puts the one-call tail message back on every chain breaks Claude's
-  preserved thinking at each look with no error.
+  `retain_viewed_images`, `_view_rounds`, `_viewed_path`, `_retained_rounds` and
+  the per-round id. A sync that puts the one-call tail message back on every chain
+  breaks Claude's preserved thinking at each look with no error.
 - `backend/packages/harness/deerflow/agents/lead_agent/agent.py`: the lead chain
   builds `ViewImageMiddleware(retain_viewed_images=...)` from
   `configured_model_budget`; a bare `ViewImageMiddleware()` there turns retention off.
