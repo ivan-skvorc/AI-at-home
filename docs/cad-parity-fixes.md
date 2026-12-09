@@ -3,9 +3,9 @@
 Every change found on 2026-12-08 that could close the gap between a design run on the
 Designs page and the same request typed into the vendor's own chat app, on the same model.
 Roadmap item 79 points here. Its fixes land one pull request at a time: an entry's
-**Status** line says what landed, what was declined or moved and what still waits, and the
-table below says the same at a glance. Nothing here has been measured yet; that needs roadmap
-item 69's bench.
+**Status** line says what landed, what was declined or moved and what still waits, the
+table below says the same at a glance, and the section after it lists what is left.
+Nothing here has been measured yet; that needs roadmap item 69's bench.
 
 ## Where this came from
 
@@ -80,25 +80,110 @@ unofficial copies of an app's system prompt, so treat them as likely, not certai
 
 ## The fixes at a glance
 
-Ordered by expected gain for the work, largest first. The order is a judgement, not a
-measurement.
+Ordered by expected gain for the work, largest first: the thirteen larger fixes, then the
+smaller ones in the same order. The order is a judgement, not a measurement.
 
 | # | Fix | Size | Status |
 |---|---|---|---|
-| A1 | Compaction starts at a share of a large window, not at 32,000 | Config and a pinned test | Landed in part (2026-12-08): stock windows with a source; the rest after a model audit |
+| A1 | Compaction starts at a share of a large window, not at 32,000 | Config and a pinned test | Landed in part (#191: stock windows with a source); the other windows, Haiku 5.5's aside, wait for a model audit |
 | B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Landed (#200: handles listed once their result leaves the request) |
 | F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Landed (#201: the ceiling field and the `xhigh` mode ladder; #202: the stock Claude contracts) |
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
 | B2 | A viewed render stays in the conversation | Middleware | Landed (#195: the skill's step 5 sentence; #203: the middleware half) |
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
-| C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Transport landed (#198); the flag waits for a live check |
+| C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Landed in part (#198: the transport); the flag waits for a live check of the plan endpoint and its catalog |
 | G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Landed (#199: the brief line; the detector unchanged) |
 | G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
 | E6 | The skill shows how to round an edge | Skill text | Landed (#195) |
-| E2 | A current OpenSCAD with the Manifold backend | Image | Checked in part |
-| G1 | The step budget counts turns | Config or runtime | Checked in part; docs landed (#199), the budget waits for the owner |
-| E1 | A B-rep body where OpenSCAD cannot make the shape | Owner's decision | Checked |
-| — | The rest (A2–A7, B3, C2–C6, E3, E5, E7, F2–F8, G4, G5, H1–H3) | Small each | Mixed |
+| E2 | A current OpenSCAD with the Manifold backend | Image | Waits for a stable OpenSCAD after 2021.01 (or the owner's pick of a 2026.11 release candidate) and a host with Docker that reaches files.openscad.org |
+| G1 | The step budget counts turns | Config or runtime | Landed in part (#199: the docs); the budget waits for the owner's decision |
+| E1 | A B-rep body where OpenSCAD cannot make the shape | Owner's decision | Waits for the owner's decision (it reopens an entry under *Deliberately not*) |
+| A3 | More than ten messages kept | Config and a migration | Landed (#191) |
+| A4 | The summary is not cut in the middle | Middleware | Landed (#191) |
+| F2 | A higher mode buys more reasoning | Mode table and config | Landed in part (#201: ChatGPT; #202: Claude); the Grok half waits for a live check of api.x.ai |
+| C2 | Grok and Kimi vision rests on a key nobody has seen | Catalog parsing and fixtures | Waits for a live check of the Grok, xAI and Kimi catalogs |
+| F8 | A larger output limit | Config and a migration | Landed (#202: the six direct Claude blocks; the others keep theirs) |
+| A5 | The skill's pages survive compaction | Middleware | Landed (#204: the reminder names the pages read) |
+| E5 | The concept question does not block the first version | Skill text | Landed (#195) |
+| B3 | Grok on the CLI proxy is sent its own reasoning back | Transport, then a live check | Landed in part (#198: one replay switch); Grok's half waits for a live check of its proxy |
+| C3 | The section numbers go to every model | Skill text | Landed (#195) |
+| F7 | The direct OpenAI key block sends no effort | Config | Landed (#202) |
+| F6 | A Claude model added in Settings → Models gets `max_tokens` 4096 and no thinking | Managed presets | Landed (#202) |
+| G4 | Room to render | `cadkit.py`, then image limits | Landed in part (#194: bodies side by side); the image's limits wait for E2 and a measured render |
+| A6 | The first requirements message is kept word for word | Brief text | Landed (#199: the brief names `spec.json`; the first message is not pinned) |
+| H1 | A question shows as a question | Page | Landed (#197) |
+| H2 | A question is a valid place to stop | Reminder text | Landed (#197) |
+| G5 | Plan mode on a design run | Extension | Landed (#199) |
+| A2 | One measure of "full" for every route | Transport, then a live check | Landed in part (#191: the FORK.md §45 correction); the transport tag waits for a live check of ChatGPT's `/models` |
+| E7 | The general prompt stops arguing with the brief | Brief text | Landed in part (#199: the path clause); "Think concisely" moved to item 37 (2026-12-08) |
+| C4 | A text-only model says it could not look, or asks one that can | Skill text | Landed in part (#195: the report line); the subagent half declined under *Deliberately not* (the lead cannot tell which subagents read images) |
+| C5 | The Designs page shows which models can see | Gateway field and pickers | Landed (#196) |
+| F3 | Flash does not stick to new designs | Extension | Landed (#199) |
+| F4 | The recorded effort is the one sent | Extension and harness logs | Landed (#199: the extension half; #201: the harness half) |
+| F5 | "None" picked by hand is not turned into "medium" | Model factory | Landed (#201) |
+| C6 | A sketch or photo can be attached to a design | A host hook and the page | Waits for the owner's decision |
+| H3 | Attachments | See C6 | Waits with C6 |
+| A7 | History search for design runs | Config, then a hook | Moved to item 69 (2026-12-08) |
+| E3 | Threads, gears and hardware | cadkit modules | Moved to item 77 (2026-12-08) |
+
+## Where item 79 stands (2026-12-09)
+
+What has landed came in #191 to #204; #192 is the waiver preapproval that
+#194's cadkit change needed (FORK.md §61). By group:
+
+- **A.** A1 in part, A3 and A4 in #191, with A2's FORK.md §45 correction; A6 in #199;
+  A5 in #204.
+- **B.** B1 in #200; B2's skill sentence in #195 and its middleware half in #203; B3's
+  offline half in #198.
+- **C.** C1's transport in #198; C3 and C4's report line in #195; C5 in #196.
+- **D.** D1 in #194.
+- **E.** E4 in #194; E5 and E6 in #195; E7's path clause in #199.
+- **F.** F3 and F4's extension half in #199; F1's ceiling and ladder, F2's ChatGPT half,
+  F4's harness half and F5 in #201; F1's stock Claude contracts, F2's Claude half, F6, F7
+  and F8 in #202.
+- **G.** G3 in #193; G4's cadkit half in #194; G1's docs, G2's brief line and G5 in #199.
+- **H.** H1 and H2 in #197.
+
+What is not fully landed, and what each part waits on:
+
+- **The owner's decision.** E1 reopens *Deliberately not → CadQuery or build123d as the
+  language the model writes*. C6, and H3 with it, reopens FORK.md §58's line that a page
+  has no business with uploads, and needs a host hook of its own. G1's larger step budget
+  is a cost decision, made after a count of `recursion_capped` design runs.
+- **A live check of an endpoint.** C1, C2 and B3 give the steps, for the owner on the host
+  that holds the grant. C1's flag: whether ChatGPT's plan endpoint takes `input_image`
+  parts, and which catalog key names image input. C2: which key the Grok proxy's, xAI's
+  and Kimi's catalogs use for vision, and whether the Grok proxy takes an image; C1's flag
+  and C2's keys land together. B3's Grok half: whether the CLI proxy takes
+  `reasoning_content` back. F2's Grok half: which `reasoning_effort` values grok-4.7 and
+  grok-4.3 accept on api.x.ai, with no steps written yet. A2's transport tag: whether
+  ChatGPT's `/models` items carry a window, and under which key; C1's second snippet prints
+  each item's keys, which should answer it.
+- **A model audit.** A1's windows for Fable 5.2, Opus 5, Sonnet 5, the GPT-6 family and the
+  other OpenRouter entries wait for a pass that sources them; the audit runs when the owner
+  asks for one.
+- **A release and an image build.** E2, a current OpenSCAD, waits for the first stable
+  OpenSCAD release after 2021.01 (2026.11 is at its release candidates), or the owner's
+  choice to pin one, and for a host with Docker that reaches files.openscad.org: to take the
+  AppImage's sha256, regenerate `example.md`'s quoted lines in the built image and measure
+  its size. The pull request's own *Sandbox CAD Image* check builds the image and runs
+  `smoke.sh`, which checks exit statuses and the files each step writes, not `example.md`'s
+  quoted lines or the image's size. G4's memory and CPU limits for the CAD image wait for E2 and a render measured in the image.
+- **Moved, on 2026-12-08.** A7 to item 69, whose bench evaluates history search. E3 to item
+  77. E7's "Think concisely" to item 37, whose Scope names it. E4's parse pass
+  stays a command of its own, outside `cycle`, until item 78 puts it inside `render`.
+- **Declined.** C4's subagent half, because the lead cannot tell which subagent models read
+  images (FORK.md §61; revisit once the brief or `task` names them), now under the
+  roadmap's *Deliberately not*. The alternatives not taken where another fix
+  landed stay with their entries, among them B1's two proposed layouts, A5's kept pages,
+  A6's pinned first message (FORK.md §58) and G2's detector change (FORK.md §42).
+
+B2, though landed, leaves two questions: whether its four-image cap rises waits for item
+69's bench, and a fallback chain's non-vision model now gets images on more calls, which
+its Status line leaves open. No fix has been measured: item 79 stays on the roadmap until
+every entry above is landed, declined or moved, item 69's bench shows the gain, and the
+owner's own comparison prompts come out as well here as in Claude's app on the Claude API
+route (the roadmap's *Done when*).
 
 ## Rules every fix here has to meet
 
@@ -564,6 +649,17 @@ CGAL, one process per body with a limit of 600 seconds each, and a second pass o
 made bodies with `--print-layout`. A current build is an image change, and the size change
 is stated with it. The speed gain was not measured here, and the image could not be run
 for this review.
+
+**Status (2026-12-09):** not built. Neither Ubuntu 22.04 nor 24.04 packages anything newer
+than 2021.01, and OpenSCAD has no stable release after it: on 2026-12-09 the newest tags are
+`openscad-2026.11-RC0` and `-RC1`. The plan is the release AppImage pinned by URL and
+sha256 and extracted at build time, then every OpenSCAD claim in the skill re-run and every
+quoted line in `example.md` regenerated inside the built image, with the image's size
+measured before and after. It waits for that release, or the owner's choice to pin the
+release candidate, and for a host with Docker: the environment of these changes had no
+Docker daemon, and its proxy refused files.openscad.org. CI's *Sandbox CAD Image* check
+builds the image and runs `smoke.sh` on the pull request, but `smoke.sh` checks exit statuses
+and the files each step writes, so it neither regenerates `example.md` nor measures the image.
 
 **E3. Threads, gears and hardware.** Covered by roadmap item 77; no library is allowed
 (`S/SKILL.md:84-85`), so they are hand-built from formulas today.
