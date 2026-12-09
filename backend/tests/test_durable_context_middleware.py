@@ -1892,6 +1892,26 @@ class TestSkillPagesAreListedOnceOutOfView:
         # Recorded once: the next step writes nothing for it.
         assert DurableContextMiddleware().before_model({**state, "skill_context": merged}, None) is None
 
+    def test_a_thirteenth_page_settles_on_the_newest_twelve(self):
+        # Capture sees every page read still in the request on each step. If
+        # it re-added the page the cap evicted, that evicted the next one: the
+        # pages rotated on every step, and after a partial compaction the
+        # listed ones changed the front on every call.
+        names = [f"references/p{index}.md" for index in range(13)]
+        messages: list = [HumanMessage(content="Go.")]
+        for index, name in enumerate(names):
+            page = f"/mnt/skills/public/cad-modeling/{name}"
+            messages += [_read(f"r{index}", page), _page_result(f"r{index}", page)]
+        state = {"messages": messages, "skill_context": [_cad_entry()]}
+
+        for _step in range(3):
+            out = DurableContextMiddleware().before_model(state, None)
+            if out is not None:
+                state = {**state, "skill_context": thread_state_module.merge_skill_context(state["skill_context"], out["skill_context"])}
+
+        assert [page["page"] for page in state["skill_context"][0]["pages"]] == names[1:]
+        assert DurableContextMiddleware().before_model(state, None) is None
+
     def test_a_page_of_a_denied_or_unread_skill_is_not_recorded(self):
         denied = ToolMessage(content="---\nname: cad-modeling\n---\n", tool_call_id="r1", name="read_file", additional_kwargs={"skill_context_denied": True})
         messages = [HumanMessage(content="Go."), _read("r1", _CAD_SKILL), denied, _read("r2", _CAD_PAGE), _page_result("r2")]

@@ -8831,10 +8831,12 @@ scrubs one a tool returns, as it does the entry key. Capture
 to its folder, on the `skill_context` entry of the skill whose folder is its nearest
 ancestor, with the call id of the read that first recorded it. The reducer adds
 pages in place through an `add_pages` item: a page read never moves its skill, a
-page keeps its first read, a skill keeps its newest 12 pages and keeps them across a
-`SKILL.md` re-read, and a page whose skill has no entry is dropped. So the page
-needs no authorization lookup at the stamp: an entry exists only for an allowed
-`SKILL.md` read, and `_renderable_skills` hides a denied skill's line with its pages.
+page keeps its first read, a skill keeps its newest 12 pages by first read and keeps
+them across a `SKILL.md` re-read, and a page whose skill has no entry is dropped. So
+the page needs no authorization lookup at the stamp: an entry exists only for an
+allowed `SKILL.md` read, and `_renderable_skills` hides a denied skill's line with
+its pages. Capture offers only a skill's newest 12, so a page the cap evicted, whose
+read is still in the request, is not added back to evict the next on every step.
 The line gains ` (pages read: references/openscad.md, ...)` only for pages out of
 view: `skill_context.skill_pages_out_of_view` drops a page while the request holds
 the stamped result of its first read, as B1 does for handles. So a page read changes
@@ -8849,17 +8851,19 @@ message at the front after each page read (B1); moving a page to its latest read
 which unlists it while a re-read is in view and lists it again at the next
 compaction, two more front changes; resolving the page's skill from the registry at
 the stamp, a skill-tree read per page for a decision the entry already carries. What
-still changes the line before compaction: a 13th page that evicts a listed one.
-Accepted: the mechanism is generic, so any run that read a skill's pages, not only a
-design run, pays the line after compaction; before compaction it pays nothing. On a
-small window the guard's elision of a first read leaves the page neither shown nor
+still changes the line between compactions: a page read past a skill's twelfth,
+which evicts a listed one. Accepted: the mechanism is generic, so any run that read
+a skill's pages, not only a design run, pays the line after compaction; before
+compaction it pays nothing. On a small window the guard's elision of a first read leaves the page neither shown nor
 listed until compaction, as with B1. What it costs: 0 fixed request tokens and 0
 before compaction; after it, about 11 tokens for the first page listed and 5 to 8
-for each further one (characters / 3.3), at most 12 pages a skill. No config key, `config_version` or release-policy change. Pinned by
+for each further one (characters / 3.3), at most 12 pages a skill. No config key,
+`config_version` or release-policy change. Pinned by
 `TestSkillPagesAreListedOnceOutOfView` (`test_durable_context_middleware.py`: the
 message byte for byte across a page read and the page named after a real
 compaction, a re-read that leaves it listed, a page joining its skill in state
-without moving it, and no page recorded for a denied or unread skill or a failed or
+without moving it, thirteen pages read settling on the newest 12 with no write on
+the next step, and no page recorded for a denied or unread skill or a failed or
 unstamped read), `TestSkillPages` (`test_thread_state_reducers.py`),
 `test_pages_read_follow_the_skill_path` and `test_an_entry_without_pages_renders_as_before`
 (`test_skill_context.py`), and the page stamp, scrub and no-lookup tests in

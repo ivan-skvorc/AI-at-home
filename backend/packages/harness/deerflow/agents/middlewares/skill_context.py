@@ -12,7 +12,7 @@ from typing import Any, TypedDict
 import yaml
 from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 
-from deerflow.agents.thread_state import _SKILL_DESCRIPTION_MAX_CHARS, SKILL_PAGES_UPDATE_OP, SkillEntry, _normalize_skill_pages, normalize_skill_page
+from deerflow.agents.thread_state import _SKILL_DESCRIPTION_MAX_CHARS, _SKILL_PAGES_MAX_ENTRIES, SKILL_PAGES_UPDATE_OP, SkillEntry, _normalize_skill_pages, normalize_skill_page
 
 _SKILL_FILE_NAME = "SKILL.md"
 # `\ufeff` is the UTF-8 byte-order mark a Windows-saved SKILL.md can carry. The loader and
@@ -275,7 +275,9 @@ def skill_page_updates(entries: list, page_reads: list[tuple[str, str]], *, skil
     A page belongs to the entry whose ``SKILL.md`` folder is its nearest
     ancestor under the skills root. A page under no entry's folder is dropped:
     its skill was not activated, or its activation was denied, so it has no
-    reminder line to carry it.
+    reminder line to carry it. Only a skill's newest pages by first read in
+    ``page_reads`` count, as many as the reducer keeps: re-adding an older one
+    the cap evicted would evict the next on every step.
     """
     if not page_reads:
         return []
@@ -290,7 +292,8 @@ def skill_page_updates(entries: list, page_reads: list[tuple[str, str]], *, skil
         pages = entry.get("pages")
         if isinstance(pages, list):
             recorded.setdefault(path, set()).update(item.get("page") for item in pages if isinstance(item, Mapping))
-    added: dict[str, list[dict[str, str]]] = {}
+    # Each skill's pages in first-read order, with the call id of that read.
+    first_reads: dict[str, dict[str, str]] = {}
     for page_path, tool_call_id in page_reads:
         folder = posixpath.dirname(page_path)
         while folder not in entry_by_folder and _normalize_under_root(folder, normalized_root) is not None and folder != normalized_root:
@@ -299,12 +302,14 @@ def skill_page_updates(entries: list, page_reads: list[tuple[str, str]], *, skil
         page = normalize_skill_page(posixpath.relpath(page_path, folder)) if skill_path is not None else None
         if skill_path is None or page is None:
             continue
-        seen = recorded.setdefault(skill_path, set())
-        if page in seen:
-            continue
-        seen.add(page)
-        added.setdefault(skill_path, []).append({"page": page, "tool_call_id": tool_call_id})
-    return [{"op": SKILL_PAGES_UPDATE_OP, "path": path, "pages": pages} for path, pages in added.items()]
+        first_reads.setdefault(skill_path, {}).setdefault(page, tool_call_id)
+    updates = []
+    for skill_path, reads in first_reads.items():
+        seen = recorded.get(skill_path, set())
+        pages = [{"page": page, "tool_call_id": tool_call_id} for page, tool_call_id in list(reads.items())[-_SKILL_PAGES_MAX_ENTRIES:] if page not in seen]
+        if pages:
+            updates.append({"op": SKILL_PAGES_UPDATE_OP, "path": skill_path, "pages": pages})
+    return updates
 
 
 def skill_pages_out_of_view(entries: list, messages: list[Any]) -> list:
