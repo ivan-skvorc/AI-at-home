@@ -19,6 +19,8 @@ Covered behavior:
 - `wrap_model_call` and `awrap_model_call` expose the same behavior sync/async,
   handing the payload to the model without ever writing it to state — so no
   checkpoint retains it, even if the run is interrupted mid-call.
+- With `retain_viewed_images` each view round's message goes back after the
+  round on every later request, within the same caps, whole rounds newest first.
 """
 
 import base64
@@ -1293,3 +1295,176 @@ def test_reviewing_omitted_image_rescues_it_from_budget(tmp_path):
     payloads = [base64.b64decode(url.split(",", 1)[1]) for url in urls]
     assert payloads[0].startswith(bytes([3]))
     assert payloads[1].startswith(bytes([0]))
+
+
+def _look(runtime, history: list[AnyMessage], name: str, *paths: str) -> list[AnyMessage]:
+    """One view round through the real tool: the assistant's calls, then their results."""
+    calls = [_view_image_call(f"{name}-{index}", path) for index, path in enumerate(paths)]
+    results = []
+    for call in calls:
+        result = view_image_tool.func(runtime=runtime, image_path=call["args"]["image_path"], tool_call_id=call["id"])
+        runtime.state["viewed_images"] = merge_viewed_images(runtime.state.get("viewed_images"), result.update["viewed_images"])
+        results.extend(result.update["messages"])
+    return [*history, AIMessage(content="", id=f"ai-{name}", tool_calls=calls), *results]
+
+
+def _retained(runtime, messages: list[AnyMessage]) -> list[AnyMessage]:
+    """The messages a retaining middleware hands the model for this history."""
+    request = _model_request(messages).override(state={**runtime.state, "messages": list(messages)}, runtime=runtime)
+    seen: list[ModelRequest] = []
+    ViewImageMiddleware(retain_viewed_images=True).wrap_model_call(request, lambda prepared: seen.append(prepared) or AIMessage(content="ok"))
+    assert _image_context_messages(request.messages) == []
+    return seen[0].messages
+
+
+def _rounds(messages: list[AnyMessage]) -> list[tuple[str, str, list[bytes]]]:
+    """Each image message: its id, the tool result right before it, and the images it holds."""
+    return [
+        (message.id, messages[index - 1].tool_call_id, [base64.b64decode(block["image_url"]["url"].split(",", 1)[1]) for block in message.content if isinstance(block, dict) and block.get("type") == "image_url"])
+        for index, message in enumerate(messages)
+        if message in _image_context_messages(messages)
+    ]
+
+
+class TestRetainedViewRounds:
+    """Lead agents on a large window keep each look's pictures (roadmap item 79, B2).
+
+    The image message goes back after its view round on every request, the same
+    bytes under the same id, until newer looks fill the cap. Preserved thinking
+    and the cached prefix both need those earlier messages unchanged.
+    """
+
+    def test_a_look_stays_where_it_first_appeared_on_every_later_request(self, budget_image_runtime):
+        runtime, payloads = budget_image_runtime
+        path = list(payloads)[0]
+        looked = _look(runtime, [HumanMessage("Make a bracket.", id="h-0")], "a", path)
+
+        first = _retained(runtime, looked)
+        later = [*looked, AIMessage(content="", id="ai-b", tool_calls=[_other_tool_call("edit-1")]), ToolMessage("ok", tool_call_id="edit-1")]
+        second = _retained(runtime, later)
+
+        assert first[:3] == looked and _rounds(first) == [("view-image-context:ai-a", "a-0", [payloads[path]])]
+        # The same message, byte for byte, in the same place, then the newer turns.
+        assert second[:4] == first and second[4:] == later[3:]
+
+    def test_a_new_look_evicts_the_oldest_round_whole(self, budget_image_runtime, monkeypatch):
+        from deerflow.agents.middlewares import view_image_middleware as module
+
+        runtime, payloads = budget_image_runtime
+        paths = list(payloads)
+        history = _look(runtime, [HumanMessage("Make a bracket.", id="h-0")], "a", paths[0], paths[1])
+        history = _look(runtime, history, "b", paths[2], paths[3])
+        history = _look(runtime, history, "c", paths[4])
+
+        # Four images at most: round a would make five, so it goes whole, where
+        # admission per image would have kept one of its two.
+        assert _rounds(_retained(runtime, history)) == [
+            ("view-image-context:ai-b", "b-1", [payloads[paths[2]], payloads[paths[3]]]),
+            ("view-image-context:ai-c", "c-0", [payloads[paths[4]]]),
+        ]
+        # The byte cap admits whole rounds too: b no longer fits beside c and is not split.
+        encoded = {path: len(base64.b64encode(data)) for path, data in payloads.items()}
+        monkeypatch.setattr(module, "_MAX_CONTEXT_BASE64_BYTES", encoded[paths[4]] + encoded[paths[3]])
+        assert _rounds(_retained(runtime, history)) == [("view-image-context:ai-c", "c-0", [payloads[paths[4]]])]
+
+    def test_a_re_viewed_image_moves_to_its_newest_round(self, budget_image_runtime):
+        runtime, payloads = budget_image_runtime
+        paths = list(payloads)
+        history = _look(runtime, [HumanMessage("Make a bracket.", id="h-0")], "a", paths[0], paths[1])
+        history = _look(runtime, history, "b", paths[2])
+        history = _look(runtime, history, "c", paths[0])
+
+        retained = _retained(runtime, history)
+
+        assert _rounds(retained) == [
+            ("view-image-context:ai-a", "a-1", [payloads[paths[1]]]),
+            ("view-image-context:ai-b", "b-0", [payloads[paths[2]]]),
+            ("view-image-context:ai-c", "c-0", [payloads[paths[0]]]),
+        ]
+        first_round = _image_context_messages(retained)[0]
+        assert not any(paths[0] in text for text in _text_blocks(first_round.content))
+
+    def test_a_look_by_artifact_handle_keeps_the_image_it_loaded(self, budget_image_runtime):
+        """The call keeps the handle; the tool ran on the path the resolver put in its place."""
+        from langgraph.prebuilt.tool_node import ToolCallRequest
+
+        from deerflow.agents.middlewares.artifact_resolution_middleware import ArtifactResolutionMiddleware
+        from deerflow.tools.artifact_registry import generate_handle
+
+        runtime, payloads = budget_image_runtime
+        path = list(payloads)[0]
+        handle = generate_handle("thread-test", "render-0", 0)
+        runtime.state["tool_artifacts"] = [{"handle": handle, "tool_name": "bash", "tool_call_id": "render-0", "call_index": 0, "artifact_type": "file", "display_name": "0.png", "real_ref": path, "created_at": "2026-12-08T00:00:00Z"}]
+        call = _view_image_call("a-0", f"`{handle}`")
+
+        def run(request: ToolCallRequest) -> ToolMessage:
+            result = view_image_tool.func(runtime=runtime, image_path=request.tool_call["args"]["image_path"], tool_call_id=call["id"])
+            runtime.state["viewed_images"] = merge_viewed_images(runtime.state.get("viewed_images"), result.update["viewed_images"])
+            return result.update["messages"][0]
+
+        seen = ArtifactResolutionMiddleware().wrap_tool_call(ToolCallRequest(tool_call=call, tool=None, state=runtime.state, runtime=runtime), run)
+        history = [HumanMessage("Look at the render again.", id="h-0"), AIMessage(content="", id="ai-a", tool_calls=[call]), seen]
+
+        assert seen.content == "Successfully read image" and list(runtime.state["viewed_images"]) == [path]
+        assert _rounds(_retained(runtime, history)) == [("view-image-context:ai-a", "a-0", [payloads[path]])]
+
+    def test_a_round_answered_by_a_legacy_image_message_gets_no_second_one(self, budget_image_runtime):
+        runtime, payloads = budget_image_runtime
+        paths = list(payloads)
+        legacy = HumanMessage(f"Here are the images you've viewed: {paths[0]}", id="legacy")
+        history = _look(runtime, [HumanMessage("Make a bracket.", id="h-0")], "a", paths[0])
+        history = _look(runtime, [*history, legacy], "b", paths[1])
+
+        retained = _retained(runtime, history)
+
+        assert _rounds(retained) == [("view-image-context:ai-b", "b-0", [payloads[paths[1]]])]
+        assert retained[3] == legacy
+
+    def test_retained_images_reach_every_later_call_but_never_the_state(self, budget_image_runtime):
+        from langchain_core.tools import tool
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        runtime, payloads = budget_image_runtime
+        path = list(payloads)[0]
+
+        class _ToolCallingModel(FakeMessagesListChatModel):
+            def bind_tools(self, tools, **kwargs):
+                return self
+
+        @tool
+        def edit() -> str:
+            """Edit the part."""
+            return "edited"
+
+        class _EveryCall(BaseCallbackHandler):
+            def __init__(self):
+                self.calls: list[list[AnyMessage]] = []
+
+            def on_chat_model_start(self, serialized, messages, **kwargs):
+                self.calls.append(messages[0])
+
+        capture = _EveryCall()
+        model = _ToolCallingModel(
+            responses=[
+                AIMessage(content="", id="ai-look", tool_calls=[_view_image_call("look-0", path)]),
+                AIMessage(content="", id="ai-edit", tool_calls=[{"name": "edit", "id": "edit-0", "args": {}}]),
+                AIMessage(content="Done.", id="ai-done"),
+            ],
+            callbacks=[capture],
+        )
+        graph = create_agent(model=model, tools=[view_image_tool, edit], middleware=[ViewImageMiddleware(retain_viewed_images=True)], checkpointer=InMemorySaver())
+        config = {"configurable": {"thread_id": "thread-test"}}
+
+        result = graph.invoke(
+            {"messages": [HumanMessage("Make a bracket.", id="h-0")], "thread_data": runtime.state["thread_data"]},
+            config=config,
+            context={"user_id": "user-test", "thread_id": "thread-test"},
+        )
+
+        assert [len(_image_context_messages(call)) for call in capture.calls] == [0, 1, 1]
+        assert capture.calls[1][-1] == capture.calls[2][3]
+        assert _rounds(capture.calls[2]) == [("view-image-context:ai-look", "look-0", [payloads[path]])]
+        # Nothing is written back: no checkpoint holds the message or its base64.
+        assert _image_context_messages(result["messages"]) == []
+        history = list(graph.get_state_history(config))
+        assert history and all("base64," not in str(snapshot.values) for snapshot in history)

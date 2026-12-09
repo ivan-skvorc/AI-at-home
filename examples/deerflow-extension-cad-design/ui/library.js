@@ -429,8 +429,9 @@ function conversationsOf(rec, segments) {
  * LLaMA-Factory leaves alone): one line per run, or one per context when the
  * run's context was rewritten (compaction). Segments that continue one
  * another are one line: a step that only added a message for one request (a
- * view_image call's images, a warning) or grew the system text keeps the
- * run's turns structured. Tool results in a row become one observation, with
+ * warning, or a view_image call's images on a small window), dropped a look's
+ * images a newer look evicted, or grew the system text keeps the run's turns
+ * structured. Tool results in a row become one observation, with
  * any message the host added after them; parallel calls one function_call
  * holding a list. Reasoning rides as `<think>…</think>` before a turn. A
  * function_call value must be JSON after that block, so the text the model

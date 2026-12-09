@@ -46,7 +46,7 @@ MAX_ERROR_CHARS = 300
 #: An effort as a model config spells it (the run context's own check, actions.py EFFORT).
 EFFORT = re.compile(r"[A-Za-z0-9_.-]{1,32}")
 #: The host's view-image context message (ViewImageMiddleware): built anew for every request,
-#: its id this prefix and a random suffix.
+#: its id this prefix and a random suffix, or on a window over 64K its view round's assistant message id.
 IMAGE_CONTEXT_ID = "view-image-context"
 IMAGE_CONTEXT_MARKER = "deerflow_view_image_context"
 
@@ -79,8 +79,10 @@ def stored_message(message: Any) -> tuple[dict[str, Any], list[Body]]:
     digest, and the message keeps ``{"type": "image_ref", "sha": ...}`` in its
     place: an image is stored once per design however many requests resend it.
     The host builds its view-image context message anew for every request,
-    with a fresh random id; that id is left out, so the same images are the
-    same message and a retried request has the same digest (the next attempt).
+    with a fresh random id (on a window over 64K it keeps one message per
+    look, under that look's id, until a newer look evicts it); that id is left
+    out, so the same images are the same message and a retried request has
+    the same digest (the next attempt).
     """
     dump = dump_message(message)
     extra = dump.get("additional_kwargs")

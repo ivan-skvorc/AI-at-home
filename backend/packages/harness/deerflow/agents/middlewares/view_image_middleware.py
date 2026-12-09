@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import logging
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import override
@@ -42,12 +43,22 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
     This enables the LLM to automatically receive and analyze images that were loaded via view_image tool,
     without requiring explicit user prompts to describe the images.
 
+    With ``retain_viewed_images`` (lead agents on a window above the small
+    class, FORK.md §62) each completed view round instead gets its own image
+    message, put right after the round's last tool result on every request
+    under an id taken from the round's assistant message, until newer rounds
+    fill the per-request caps. The bytes are re-read and digest-checked each
+    time, so the message is identical from request to request: an answer that
+    saw the picture keeps its prefix, which Claude's preserved thinking and a
+    cached prefix both need.
+
     Injection happens in ``wrap_model_call`` on purpose: the message exists only
     in ``ModelRequest.messages`` and is never returned as a state update, so no
     checkpoint carries the base64 payload and an interrupted run cannot strand it
     in history. Do not move this back to a ``before_model``/``after_model`` pair
     -- that writes the payload into state and can only take it out again
-    afterwards (see #4267).
+    afterwards (see #4267). Retention keeps that rule: it rebuilds the
+    messages per request from ``viewed_images`` metadata (#4138).
     """
 
     state_schema = ViewImageMiddlewareState
@@ -57,6 +68,7 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         *,
         max_injected_images: int = 4,
         max_injected_total_chars: int = 32_000_000,
+        retain_viewed_images: bool = False,
     ) -> None:
         """Bound the per-request image context injected after view_image rounds.
 
@@ -72,14 +84,54 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         nothing silently disappears. The 32M-character default keeps a single
         max-size image injectable (20 MiB source -> ~27 MB base64) while
         bounding accumulation below typical provider request limits.
+
+        ``retain_viewed_images`` keeps each view round's images on later
+        requests, within the same caps, instead of on the one call after the
+        round. The default keeps that one-call behaviour for subagents, the
+        SDK factory and small windows, where four images are a large share
+        of the prompt.
         """
         self._max_injected_images = max(1, int(max_injected_images))
         self._max_injected_total_chars = max(1, int(max_injected_total_chars))
+        self._retain_viewed_images = bool(retain_viewed_images)
+
+    @property
+    def retain_viewed_images(self) -> bool:
+        """Whether each view round's images stay on later requests."""
+        return self._retain_viewed_images
+
+    def release_policy_parameters(self) -> dict[str, object]:
+        """Describe the caps and whether viewed images stay past one call."""
+        return {
+            "max_injected_images": self._max_injected_images,
+            "max_injected_total_chars": self._max_injected_total_chars,
+            "retain_viewed_images": self._retain_viewed_images,
+        }
 
     @staticmethod
     def _is_image_context_message(message: object) -> bool:
         """Return whether a message is trusted transient image context."""
         return isinstance(message, HumanMessage) and bool(message.id) and message.id.startswith(_IMAGE_CONTEXT_MESSAGE_ID_PREFIX) and message.additional_kwargs.get(_IMAGE_CONTEXT_MESSAGE_MARKER_KEY) is True
+
+    @staticmethod
+    def _is_legacy_image_message(message: object) -> bool:
+        """An unmarked image-details message from a checkpoint older than the marker.
+
+        It cannot be told from user text with certainty, so it is left in
+        place, and the round it follows gets no second copy.
+        """
+        if not isinstance(message, HumanMessage):
+            return False
+        content_str = str(message.content)
+        return "Here are the images you've viewed" in content_str or "Here are the details of the images you've viewed" in content_str
+
+    @staticmethod
+    def _estimated_cost(image_data: Mapping) -> tuple[int, int]:
+        """Base64 bytes and data-URL characters an entry would add, from its metadata alone."""
+        mime_type = image_data.get("mime_type", "unknown")
+        expected_size = image_data.get("size", 0)
+        estimated_bytes = 4 * ((expected_size + 2) // 3) if isinstance(expected_size, int) and expected_size >= 0 else _MAX_CONTEXT_BASE64_BYTES + 1
+        return estimated_bytes, estimated_bytes + len(f"data:{mime_type};base64,")
 
     def _get_last_assistant_message(self, messages: list) -> AIMessage | None:
         """Get the last assistant message from the message list.
@@ -337,8 +389,12 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         state: ViewImageMiddlewareState,
         *,
         host_path_allowed: Callable[[str, str], bool] | None = None,
+        paths: list[str] | None = None,
     ) -> list[str | dict]:
         """Create bounded image context, prioritizing the most recently viewed paths.
+
+        ``paths`` limits the message to one view round's images, in its call
+        order; without it every ``viewed_images`` entry is a candidate.
 
         Reads image files on-demand from the active sandbox when available and
         encodes them as base64 for the model. The base64 data is NOT persisted in
@@ -371,7 +427,8 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         admitted_chars = 0
         attempted_images = 0
         omitted = 0
-        for image_path, image_data in reversed(list(viewed_images.items())):
+        entries = list(viewed_images.items()) if paths is None else [(path, viewed_images[path]) for path in paths if path in viewed_images]
+        for image_path, image_data in reversed(entries):
             mime_type = image_data.get("mime_type", "unknown")
             actual_path = image_data.get("actual_path", "")
             expected_size = image_data.get("size", 0)
@@ -379,8 +436,7 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
             source_sandbox_id = image_data.get("source_sandbox_id")
             blob_ref = image_data.get("blob_ref")
 
-            estimated_bytes = 4 * ((expected_size + 2) // 3) if isinstance(expected_size, int) and expected_size >= 0 else _MAX_CONTEXT_BASE64_BYTES + 1
-            estimated_chars = estimated_bytes + len(f"data:{mime_type};base64,")
+            estimated_bytes, estimated_chars = self._estimated_cost(image_data)
             blocks = [{"type": "text", "text": f"\n- **{image_path}** ({mime_type})"}]
             # Failed reads also consume slots, bounding potentially remote read attempts.
             if attempted_images >= min(_MAX_CONTEXT_IMAGES, self._max_injected_images) or encoded_bytes + estimated_bytes > _MAX_CONTEXT_BASE64_BYTES or admitted_chars + estimated_chars > self._max_injected_total_chars:
@@ -453,20 +509,108 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         # be told apart from user-authored text with certainty, so they are left
         # in place and simply not duplicated.
         assistant_idx = messages.index(last_assistant_msg)
-        for msg in messages[assistant_idx + 1 :]:
-            if isinstance(msg, HumanMessage):
-                content_str = str(msg.content)
-                if "Here are the images you've viewed" in content_str or "Here are the details of the images you've viewed" in content_str:
-                    # Already added, don't add again
-                    return False
-
-        return True
+        # Already added, don't add again
+        return not any(self._is_legacy_image_message(msg) for msg in messages[assistant_idx + 1 :])
 
     @staticmethod
-    def _create_image_context_message(content: list[str | dict]) -> HumanMessage:
+    def _viewed_path(path: object, viewed_images: Mapping, tool_artifacts: object) -> object:
+        """The ``viewed_images`` key a call's ``image_path`` stored its image under.
+
+        ``ArtifactResolutionMiddleware`` replaces artifact handles in the
+        arguments before the tool runs, so a look by handle stored its image
+        under the real path while the call in history keeps the handle.
+        """
+        if not isinstance(path, str) or path in viewed_images or not isinstance(tool_artifacts, list):
+            return path
+        from deerflow.agents.middlewares.artifact_resolution_middleware import _HANDLE_PATTERN
+
+        handles = {str(entry["handle"]): entry["real_ref"] for entry in tool_artifacts if isinstance(entry, Mapping) and entry.get("handle") and isinstance(entry.get("real_ref"), str) and entry["real_ref"]}
+        return re.sub(_HANDLE_PATTERN, lambda match: handles.get(match.group(1) or match.group(2), match.group(0)), path) if handles else path
+
+    def _view_rounds(self, messages: list[AnyMessage], viewed_images: Mapping, tool_artifacts: object = None) -> list[tuple[int, str, list[str]]]:
+        """Every completed view round, oldest first: where its message goes, its id, its paths.
+
+        A round is an assistant message with ``view_image`` calls whose every
+        call has a result before the next assistant message (a provider may
+        number each response's calls from ``call_0``). Its message goes right
+        after the last of those results, where the one-call path first put
+        it. A path belongs to the newest round that viewed it, and only paths
+        with ``viewed_images`` metadata count; a path given as an artifact
+        handle counts as the path ``tool_artifacts`` resolved it to. A round
+        followed by an unmarked legacy image message is left out, as the
+        one-call path leaves it.
+        """
+        assistants = [index for index, message in enumerate(messages) if isinstance(message, AIMessage)]
+        rounds: list[tuple[int, str, list[str]]] = []
+        for position, index in enumerate(assistants):
+            message = messages[index]
+            calls = [call for call in (message.tool_calls or []) if isinstance(call, Mapping)]
+            viewed = [self._viewed_path(call["args"].get("image_path"), viewed_images, tool_artifacts) for call in calls if call.get("name") == "view_image" and isinstance(call.get("args"), Mapping)]
+            call_ids = {call.get("id") for call in calls if call.get("id")}
+            if not viewed or not call_ids:
+                continue
+            end = assistants[position + 1] if position + 1 < len(assistants) else len(messages)
+            answered: set[str] = set()
+            last_result: int | None = None
+            legacy = False
+            for later in range(index + 1, end):
+                candidate = messages[later]
+                if isinstance(candidate, ToolMessage) and candidate.tool_call_id in call_ids:
+                    answered.add(candidate.tool_call_id)
+                    last_result = later
+                legacy = legacy or self._is_legacy_image_message(candidate)
+            if legacy or last_result is None or not call_ids <= answered:
+                continue
+            suffix = message.id or f"round-{index}"
+            rounds.append((last_result, f"{_IMAGE_CONTEXT_MESSAGE_ID_PREFIX}{suffix}", [path for path in dict.fromkeys(viewed) if isinstance(path, str)]))
+
+        newer: set[str] = set()
+        attached: list[tuple[int, str, list[str]]] = []
+        for last_result, message_id, paths in reversed(rounds):
+            own = [path for path in paths if path not in newer and isinstance(viewed_images.get(path), Mapping)]
+            newer.update(paths)
+            if own:
+                attached.append((last_result, message_id, own))
+        attached.reverse()
+        return attached
+
+    def _retained_rounds(self, rounds: list[tuple[int, str, list[str]]], viewed_images: Mapping) -> list[tuple[int, str, list[str]]]:
+        """The newest whole rounds that fit the per-request caps, by metadata alone.
+
+        Evicted images are never read. A newest round that alone exceeds a cap
+        is kept, and its message admits its images one by one as the one-call
+        path does, each over-budget one keeping a placeholder.
+        """
+        image_cap = min(_MAX_CONTEXT_IMAGES, self._max_injected_images)
+        kept: list[tuple[int, str, list[str]]] = []
+        images = encoded_bytes = encoded_chars = 0
+        for last_result, message_id, paths in reversed(rounds):
+            costs = [self._estimated_cost(viewed_images[path]) for path in paths]
+            round_bytes = sum(cost[0] for cost in costs)
+            round_chars = sum(cost[1] for cost in costs)
+            fits = images + len(paths) <= image_cap and encoded_bytes + round_bytes <= _MAX_CONTEXT_BASE64_BYTES and encoded_chars + round_chars <= self._max_injected_total_chars
+            if not fits:
+                if not kept:
+                    kept.append((last_result, message_id, paths))
+                break
+            kept.append((last_result, message_id, paths))
+            images += len(paths)
+            encoded_bytes += round_bytes
+            encoded_chars += round_chars
+        kept.reverse()
+        return kept
+
+    def _retained_view_rounds(self, messages: list[AnyMessage], state: Mapping | None) -> list[tuple[int, str, list[str]]]:
+        viewed_images = (state or {}).get("viewed_images")
+        if not isinstance(viewed_images, Mapping) or not viewed_images:
+            return []
+        return self._retained_rounds(self._view_rounds(messages, viewed_images, (state or {}).get("tool_artifacts")), viewed_images)
+
+    @staticmethod
+    def _create_image_context_message(content: list[str | dict], message_id: str | None = None) -> HumanMessage:
         """Create an identifiable, model-only image context message."""
         return HumanMessage(
-            id=f"{_IMAGE_CONTEXT_MESSAGE_ID_PREFIX}{uuid4().hex}",
+            id=message_id or f"{_IMAGE_CONTEXT_MESSAGE_ID_PREFIX}{uuid4().hex}",
             content=content,
             additional_kwargs={
                 "hide_from_ui": True,
@@ -529,7 +673,10 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
     def _image_injection_plan(self, request: ModelRequest) -> tuple[list[AnyMessage], bool, bool]:
         """Share message cleanup and read eligibility across sync/async paths."""
         messages = [message for message in request.messages if not self._is_image_context_message(message)]
-        should_inject = self._should_inject_image_message(messages)
+        if self._retain_viewed_images:
+            should_inject = bool(self._retained_view_rounds(messages, request.state))
+        else:
+            should_inject = self._should_inject_image_message(messages)
         needs_authorization = should_inject and bool((request.state or {}).get("viewed_images"))
         return messages, should_inject, needs_authorization
 
@@ -544,8 +691,9 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
 
         Returns:
             A request whose messages carry exactly the image context this call
-            warrants -- one freshly built message, or none -- leaving the
-            original request untouched when there is nothing to change
+            warrants -- one freshly built message, one per retained view round,
+            or none -- leaving the original request untouched when there is
+            nothing to change
         """
         # This middleware owns the image context and rebuilds it from
         # ``viewed_images`` on every call, so drop any copy already in the list.
@@ -577,10 +725,20 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         # Mixed content (text + images) for the model only, so hide it from the
         # chat UI and IM channels (matches the other middleware-injected context
         # messages) even though it never leaves this request.
-        image_content = self._create_image_details_message(
-            request.state or {},
-            host_path_allowed=lambda image_path, actual_path: self._host_path_matches_request(request, image_path, actual_path),
-        )
+        def host_path_allowed(image_path: str, actual_path: str) -> bool:
+            return self._host_path_matches_request(request, image_path, actual_path)
+
+        if self._retain_viewed_images:
+            # One message per kept round, right after its results; inserting
+            # from the back keeps the earlier positions valid.
+            retained = list(messages)
+            for last_result, message_id, paths in reversed(self._retained_view_rounds(messages, request.state)):
+                content = self._create_image_details_message(request.state or {}, host_path_allowed=host_path_allowed, paths=paths)
+                retained.insert(last_result + 1, self._create_image_context_message(content, message_id))
+            logger.debug("Injecting %d retained view round(s) into the model request", len(retained) - len(messages))
+            return request.override(messages=retained)
+
+        image_content = self._create_image_details_message(request.state or {}, host_path_allowed=host_path_allowed)
         logger.debug("Injecting image details message with images into the model request")
 
         return request.override(messages=[*messages, self._create_image_context_message(image_content)])

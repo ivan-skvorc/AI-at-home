@@ -652,7 +652,14 @@ def build_middlewares(
     # Use the resolved runtime model_name from make_lead_agent to avoid stale config values.
     model_config = resolved_app_config.get_model_config(model_name) if model_name else None
     if model_config is not None and model_config.supports_vision:
-        middlewares.append(ViewImageMiddleware())
+        # Fork (FORK.md §62, B2): a look's pictures stay on later requests, so
+        # the answer that saw them keeps its prefix and the model keeps the
+        # picture through the edit that follows. A small window keeps them for
+        # one call, where four images are a large share of the prompt.
+        from deerflow.utils.context_budget import configured_model_budget
+
+        view_budget = configured_model_budget(resolved_app_config, model_name)
+        middlewares.append(ViewImageMiddleware(retain_viewed_images=not (view_budget is not None and view_budget.is_small)))
 
     # Auto-promote deferred MCP schemas from PR1 routing metadata before the
     # deferred filter decides which schemas to hide for this model call.

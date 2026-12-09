@@ -503,8 +503,10 @@ will run without it), and shows an image as `[image]`.
   at the head of every request, a hidden user message listing the skills read
   and the files named by tool output no longer in the request (a render's
   result shows its own folder, so a render leaves the message as it was), and
-  adds a passage about it at the end of the system prompt; it adds the images a
-  `view_image` call loaded or a loop or budget warning for one request only;
+  adds a passage about it at the end of the system prompt; it adds a loop or
+  budget warning for one request only, and the images a `view_image` call
+  loaded for one request on a window of 64K or less, while on a larger one they
+  stay after that call until newer looks push them out of the four-image limit;
   and compaction rewrites the context. So every trained
   turn of a line comes after the line's last user message, where Qwen-style
   chat templates write the reasoning. `metadata` has the same keys on every
@@ -528,8 +530,9 @@ will run without it), and shows an image as `[image]`.
   each step a structured turn: what came before (earlier runs) is text in
   `system` after "Earlier in this conversation:". DeerFlow's durable-context
   message is no turn either: it rides in `system` after the system prompt, as
-  the run's last call had it, and neither it nor the passages DeerFlow adds to
-  the system prompt split a run. A run whose context was
+  the run's last call had it, and neither it, the passages DeerFlow adds to
+  the system prompt, nor a look's images leaving a later request split a run.
+  A run whose context was
   compacted gives one line per context; after the compaction the prompt is
   followed, as text after "Since then:", by the turns the previous line
   already holds. Each answer is a training target in one line only. A turn

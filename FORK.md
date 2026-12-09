@@ -558,7 +558,7 @@ Then confirm each fork feature end-to-end:
 | **CAD design page** (§58) | `cd examples/deerflow-extension-cad-design && node --test && ../../backend/.venv/bin/python -m pytest tests -q`, `cd backend && uv run pytest tests/test_bundled_cad_design_extension.py tests/test_cad_design_end_to_end.py tests/test_sandbox_cad_image.py tests/test_extension_agent_runs.py -q`, `cd frontend && pnpm test composer-controls plugin-composer-controls plugin-thread-usage model-selector-overflow surfaces && pnpm test:e2e cad-design`; tokens in the first critical check. Silent when broken: the brief lost in the host's isolation wrapper and the version folders unread through the host routes (`test_cad_design_end_to_end.py`), the image's `FROM` off the pin, snapshot drift, a page-wide `composerControls.mount` or a shared `storageKey` (`cad-design.spec.ts` "each design keeps its own model…"), `initial` not forwarded by `surfaces.ts`, a merging hold or a repair that stores a held selection (`surfaces.dom.test.ts`, `plugin-composer-controls.dom.test.tsx`), `messages` back on the checkpoint, a cursor computed from the filtered rows or a page that clears its history (`test_actions.py` `test_messages_survive_compaction` and `test_the_cursor_comes_from_the_host_page`, `history.test.mjs`), the log's flag taken from the page or reaching a non-design run, or a recorder that changes the request (`test_traces.py`, `test_actions.py::test_the_detailed_switch_is_the_stores_never_the_pages`, `test_a_logged_design_run_records_what_the_model_received`), an export that trains on a request's rewritten copy of an answer or on an earlier run's turns again (`test_traces.py::test_a_trainable_turn_is_the_answer_as_recorded_not_a_rewritten_copy`, `library.test.mjs` "ShareGPT makes each answer a target once"), a ShareGPT line that drops a `view_image` call or flattens a run into text, or an OpenAI line with a trained turn before its last user message (`library.test.mjs` "ShareGPT keeps a view_image call…" and "…one structured line…", `test_traces.py::test_a_message_the_host_adds_for_one_request_ends_a_segment_and_the_next_one_continues`), a run split by the host's durable-context message (`test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation`), an export a `datasets` loader refuses past its first block (`library.test.mjs` "every line has the types of the first…"), a capped or partly logged run kept by Only finished runs (`test_traces.py::test_a_run_the_host_capped_carries_its_stop_reason`, `library.test.mjs` "…pick the teacher's finished runs"), a compaction read as a continuation (`test_traces.py::test_a_compaction_that_keeps_only_the_prompt_and_the_last_answer_does_not_continue`), the narration note coming and going within a run near a cap, or "Log full" only on the design that ran last at the owner cap (`test_near_a_cap_the_narration_note_holds_for_the_whole_run`, `test_at_the_owner_cap_every_logged_design_reads_full_before_it_runs`), `threadUsage` dropped from `plugin-surfaces.tsx` (`plugin-composer-controls.dom.test.tsx`), no banner after a run that made no version, nor after a reload, a reopen or a failed run (`cad-design.spec.ts` "reopening a design after its run ended…"), a design run that no longer names its shown folder, failing every render not presented (`test_a_design_run_that_renders_without_present_files_ends_as_a_success`), a client's own `deerflow_surface_presented_paths` surviving admission, so a browser relaxes its delivery check (`test_extension_agent_runs.py::test_surface_claim_reaches_the_run_only_through_start_and_a_failed_run_says_why`), a failed run's notice without the host's reason or the step limit's way on, a step-limit stop headlined as a failure, its way on or the host's sentence said twice, or "kept" for what it never made (`cad-design.spec.ts` "a run the step limit stopped…", `outcomes.test.mjs`, `test_the_notice_folds_the_workers_step_limit_sentence_into_its_own_line`), a design run back on 250 steps or in plan mode (`test_a_design_run_gets_the_chats_step_budget`, `test_a_design_run_asks_for_the_chats_step_budget`, `test_a_design_run_never_runs_in_plan_mode`), a brief or `SKILL.md` path outside `outputs/design` (`test_middleware.py`, `tests/skills/test_cad_modeling.py`), and a question shown as a closed tool result (`cad-design.spec.ts` "a run that asks a question…"). A sync must not restore `cad_build` or the browser renderer (§51). |
 | **CAD image smoke** (§58) | `make sandbox-cad-image && bash docker/sandbox-cad/smoke.sh` (Docker; CI `sandbox-cad-image.yml`): the cadkit loop inside the image as uid 1000 (render through `export --zip`, `cycle`, `guide`, `study`, `testpiece`, `compare`), which no offline test runs. |
 | **CAD image sets itself up** (§58) | `cd backend && uv run pytest tests/test_sandbox_cad_image_script.py tests/test_sandbox_toggle.py tests/test_setup_wizard.py -q && uv run pytest tests/test_config_upgrade_script.py -q -k SandboxCadImageMigration`. Silent when broken: a launcher that stops calling `sandbox_cad_image.sh ensure` (a sync rewriting `serve.sh`, `sandbox-preflight.sh`, `deploy.sh`, `docker.sh` or `setup-sandbox.sh`; the two Docker launchers pass `--docker`) leaves a config on the local-only tag with no image after the next update, and every sandbox fails to start; an upstream move of the AIO pin moves the image's base, so the pin in `sandbox_toggle.py`, `config_upgrade.py`, `sandbox_cad_image.sh`, the Makefile and the Dockerfile moves together, and migration 80 matches only the old pin. |
-| **A request's front stays put** (§62) | `cd backend && uv run pytest tests/test_preserved_thinking.py -q`. Silent: each render drops Claude's earlier thinking (`test_a_render_that_prints_its_path_keeps_the_earlier_thinking`). |
+| **A request's front stays put** (§62) | `cd backend && uv run pytest tests/test_preserved_thinking.py tests/test_lead_agent_model_resolution.py -q`. Silent: a render or a look drops Claude's thinking (`test_a_render_that_prints_its_path_keeps_the_earlier_thinking`, `test_a_look_keeps_its_picture_and_the_thinking_after_it`), or a bare `ViewImageMiddleware()` in the lead chain keeps a look's pictures for one call (`test_a_vision_model_keeps_viewed_images_unless_its_window_is_small`). |
 
 **Integration points that tend to need a hand** (where upstream refactors collide with fork additions — check these first when tests fail): the AIO sandbox provider (upstream's cross-instance ownership store adds instance attributes that minimal test fixtures built via `__new__` must seed), the skills tool-policy path (upstream's dynamic `SkillToolPolicyMiddleware` vs. any fork static filtering — reconcile onto the middleware and drop dead build-time filters), `scripts/check.py`'s Docker diagnostics (any upstream test that mocks `run_command` with a strict dict must tolerate the extra `docker` calls), and the `task_tool.py` / `input-box.tsx` model-override plumbing.
 
@@ -6819,7 +6819,8 @@ code runs **never in the Gateway, and only in the per-thread container**.
     is a body of its own (kind `image`), and its message keeps
     `{"type": "image_ref", "sha"}` in its place; the host's view-image message
     (`ViewImageMiddleware`) is built for every request with a random
-    `view-image-context:` id, which is left out of its digest. Without both, a
+    `view-image-context:` id (on a window over 64K, since 2026-12-08, one per
+    look under that look's id, §62), which is left out of its digest. Without both, a
     view step stored all its images again, and a retry after one (ViewImage
     sits inner of `LLMErrorHandling`) was logged as a new call
     (`test_traces.py::test_an_image_is_stored_once_and_a_retry_after_a_view_is_the_next_attempt`).
@@ -6866,7 +6867,8 @@ code runs **never in the Gateway, and only in the per-thread container**.
   409; provider models; tokens; model seconds and approximate tool seconds),
   the tool list, every call with retries and failures, and **segments**: a
   stretch of calls whose requests only grew, with a new one at compaction or
-  any other rewrite (a view step too: the image message rides one request),
+  any other rewrite (a view step too: the image message rides one request on a
+  window of 64K or less, and on a larger one stays until a newer look evicts it),
   each the last call's request plus its answer in OpenAI chat form, reasoning
   recovered by message id, and context turns before `trainable_from` at
   `weight: 0`. From `trainable_from` on, an assistant turn is the recorded
@@ -6882,15 +6884,17 @@ code runs **never in the Gateway, and only in the per-thread container**.
   arrives to Markdown, OpenAI chat JSONL (a line per segment) or
   ShareGPT JSONL for LLaMA-Factory, and hands one Blob to the browser through an
   `<a download>`. A segment ends where a request adds a user message (the
-  view-image context and the loop and budget warnings ride one request) or
+  view-image context, and the loop and budget warnings, which ride one request) or
   the system text changes, as `ToolErrorHandlingMiddleware` does on a
   design's first tool result: Qwen3 and Qwen3.5 templates write `<think>`
   only after the last user message, so a trainable turn before an added one
   lost its reasoning. Each segment records `context_from` (just after the
   previous segment's last answer, whose results it holds) and `continues`
   (same tools, a system text that only gained passages, the earlier messages
-  the previous request's), which the Markdown and the version count read and
-  ShareGPT joins on. The host's durable-context message
+  the previous request's less user or system messages the host dropped, since
+  2026-12-08 also a look's images a newer look evicts from the middle of the
+  request, §62), which the Markdown and the version count read and ShareGPT
+  joins on. The host's durable-context message
   (`DurableContextMiddleware`, `additional_kwargs.durable_context_data`) is
   left out of that comparison and listed in `durable_context`: it heads every
   request once the model reads a skill, which the brief's first step does,
@@ -8751,6 +8755,69 @@ chooses no effort; Terra and Luna send `none` in Flash and on those calls. Pinne
 example migrates to exactly today's blocks, a `make setup` config with YAML anchors
 ends on today's bundle, and a block the user changed stays as it is).
 
+#### A look's pictures stay through the edit that follows (B2)
+
+`ViewImageMiddleware` put the images of a `view_image` round into the one model
+call after it, as a message appended at the tail with a random id and never
+stored. The calls after it (the read the write gate asks for, the edit, the next
+render) carried no picture, and nothing told the model so. On Claude models with
+preserved thinking each look also cost all thinking kept so far: the answer that
+saw the picture had it in its prefix, and the next request lacked it. A lead agent
+on a window above the small class (more than 64K of prompt, or none configured)
+now builds the middleware with `retain_viewed_images=True`. Each completed view
+round gets its own message, right after the round's last tool result, with the id
+`view-image-context:` plus the round's `AIMessage` id, on every request while the
+newest whole rounds fit the existing caps (four images, 28 MiB of base64, the
+constructor's character cap). An older round is evicted whole, never split; a
+newest round that alone exceeds a cap is admitted image by image with placeholders,
+as before. A re-viewed path belongs to its newest round, and a round followed by
+an unmarked legacy image message gets none. A call that names an artifact handle
+keeps the handle in history while `ArtifactResolutionMiddleware` ran the tool on
+the real path, so its path is resolved through `tool_artifacts` the same way
+(`_viewed_path`). The bytes are re-read through the same digest-checked readers
+(blob ref, sandbox, host copy) after the same `sandbox:execute` check, so the
+message is identical from request to request, and nothing enters state or a
+checkpoint (#4267 and #4138 hold). Small windows, subagents
+(`build_subagent_runtime_middlewares`) and the SDK's `create_deerflow_agent` keep
+the one-call message. The middleware now declares `release_policy_parameters`
+(the caps and the flag), so every vision agent's assembly fingerprint changes
+once. The skill's step 5 sentence telling the model to write down what it saw is
+this fix's cheaper half, in the skill-text change (§61).
+
+Rejected: writing the images into state (#4267, #4138); keeping blocks of rounds
+until a cap empties them, which with two-image looks and a cap of four hides the
+previous version's pair on some looks, where the one-call message shows it; and a
+larger cap on large windows, left open until item 69's bench (about 7K more input
+tokens per call). The prefix still breaks once per look after two looks fill the
+cap, at the evicted round, instead of after every look. Accepted: each retained
+call re-reads its images, which adds latency; a round's message changes once (one
+prefix break) when a read fails or changes (a file overwritten, a sandbox gone),
+when a re-view takes a path out of it, or when the handle its look named is
+evicted from the registry past `max_entries`; a non-vision model in a fallback
+chain now receives images on more calls, because `fallback.py` has no vision
+check; and a vision model with no window configured counts as large, so a local
+one on a small window that config does not state keeps up to four images on every
+call until its `context_window` is set. The CAD page's export reads an evicted
+look's message, dropped from the middle of a request, as it reads one dropped
+after the last answer: the same conversation (`export._less_added_messages`,
+§58); a message that changed in place starts a new one there. What it costs: 0
+fixed request tokens, and nothing on a window of 64K or less, so the 32K critical
+check is unchanged; on a larger window each call after a look carries up to four images,
+about 1,700 tokens each for a 1320x990 render, so up to about 7K input tokens per
+call, roughly 150-200K over a 50-call design run, about $0.60-0.80 at Opus 5.5's
+configured $4 per million on the stock `ChatAnthropic` route, which sends no
+`cache_control`. Pinned by `TestRetainedViewRounds` (`test_view_image_middleware.py`:
+the same message in the same place on a later request, whole-round eviction under
+the count and byte caps, a re-view, a look by artifact handle, a legacy message,
+and no base64 in any checkpoint of a graph run), `test_a_look_keeps_its_picture_and_the_thinking_after_it`
+(`test_preserved_thinking.py`: the guarded Anthropic client sends both earlier
+turns' thinking on the request after the look's answer; before this, none),
+`test_a_vision_model_keeps_viewed_images_unless_its_window_is_small`
+(`test_lead_agent_model_resolution.py`), `test_keeping_viewed_images_changes_assembly_identity`
+(`test_middleware_release_policy.py`) and
+`test_traces.py::test_a_look_the_host_keeps_and_later_drops_still_continues_the_conversation`.
+Not shown live: no key was used.
+
 #### On an upstream sync
 
 Upstream owns these files. A sync that takes upstream's version back silently
@@ -8789,3 +8856,10 @@ undoes the item 79 change named:
   `ANTHROPIC_ADAPTIVE_MODELS` and the anthropic branch of `_capabilities`; an
   upstream preset rewrite that drops it puts Settings → Models Claude back on
   4096 output tokens with thinking off.
+- `backend/packages/harness/deerflow/agents/middlewares/view_image_middleware.py`:
+  `retain_viewed_images`, `_view_rounds`, `_viewed_path`, `_retained_rounds` and
+  the per-round id. A sync that puts the one-call tail message back on every chain
+  breaks Claude's preserved thinking at each look with no error.
+- `backend/packages/harness/deerflow/agents/lead_agent/agent.py`: the lead chain
+  builds `ViewImageMiddleware(retain_viewed_images=...)` from
+  `configured_model_budget`; a bare `ViewImageMiddleware()` there turns retention off.

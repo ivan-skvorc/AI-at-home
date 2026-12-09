@@ -234,6 +234,12 @@ def _make_subagent_date_context_middleware():
     return SubagentDateContextMiddleware()
 
 
+def _make_view_image_middleware():
+    from deerflow.agents.middlewares.view_image_middleware import ViewImageMiddleware
+
+    return ViewImageMiddleware()
+
+
 # Single source of truth for "which middlewares declare a release policy" so
 # the existence check and the construct-call-hash check below can never drift
 # apart into two separately-maintained middleware lists. Every entry here is
@@ -271,6 +277,8 @@ _MIDDLEWARE_DECLARATIONS = [
     # differently.
     ("deerflow.agents.middlewares.dynamic_context_middleware", "DynamicContextMiddleware", _make_dynamic_context_middleware),
     ("deerflow.agents.middlewares.dynamic_context_middleware", "SubagentDateContextMiddleware", _make_subagent_date_context_middleware),
+    # Fork (FORK.md §62): whether a look's images stay past one call.
+    ("deerflow.agents.middlewares.view_image_middleware", "ViewImageMiddleware", _make_view_image_middleware),
 ]
 
 
@@ -374,6 +382,12 @@ def test_durable_context_behavior_changes_assembly_identity(kwargs):
     original = DurableContextMiddleware()
     changed = DurableContextMiddleware(**kwargs)
     assert _middleware_fingerprint(original) != _middleware_fingerprint(changed)
+
+
+def test_keeping_viewed_images_changes_assembly_identity():
+    from deerflow.agents.middlewares.view_image_middleware import ViewImageMiddleware
+
+    assert _middleware_fingerprint(ViewImageMiddleware()) != _middleware_fingerprint(ViewImageMiddleware(retain_viewed_images=True))
 
 
 def test_equivalent_durable_context_configuration_has_identical_identity():
