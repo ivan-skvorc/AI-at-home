@@ -7285,7 +7285,8 @@ code runs **never in the Gateway, and only in the per-thread container**.
   kept turns it back on, and after the type check, so `{"is_plan_mode": 1}` is
   still refused. `mode` and the recorded choice stay, so the composer still
   shows Pro or Ultra; on the Designs page Pro now differs from Reasoning only
-  by its default effort until F2. Core does not change, and chats keep plan
+  by its default effort (`high` against `medium` on a contract that lists
+  `xhigh`, with F1's ladder). Core does not change, and chats keep plan
   mode. Every Pro, Ultra and Ultracode design run's fixed request is 335
   tokens smaller (Pro 8,115 to 7,780 on the stock config with that day's
   brief), and each turn 2 steps shorter. Rejected: waiting for item 69's
