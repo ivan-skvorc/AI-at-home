@@ -950,7 +950,8 @@ class TestModelBundleEffortMigration:
     kept sending no effort. Only a block that still holds the shipped thinking
     setup and no effort setting of its own changes: lines are inserted after its
     ``supports_thinking: true``, and a Claude block's ``max_tokens: 32000``
-    becomes 64000. Every comment survives, and a commented block between the
+    becomes 64000. The user's own comments survive (only the shipped ones that
+    said no effort is sent are reworded), and a commented block between the
     markers gains the same lines, so the key sync still uncomments it whole.
     """
 

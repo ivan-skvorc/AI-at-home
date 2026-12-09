@@ -8706,9 +8706,9 @@ and `effort: {path: effort, values: [low, medium, high, xhigh, max], aliases:
 effort (titles, summaries, memory, IM channels) sends none, and the API default
 applies as before. Opus 5 and Haiku 5.5 accept `thinking: {type: disabled}` only at
 `high` or below, so they add `max_without_thinking: high`, which keeps Flash, and
-Ultra with thinking off, legal. Their `max_tokens` rises from 32,000 to 64,000,
-the room Anthropic asks for at `xhigh` and `max`, where thinking and the answer
-share one limit; the other stock blocks keep theirs. The direct GPT-6 blocks and
+Ultra with thinking off, legal. All six Claude blocks' `max_tokens` rises from
+32,000 to 64,000, the room Anthropic asks for at `xhigh` and `max`, where thinking
+and the answer share one limit; the other stock blocks keep theirs. The direct GPT-6 blocks and
 `OPENAI_HOME_BUNDLE_MODELS` copy the Settings → Models preset,
 `_capabilities("openai", id)`: Astra and Sol always reason, at `medium` unless a
 mode picks another effort; Terra and Luna send `reasoning_effort: none` with

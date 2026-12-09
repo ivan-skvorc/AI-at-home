@@ -655,7 +655,8 @@ chooses no effort still sends none; Opus 5 and Haiku 5.5 add
 `test_stock_claude_blocks_send_the_requested_effort`, which builds each block and reads
 `output_config.effort` off the client. Migration 82 (`config_version` 82) inserts the
 contract into an existing install's stock blocks, active or commented between the key
-markers, and keeps every comment. FORK.md §62.
+markers, and keeps the operator's own comments, rewording only the shipped ones that said
+no effort is sent. FORK.md §62.
 
 **F2. A higher mode buys more reasoning.** *Checked.* Reasoning, Pro and Ultra send the
 same model parameters on Claude and Grok; only plan mode and subagents differ. On a
@@ -735,7 +736,8 @@ least 64,000 at the two highest effort levels.
 `max_tokens` is 64,000 in `config.example.yaml`, the `make setup` bundle and the managed
 Claude presets, since they now take `xhigh` and `max`. Migration 82 moves a block that
 still holds the shipped 32,000; a limit the operator chose stays. The other stock blocks
-keep their limits (`test_claude_blocks_that_offer_xhigh_allow_64000_output`). FORK.md §62.
+keep their limits; `test_claude_blocks_that_offer_xhigh_allow_64000_output` pins the six
+blocks' 64,000. FORK.md §62.
 
 ## G. How long a run may go, and what stops it
 
