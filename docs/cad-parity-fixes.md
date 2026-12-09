@@ -216,7 +216,8 @@ reference pages in the reminder, or keep the pages a design run has read. Roadma
 of any file under a skill's folder is recorded on that skill's line, and after compaction
 the line ends `(pages read: references/openscad.md, ...)`. A page is named only once its
 first read has left the request, so nothing changes before compaction (B1). Keeping the
-pages was rejected (12,000 to 14,000 tokens on every later call). FORK.md §62.
+pages was rejected (12,000 to 15,000 tokens on every later call with today's pages).
+FORK.md §62.
 
 **A6. The first requirements message is kept word for word.** *Checked in part.* Only the
 latest user message survives verbatim

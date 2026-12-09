@@ -8636,8 +8636,8 @@ because each one writes a new version folder; and pinning each handle next to it
 result, which costs tokens on every result whose path is already shown. What still
 changes the front: compaction, a reference captured outside a result's text (listed
 at once), a listed handle's first use (`[consumed]`), eviction past `max_entries`, a
-skill read, a goal, task note or delegation-ledger change, and the one-time system
-passages. Accepted: on a small window an old result
+skill read (and, between compactions, a page read past a skill's twelfth, A5 below), a
+goal, task note or delegation-ledger change, and the one-time system passages. Accepted: on a small window an old result
 that `ContextWindowGuardMiddleware` (inner) elides leaves its path neither shown nor
 listed until compaction; naming the handle in the guard's placeholder would touch a
 critical-check middleware. The handle contract of upstream #4676 narrows: a path in
@@ -8824,7 +8824,7 @@ Not shown live: no key was used.
 compaction as one line of name, description and path. A skill's other files, such
 as `references/openscad.md`, left no trace, so a compacted design run had no pointer
 back to the pages it had applied, and re-reading the whole skill costs 12,000 to
-14,000 tokens. `ToolErrorHandlingMiddleware` now stamps `skill_page_read`
+15,000 tokens. `ToolErrorHandlingMiddleware` now stamps `skill_page_read`
 (`{"path": ...}`) on a successful read of any other file under the skills root, and
 scrubs one a tool returns, as it does the entry key. Capture
 (`skill_context.extract_skill_pages`, `skill_page_updates`) records the page, relative
@@ -8845,7 +8845,7 @@ line as it was. Persisted pages are untrusted: `thread_state.normalize_skill_pag
 keeps a relative, normalized, printable path of at most 120 characters with no `..`.
 An entry without pages is stored and rendered byte for byte as before.
 
-Rejected: keeping the pages a design run has read in the reminder, 12,000 to 14,000
+Rejected: keeping the pages a design run has read in the reminder, 12,000 to 15,000
 tokens on every later call; listing a page as soon as it is read, which changes the
 message at the front after each page read (B1); moving a page to its latest read,
 which unlists it while a re-read is in view and lists it again at the next
