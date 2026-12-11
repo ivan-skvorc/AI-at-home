@@ -95,7 +95,9 @@ def test_the_nut_sweep_is_one_cadkit_accepts(tmp_path):
     sweep = json.loads(re.search(r"`(\{\"name\": \"seat\".*?\}\})`", " ".join(TEXT.split())).group(1))
     (tmp_path / "poses.json").write_text(json.dumps({"poses": [sweep]}))
     data = cadkit._read_poses(tmp_path / "poses.json", ["bolt", "nut"])
-    assert len(list(cadkit._pose_states(data["poses"][0], ["bolt", "nut"]))) == 12
+    # _sweep_values, not _pose_states: the states need numpy and trimesh, which the skill-test job lacks.
+    seat = data["poses"][0]["sweep"]
+    assert "axis" in seat and len(cadkit._sweep_values(seat, "seat")) == 12
 
 
 def test_the_slop_the_page_gives_is_elements_md_s_radial_offset_halved():
