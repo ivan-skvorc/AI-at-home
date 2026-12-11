@@ -7362,6 +7362,29 @@ code runs **never in the Gateway, and only in the per-thread container**.
   `cadquery==2.7.0` with `cadquery-ocp==7.8.1.1.post1` into the image's own
   `python3`, every package the image already ships held at its version by a
   constraints file. Its local tag is `deerflow-sandbox-cad:local`.
+- **BOSL2 in the CAD image (2026-12-11, roadmap item 80).** The owner allowed a
+  library after a research pass found that the vendors' chat apps ship no CAD
+  skill, only room for the model to use ready-made gear and thread code. The
+  Dockerfile clones BOSL2 v2.0.791 by tag, fails the build unless the clone is
+  commit `9d2cf8ed906c`, and copies its `.scad` files and BSD-2-Clause
+  `LICENSE` into `/usr/share/openscad/libraries/BOSL2`, the built-in library
+  folder of Ubuntu's OpenSCAD 2021.01, so no `OPENSCADPATH` has to reach the
+  agent's shell; the build renders an `include <BOSL2/std.scad>`. The skill's
+  include rule now allows BOSL2 and the model's own files, nothing else, and
+  `references/bosl2.md` teaches a gear pair (`gear_dist` for the centre
+  distance, because BOSL2 shifts the profile below 17 teeth; the formula's
+  31.5 mm clashes where `gear_dist` gives 32.2011), a nut seated on its bolt
+  (`$slop` is the gap to each flank: 0.15 measured 0.149 mm; a nut fits at one
+  angle per height, found with a sweep) and rounded edges (`cuboid`, `cyl`).
+  Every figure on the page was measured with `cadkit.py` on 2021.01. A build
+  now also needs github.com. Pinned by
+  `test_sandbox_cad_image.py::test_bosl2_is_held_to_one_commit_and_is_the_version_the_skill_names`
+  and `tests/skills/test_cad_bosl2.py` (its end-to-end group needs openscad
+  with BOSL2); `smoke.sh` cycles the page's gear pair in the image.
+  Rejected: `OPENSCADPATH` (the AIO entrypoint decides the shell's
+  environment), a GitHub archive pinned by sha256 (archive bytes are not
+  promised stable; a commit is), and putting the card in `openscad.md`, which
+  every design run reads before its first file.
   `docker/sandbox-cad/smoke.sh` runs the whole cadkit loop in the image
   as uid 1000 without capabilities, under the default memory and CPU caps and
   with no network; `.github/workflows/sandbox-cad-image.yml` builds the image and runs

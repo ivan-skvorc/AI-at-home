@@ -67,7 +67,8 @@ what decides the shape, after the draft; never ask for printer facts.
 
 Read `references/openscad.md` and `references/example.md` before the first
 file; `references/fdm.md` for a part to print, `references/elements.md` for
-bearings, magnets, threads, gears, hinges and slides. In short:
+bearings, magnets, threads, gears, hinges and slides, `references/bosl2.md` to
+draw gears, threads and rounded edges. In short:
 
 - Millimetres, Z up. Every dimension and clearance is a named variable at the
   top. Each body is its own module, drawn where it sits in use.
@@ -82,8 +83,8 @@ bearings, magnets, threads, gears, hinges and slides. In short:
 
 - Keep the working file at `/mnt/user-data/workspace/<design>/model.scad` and
   edit it in place; every render copies it into its version folder.
-- No `include`, `use` or `import` of files you did not write in this
-  conversation.
+- Include only BOSL2 (`references/bosl2.md`); `use` or `import` only files
+  you wrote in this conversation.
 - Parse it before every render, as `references/openscad.md` shows: every
   ERROR and WARNING line is a defect to fix first.
 

@@ -17,8 +17,22 @@ USER root
 # font families give OpenSCAD's text() something to draw with.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      openscad prusa-slicer fonts-dejavu-core fonts-liberation2 \
+      openscad prusa-slicer fonts-dejavu-core fonts-liberation2 git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
+
+# BOSL2, the one OpenSCAD library the cad-modeling skill lets a design include
+# (references/bosl2.md, roadmap item 80): gears, threads and rounded edges that
+# run on Ubuntu's OpenSCAD 2021.01. Fetched by tag, then held to the commit, so a
+# moved tag fails the build instead of changing the library; only the .scad files
+# and the BSD-2-Clause LICENSE go into OpenSCAD's built-in library folder.
+ARG BOSL2_VERSION=v2.0.791
+ARG BOSL2_COMMIT=9d2cf8ed906c611c499a3974f8b26cfe89612f53
+RUN git clone --quiet --depth 1 --branch "${BOSL2_VERSION}" https://github.com/BelfrySCAD/BOSL2.git /tmp/bosl2 \
+ && test "$(git -C /tmp/bosl2 rev-parse HEAD)" = "${BOSL2_COMMIT}" \
+ && mkdir -p /usr/share/openscad/libraries/BOSL2 \
+ && cp /tmp/bosl2/*.scad /tmp/bosl2/LICENSE /usr/share/openscad/libraries/BOSL2/ \
+ && chmod -R a+rX /usr/share/openscad/libraries \
+ && rm -rf /tmp/bosl2
 
 # Into the image's own Python, so the agent's `python3` has them. Every package
 # the image already ships is held at its version by a constraints file, so the
@@ -30,5 +44,8 @@ RUN python3 -m pip freeze | grep -E '^[A-Za-z0-9_.-]+==' > /tmp/base-constraints
 
 # Fail the build, not the first conversation, when a tool is missing.
 RUN openscad --version \
+ && printf 'include <BOSL2/std.scad>\ncuboid(10, rounding=1);\n' > /tmp/bosl2-check.scad \
+ && openscad -o /tmp/bosl2-check.stl /tmp/bosl2-check.scad \
+ && rm /tmp/bosl2-check.scad /tmp/bosl2-check.stl \
  && prusa-slicer --help > /dev/null \
  && python3 -c "import trimesh, manifold3d, shapely, rtree, scipy, networkx, matplotlib, lxml, cadquery; print('cad libraries ok')"

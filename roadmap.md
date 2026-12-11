@@ -2410,6 +2410,10 @@ the image and runs `smoke.sh`, which no offline test replaces.
 `frontend/tests/e2e/cad-design.spec.ts`, FORK.md §58 and §61, the CAD design guide, and
 `docs/cad-parity-fixes.md` (E1, E3).
 
+**Status (2026-12-11)** — Step 1 is in its pull request: BOSL2 v2.0.791 in the image, the
+include rule, and the card as its own page, `references/bosl2.md`, rather than in
+`openscad.md`, which every design run reads before its first file (FORK.md §58).
+
 **Done when** — a design in each language renders a two-body part through `cycle` in the
 image (`smoke.sh`); a BOSL2 gear pair passes `check` through a sweep; a CadQuery design's
 exact STEP is read back by `export`; an existing design opens as OpenSCAD with its history;

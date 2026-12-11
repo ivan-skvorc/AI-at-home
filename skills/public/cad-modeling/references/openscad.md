@@ -152,8 +152,8 @@ render.
   or deep. Text on the face that lies on the bed is cut, not raised, one or
   two layers (0.2 to 0.4 mm) deep, and drawn through `mirror([1, 0, 0])` so it
   reads right from below.
-- **Threads.** Model one as `linear_extrude` with `twist`, or a polyhedron,
-  with the clearance `elements.md` gives; check nut and screw as two bodies.
+- **Threads.** Draw them with BOSL2's `threaded_rod` and `threaded_nut`
+  (`bosl2.md`) at `elements.md`'s clearance; check nut and screw as two bodies.
 
 ## What OpenSCAD cannot give you
 
