@@ -354,11 +354,11 @@ def _sweep_matrix(sweep: dict, value: float, where: str):
     raise Unusable(f"{where}: a sweep turns about an axis (axis, about, from, to in degrees) or slides along a direction (direction, from, to in mm).")
 
 
-def _read_poses(path: Path | None, bodies: list[str]) -> dict:
+def _read_poses(path: Path | None, bodies: list[str], model=None) -> dict:
     if path is None:
         return {"poses": [{"name": "assembled"}], "ignore": [], "tolerance_mm3": 0.01}
     try:
-        data = json.loads(path.read_text())
+        data = _resolve_names(json.loads(path.read_text()), model)
     except (OSError, json.JSONDecodeError) as exc:
         raise Unusable(f"{path}: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("poses"), list) or not data["poses"]:
@@ -379,7 +379,7 @@ def _read_poses(path: Path | None, bodies: list[str]) -> dict:
         if sweep is not None:
             if not isinstance(sweep, dict):
                 raise Unusable(f'{where}.sweep is an object, like {{"body": "lid", "direction": [0, 0, 1], "from": 0, "to": 30}}.')
-            moving = sweep.get("bodies", [sweep.get("body")])
+            moving = _sweep_bodies(sweep, f"{where}.sweep")
             if not moving or any(b not in bodies for b in moving):
                 raise Unusable(f"{where}.sweep: name the moving body (body) or bodies (bodies) from {bodies}.")
     ignore = data.get("ignore", [])
@@ -391,7 +391,7 @@ def _read_poses(path: Path | None, bodies: list[str]) -> dict:
     if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not math.isfinite(tolerance) or tolerance < 0:
         raise Unusable(f"{path}: tolerance_mm3 is a finite number of mm3, 0 or more, like 0.01.")
     data["ignore"] = ignore
-    return data
+    return _poses_extras(data, bodies, path)
 
 
 def _pose_states(pose: dict, bodies: list[str]):
@@ -402,13 +402,13 @@ def _pose_states(pose: dict, bodies: list[str]):
     sweep = pose.get("sweep")
     if not sweep:
         return [(pose["name"], base)]
-    moving = sweep.get("bodies") or [sweep["body"]]
-    unit = "deg" if "axis" in sweep else "mm"
+    # Each state moves the sweep's bodies by its value: one move for all of them, or each motion its share.
+    unit = _sweep_unit(sweep)
     states = []
     for value in _sweep_values(sweep, f"{where}.sweep"):
-        move = _sweep_matrix(sweep, value, f"{where}.sweep")
-        placed = {b: (move @ m if b in moving else m) for b, m in base.items()}
-        states.append((f"{pose['name']} @ {value:g} {unit}", placed))
+        moves = _sweep_moves(sweep, value, f"{where}.sweep")
+        placed = {b: (moves[b] @ m if b in moves else m) for b, m in base.items()}
+        states.append((f"{pose['name']} @ {value:g}{unit}", placed))
     return states
 
 
@@ -594,7 +594,7 @@ def cmd_check(args) -> int:
     version = _version_dir(Path(args.path))
     meshes = _load_meshes(version)
     bodies = list(meshes)
-    poses = _read_poses(Path(args.poses).resolve() if args.poses else None, bodies)
+    poses = _read_poses(Path(args.poses).resolve() if args.poses else None, bodies, version)
     if len(bodies) < 2:
         raise Unusable("collision checks need at least two bodies.")
     results, worst = [], None
@@ -603,7 +603,7 @@ def cmd_check(args) -> int:
         for label, matrices in _pose_states(pose, bodies):
             clashes, gaps = _overlaps(meshes, matrices, poses["ignore"], float(poses["tolerance_mm3"]), args.clearance)
             clash_count += len(clashes)
-            results.append({"pose": pose["name"], "state": label, "clashes": clashes, "gaps": gaps})
+            results.append({"pose": pose["name"], "state": label, "clashes": clashes, "gaps": gaps, "floating": _floating(meshes, matrices, pose, poses, clashes, gaps, args.clearance)})
             for gap in gaps:
                 if gap["min_gap_mm"] is not None and (worst is None or gap["min_gap_mm"] < worst[0]):
                     worst = (gap["min_gap_mm"], gap["pair"], label)
@@ -633,8 +633,8 @@ def cmd_check(args) -> int:
         print(f"  {kind} {a} / {b}{spread}: {text}")
     if worst:
         print(f"  smallest gap: {worst[0]} mm, {worst[1][0]} / {worst[1][1]} at [{worst[2]}]")
-    print("  PASS: no overlap in any state" if clash_count == 0 else f"  FAIL: {clash_count} overlaps")
-    return 1 if clash_count else 0
+    floating = _print_floating(results, args.clearance)
+    return _check_verdict(clash_count, floating)
 
 
 # ---------------------------------------------------------------- views
@@ -655,7 +655,7 @@ def _placed_meshes(version: Path, args) -> dict:
         return meshes
     if not args.poses:
         raise Unusable("--pose needs --poses FILE.")
-    poses = _read_poses(Path(args.poses).resolve(), list(meshes))
+    poses = _read_poses(Path(args.poses).resolve(), list(meshes), version)
     match = [p for p in poses["poses"] if p["name"] == args.pose]
     if not match:
         raise Unusable(f"no pose named {args.pose!r} in {args.poses}.")
@@ -1010,7 +1010,7 @@ def cmd_print(args) -> int:
     lo = np.min([m.bounds[0] for m in meshes.values()], axis=0)
     hi = np.max([m.bounds[1] for m in meshes.values()], axis=0)
     bed_z = float(lo[2])
-    problems, bodies = [], {}
+    problems, bodies = _first_layer(meshes, bed_z), {}
     for name, mesh in meshes.items():
         own_lo, own_hi = mesh.bounds
         regions, contact = _overhang_regions(mesh, args.overhang, float(own_lo[2]))
@@ -1043,7 +1043,7 @@ def cmd_print(args) -> int:
     # A slicer warning (low bed adhesion, "consider enabling supports") is a print problem like ours.
     problems += [f"slicer says: {warning}" for warning in sliced.get("warnings", [])]
     out = {"version": label, "bed_mm": bed, "overhang_deg": args.overhang, "min_wall_mm": args.min_wall, "layout_mm": [_r(v, 2) for v in size], "bodies": bodies, "gaps": gaps, "slicer": sliced, "problems": problems}
-    out["references"] = [n for n in every if n not in meshes]
+    out["references"], out["captive"] = [n for n in every if n not in meshes], _captive(solids)
     _write_json(version / "print.json", out)
 
     print(f"{label}: print layout {size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} mm on a {args.bed} mm bed")
@@ -1063,7 +1063,7 @@ def cmd_print(args) -> int:
         print(f"  slicer: {sliced.get('filament_g', '?')} g, {sliced.get('time', '?')} ({sliced['settings']})")
     for problem in problems:
         print(f"  PROBLEM {problem}")
-    print("  PASS: prints without supports on this layout" if not problems else f"  FAIL: {len(problems)} problems")
+    _print_end(out, problems)
     return 1 if problems or "error" in sliced else 0
 
 
@@ -1923,7 +1923,7 @@ def cmd_study(args) -> int:
         plane = planes[0]
     poses_path = Path(args.poses).resolve() if args.poses else None
     if poses_path is not None:
-        _read_poses(poses_path, bodies)  # a bad file stops the study before any render
+        _read_poses(poses_path, bodies, (source_path, args.define))  # a bad file stops the study before any render
     exe = _engine(source_path, [*args.define, *(f"{name}={value}" for value, _ in values)])
     flags = _engine_flags(exe)
     root = Path(args.design).resolve() / "studies" / name
@@ -1945,7 +1945,7 @@ def cmd_study(args) -> int:
         row = {"value": value, "folder": folder_name, "bodies": {n: {"size_mm": i.get("size_mm"), "volume_mm3": i.get("volume_mm3"), **({"error": i["error"]} if "error" in i else {})} for n, i in report["bodies"].items()}}
         row.update(errors=errors, not_closed=unsound, states=0, clashes=None, smallest_gap=None)
         if not errors and not unsound and len(meshes) > 1:
-            poses = _read_poses(poses_path, list(meshes))
+            poses = _read_poses(poses_path, list(meshes), (source_path, [*args.define, f"{name}={value}"]))
             row["clashes"] = 0
             for pose in poses["poses"]:
                 for label, matrices in _pose_states(pose, list(meshes)):
@@ -2267,7 +2267,7 @@ def cmd_render_checked(args) -> int:
     version = made[-1]
     report = _read_json(version / "report.json") or {}
     older = [p for p in _numbered_versions(design) if int(p.name[1:]) < int(version.name[1:])]
-    changes = _render_changes(version, report, older[-1] if older else None)
+    changes = _located(_render_changes(version, report, older[-1] if older else None), version)
     layout = _read_json(version / "print" / "report.json") or {}
     seen: set = set()
     defects = _defect_lines(report.get("warnings", []), "", seen) + _defect_lines(layout.get("warnings", []), "print/", seen)
@@ -2279,7 +2279,7 @@ def cmd_render_checked(args) -> int:
             source = _working_file(version).name
             print(f"  WARNING: {source}, the -D values and every body are the same as {changes['previous']}: the edit did not land; read {source} again before the next render")
         else:
-            print(f"  since {changes['previous']}: " + "; ".join(f"{name} {what}" for name, what in changes["bodies"].items()))
+            _print_since(changes)
     if defects:
         print(f"  DEFECT: {len(defects)} OpenSCAD warning(s) mean the model is not what the file says (an unknown name, a 2D shape in a 3D body, a value set twice); fix each:")
         for line in defects:
@@ -2944,7 +2944,7 @@ def _stability(args, version: Path, meshes: dict) -> int:
         # An open mesh has no volume, so no weight: leaving it out would judge a different object.
         print(f"{_label(version)}: stability not checked: {', '.join(unweighed)} is not a closed solid, so its weight and centre of mass are unknown; fix the render first")
         return 2
-    poses = _read_poses(Path(args.poses).resolve() if args.poses else None, bodies)
+    poses = _read_poses(Path(args.poses).resolve() if args.poses else None, bodies, version)
     loads = _parse_loads(args.load, bodies)
     rows = []
     for pose in poses["poses"]:
@@ -3060,7 +3060,7 @@ def _shell_lines(info: dict) -> str:
     lines = "\n    shells, largest first: " + "; ".join(texts[:2])
     if len(texts) > 2:
         lines += "\n      " + "; ".join(texts[2:])
-    return lines + (f"; and {more} more" if more > 0 else "")
+    return lines + (f"; and {more} more" if more > 0 else "") + _void_lines(listed)
 
 
 # ---------------------------------------------------------------- spec: holes, through-holes and gaps
@@ -3785,6 +3785,626 @@ def cmd_cycle(args) -> int:
 # ---------------------------------------------------------------- main
 
 
+# ---------------------------------------------------------------- geometry checks: names, motions, floating, fits, stops, bores, belts
+
+# The pose keys whose strings are names of bodies or poses, never sizes.
+POSE_NAME_KEYS = {"name", "body", "bodies"}
+ARITHMETIC_CALLS = {"min": min, "max": max, "abs": abs}
+MAX_NAME_DEPTH = 50
+# Touching, within the float precision of an STL: a lid seated on its clearance is in contact.
+CONTACT_SLACK_MM = 1e-3
+# A gap up to this is a modelled fit, not air: a tablet on its stand's 0.3 mm slot still rests on it.
+FLOAT_GAP_MM = 0.5
+
+
+def _model_lines(text: str, python: bool, where: str) -> dict:
+    """The model's top-level assignments, name -> expression text: the unbraced lines of model.scad, the module level of model.py."""
+    import ast
+
+    found = {}
+    if python:
+        for node in _python_tree(text, where).body:
+            target = node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else (node.target if isinstance(node, ast.AnnAssign) else None)
+            if isinstance(target, ast.Name) and node.value is not None:
+                found[target.id] = ast.get_source_segment(text, node.value)
+        return found
+    depth = 0
+    for line in _strip_comments(text).splitlines():
+        match = re.match(r"^\s*([A-Za-z_]\w*)\s*=\s*(.+?)\s*;\s*$", line) if depth == 0 else None
+        if match:
+            found[match.group(1)] = match.group(2)
+        depth += line.count("{") - line.count("}")
+    return found
+
+
+def _arith(text: str, names: dict, where: str, seen: tuple = ()) -> float:
+    """Plain arithmetic on numbers and the model's names, as a pose value may write it: + - * / %, min, max, abs."""
+    import ast
+
+    if len(seen) > MAX_NAME_DEPTH:
+        raise Unusable(f"{where}: the model's names refer to each other more than {MAX_NAME_DEPTH} deep.")
+    try:
+        tree = ast.parse(str(text).strip(), mode="eval")
+    except SyntaxError:
+        raise Unusable(f"{where}: {text!r} is not plain arithmetic on numbers and the model's top-level names; write the number.") from None
+    operators = {ast.Add: lambda a, b: a + b, ast.Sub: lambda a, b: a - b, ast.Mult: lambda a, b: a * b, ast.Div: lambda a, b: a / b, ast.Mod: lambda a, b: a % b}
+
+    def value(node) -> float:
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return float(node.value)
+        if isinstance(node, ast.Name):
+            if node.id in seen:
+                raise Unusable(f"{where}: {node.id!r} is defined through itself.")
+            if node.id not in names:
+                raise Unusable(f"{where}: the model sets no top-level {node.id!r} (a pose names a size by the model's own top-level name).")
+            return _arith(names[node.id], names, where, (*seen, node.id))
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            inner = value(node.operand)
+            return inner if isinstance(node.op, ast.UAdd) else -inner
+        if isinstance(node, ast.BinOp) and type(node.op) in operators:
+            left, right = value(node.left), value(node.right)
+            if isinstance(node.op, (ast.Div, ast.Mod)) and right == 0:
+                raise Unusable(f"{where}: {text!r} divides by zero.")
+            return operators[type(node.op)](left, right)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ARITHMETIC_CALLS and node.args and not node.keywords:
+            return float(ARITHMETIC_CALLS[node.func.id](*(value(arg) for arg in node.args)))
+        raise Unusable(f"{where}: {text!r} is not plain arithmetic on numbers and the model's top-level names; write the number.")
+
+    result = value(tree.body)
+    if not math.isfinite(result):
+        raise Unusable(f"{where}: {text!r} is not a finite number.")
+    return result
+
+
+def _model_names(model, where: str) -> dict:
+    """The names a pose may use: the model's top-level assignments, with the version's -D values over them."""
+    if model is None:
+        raise Unusable(f"{where} names a model size, and this command reads no model; write the number.")
+    if isinstance(model, Path):
+        root = _version_root(model)
+        source, defines = _working_file(root), (_read_json(root / "report.json") or {}).get("defines", [])
+    else:
+        source, defines = model
+    if not source.is_file():
+        raise Unusable(f"{where} names a model size, and {source} is missing; write the number.")
+    names = _model_lines(source.read_text(errors="replace"), source.suffix == ".py", source.name)
+    for define in defines:
+        name, _, text = str(define).partition("=")
+        names[name.strip()] = text
+    return names
+
+
+def _resolve_names(data, model):
+    """poses.json with each size written as a model name or arithmetic on names replaced by its number."""
+    names = None
+
+    def walk(node, key: str, where: str):
+        nonlocal names
+        if isinstance(node, str) and key not in POSE_NAME_KEYS:
+            if names is None:
+                names = _model_names(model, where)
+            return _arith(node, names, where)
+        if isinstance(node, list):
+            return [walk(item, key, f"{where}[{index}]") for index, item in enumerate(node)]
+        if isinstance(node, dict):
+            return {k: walk(v, k, f"{where}.{k}") for k, v in node.items()}
+        return node
+
+    if not isinstance(data, dict) or not isinstance(data.get("poses"), list):
+        return data
+    # ignore and free hold body names; place's keys are body names, its values the steps.
+    return {k: (v if k in ("ignore", "free") else walk(v, k, k)) for k, v in data.items()}
+
+
+def _poses_extras(data: dict, bodies: list[str], path: Path) -> dict:
+    free = data.setdefault("free", [])
+    if not isinstance(free, list) or not all(isinstance(b, str) and b in bodies for b in free):
+        raise Unusable(f'{path}: free lists bodies that may float, held by a hand or a part not drawn, like ["lid"]; bodies are {bodies}.')
+    return data
+
+
+def _motion_table(table, where: str) -> list[tuple[float, float]]:
+    pairs = isinstance(table, list) and len(table) >= 2 and all(isinstance(p, list) and len(p) == 2 for p in table)
+    if not pairs or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for p in table for v in p):
+        raise Unusable(f"{where}.at is a list of [value, amount] pairs, at least two, like [[0, 0], [30, 41.2], [60, 75]].")
+    points = sorted((float(a), float(b)) for a, b in table)
+    if len({a for a, _ in points}) < len(points):
+        raise Unusable(f"{where}.at gives one sweep value twice.")
+    return points
+
+
+def _sweep_bodies(sweep: dict, where: str) -> list:
+    """The bodies a sweep moves: its body, its bodies, or one per motion of a coupled sweep."""
+    if "motions" not in sweep:
+        return sweep.get("bodies", [sweep.get("body")])
+    motions = sweep["motions"]
+    if not isinstance(motions, list) or not motions or not all(isinstance(m, dict) for m in motions):
+        raise Unusable(f'{where}.motions is a list like [{{"body": "pinion", "axis": [0, 0, 1], "ratio": 1}}, {{"body": "wheel", "axis": [0, 0, 1], "about": [30, 0, 0], "ratio": -0.5}}].')
+    extra = sorted({"body", "bodies", "axis", "direction", "about"} & set(sweep))
+    if extra:
+        raise Unusable(f"{where}: a sweep with motions moves its bodies only through them; move {extra} into the motions.")
+    moved = []
+    for index, motion in enumerate(motions):
+        here = f"{where}.motions[{index}]"
+        unknown = set(motion) - {"body", "axis", "about", "direction", "ratio", "at"}
+        if unknown:
+            raise Unusable(f"{here}: unknown key(s) {sorted(unknown)}; use body, axis with about or direction, and ratio or at.")
+        if ("axis" in motion) == ("direction" in motion):
+            raise Unusable(f"{here}: a motion turns about an axis (with about) or slides along a direction, one of them.")
+        if ("ratio" in motion) == ("at" in motion):
+            raise Unusable(f"{here}: give ratio (the motion is ratio x the sweep value) or at (a table of [value, amount] pairs), one of them.")
+        ratio = motion.get("ratio", 0.0)
+        if isinstance(ratio, bool) or not isinstance(ratio, (int, float)) or not math.isfinite(ratio):
+            raise Unusable(f"{here}.ratio is a finite number: degrees or mm per unit of the sweep value.")
+        if "at" in motion:
+            _motion_table(motion["at"], here)
+        if motion.get("body") in moved:
+            raise Unusable(f"{here}: {motion.get('body')!r} has a motion already; give each body one.")
+        moved.append(motion.get("body"))
+    return moved
+
+
+def _motion_amount(motion: dict, value: float, where: str) -> float:
+    if "ratio" in motion:
+        return float(motion["ratio"]) * value
+    points = _motion_table(motion["at"], where)
+    if not points[0][0] <= value <= points[-1][0]:
+        raise Unusable(f"{where}.at covers {points[0][0]:g}..{points[-1][0]:g}; the sweep reaches {value:g}.")
+    for (a0, b0), (a1, b1) in zip(points, points[1:]):
+        if a0 <= value <= a1:
+            return b0 + (b1 - b0) * (value - a0) / (a1 - a0)
+    return points[-1][1]
+
+
+def _sweep_moves(sweep: dict, value: float, where: str) -> dict:
+    """Each moving body's matrix at one sweep value: the sweep's one move, or each motion's share of it."""
+    if "motions" not in sweep:
+        move = _sweep_matrix(sweep, value, where)
+        return {body: move for body in (sweep.get("bodies") or [sweep["body"]])}
+    moves = {}
+    for index, motion in enumerate(sweep["motions"]):
+        here = f"{where}.motions[{index}]"
+        moves[motion["body"]] = _sweep_matrix(motion, _motion_amount(motion, value, here), here)
+    return moves
+
+
+def _sweep_unit(sweep: dict) -> str:
+    """The unit after a state's sweep value: none for a coupled sweep, whose value drives each motion by its ratio."""
+    return "" if "motions" in sweep else (" deg" if "axis" in sweep else " mm")
+
+
+def _placed_points(mesh, matrix):
+    np, _ = _lazy_imports()
+    return np.asarray(mesh.vertices) @ matrix[:3, :3].T + matrix[:3, 3]
+
+
+def _floating(meshes: dict, matrices: dict | None, pose: dict, poses: dict, clashes: list, gaps: list, clearance: float) -> list[str]:
+    """The bodies of one pose state that no chain of contacts within the clearance joins to the ground: drawn in the
+    air. A body the pose places or sweeps is held, and free lists bodies that may float. The ground is the lowest point
+    of the bodies left where the model draws them, so a held body swung below the table does not lower it."""
+    np, _ = _lazy_imports()
+    low = {name: float(_placed_points(mesh, np.eye(4) if matrices is None else matrices[name])[:, 2].min()) for name, mesh in meshes.items()}
+    held = set(pose.get("place", {})) | set(_sweep_bodies(pose["sweep"], "sweep") if pose.get("sweep") else []) | set(poses.get("free", []))
+    ground = min((z for name, z in low.items() if name not in held), default=min(low.values()))
+    links: dict[str, set] = {name: set() for name in meshes}
+    reach = max(clearance, FLOAT_GAP_MM) + CONTACT_SLACK_MM
+    joined = [c["pair"] for c in clashes] + [g["pair"] for g in gaps if g["min_gap_mm"] is not None and g["min_gap_mm"] <= reach] + list(poses.get("ignore", []))
+    for a, b in joined:
+        links[a].add(b)
+        links[b].add(a)
+    todo = [name for name in meshes if low[name] <= ground + reach]
+    seen = set(todo)
+    while todo:
+        for other in links[todo.pop()] - seen:
+            seen.add(other)
+            todo.append(other)
+    return [name for name in meshes if name not in seen and name not in held]
+
+
+def _print_floating(results: list, clearance: float) -> int:
+    found: dict[tuple, list] = {}
+    for result in results:
+        for name in result.get("floating", []):
+            found.setdefault((name, result["pose"]), []).append(result["state"])
+    for (name, pose), states in found.items():
+        where = f"in {len(states)} states of {pose!r}, first at [{states[0]}]" if len(states) > 1 else f"at [{states[0]}]"
+        print(f"  FLOATING {name} {where}: no chain of bodies within {max(clearance, FLOAT_GAP_MM):g} mm joins it to the ground; seat it, or list it in poses.json free if a hand or a part not drawn holds it")
+    return len(found)
+
+
+def _check_verdict(clash_count: int, floating: int) -> int:
+    if not clash_count and not floating:
+        print("  PASS: no overlap in any state")
+        return 0
+    print("  FAIL: " + ", ".join([f"{clash_count} overlaps"] * bool(clash_count) + [f"{floating} floating"] * bool(floating)))
+    return 1
+
+
+def _void_lines(listed: list) -> str:
+    """A line under a body for each sealed void: a slicer cannot leave it empty."""
+    voids = [s for s in listed if isinstance(s.get("volume_mm3"), (int, float)) and s["volume_mm3"] < 0]
+    return "".join(f"\n    SEALED void of {-s['volume_mm3']:g} mm3 at {_fmt_box(s['min_mm'], s['max_mm'])}: it prints as infill; open it to the outside if it must stay empty" for s in voids[:2])
+
+
+# The first layer is squashed about 0.2 mm wider than drawn: a hole that opens on the bed with the same outline at
+# these two heights has no chamfer, and comes out that much smaller at its mouth.
+FIRST_LAYER_MM = (0.1, 0.5)
+FIRST_LAYER_MAX_D = 20.0
+
+
+def _first_layer(meshes: dict, bed_z: float) -> list[str]:
+    problems = []
+    for name, mesh in meshes.items():
+        if not mesh.is_volume or abs(float(mesh.bounds[0][2]) - bed_z) > 0.05:
+            continue
+        low, high = ([_hole_facts(ring) for region in _section_regions(mesh, "z", bed_z + dz) for ring in region.interiors] for dz in FIRST_LAYER_MM)
+        for hole in low:
+            if hole.get("d") is None or hole["d"] > FIRST_LAYER_MAX_D:
+                continue
+            if any(other.get("d") is not None and abs(other["d"] - hole["d"]) <= 0.02 and math.dist(other["centre"], hole["centre"]) <= 0.02 for other in high):
+                at = f"({hole['centre'][0]:.1f}, {hole['centre'][1]:.1f})"
+                problems.append(f"{name}: first layer: hole d{hole['d']:.2f} at {at} opens on the bed with no chamfer, so the squashed first layer closes it by about 0.2 mm; chamfer its bed edge 0.4 mm, or widen its first 0.3 mm by 0.4 mm")
+    return problems
+
+
+def _captive(solids: dict) -> list[str]:
+    """Bodies laid out inside another's outline: they come off the bed captive, printed in place."""
+    if len(solids) < 2:
+        return []
+    shapes = {name: _to_manifold(name, mesh) for name, mesh in solids.items()}
+    found = []
+    for outer, inner in itertools.permutations(shapes, 2):
+        volume = shapes[inner].volume()
+        if volume > 0 and (shapes[outer].hull() ^ shapes[inner]).volume() >= 0.99 * volume:
+            found.append(f"{inner} lies inside {outer}'s outline on the bed: it prints in place, captive; confirm it is meant, or lay it beside")
+    return found
+
+
+def _print_end(out: dict, problems: list) -> None:
+    for line in out.get("captive", []):
+        print(f"  CAPTIVE {line}")
+    print("  PASS: prints without supports on this layout" if not problems else f"  FAIL: {len(problems)} problems")
+
+
+# A located change smaller than this is the float noise of two renders of the same surface.
+DIFF_MIN_MM3 = 0.5
+DIFF_PARTS = 2
+
+
+def _body_solid(version: Path, name: str):
+    _, trimesh = _lazy_imports()
+    info = (_read_json(version / "report.json") or {}).get("bodies", {}).get(name, {})
+    if "error" in info or "file" not in info or not (version / info["file"]).is_file():
+        return None
+    try:
+        return _to_manifold(name, trimesh.load(version / info["file"], force="mesh", process=True))
+    except Unusable:
+        return None
+
+
+def _located_parts(solid) -> list:
+    parts = sorted(((part.volume(), part.bounding_box()) for part in solid.decompose()), key=lambda item: -item[0])
+    return [{"mm3": _r(volume, 1), "where": _fmt_box(box[:3], box[3:])} for volume, box in parts if volume >= DIFF_MIN_MM3][:DIFF_PARTS]
+
+
+def _located(changes: dict, version: Path) -> dict:
+    """The changes since the version before, with where each reshaped body gained and lost material."""
+    if not changes:
+        return changes
+    previous = version.parent / changes["previous"]
+    where = {}
+    for name, what in changes["bodies"].items():
+        unshaped = what in ("new", "gone", "unchanged", "rendered now", "failed now", "failed in both") or (what.startswith("moved") and "vol" not in what)
+        if unshaped or name.startswith("print/"):
+            continue
+        before, after = _body_solid(previous, name), _body_solid(version, name)
+        if before is None or after is None:
+            continue
+        added, removed = _located_parts(after - before), _located_parts(before - after)
+        if added or removed:
+            where[name] = {"added": added, "removed": removed}
+    return {**changes, "where": where} if where else changes
+
+
+def _print_since(changes: dict) -> None:
+    print(f"  since {changes['previous']}: " + "; ".join(f"{name} {what}" for name, what in changes["bodies"].items()))
+    for name, parts in changes.get("where", {}).items():
+        texts = [f"+{p['mm3']:g} mm3 at {p['where']}" for p in parts["added"]] + [f"-{p['mm3']:g} mm3 at {p['where']}" for p in parts["removed"]]
+        print(f"    {name} changed at: " + "; ".join(texts))
+
+
+def cmd_diff(args) -> int:
+    version = _version_dir(Path(args.path))
+    design = version.parent
+    if args.against:
+        previous = design / args.against
+        if not (previous / "report.json").is_file():
+            raise Unusable(f"{design.name} has no rendered {args.against}.")
+    else:
+        older = [p for p in _numbered_versions(design) if re.fullmatch(r"v\d+", version.name) and int(p.name[1:]) < int(version.name[1:])]
+        if not older:
+            raise Unusable(f"{version.name} is the first version: there is nothing before it to compare.")
+        previous = older[-1]
+    changes = _located(_render_changes(version, _load_report(version), previous), version)
+    print(f"{version.name} against {previous.name}:")
+    _print_since(changes)
+    return 0
+
+
+FIT_SEARCH_MM = 5.0
+FIT_STEP_MM = 0.1
+FIT_OVERLAP_MM3 = 1e-3
+LOOSE_MARGIN_MM = 0.1
+
+
+def _travel(moving, fixed, direction) -> float | None:
+    """How far *moving* slides along *direction* before it cuts into *fixed*, to 0.005 mm; None past the search."""
+
+    def hits(distance: float) -> bool:
+        return (moving.translate([d * distance for d in direction]) ^ fixed).volume() > FIT_OVERLAP_MM3
+
+    previous = 0.0
+    for step in range(1, int(round(FIT_SEARCH_MM / FIT_STEP_MM)) + 1):
+        distance = step * FIT_STEP_MM
+        if hits(distance):
+            low, high = previous, distance
+            while high - low > 0.005:
+                middle = (low + high) / 2
+                low, high = (low, middle) if hits(middle) else (middle, high)
+            return high
+        previous = distance
+    return None
+
+
+def cmd_fit(args) -> int:
+    version = _version_dir(Path(args.path))
+    names = [n.strip() for n in args.pair.split(",")]
+    meshes = _placed_meshes(version, args)
+    if len(names) != 2 or any(n not in meshes for n in names) or names[0] == names[1]:
+        raise Unusable(f"--pair names two bodies, the moving one first, like lid,box; bodies are {list(meshes)}.")
+    moving, fixed = (_to_manifold(n, meshes[n]) for n in names)
+    if (moving ^ fixed).volume() > FIT_OVERLAP_MM3:
+        raise Unusable(f"{names[0]} and {names[1]} overlap where they sit; run check first.")
+    limit = 2 * args.clearance + LOOSE_MARGIN_MM
+    print(f"{_label(version)}: how far {names[0]} moves in {names[1]}, each way along each axis (clearance {args.clearance:g} mm per side)")
+    loose = []
+    for axis in args.axes:
+        unit = [0.0, 0.0, 0.0]
+        unit["xyz".index(axis)] = 1.0
+        minus, plus = _travel(moving, fixed, [-u for u in unit]), _travel(moving, fixed, unit)
+        shown = [f"-{minus:.2f}" if minus is not None else f"-free past {FIT_SEARCH_MM:g}", f"+{plus:.2f}" if plus is not None else f"+free past {FIT_SEARCH_MM:g}"]
+        play = minus + plus if minus is not None and plus is not None else None
+        print(f"  {axis}: {' / '.join(shown)} mm" + (f", play {play:.2f} mm" if play is not None else ""))
+        if play is not None and play > limit:
+            loose.append(f"{axis} play {play:.2f} mm > {limit:.2f} mm (twice the {args.clearance:g} mm clearance plus {LOOSE_MARGIN_MM:g})")
+    for line in loose:
+        print(f"  LOOSE {names[0]} in {names[1]}: {line}: it rattles; close the gap, or add a rib or a detent")
+    if not loose:
+        print(f"  PASS: no play beyond twice the clearance plus {LOOSE_MARGIN_MM:g} mm")
+    return 1 if loose else 0
+
+
+STOP_STEPS = 120
+# The overlap that marks first contact: a corner meeting a face overlaps by the square of the angle past contact, so
+# the check's 0.01 mm3 would place the stop about 0.2 degrees late.
+STOP_MM3 = 1e-4
+
+
+def cmd_stop(args) -> int:
+    version = _version_dir(Path(args.path))
+    meshes = _load_meshes(version)
+    bodies = list(meshes)
+    poses = _read_poses(Path(args.poses).resolve(), bodies, version)
+    match = [p for p in poses["poses"] if p["name"] == args.pose]
+    if not match or not match[0].get("sweep"):
+        raise Unusable(f"{args.poses} has no pose {args.pose!r} with a sweep; the stop finder follows one sweep.")
+    pose = match[0]
+    sweep = pose["sweep"]
+    where = f"pose {pose['name']!r}"
+    base = {b: _place(pose.get("place", {}).get(b, []), f"{where}.place.{b}") for b in bodies}
+    shapes = {name: _to_manifold(name, mesh) for name, mesh in meshes.items()}
+    moving = set(_sweep_bodies(sweep, f"{where}.sweep"))
+    skip = {frozenset(p) for p in poses["ignore"]}
+    pairs = [(a, b) for a, b in itertools.combinations(bodies, 2) if (a in moving) != (b in moving) and frozenset((a, b)) not in skip]
+    tolerance = float(poses["tolerance_mm3"])
+
+    def contact(value: float, least: float = tolerance):
+        moves = _sweep_moves(sweep, value, f"{where}.sweep")
+        placed = {name: shapes[name].transform(((moves[name] @ base[name]) if name in moves else base[name])[:3, :4]) for name in bodies}
+        return next(((a, b) for a, b in pairs if (placed[a] ^ placed[b]).volume() > least), None)
+
+    start, stop = float(sweep["from"]), float(sweep["to"])
+    unit = _sweep_unit(sweep)
+    print(f"{_label(version)}: {pose['name']!r} swept from {start:g} to {stop:g}{unit}, looking for the first contact")
+    touching = contact(start)
+    if touching:
+        print(f"  {touching[0]} / {touching[1]} overlap already at {start:g}{unit}: run check on this pose first")
+        return 1
+    # Bodies that touch at the start, as a lid on its hinge does, may overlap by float noise: then the check's tolerance.
+    least = tolerance if contact(start, min(tolerance, STOP_MM3)) else min(tolerance, STOP_MM3)
+    previous = start
+    for step in range(1, args.steps + 1):
+        value = start + (stop - start) * step / args.steps
+        hit = contact(value, least)
+        if hit:
+            low, high = previous, value
+            while abs(high - low) > 0.01:
+                middle = (low + high) / 2
+                low, high = (low, middle) if contact(middle, least) else (middle, high)
+            print(f"  first contact at {high:.2f}{unit}: {hit[0]} / {hit[1]}; the joint stops there, {abs(high - start):.2f}{unit} from {start:g}")
+            return 0
+        previous = value
+    print(f"  no contact from {start:g} to {stop:g}{unit}: nothing stops the joint in this range; the stop is past it, or there is none")
+    return 0
+
+
+# fdm.md's hardware table: size -> clearance (ISO 273 medium), model at, nut across flats (ISO 4032), nut trap across
+# flats, nut height, socket head diameter and height (ISO 4762), insert hole. test_cad_modeling.py pins it to the page.
+HARDWARE = {
+    "M2": (2.4, 2.6, 4.0, 4.3, 1.6, 3.8, 2.0, 3.2),
+    "M2.5": (2.9, 3.1, 5.0, 5.3, 2.0, 4.5, 2.5, 3.6),
+    "M3": (3.4, 3.6, 5.5, 5.8, 2.4, 5.5, 3.0, 4.0),
+    "M4": (4.5, 4.7, 7.0, 7.3, 3.2, 7.0, 4.0, 5.6),
+    "M5": (5.5, 5.7, 8.0, 8.3, 4.7, 8.5, 5.0, 6.4),
+}
+BORE_MATCH_MM = 0.05
+MAX_BORE_LEVELS = 40
+
+
+def _slabs(values) -> list[tuple[float, float]]:
+    """The slabs between the distinct heights of a body's corners: its outline is the same through each one."""
+    levels = sorted({round(float(v), 2) for v in values})
+    slabs = [(a, b) for a, b in zip(levels, levels[1:]) if b - a > 0.05]
+    if len(slabs) > MAX_BORE_LEVELS:
+        slabs = [slabs[int(i * len(slabs) / MAX_BORE_LEVELS)] for i in range(MAX_BORE_LEVELS)]
+    return slabs
+
+
+def _bores(mesh) -> list[dict]:
+    """The round holes and hexagons of one body, each merged across the planes it runs through, per axis."""
+    np, _ = _lazy_imports()
+    vertices = np.asarray(mesh.vertices)
+    bores: list[dict] = []
+    for k, axis in enumerate("xyz"):
+        for low, high in _slabs(vertices[:, k]):
+            for region in _section_regions(mesh, axis, (low + high) / 2):
+                for ring in region.interiors:
+                    facts = _hole_facts(ring)
+                    sides = facts.get("sides")
+                    # Round holes, many-sided ones, and hexagons (nut traps); a square or a five-sided draft circle is neither.
+                    if facts["kind"] not in ("round", "polygon") or (sides is not None and sides < 7 and sides != 6):
+                        continue
+                    hexagon = sides == 6
+                    size = facts["flats"] if hexagon else facts["d"]
+                    same = next((b for b in bores if b["axis"] == axis and b["hex"] == hexagon and abs(b["size"] - size) <= BORE_MATCH_MM and math.dist(b["centre"], facts["centre"]) <= BORE_MATCH_MM), None)
+                    if same:
+                        same["from"], same["to"] = min(same["from"], low), max(same["to"], high)
+                    else:
+                        bores.append({"axis": axis, "hex": hexagon, "size": size, "centre": facts["centre"], "from": low, "to": high})
+    return bores
+
+
+def _bore_text(name: str, bore: dict) -> str:
+    kind = f"hexagon {bore['size']:.2f} across flats" if bore["hex"] else f"d{bore['size']:.2f}"
+    return f"{name} {kind} along {bore['axis']} at ({bore['centre'][0]:.1f}, {bore['centre'][1]:.1f})"
+
+
+def _bore_problems(name: str, bore: dict) -> list[str]:
+    """What fdm.md's table says of a bore the size of bare hardware: a screw's nominal size, its unmodelled clearance, a bare nut."""
+    found = []
+    for size, (clear, model_at, nut, trap, *_rest, insert) in HARDWARE.items():
+        nominal = float(size[1:])
+        if bore["hex"]:
+            if abs(bore["size"] - nut) <= BORE_MATCH_MM:
+                found.append(f"{_bore_text(name, bore)} is the bare {size} nut: it will not go in; fdm.md models the trap at {trap:g} across flats")
+        elif abs(bore["size"] - nominal) <= BORE_MATCH_MM:
+            found.append(f"{_bore_text(name, bore)} is the bare {size} size: a screw binds; fdm.md: clearance {clear:g} (model {model_at:g}), insert {insert:g}, cut thread about {0.9 * nominal:.1f}")
+        elif abs(bore["size"] - clear) <= BORE_MATCH_MM and clear != model_at:
+            found.append(f"{_bore_text(name, bore)} is {size}'s clearance as drawn: it prints about {clear - 0.2:.1f}; fdm.md models it at {model_at:g}")
+    return found
+
+
+def cmd_bores(args) -> int:
+    version = _version_dir(Path(args.path))
+    meshes = _load_meshes(version)
+    wanted = [b.strip() for b in args.bodies.split(",")] if args.bodies else list(meshes)
+    missing = [b for b in wanted if b not in meshes]
+    if missing:
+        raise Unusable(f"no body {missing}; bodies are {list(meshes)}.")
+    found = {name: _bores(meshes[name]) for name in wanted}
+    out = {"version": _label(version), "bodies": {name: [{**b, "size": _r(b["size"], 3), "from": _r(b["from"], 2), "to": _r(b["to"], 2)} for b in bores] for name, bores in found.items()}}
+    problems = [p for name, bores in found.items() for b in bores for p in _bore_problems(name, b)]
+    for (a, bores_a), (b, bores_b) in itertools.combinations(found.items(), 2):
+        for one in bores_a:
+            for two in bores_b:
+                if one["axis"] != two["axis"] or one["hex"] or two["hex"]:
+                    continue
+                # Two holes on one line through two bodies are there for one pin or screw, however far apart.
+                off = math.dist(one["centre"], two["centre"])
+                if BORE_MATCH_MM < off <= max(one["size"], two["size"]) / 2:
+                    problems.append(f"{_bore_text(a, one)} and {_bore_text(b, two)} are {off:.2f} mm off one axis: a pin or a screw through both binds")
+    out["problems"] = problems
+    _write_json(version / "bores.json", out)
+    print(f"{_label(version)}: round holes and hexagons, each followed through every plane it crosses")
+    for name, bores in found.items():
+        listed = ", ".join(f"{_bore_text('', b).strip()} for {b['to'] - b['from']:.1f} mm" for b in bores[:6])
+        more = f", and {len(bores) - 6} more in bores.json" if len(bores) > 6 else ""
+        print(f"  {name}: {len(bores)} bore(s)" + (f": {listed}{more}" if bores else ""))
+    for problem in problems:
+        print(f"  BORE {problem}")
+    print("  PASS: no bore is bare hardware's size, and the bores across bodies line up" if not problems else f"  FAIL: {len(problems)} bore problems")
+    return 1 if problems else 0
+
+
+BELT_CLOSE_MM = 0.1
+
+
+def _pulley(text: str) -> tuple[float, float, float]:
+    try:
+        x, y, d = (float(v) for v in text.split(","))
+    except ValueError:
+        raise Unusable(f"--pulley {text!r}: write x,y,d with d the pitch diameter in mm, like 0,0,12.73.") from None
+    if not all(math.isfinite(v) for v in (x, y, d)) or d <= 0:
+        raise Unusable(f"--pulley {text!r}: finite numbers and a positive pitch diameter.")
+    return x, y, d
+
+
+def _belt_length(pulleys: list) -> float:
+    """The pitch length of a belt wrapped outside every pulley, in loop order: the straight runs and the arcs."""
+    if len(pulleys) > 2 and sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pulleys, pulleys[1:] + pulleys[:1])) < 0:
+        pulleys = pulleys[::-1]
+    count = len(pulleys)
+    runs, normals = 0.0, []
+    for i in range(count):
+        (xa, ya, da), (xb, yb, db) = pulleys[i], pulleys[(i + 1) % count]
+        distance = math.hypot(xb - xa, yb - ya)
+        if distance <= abs(da - db) / 2:
+            raise Unusable(f"pulleys {i + 1} and {(i + 1) % count + 1} overlap: no straight run joins them.")
+        runs += math.sqrt(distance**2 - ((da - db) / 2) ** 2)
+        # The run's outward normal: the belt touches each pulley at centre + r x normal.
+        normals.append(math.atan2(yb - ya, xb - xa) - math.acos((da - db) / 2 / distance))
+    if count == 2:
+        (xa, ya, da), (xb, yb, db) = pulleys
+        tilt = math.asin((da - db) / 2 / math.hypot(xb - xa, yb - ya))
+        return runs + da / 2 * (math.pi + 2 * tilt) + db / 2 * (math.pi - 2 * tilt)
+    wraps = [(normals[i] - normals[i - 1]) % (2 * math.pi) for i in range(count)]
+    # Wrapped outside every pulley, the belt turns once round: a pulley inside the loop bends it back and adds a turn.
+    if abs(sum(wraps) - 2 * math.pi) > 1e-6:
+        raise Unusable("a pulley sits inside the loop: an idler on the belt's back is not modelled; list the pulleys the belt wraps, in order round the loop.")
+    return runs + sum(pulleys[i][2] / 2 * wraps[i] for i in range(count))
+
+
+def cmd_belt(args) -> int:
+    pulleys = [_pulley(text) for text in args.pulley]
+    if len(pulleys) < 2:
+        raise Unusable("a belt wraps at least two pulleys: give --pulley x,y,d for each, in order round the loop.")
+    if args.pitch <= 0:
+        raise Unusable("--pitch is the belt's tooth pitch (GT2: 2) or the chain's pitch, in mm.")
+    length = _belt_length(pulleys)
+    teeth = length / args.pitch
+    step = 2 if args.even else 1
+    below, above = math.floor(teeth / step) * step, math.ceil(teeth / step) * step
+    closest = min((below, above), key=lambda n: abs(n - teeth))
+    print(f"loop over {len(pulleys)} pulleys: {length:.2f} mm, {teeth:.2f} {'links' if args.even else 'teeth'} of {args.pitch:g} mm")
+    if len(pulleys) == 2:
+        (xa, ya, da), (xb, yb, db) = pulleys
+        for n in sorted({below, above}):
+            if n * args.pitch <= math.pi * (da + db) / 2 + abs(da - db) / 2:
+                continue
+            low, high = abs(da - db) / 2 + 1e-6, 10 * n * args.pitch
+            for _ in range(80):
+                middle = (low + high) / 2
+                low, high = (middle, high) if _belt_length([(0, 0, da), (middle, 0, db)]) < n * args.pitch else (low, middle)
+            print(f"  a {n * args.pitch:g} mm loop ({n}): centres {high:.2f} mm apart (now {math.hypot(xb - xa, yb - ya):.2f})")
+    elif abs(closest * args.pitch - length) > BELT_CLOSE_MM:
+        print(f"  {below * args.pitch:g} mm ({below}) is {length - below * args.pitch:.2f} mm shorter; {above * args.pitch:g} mm ({above}) is {above * args.pitch - length:.2f} mm longer: move a pulley or an idler to take it up")
+    if abs(closest * args.pitch - length) <= BELT_CLOSE_MM:
+        print(f"  PASS: the loop closes on {closest * args.pitch:g} mm ({closest}{' links, even' if args.even else ' teeth'}), within {BELT_CLOSE_MM:g} mm")
+        return 0
+    print(f"  FAIL: no whole {'even number of links' if args.even else 'number of teeth'} fits: {abs(closest * args.pitch - length):.2f} mm off the nearest")
+    return 1
+
+
 def _parser() -> argparse.ArgumentParser:
     """cadkit's command line: main parses with it, and cycle builds each stage's arguments with it, defaults and all."""
     parser = argparse.ArgumentParser(prog="cadkit.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3927,6 +4547,39 @@ def _parser() -> argparse.ArgumentParser:
     orient.add_argument("--max-bridge", type=float, default=15.0, help="longest flat bridge, mm")
     orient.add_argument("--narrow", type=float, default=6.0, help="overhang strips this narrow and under 1.5 mm tall print anyway, mm")
     orient.set_defaults(run=cmd_orient)
+
+    diff = sub.add_parser("diff", help="where each body gained and lost material against an earlier version")
+    diff.add_argument("path", help="a version folder, or a design folder for its newest version")
+    diff.add_argument("--against", help="the earlier version, like v3 (default: the one before)")
+    diff.set_defaults(run=cmd_diff)
+
+    fit = sub.add_parser("fit", help="how far one body moves inside another each way along each axis; LOOSE past twice the clearance")
+    fit.add_argument("path")
+    fit.add_argument("--pair", required=True, help="the moving body, then the one that holds it, like lid,box")
+    fit.add_argument("--clearance", type=float, default=0.3, help="the designed gap per side, mm")
+    fit.add_argument("--axes", default="xyz", type=lambda text: "".join(dict.fromkeys(a for a in text.lower() if a in "xyz")) or "xyz", help="the axes to probe, like xy (default: xyz)")
+    fit.add_argument("--poses", help="poses JSON, to probe the bodies placed as in --pose")
+    fit.add_argument("--pose", help="probe the bodies placed as in this pose")
+    fit.add_argument("--at", type=float, help="the sweep value of --pose")
+    fit.set_defaults(run=cmd_fit)
+
+    stop = sub.add_parser("stop", help="follow one pose's sweep until the moving bodies first touch the others")
+    stop.add_argument("path")
+    stop.add_argument("--poses", required=True)
+    stop.add_argument("--pose", required=True, help="the pose whose sweep to follow, from its from towards its to")
+    stop.add_argument("--steps", type=int, default=STOP_STEPS, choices=range(2, MAX_SWEEP_STEPS + 1), metavar=f"2..{MAX_SWEEP_STEPS}", help="steps before the first contact is narrowed to 0.01")
+    stop.set_defaults(run=cmd_stop)
+
+    bores = sub.add_parser("bores", help="round holes and hexagons through every plane, against fdm.md's hardware table and across bodies")
+    bores.add_argument("path")
+    bores.add_argument("--bodies", help="comma-separated bodies (default: all)")
+    bores.set_defaults(run=cmd_bores)
+
+    belt = sub.add_parser("belt", help="whether a belt or chain loop over its pulleys closes on a whole number of teeth or links")
+    belt.add_argument("--pulley", action="append", default=[], required=True, help="x,y,d with d the pitch diameter, mm; one per pulley, in order round the loop")
+    belt.add_argument("--pitch", type=float, default=2.0, help="tooth or link pitch, mm (GT2: 2)")
+    belt.add_argument("--even", action="store_true", help="a chain: an even number of links, without an offset link")
+    belt.set_defaults(run=cmd_belt)
     return parser
 
 

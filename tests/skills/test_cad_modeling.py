@@ -124,8 +124,9 @@ def test_the_skill_links_every_reference_and_stays_small():
     for reference in sorted((SKILL / "references").iterdir()):
         assert f"references/{reference.name}" in skill, reference.name
     assert "scripts/cadkit.py" in skill
-    # 10.5 KiB since BOSL2 joined the image (roadmap item 80): its include rule and its page's reading line.
-    assert (SKILL / "SKILL.md").stat().st_size <= 10.5 * 1024
+    # 10.5 KiB since BOSL2 joined the image (roadmap item 80): its include rule and its page's reading line. 11 KiB since
+    # item 76's fit, stop, bores, belt and diff: one line each, about 100 tokens on every CAD conversation.
+    assert (SKILL / "SKILL.md").stat().st_size <= 11 * 1024
     assert (SKILL / "references" / "fdm.md").stat().st_size <= 7 * 1024
 
 
@@ -211,7 +212,11 @@ def _flags(text: str) -> list[str]:
 
 def test_every_quoted_command_and_flag_is_one_cadkit_takes():
     quoted = _quoted_commands()
-    assert {command for _, command, _ in quoted} == set(COMMANDS) == {"render", "cycle", "check", "views", "print", "export", "guide", "study", "testpiece", "compare", "spec", "section", "calc", "orient"}
+    assert (
+        {command for _, command, _ in quoted}
+        == set(COMMANDS)
+        == {"render", "cycle", "check", "views", "print", "export", "guide", "study", "testpiece", "compare", "spec", "section", "calc", "orient", "diff", "fit", "stop", "bores", "belt"}
+    )
     for where, command, rest in quoted:
         assert command in COMMANDS, f"{where}: cadkit.py {command}"
         for flag in _flags(rest):
@@ -326,7 +331,8 @@ def test_every_path_the_skill_hands_cadkit_is_absolute():
         args = PARSER.parse_args(argv)
         for name, folder in PATH_ARGUMENTS.items():
             value = getattr(args, name, None)
-            assert value is None or value.startswith(folder), f"SKILL.md: cadkit.py {args.command} takes {value!r}, not a path under {folder}"
+            # stop's --steps is a count of sweep steps, not guide's steps file.
+            assert not isinstance(value, str) or value.startswith(folder), f"SKILL.md: cadkit.py {args.command} takes {value!r}, not a path under {folder}"
         # A v<N> as the design would put the next render in v<N>/v1, which the page never lists.
         assert not re.search(r"/v(?:\d+|<N>)/?$", getattr(args, "design", "") or ""), argv
     # A flag quoted on its own, like the pose for views, names its file in full too.

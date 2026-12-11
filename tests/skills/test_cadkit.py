@@ -1445,7 +1445,10 @@ def test_a_body_in_pieces_says_where_each_shell_is_largest_first(numpy_only):
     stray = _fake_shell(TETRA_FACES, 27.0, [[70, 0, 6], [73, 3, 9]])
     void = _fake_shell(TETRA_FACES, -216.0, [[2, 2, 2], [8, 8, 8]])
     info = {"shells": 3, **cadkit._shell_facts(whole, [stray, void, plate])}
-    assert cadkit._shell_lines(info) == ("\n    shells, largest first: 6000 mm3 at x 0.0..60.0 y 0.0..40.0 z 0.0..8.0; void 216 mm3 at x 2.0..8.0 y 2.0..8.0 z 2.0..8.0\n      27 mm3 at x 70.0..73.0 y 0.0..3.0 z 6.0..9.0")
+    assert cadkit._shell_lines(info) == (
+        "\n    shells, largest first: 6000 mm3 at x 0.0..60.0 y 0.0..40.0 z 0.0..8.0; void 216 mm3 at x 2.0..8.0 y 2.0..8.0 z 2.0..8.0\n      27 mm3 at x 70.0..73.0 y 0.0..3.0 z 6.0..9.0"
+        "\n    SEALED void of 216 mm3 at x 2.0..8.0 y 2.0..8.0 z 2.0..8.0: it prints as infill; open it to the outside if it must stay empty"
+    )
     # At most four on two lines, the rest counted; one shell says nothing.
     many = {"shells": 6, **cadkit._shell_facts(whole, [stray] * 6)}
     assert cadkit._shell_lines(many).count(" mm3 at ") == 4 and cadkit._shell_lines(many).endswith("; and 2 more")

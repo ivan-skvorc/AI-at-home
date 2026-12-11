@@ -3,7 +3,8 @@
 #
 # Runs the cad-modeling skill's cadkit.py through its whole loop (render, check,
 # views, print --slice, export --step --3mf, testpiece, guide, export --zip,
-# study, compare, and cycle, which runs render to print in one command) on a
+# study, compare, cycle, which runs render to print in one command, and the
+# geometry checks fit, stop, bores, belt and diff) on a
 # small two-body model, export on bodies made of several shells, and the
 # skill's worked example (references/example.md and its rounded tray, with the
 # CadQuery lid of references/cadquery.md), the BOSL2 gear pair of
@@ -71,6 +72,8 @@ gap = 0.5;  // radial and vertical clearance of the pin
 module plate() difference() {
   cube([plate_l, plate_w, plate_t]);
   translate([20, 15, -1]) cylinder(d = pin_d + 2 * gap, h = plate_t + 2);
+  // A 0.4 mm chamfer on the hole's bed edge, so the squashed first layer does not close it.
+  translate([20, 15, -0.01]) cylinder(d1 = pin_d + 2 * gap + 0.8, d2 = pin_d + 2 * gap, h = 0.41);
 }
 
 // Seated: the head floats `gap` above the plate.
@@ -160,6 +163,14 @@ run_step 0 "render bodies in pieces" render pieces.scad --design /mnt/user-data/
 run_step 0 "export bodies in pieces" export /mnt/user-data/outputs/pieces --step --3mf --zip
 # One command for render, spec, check --stability, views and print, with poses.json beside the model.
 run_step 0 "cycle" cycle model.scad --design /mnt/user-data/outputs/cycle
+# The checks that need more geometry (roadmap item 76): the pin's play in its hole, the stop of its lift, the
+# plate's bores, a belt loop, and a pin drawn in the air; diff runs on the worked example's two versions below.
+run_step 0 "fit the pin in its hole" fit "$design" --pair pin,plate --clearance 0.5
+run_step 0 "stop: nothing stops the lift" stop "$design" --poses poses.json --pose "lifted out"
+run_step 0 "bores" bores "$design"
+run_step 0 "belt" belt --pulley 0,0,12.73 --pulley 60,0,12.73
+run_step 0 "render a pin drawn in the air" render model.scad --design /mnt/user-data/outputs/floating -D gap=3
+run_step 1 "check finds the pin floating" check /mnt/user-data/outputs/floating
 
 # The worked example, taken from the pages the agent reads: the model and poses
 # of example.md, cadquery.md's lid, which writes box/v1/lid-cq.step itself,
@@ -204,6 +215,7 @@ fi
 run_step 0 "compare the CadQuery lid with its render" compare /mnt/user-data/outputs/box/v1/lid.stl /mnt/user-data/outputs/box/v1/lid-cq.step
 # example.md's first broken way: the lid drawn 0.5 mm into the rim clashes.
 run_step 1 "render the worked example with the lid in the rim" render "$box/model.scad" --design /mnt/user-data/outputs/box -D seat=-0.5
+run_step 0 "diff the worked example's two versions" diff /mnt/user-data/outputs/box
 run_step 0 "render the rounded tray" render "$tray/model.scad" --design /mnt/user-data/outputs/tray
 # bosl2.md's gear pair: BOSL2 from the image's library folder, its poses beside it, the backlash as the clearance.
 run_step 0 "cycle the BOSL2 gear pair" cycle "$gears/model.scad" --design /mnt/user-data/outputs/gears --clearance 0.1
@@ -214,7 +226,7 @@ run_step 0 "export the CadQuery design's exact STEP" export /mnt/user-data/outpu
 version="$work/outputs/design/v1"
 for file in model.scad plate.stl pin.stl assembly.glb report.json check.json \
   views/shaded.png views/sections.png plate.step pin.step bodies.3mf \
-  print/plate.stl print/pin.stl print/report.json print/print.json print/print.gcode \
+  print/plate.stl print/pin.stl print/report.json print/print.json print/print.gcode bores.json \
   test/plate.stl test/pin.stl test/test.json test/report.json guide.pdf export.json \
   design-v1.zip pin.compare.json plate.compare.json \
   ../studies/gap/0.5/plate.stl ../studies/gap/0.4/pin.stl ../studies/gap/study.json ../studies/gap/compare.png \

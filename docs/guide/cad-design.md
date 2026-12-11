@@ -688,6 +688,8 @@ change is rendered and checked the same way.
 - **Clashes and gaps**: the bodies are moved through every pose and swing the
   assistant wrote down, and any overlap in any step is a clash; gaps under the
   clearance you asked for are marked tight, and the smallest gap is reported.
+  A body that nothing holds up in a pose (drawn in the air) is `FLOATING`, unless
+  the poses say a hand holds it.
   The same poses are checked for tipping: the bodies' centre of mass, with the
   loads you named (a tablet on the rest), must stay inside the footprint.
 - **Views**: the sections and the shaded render (four orthographic views with
@@ -700,7 +702,17 @@ change is rendered and checked the same way.
 - **Print**: the print layout sits on the bed with a flat face; overhangs,
   bridges, one-sided ledges, thin walls and bodies close enough to fuse are
   named, the layout must fit the bed, and PrusaSlicer slices it without supports
-  for grams and time. The slicer's own warnings count as problems.
+  for grams and time. The slicer's own warnings count as problems. A hole on the
+  bed without a chamfer fails, because the squashed first layer closes it; a
+  body printed inside another is named as captive; a cavity sealed inside a body
+  is named at render, since it prints as infill.
+- **Fits, stops, bores and belts**: `cadkit.py fit` measures how far a lid or
+  plug moves in its socket and calls it loose past twice the clearance;
+  `stop` follows a hinge or slide to its first contact; `bores` compares holes
+  and nut traps with the hardware table (a bare M3 hole binds a screw) and
+  checks that holes in different parts line up; `belt` says whether a belt or
+  chain loop closes on whole teeth. `diff` shows where a body changed between
+  two versions.
 - **Strength**: worked out from the loads you gave by `cadkit.py calc` (beams,
   snap fits, pins, flexures), with each step of the arithmetic and a safety
   factor, on the real cross-section `cadkit.py section` measured. It is a
@@ -711,7 +723,8 @@ change is rendered and checked the same way.
   the body they came from (volume within 0.5%, bounding box within 0.05 mm); a
   mismatch fails the export and no zip is written.
 
-The checks' own tests are in `tests/skills/test_cadkit.py`. Skill Review CI runs
+The checks' own tests are in `tests/skills/test_cadkit.py` and
+`tests/skills/test_cad_geometry_checks.py`. Skill Review CI runs
 them without OpenSCAD, so the end-to-end ones skip there; run them where
 OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
 `python -m pytest tests/skills -q -rs`.

@@ -145,6 +145,12 @@ the gap down to the harness, not the models: the run forgets, it barely sees its
 it is held to a narrower tool and a longer checklist. Every fix the review found, with how
 far each was checked, is in [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md).
 
+Items **76** — CAD checks that need more geometry (floating bodies, sealed cavities, the
+first layer, coupled sweeps, loose fits and stops, bores, belt loops, poses that name the
+model's sizes) — and **80** — designs in OpenSCAD with BOSL2 or in CadQuery, picked on New
+design and labelled by colour — landed: see [FORK.md §61 and §58](./FORK.md). Their numbers
+stay retired like 12–15.
+
 ---
 
 ## At a glance
@@ -224,8 +230,6 @@ Open items, one line each. The full orchestrator prompts follow.
 - **75. Local first, cloud on a failed check** — a delegation starts on a local model and
   moves to a cloud model only on a deterministic failure signal.
 
-- **76. CAD checks that need more geometry** — floating bodies, sealed cavities, the first
-  layer, gears and screws that bind while they turn, loose fits and misaligned bores.
 - **77. CAD parts the tool writes for the model** — hardware holes and fit coupons as tested
   OpenSCAD text, plus a robustness pass and an attempt ledger; threads and gears come from
   item 80's BOSL2.
@@ -235,9 +239,6 @@ Open items, one line each. The full orchestrator prompts follow.
   context and its reasoning, the model sees its part, and the tool and the checklist stop
   holding a frontier model back; the fixes are listed in
   [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md).
-- **80. CAD designs in OpenSCAD with BOSL2, or in CadQuery** — **New design** asks for the
-  language and the list colours each design by it; OpenSCAD designs get BOSL2's gears,
-  threads and rounding, CadQuery designs true fillets and an exact STEP.
 
 **Suggested order for 19–25.** Voice first (19), since it is the one missing modality and it
 closes a live privacy leak. Then the injection boundary (23), *before* anything widens the
@@ -280,10 +281,10 @@ delegation change, a listed handle's first use or eviction, and a reference capt
 outside a result's text (listed at once). The stock `ChatAnthropic` block still
 sends no `cache_control`, so only `ClaudeChatModel` gets explicit cache breakpoints.
 
-**Suggested order for 76–78** (from the 2026-12-05 CAD pass, FORK.md §61). 76 first: its
-checks are offline and catch defects that pass today. 77 next, starting with the hardware
-generator, which removes the commonest miscount. 78 last: each part needs a new waiver or
-an image change. Every one lands as two pull requests, the waiver preapproval first.
+**Suggested order for 77–78** (from the 2026-12-05 CAD pass, FORK.md §61). 77 first,
+starting with the hardware generator, which removes the commonest miscount. 78 last: each
+part needs a new waiver or an image change. Every one lands as two pull requests, the
+waiver preapproval first.
 
 **Suggested order for 79** (what is left after #191 to #204; see *Where item 79 stands*
 in [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)). The live checks first: of what is
@@ -297,9 +298,6 @@ The owner's decisions can come at any point: an attached sketch (C6, H3) reopens
 FORK.md §58 draws, and a larger step budget (G1) follows a count of `recursion_capped`
 design runs. The B-rep body (E1) was decided on 2026-12-11 and is item 80. Item 69's
 bench then measures the gain, and the owner's comparison closes the item.
-
-**80** can start any time, in the order its Scope gives: BOSL2 in the image first, because
-it needs no waiver and helps every OpenSCAD design at once.
 
 **69**'s shared skill pass landed (FORK.md §61). Next, in order: the model signal, the
 selector and the bench, each its own pull request. Item 37 should take the same model signal rather than
@@ -2150,56 +2148,6 @@ reaches the cloud.
 
 ---
 
-## 76. CAD checks that need more geometry
-
-**Goal** — `cadkit.py check` and `render` catch the defects that pass every clash test
-today: a body that floats, a cavity sealed inside a body, a fit whose first layer squashes
-shut, gears and screws that bind only while they turn, a fit that rattles, and bores that
-do not line up across bodies.
-
-**Why it fits** — A research pass on 2026-12-05 over published CAD agents (CADSmith, the
-CADTests evaluation, FunCAD-Harness, AgentsCAD; FORK.md §61) found that the gains come from
-deterministic checks the model reads, not from more prompt. Each check below is one the
-model is asked to do by eye or by hand today. They were left out of §61 because each needs
-its own review: a floating-body rule must tell a lid lifted in a pose from one drawn in the
-air, and a coupled sweep changes the poses format.
-
-**Depends on** — nothing shipped. Every cadkit change follows the waiver order in §61: keep
-the three `subprocess.run` lines where they are, merge a manifest-only change that
-preapproves the new file hash, then the change.
-
-**Scope**
-
-- **Floating bodies.** Per pose state, a contact graph of bodies within the clearance plus
-  a ground node; a body not connected to the ground is `FLOATING`, unless a new `free` key
-  in `poses.json` lists it.
-- **Sealed cavities and captive parts.** A render line for an inner void (it prints as
-  infill) and a print line for a body enclosed in another's cavity (print in place:
-  confirm it is meant).
-- **First layer.** On the print layout, a hole or a mating edge identical at z = 0.1 and
-  z = 0.5 has no chamfer, so the squashed first layer closes it by about 0.2 mm.
-- **Coupled sweeps.** A sweep that drives several motions from one value (two gears at
-  `-z1/z2`, a screw that advances `lead` per turn, a four-bar linkage), sampled 8 to 12
-  steps per tooth pitch; the expected gap of a meshing pair is about `0.94 x` the
-  backlash, not the backlash.
-- **Loose fits and stops.** A capture probe that prints `LOOSE` when a lid or socket has
-  more play than its clearance (report proposal 6), and a stop finder that sweeps a joint
-  until first contact (proposal 8).
-- **Bores.** Holes merged into bores across planes, compared with the `fdm.md` hardware
-  table (an M3 clearance hole modelled at 3.0 is a defect), and coaxial alignment of
-  bores across bodies (proposal 7).
-- **Poses from the model.** Pose values written as model variable names, resolved
-  through one echo pass (proposal 9), and a located diff between two versions: the
-  regions added and removed, not only the sizes `since` shows.
-
-**Key files** — `skills/public/cad-modeling/scripts/cadkit.py`,
-`references/checks.md`, `tests/skills/test_cadkit.py`, `test_cad_modeling.py`,
-`.github/skill-review-waivers.v1.json`, `docker/sandbox-cad/smoke.sh`.
-
-**Done when** — each check has an end-to-end test with a model that fails it and one that
-passes, `smoke.sh` runs it in the image, and the skill's pages quote only what cadkit
-prints.
-
 ## 77. CAD parts the tool writes for the model
 
 **Goal** — Hardware features and fit coupons come from cadkit as tested OpenSCAD text the
@@ -2328,105 +2276,6 @@ in Claude's app on the Claude API route (*Done when*).
 task and a gain on the complex ones on the Claude API route, and on each subscription route
 as far as its endpoint allows; and the owner's own comparison prompts come out as well here
 as in Claude's app on the Claude API route.
-
----
-
-## 80. CAD designs in OpenSCAD with BOSL2, or in CadQuery
-
-**Goal** — Each design is written in one language, picked when it is created: OpenSCAD with
-the BOSL2 library, or CadQuery. **New design** asks which, and every card, Library row and
-the open design's bar show the language as a label on its own colour, so the list tells the
-two apart at a glance.
-
-**Why it fits** — The owner's decision of 2026-12-11, after a research pass that compared
-the Designs page with the vendors' chat apps. Neither Claude's app nor ChatGPT ships a CAD
-skill; Claude's app installs from PyPI by default, so the model there picks its kernel and
-uses ready-made gear, thread and fastener code. Here the skill holds the model to OpenSCAD
-2021.01 with no library, so it derives every gear and thread from formulas and has no B-rep
-fillet ([docs/cad-parity-fixes.md](docs/cad-parity-fixes.md) E1, E3). The owner allowed
-both changes, and they meet only per design. One design's versions come from one working
-file that every cadkit command reads. The narrow form of E1, a CadQuery body written as an
-STL and brought into `model.scad` with `import()`, splits that file's parameter block, which
-`study` and the report's parameter table read, and leaves a stale mesh in any version whose
-CadQuery script was not run again before `cycle`. So the language is chosen per design and
-fixed for its life. This reverses the CadQuery half of *Deliberately not → build123d as the
-language the model writes*.
-
-**Depends on** — nothing unshipped. The waiver order in FORK.md §61 governs every cadkit
-change. The per-request cost rule holds: a request that is not a design run pays 0 tokens,
-and a design run fits `FIXED_REQUEST_ALLOWANCE_TOKENS` on a 32K window. The skill page caps
-in `tests/skills/` rise only with the reason stated. CI's *Sandbox CAD Image* check builds
-the image and runs `smoke.sh`, which no offline test replaces.
-
-**Scope** — four pull requests, in this order:
-
-1. **BOSL2 in the CAD image.** `docker/sandbox-cad/Dockerfile` fetches BOSL2 v2.0.791
-   (commit `9d2cf8ed906c`, 2026-12-03, BSD-2-Clause, "Requires OpenSCAD 2021.01 or later")
-   by commit and sha256 and installs only its `.scad` files and `LICENSE` into OpenSCAD's
-   system library folder; a test keeps the pin and the image's notice equal. The skill's
-   include rule becomes: BOSL2 from the image and files written in this conversation,
-   nothing else. `references/openscad.md` gets a BOSL2 card (`include <BOSL2/std.scad>`, a
-   meshing `spur_gear` pair at its centre distance, `threaded_rod` with its nut, a
-   `cuboid` with rounded edges), each line run on 2021.01 and its output quoted;
-   `elements.md`'s gear and thread sections point to it. `smoke.sh` renders a BOSL2 gear
-   pair through `cycle`.
-2. **The waiver preapproval** for cadkit's next revision (FORK.md §61): the future hash on
-   the existing entries. The CadQuery runner's own call cannot be preapproved, because the
-   proposed manifest is checked against its revision's findings: its entry lands with
-   step 3, whose skill-review stays red on that one line until the owner merges it.
-3. **CadQuery in cadkit and the skill.** `render`, `cycle` and `study` take a `model.py` as
-   they take a `model.scad`, under the same contract: module-level `part`, `layout` and
-   `BODIES`, every size a module-level name, and one `build(name)` that draws each body where
-   it sits in use and lays it flat when `layout == "print"`. cadkit runs the file in a
-   child `python3 -I` with a timeout, applies `-D name=value` by replacing that top-level
-   assignment as OpenSCAD's `-D` does, writes each body's STL and its exact STEP, and copies
-   `model.py` into the version folder; every later command reads the version's working
-   file, whichever it is. `export --step` ships a CadQuery design's exact STEP and keeps
-   today's mesh STEP and the `-cq.step` branch for OpenSCAD designs. `orient` prints a
-   CadQuery rotation for a `.py` design. `SKILL.md` names both languages at step 2 and sends
-   each to its page; `references/cadquery.md` becomes the CadQuery loop page with a worked
-   two-body example whose quoted output comes from the image, its cap raised from 3,584
-   bytes. A permissive CadQuery gear or thread library joins the image only once one is
-   shown to run on CadQuery 2.7.0; until then CadQuery designs take them from
-   `elements.md`.
-4. **The design page.** The store keeps each design's language in a new table,
-   `design_languages`, beside `designs` (FORK.md §58: new data goes in new tables only). A
-   design without a row is an OpenSCAD design, so every existing design opens as before.
-   `create_design` takes `language` (`openscad` or `cadquery`); `list_designs`,
-   `get_design` and `library` return it. **New design** asks which language, one line each:
-   OpenSCAD with BOSL2 renders fast and makes meshes; CadQuery makes true fillets and an
-   editable STEP and renders slower. Each card, Library row and the open design's bar carry
-   a label with the language's name on its colour, so the label reads without the colour
-   too. The middleware appends the brief of the design's language: the OpenSCAD brief stays
-   byte for byte (item 69's `standard`), and the CadQuery brief takes its place with
-   `model.py` and the CadQuery page. The Code tab, the banner's written-since check and the
-   Files list read `model.py` as they read `model.scad`.
-
-**Key files** — `docker/sandbox-cad/` (`Dockerfile`, `smoke.sh`, notices),
-`skills/public/cad-modeling/` (`SKILL.md`, `references/openscad.md`,
-`references/cadquery.md`, `references/elements.md`, `scripts/cadkit.py`),
-`.github/skill-review-waivers.v1.json`, `examples/deerflow-extension-cad-design/`
-(`store.py`, `actions.py`, `notes.py`, `middleware.py`, `ui/page.js`, `ui/outcomes.js`,
-`ui/files.js`, `ui/library.js`, `ui/text.js`, `ui/style.js`) and its bundled copy,
-`tests/skills/test_cad_*.py`, `backend/tests/test_context_fit_critical.py`,
-`frontend/tests/e2e/cad-design.spec.ts`, FORK.md §58 and §61, the CAD design guide, and
-`docs/cad-parity-fixes.md` (E1, E3).
-
-**Status (2026-12-11)** — Step 1 merged (#206): BOSL2 v2.0.791 in the image, the include
-rule, and the card as its own page, `references/bosl2.md`, rather than in `openscad.md`,
-which every design run reads before its first file (FORK.md §58). Step 2 preapproved the
-next cadkit hash (#207, merged). Step 3 is #208: cadkit takes a `model.py` and
-`cadquery.md` is the CadQuery page; skill review stays red on its one new waiver until
-the owner merges it. Step 4 waits for it: New design picks the language
-(`design_languages`), the CadQuery brief names it, `SKILL.md` keeps a design in its
-language, and cards, Library rows and the design's bar label it in amber or blue.
-
-**Done when** — a design in each language renders a two-body part through `cycle` in the
-image (`smoke.sh`); a BOSL2 gear pair passes `check` through a sweep; a CadQuery design's
-exact STEP is read back by `export`; an existing design opens as OpenSCAD with its history;
-the picker and the coloured labels show on the list, the Library and the open design
-(`cad-design.spec.ts`); and both briefs fit every mode on a 32K window while a run that is
-not a design run pays 0 tokens (`test_context_fit_critical.py`).
 
 ---
 
