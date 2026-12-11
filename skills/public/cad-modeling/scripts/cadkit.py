@@ -1061,10 +1061,10 @@ def cmd_print(args) -> int:
         print(f"  slicer: {sliced['skipped']}")
     else:
         print(f"  slicer: {sliced.get('filament_g', '?')} g, {sliced.get('time', '?')} ({sliced['settings']})")
+    problems = _waived(out, Path(args.waive).resolve() if args.waive else None)
     for problem in problems:
         print(f"  PROBLEM {problem}")
-    _print_end(out, problems)
-    return 1 if problems or "error" in sliced else 0
+    return _print_verdict(out, problems, sliced, version)
 
 
 # ---------------------------------------------------------------- STEP
@@ -3754,6 +3754,7 @@ def cmd_cycle(args) -> int:
     design = Path(args.design).resolve()
     spec = _side_file(model, "spec.json", args.spec)
     poses = _side_file(model, "poses.json", args.poses)
+    waive = _side_file(model, "waivers.json", args.waive)
     before = {p.name for p in _numbered_versions(design)}
     render = [str(model), f"--design={design}", "--print-layout", f"--timeout={args.timeout}", f"--clearance={args.clearance}"]
     if args.bodies:
@@ -3776,7 +3777,10 @@ def cmd_cycle(args) -> int:
     check = [str(version), "--stability", f"--clearance={args.clearance}", *([f"--poses={poses}"] if poses else []), *(f"--load={load}" for load in args.load)]
     codes["check"] = _stage("check", (poses.name + ("" if args.poses else " beside the model")) if poses else "as modelled: no poses.json beside the model", check)
     codes["views"] = _stage("views", "", [str(version), *([f"--sections={args.sections}"] if args.sections else [])])
-    codes["print"] = _stage("print", "the print layout" + (", sliced" if args.slice else ""), [str(version / "print"), *(["--slice"] if args.slice else [])])
+    printing = [str(version / "print"), *(["--slice"] if args.slice else []), *([f"--waive={waive}"] if waive else [])]
+    codes["print"] = _stage("print", "the print layout" + (", sliced" if args.slice else "") + (f", {waive.name}" if waive else ""), printing)
+    for line in _ledger(design):
+        print(line)
     worst = max(code for code in codes.values() if code is not None)
     print(f"cycle {version.name}: " + ", ".join(f"{name} {'skipped' if code is None else code}" for name, code in codes.items()) + f" -> exit {worst}")
     return worst
@@ -3810,9 +3814,13 @@ def _model_lines(text: str, python: bool, where: str) -> dict:
         return found
     depth = 0
     for line in _strip_comments(text).splitlines():
-        match = re.match(r"^\s*([A-Za-z_]\w*)\s*=\s*(.+?)\s*;\s*$", line) if depth == 0 else None
-        if match:
-            found[match.group(1)] = match.group(2)
+        body = line.strip()
+        if depth == 0 and body.endswith(";"):
+            # A line may set several names (`w = 40; h = 30;`); one holding a string is read whole.
+            for statement in body[:-1].split(";") if '"' not in body else [body[:-1]]:
+                match = re.fullmatch(r"\s*([A-Za-z_]\w*)\s*=\s*(.+?)\s*", statement)
+                if match:
+                    found[match.group(1)] = match.group(2)
         depth += line.count("{") - line.count("}")
     return found
 
@@ -4249,6 +4257,8 @@ HARDWARE = {
 }
 BORE_MATCH_MM = 0.05
 MAX_BORE_LEVELS = 40
+# Shorter than this, a ring is a chamfer or a countersink's lip, not a hole hardware goes through.
+BORE_MIN_LENGTH_MM = 1.0
 
 
 def _slabs(values) -> list[tuple[float, float]]:
@@ -4292,8 +4302,14 @@ def _bore_text(name: str, bore: dict) -> str:
 def _bore_problems(name: str, bore: dict) -> list[str]:
     """What fdm.md's table says of a bore the size of bare hardware: a screw's nominal size, its unmodelled clearance, a bare nut."""
     found = []
+    if bore["to"] - bore["from"] < BORE_MIN_LENGTH_MM:
+        return found
+    # An M3 insert's 4.0 hole is the bare M4 size too: a hole the table names is not called bare.
+    inserts = [row[-1] for row in HARDWARE.values()]
     for size, (clear, model_at, nut, trap, *_rest, insert) in HARDWARE.items():
         nominal = float(size[1:])
+        if not bore["hex"] and any(abs(bore["size"] - hole) <= BORE_MATCH_MM for hole in inserts):
+            continue
         if bore["hex"]:
             if abs(bore["size"] - nut) <= BORE_MATCH_MM:
                 found.append(f"{_bore_text(name, bore)} is the bare {size} nut: it will not go in; fdm.md models the trap at {trap:g} across flats")
@@ -4405,6 +4421,367 @@ def cmd_belt(args) -> int:
     return 1
 
 
+# ---------------------------------------------------------------- parts the tool writes: hardware cuts, fit coupons, robustness, the ledger
+
+HARDWARE_KINDS = ("clearance", "tap", "insert", "nut-trap", "counterbore")
+HOLE_FN = 48
+# A coupon's floor under its deepest feature, and the plastic around each variant (fdm.md's fit-test coupon).
+COUPON_FLOOR_MM = 1.5
+COUPON_MARGIN_MM = 4.0
+COUPON_MARK = "// cadkit.py coupon:"
+# The bed-edge chamfer of a hole that opens on the bed: the first-layer check's fix.
+BED_CHAMFER_MM = 0.4
+ROBUST_MAX_PARAMS = 12
+LEDGER_ATTEMPTS = 3
+# Print problems a stated reason may keep: the printer copes, or a support or a drill does. The rest are physical.
+JUDGEMENT_KINDS = {"overhang": "overhang steeper", "ledge": "flat ledge", "bridge": "bridge spans", "wall": "samples thinner", "first layer": ": first layer:", "slicer": "slicer says:"}
+
+
+def _hardware_row(size: str) -> dict:
+    key = size.strip().upper()
+    if key not in HARDWARE:
+        raise Unusable(f"--hardware {size!r}: fdm.md's table has {', '.join(HARDWARE)}.")
+    clear, model_at, nut, trap, nut_h, head_d, head_h, insert = HARDWARE[key]
+    return {"size": key, "nominal": float(key[1:]), "clear": clear, "model_at": model_at, "nut": nut, "trap": trap, "nut_h": nut_h, "head_d": head_d, "head_h": head_h, "insert": insert}
+
+
+def _hardware_parts(row: dict, kind: str, delta: float = 0.0) -> list[dict]:
+    """One hardware hole as cuts from its entry: a round hole (its d across the flats) or a hexagon (across flats), each
+    with its length, None for the module's depth. *delta* widens the fit a coupon varies."""
+    clearance = {"shape": "round", "size": row["model_at"] + delta, "length": None, "note": f"clearance {row['clear']:g} + 0.2"}
+    if kind == "clearance":
+        return [clearance]
+    if kind == "tap":
+        return [{"shape": "round", "size": round(0.9 * row["nominal"], 1) + delta, "length": None, "note": f"0.9 x {row['nominal']:g}, the screw cuts its thread"}]
+    if kind == "insert":
+        return [{"shape": "round", "size": row["insert"] + delta, "length": None, "note": "heat-set insert; make depth its length + 1"}]
+    if kind == "nut-trap":
+        trap = {"shape": "hex", "size": row["trap"] + delta, "length": _r(row["nut_h"] + 0.3, 2), "note": f"nut {row['nut']:g} across flats + 0.3, {row['nut_h']:g} tall + 0.3"}
+        return [trap, {**clearance, "size": row["model_at"]}]
+    head = {"shape": "round", "size": _r(row["head_d"] + 0.6 + delta, 3), "length": _r(row["head_h"] + 0.3, 2), "note": f"head {row['head_d']:g} + 0.6, {row['head_h']:g} tall + 0.3"}
+    return [head, clearance]
+
+
+def _cut_d(part: dict) -> float:
+    """The d OpenSCAD draws: a polygon's corners sit on its circle, so a round hole is widened to keep its flats."""
+    return part["size"] / math.cos(math.radians(30)) if part["shape"] == "hex" else part["size"] / math.cos(math.pi / HOLE_FN)
+
+
+def _extent(part: dict, axis: str) -> tuple[float, float, float]:
+    """How far a cut reaches below, above and to each side of its axis: a teardrop's point and a flat-topped hexagon."""
+    d = _cut_d(part)
+    if part["shape"] == "hex":
+        return (part["size"] / 2, part["size"] / 2, d / 2) if axis == "x" else (d / 2, d / 2, d / 2)
+    return (d / 2, d / 2 * math.sqrt(2), d / 2) if axis == "x" else (d / 2, d / 2, d / 2)
+
+
+def _profile(part: dict, axis: str) -> str:
+    d = _cut_d(part)
+    if part["shape"] == "hex":
+        # Along the bed a hexagon lies with a flat on top: a short bridge, where a corner would be a 60 degree roof.
+        return f"{'rotate(30) ' if axis == 'x' else ''}circle(d = {d:.3f}, $fn = 6)"
+    if axis == "z":
+        return f"circle(d = {d:.3f}, $fn = {HOLE_FN})"
+    # rotate([0, 90, 0]) turns 2D -x to +z: the teardrop's point is on top, its sides 45 degrees.
+    r, s = d / 2, d / 2 / math.sqrt(2)
+    return f"union() {{ circle(d = {d:.3f}, $fn = {HOLE_FN}); polygon([[{-r * math.sqrt(2):.3f}, 0], [{-s:.3f}, {s:.3f}], [{-s:.3f}, {-s:.3f}]]); }}"
+
+
+def _hardware_module(name: str, parts: list[dict], axis: str, depth: float) -> str:
+    lines = []
+    for part in parts:
+        length = "depth" if part["length"] is None else f"{part['length']:g}"
+        lines.append(f"translate([0, 0, -{length}]) linear_extrude({length} + 0.01) {_profile(part, axis)};")
+    if axis == "x":
+        return f"module {name}(depth = {depth:g}) rotate([0, 90, 0]) {{\n" + "".join(f"  {line}\n" for line in lines) + "}"
+    return f"module {name}(depth = {depth:g}) {{\n" + "".join(f"  {line}\n" for line in lines) + "}"
+
+
+def _part_text(part: dict) -> str:
+    size = f"hexagon {part['size']:g} across flats" if part["shape"] == "hex" else f"d{part['size']:g} (drawn {_cut_d(part):.3f} at $fn = {HOLE_FN})"
+    return size + ("" if part["length"] is None else f", {part['length']:g} deep") + f": {part['note']}"
+
+
+def cmd_hardware(args) -> int:
+    row = _hardware_row(args.size)
+    if not (math.isfinite(args.depth) and args.depth > 0):
+        raise Unusable("--depth is the hole's length from its entry, in mm, more than 0.")
+    name = args.name or f"{row['size'].lower().replace('.', '_')}_{args.kind.replace('-', '_')}"
+    if not IDENTIFIER.match(name):
+        raise Unusable(f"--name {name!r}: an OpenSCAD module name, letters, digits and _.")
+    parts = _hardware_parts(row, args.kind)
+    runs = "runs down -z" if args.axis == "z" else "runs along -x, round holes as teardrops point up and hexagons flat on top, so they print without support"
+    print(f"// cadkit.py hardware {row['size']} --kind {args.kind} --axis {args.axis}: fdm.md's {row['size']} row")
+    for part in parts:
+        print(f"// {_part_text(part)}")
+    print(f"// The cut enters at the origin and {runs}; subtract it there: difference() {{ body(); translate([x, y, z]) {name}(); }}")
+    print(_hardware_module(name, parts, args.axis, args.depth))
+    return 0
+
+
+def _coupon_source(what: str, variants: list[tuple[str, list[dict]]], axis: str, through: bool, depth: float | None, peg: float | None) -> str:
+    """fdm.md's fit-test coupon: the three variants side by side, 1, 2 and 3 notches beside them, in the part's orientation."""
+    below = max(_extent(p, axis)[0] for _, parts in variants for p in parts)
+    above = max(_extent(p, axis)[1] for _, parts in variants for p in parts)
+    side = max(_extent(p, axis)[2] for _, parts in variants for p in parts)
+    pitch = _r(2 * side + COUPON_MARGIN_MM, 2)
+    blind = max([p["length"] for _, parts in variants for p in parts if p["length"] is not None] + ([depth] if not through and depth else [0.0]))
+    thick = _r(max(3.0, peg or 0.0, blind + COUPON_FLOOR_MM), 2)
+    # Upright cuts go down through a plate; cuts along the bed run through a block, at a floor's height.
+    centre_z = _r(COUPON_FLOOR_MM + below, 3)
+    # Along the bed the notches cut the top edge, so the block keeps a floor's plastic between them and the point.
+    size = [3 * pitch, _r(2 * side + 2 * COUPON_MARGIN_MM, 2), thick] if axis == "z" else [3 * pitch, thick, _r(centre_z + above + COUPON_FLOOR_MM + 1, 2)]
+    labels = ", ".join(f"{index + 1} notch{'es' * bool(index)}: {label}" for index, (label, _) in enumerate(variants))
+    out = [f"{COUPON_MARK} {what}; {labels}", "// Print it in the part's orientation, material and settings; use the variant that fit.", 'part = "all";', 'layout = "assembled";']
+    out.append('BODIES = ["coupon", "peg"];' if peg else 'BODIES = ["coupon"];')
+    reach = f"{size[2] if axis == 'z' else size[1]:g} + 0.01" if through else f"{depth:g}"
+    for index, (_, parts) in enumerate(variants):
+        out.append(_hardware_module(f"variant_{index + 1}", parts, axis, 0).replace("(depth = 0)", "(depth)"))
+    out.append("module coupon() difference() {")
+    out.append(f"  cube([{size[0]:g}, {size[1]:g}, {size[2]:g}]);")
+    for index, (_, parts) in enumerate(variants):
+        x = _r(pitch / 2 + index * pitch, 3)
+        if axis == "z":
+            out.append(f"  translate([{x:g}, {size[1] / 2:g}, {size[2]:g}]) variant_{index + 1}({reach});")
+            if through:
+                d = _cut_d(parts[-1])
+                out.append(f"  translate([{x:g}, {size[1] / 2:g}, -0.01]) cylinder(d1 = {d + 2 * BED_CHAMFER_MM:.3f}, d2 = {d:.3f}, h = {BED_CHAMFER_MM + 0.01:g}, $fn = {HOLE_FN});  // the first layer")
+        else:
+            out.append(f"  translate([{x:g}, {size[1]:g}, {centre_z:g}]) rotate([0, 0, 90]) variant_{index + 1}({reach});")
+        for notch in range(index + 1):
+            left = _r(x - index + 2 * notch - 0.5, 3)
+            if axis == "z":
+                out.append(f"  translate([{left:g}, -0.01, -0.01]) cube([1, 1.01, {size[2] + 0.02:g}]);")
+            else:
+                out.append(f"  translate([{left:g}, -0.01, {size[2] - 1:g}]) cube([1, {size[1] + 0.02:g}, 1.01]);")
+    out.append("}")
+    out.append('if (part == "coupon" || part == "all") coupon();')
+    if peg:
+        out.append(f'if (part == "peg" || part == "all") translate([{size[0] + 3 + peg / 2:g}, {peg / 2 + 1:g}, 0]) cylinder(d = {peg:g}, h = {size[2 if axis == "z" else 1] + 5:g}, $fn = {HOLE_FN});')
+    return "\n".join(out) + "\n"
+
+
+def cmd_coupon(args) -> int:
+    target = Path(args.model).resolve()
+    if target.suffix != ".scad":
+        raise Unusable(f"{target.name}: the coupon is OpenSCAD; name it like coupon.scad.")
+    if target.exists() and not target.read_text(errors="replace").startswith(COUPON_MARK):
+        raise Unusable(f"{target} exists and is not a coupon cadkit wrote; name another file.")
+    if (args.hardware is None) == (args.peg is None):
+        raise Unusable("give --hardware M3 with --kind, or --peg D with --gap, one of them.")
+    step = args.step if args.step is not None else (0.2 if args.hardware else 0.1)
+    if not (math.isfinite(step) and 0 < step <= 1):
+        raise Unusable("--step is the change between variants, more than 0 and at most 1 mm.")
+    if args.hardware:
+        row = _hardware_row(args.hardware)
+        kind = args.kind
+        if kind == "insert" and not (math.isfinite(args.depth) and args.depth > 0):
+            raise Unusable("--depth is the insert hole's depth: the insert's length + 1 mm.")
+        variants = []
+        for delta in (-step, 0.0, step):
+            parts = _hardware_parts(row, kind, delta)
+            size = f"hexagon {parts[0]['size']:g} across flats" if parts[0]["shape"] == "hex" else f"d{parts[0]['size']:g}"
+            variants.append((f"{size} ({f'{delta:+g}' if delta else 'the table'})", parts))
+        what, through, peg = f"{row['size']} {kind}", kind != "insert", None
+    else:
+        if not (math.isfinite(args.peg) and args.peg > 0 and math.isfinite(args.gap) and args.gap >= 0):
+            raise Unusable("--peg is the peg's d and --gap the gap per side, in mm: a positive d, a gap of 0 or more.")
+        if args.gap - step < 0:
+            raise Unusable(f"--gap {args.gap:g} less {step:g} is below 0; the tightest variant would be a press past the peg.")
+        variants = []
+        for delta in (-step, 0.0, step):
+            gap = _r(args.gap + delta, 3)
+            variants.append((f"gap {gap:g}, hole d{args.peg + 2 * gap:g}", [{"shape": "round", "size": _r(args.peg + 2 * gap, 3), "length": None, "note": f"peg d{args.peg:g} + 2 x {gap:g}"}]))
+        what, through, peg = f"peg d{args.peg:g} at {args.gap:g} per side", True, args.peg
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(_coupon_source(what, variants, args.axis, through, args.depth if not through else None, peg))
+    print(f"coupon: {what}, {len(variants)} variants -> {target}")
+    for index, (label, _) in enumerate(variants):
+        print(f"  {index + 1} notch{'es' if index else '  '} {label}")
+    render = _parser().parse_args(["render", str(target), f"--design={Path(args.design).resolve()}", "--print-layout"])
+    return render.run(render)
+
+
+def _robust_values(text: str, percent: float) -> list[str]:
+    """The two values a parameter is tried at: percent either side, a whole number by 1 or more."""
+    if re.fullmatch(r"-?\d+", text):
+        value = int(text)
+        step = max(1, round(abs(value) * percent / 100))
+        return [str(value - step), str(value + step)]
+    value = float(text)
+    return [f"{value * (1 - percent / 100):.4g}", f"{value * (1 + percent / 100):.4g}"]
+
+
+def _numeric_params(source_path: Path) -> dict[str, str]:
+    """The model's sizes: each top-level name set to a plain number, as the report's parameters line lists them."""
+    lines = _model_lines(source_path.read_text(errors="replace"), source_path.suffix == ".py", source_path.name)
+    return {name: text.strip() for name, text in lines.items() if re.fullmatch(r"-?\d+(\.\d+)?", text.strip()) and float(text) != 0}
+
+
+def _robust_breaks(facts: dict, nominal: dict) -> list[str]:
+    found = [f"{body}: render error: {error[:100]}" for body, error in facts["errors"].items()]
+    found += [f"{body}: not a closed solid" for body in facts["open"]]
+    found += [f"{body}: {count} shells (was {nominal['shells'][body]})" for body, count in facts["shells"].items() if body in nominal["shells"] and count != nominal["shells"][body]]
+    return found + [f"CLASH {clash}" for clash in facts["clashes"][:2]]
+
+
+def cmd_robust(args) -> int:
+    _, trimesh = _lazy_imports()
+    source_path = Path(args.model).resolve()
+    if not source_path.is_file():
+        raise Unusable(f"{source_path} does not exist.")
+    bodies = _bodies_of(source_path.read_text(errors="replace"), args.bodies, source_path.suffix == ".py")
+    params = _numeric_params(source_path)
+    set_by_define = {define.partition("=")[0].strip() for define in args.define}
+    if args.params:
+        chosen = [name.strip() for name in args.params.split(",") if name.strip()]
+        missing = [name for name in chosen if name not in params]
+        if missing:
+            raise Unusable(f"--params {missing}: not a top-level number in {source_path.name}; its numbers are {sorted(params)}.")
+        if set_by_define & set(chosen):
+            raise Unusable(f"--params {sorted(set_by_define & set(chosen))}: -D sets them already; leave one out.")
+        later = []
+    else:
+        free = [name for name in params if name not in set_by_define]
+        chosen, later = free[:ROBUST_MAX_PARAMS], free[ROBUST_MAX_PARAMS:]
+    if not chosen:
+        raise Unusable(f"{source_path.name} sets no top-level size to a plain number other than 0; there is nothing to vary.")
+    if not (0 < args.percent <= 50):
+        raise Unusable("--percent is how far either side to try each value, more than 0 and at most 50.")
+    poses_path = Path(args.poses).resolve() if args.poses else None
+    exe = _engine(source_path, args.define)
+    flags = _engine_flags(exe)
+    root = Path(args.design).resolve() / "studies" / "robust"
+    _clear(root)
+    root.mkdir(parents=True)
+    started = time.monotonic()
+
+    def trial(folder_name: str, defines: list[str]) -> dict:
+        folder = root / re.sub(r"[^A-Za-z0-9.+-]+", "_", folder_name)
+        folder.mkdir()
+        report = _render_bodies(exe, flags, source_path, folder, bodies, defines, args.timeout, None)
+        _write_json(folder / "report.json", report)
+        errors = {n: i["error"] for n, i in report["bodies"].items() if "error" in i}
+        meshes = {n: trimesh.load(folder / i["file"], force="mesh") for n, i in report["bodies"].items() if "error" not in i}
+        facts = {"errors": errors, "shells": {n: i.get("shells") for n, i in report["bodies"].items() if "error" not in i}, "open": [n for n, m in meshes.items() if not m.is_volume], "clashes": []}
+        if not errors and not facts["open"] and len(meshes) > 1:
+            poses = _read_poses(poses_path, list(meshes), (source_path, defines))
+            for pose in poses["poses"]:
+                for label, matrices in _pose_states(pose, list(meshes)):
+                    clashes, _ = _overlaps(meshes, matrices, poses["ignore"], float(poses["tolerance_mm3"]), args.clearance)
+                    facts["clashes"] += [f"{c['pair'][0]} / {c['pair'][1]} at [{label}]" for c in clashes]
+        return facts
+
+    nominal = trial("nominal", list(args.define))
+    wrong = _robust_breaks(nominal, nominal)
+    if wrong:
+        raise Unusable(f"the model fails as written ({'; '.join(wrong[:3])}); run cycle and fix it before trying its sizes.")
+    rows, fragile = [], []
+    for name in chosen:
+        tried = []
+        for value in _robust_values(params[name], args.percent):
+            breaks = _robust_breaks(trial(f"{name}={value}", [*args.define, f"{name}={value}"]), nominal)
+            tried.append({"value": value, "breaks": breaks})
+            fragile += [(name, value, line) for line in breaks]
+        rows.append({"param": name, "nominal": params[name], "tried": tried})
+    out = {"model": str(source_path), "percent": args.percent, "poses_file": args.poses, "seconds": _r(time.monotonic() - started, 1), "params": rows, "not_tried": later}
+    _write_json(root / "robust.json", out)
+    renders = 1 + 2 * len(rows)
+    print(f"robust: {len(rows)} sizes at -{args.percent:g}% and +{args.percent:g}% (whole numbers by 1 or more), {renders} renders in {out['seconds']} s -> {root}")
+    for row in rows:
+        print(f"  {row['param']} = {row['nominal']}: " + "; ".join(f"{t['value']} {'ok' if not t['breaks'] else t['breaks'][0]}" for t in row["tried"]))
+    for name, value, line in fragile:
+        print(f"  FRAGILE {name} = {value}: {line}")
+    if later:
+        print(f"  not tried: {', '.join(later)} (past {ROBUST_MAX_PARAMS}; name them with --params)")
+    if fragile:
+        print(f"  FAIL: {len({(n, v) for n, v, _ in fragile})} of {2 * len(rows)} values break the model: a size that close to the drawn one should not; tie the feature to the sizes it depends on")
+        return 1
+    print(f"  PASS: every size renders, keeps its shells and clears every pose at -{args.percent:g}% and +{args.percent:g}%")
+    return 0
+
+
+def _problem_key(problem: str) -> str:
+    """A print problem without its measures or its box, so the same defect matches across versions."""
+    return re.sub(r"(?<![A-Za-z])-?\d+(?:\.\d+)?", "#", problem).split(" at x ")[0]
+
+
+def _failures(version: Path) -> dict[str, str] | None:
+    """The checks a version failed, key -> its line, as the ledger counts them; None when its check did not run."""
+    check = _read_json(version / "check.json")
+    if check is None:
+        return None
+    found = {f"CLASH {c['pair'][0]} / {c['pair'][1]}": "" for r in check.get("results", []) for c in r.get("clashes", [])}
+    found |= {f"FLOATING {name}": "" for r in check.get("results", []) for name in r.get("floating", [])}
+    found |= {f"SPEC FAIL {item}": "" for item in (_read_json(version / "spec.json") or {}).get("failed", [])}
+    printed = _read_json(version / "print" / "print.json") or {}
+    found |= {f"PROBLEM {_problem_key(p)}": f"PROBLEM {p}" for p in printed.get("problems", []) if p not in printed.get("waived", {})}
+    return {key: line or key for key, line in found.items()}
+
+
+def _ledger(design: Path) -> list[str]:
+    """The failures the newest versions share, counted back from the newest: the third in a row means another way."""
+    versions = _numbered_versions(design)
+    if len(versions) < LEDGER_ATTEMPTS:
+        return []
+    history = [_failures(version) for version in versions]
+    lines = []
+    for key, line in sorted((history[-1] or {}).items()):
+        run = 0
+        while run < len(history) and history[-1 - run] is not None and key in history[-1 - run]:
+            run += 1
+        if run >= LEDGER_ATTEMPTS:
+            names = ", ".join(version.name for version in versions[-run:])
+            lines.append(f"  ATTEMPT {run} in {names}: {line}; stop, show the line and the changes, and ask, or build that feature another way")
+    return lines
+
+
+def _read_waivers(path: Path | None) -> list[dict]:
+    if path is None:
+        return []
+    data = _read_json(path)
+    items = data.get("waive") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise Unusable(f'{path}: write {{"waive": [{{"body": "rest", "kind": "overhang", "reason": "..."}}]}}.')
+    for index, item in enumerate(items):
+        where = f"{path.name} waive[{index}]"
+        if item.get("kind") not in JUDGEMENT_KINDS:
+            raise Unusable(f"{where}: kind is one of {', '.join(JUDGEMENT_KINDS)}; a part in mid-air, off the bed or fused to another is a physical defect, never waived.")
+        if not isinstance(item.get("reason"), str) or len(item["reason"].split()) < 3:
+            raise Unusable(f"{where}: give the reason the problem may stay, in a sentence the user can check.")
+        if "body" in item and not isinstance(item["body"], str):
+            raise Unusable(f"{where}: body is one body's name.")
+    return items
+
+
+def _waived(out: dict, path: Path | None) -> list[str]:
+    """The print problems that count: those a waiver names print WAIVED with its reason; a waiver naming none is noted."""
+    waivers = _read_waivers(path)
+    left, out["waived"] = [], {}
+    used = set()
+    for problem in out["problems"]:
+        for index, item in enumerate(waivers):
+            on_body = "body" not in item or problem.startswith(f"{item['body']}:") or problem.startswith(f"{item['body']} ")
+            if on_body and JUDGEMENT_KINDS[item["kind"]] in problem:
+                out["waived"][problem] = item["reason"]
+                used.add(index)
+                print(f"  WAIVED {problem}: {item['reason']}")
+                break
+        else:
+            left.append(problem)
+    for index, item in enumerate(waivers):
+        if index not in used:
+            print(f"  WAIVER {item.get('body', 'any body')} {item['kind']} matches no problem: remove it from {path.name}")
+    return left
+
+
+def _print_verdict(out: dict, problems: list, sliced: dict, version: Path) -> int:
+    if out.get("waived"):
+        _write_json(version / "print.json", out)
+    _print_end(out, problems)
+    return 1 if problems or "error" in sliced else 0
+
+
 def _parser() -> argparse.ArgumentParser:
     """cadkit's command line: main parses with it, and cycle builds each stage's arguments with it, defaults and all."""
     parser = argparse.ArgumentParser(prog="cadkit.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -4431,6 +4808,7 @@ def _parser() -> argparse.ArgumentParser:
     cycle.add_argument("--jobs", type=_jobs, help=f"bodies rendered at once (default: the container's CPUs, at most {MAX_RENDER_JOBS})")
     cycle.add_argument("--spec", help="requirements JSON (default: spec.json beside the model, when there is one)")
     cycle.add_argument("--poses", help="poses JSON (default: poses.json beside the model; without one, the bodies as modelled)")
+    cycle.add_argument("--waive", help="waivers JSON for print (default: waivers.json beside the model, when there is one)")
     cycle.add_argument("--load", action="append", default=[], help="for the stability check: x,y,z:N, or body@x,y,z:N; repeatable")
     cycle.add_argument("--sections", help="the planes of sections.png, like z=5,y=0,x=12.5 (default: the middle of each axis)")
     cycle.add_argument("--slice", action="store_true", help="print runs PrusaSlicer for grams and time")
@@ -4462,6 +4840,7 @@ def _parser() -> argparse.ArgumentParser:
     print_.add_argument("--min-wall", type=float, default=0.8, help="thinnest wall, mm (two 0.4 mm lines)")
     print_.add_argument("--min-gap", type=float, default=0.3, help="smallest gap between separate bodies, mm")
     print_.add_argument("--slice", action="store_true", help="run PrusaSlicer without supports for grams and time")
+    print_.add_argument("--waive", help="waivers.json: judgement calls kept with a reason (an overhang, a slicer warning); physical defects are never waived")
     print_.set_defaults(run=cmd_print)
 
     export = sub.add_parser("export", help="STEP (via CadQuery's kernel) and 3MF of the rendered bodies, each read back; a zip to deliver")
@@ -4580,6 +4959,38 @@ def _parser() -> argparse.ArgumentParser:
     belt.add_argument("--pitch", type=float, default=2.0, help="tooth or link pitch, mm (GT2: 2)")
     belt.add_argument("--even", action="store_true", help="a chain: an even number of links, without an offset link")
     belt.set_defaults(run=cmd_belt)
+
+    hardware = sub.add_parser("hardware", help="the OpenSCAD cut for a screw hole, insert, nut trap or counterbore, sized from fdm.md's table")
+    hardware.add_argument("size", help="M2, M2.5, M3, M4 or M5")
+    hardware.add_argument("--kind", choices=HARDWARE_KINDS, default="clearance")
+    hardware.add_argument("--axis", choices=("z", "x"), default="z", help="z: upright; x: along the bed, as a teardrop")
+    hardware.add_argument("--depth", type=float, default=10.0, help="the hole's length from its entry, mm (the module's default)")
+    hardware.add_argument("--name", help="the module's name (default like m3_clearance)")
+    hardware.set_defaults(run=cmd_hardware)
+
+    coupon = sub.add_parser("coupon", help="write and render fdm.md's fit-test coupon: three variants with 1, 2 and 3 notches")
+    coupon.add_argument("model", help="the coupon's .scad, written here, like /mnt/user-data/workspace/<design>/coupon.scad")
+    coupon.add_argument("--design", required=True, help="the coupon's own design folder")
+    coupon.add_argument("--hardware", help="M2 to M5, with --kind")
+    coupon.add_argument("--kind", choices=HARDWARE_KINDS, default="clearance")
+    coupon.add_argument("--peg", type=float, help="a printed peg's d, mm, with --gap; the peg is a second body")
+    coupon.add_argument("--gap", type=float, default=0.2, help="the peg's designed gap per side, mm")
+    coupon.add_argument("--step", type=float, help="between variants, mm (default 0.2 for hardware, 0.1 for a peg)")
+    coupon.add_argument("--axis", choices=("z", "x"), default="z", help="the hole's axis as the part prints it")
+    coupon.add_argument("--depth", type=float, default=5.0, help="an insert hole's depth: the insert's length + 1, mm")
+    coupon.set_defaults(run=cmd_coupon)
+
+    robust = sub.add_parser("robust", help="render each top-level size 10% either side and name the ones that break a render, a shell count or a pose")
+    robust.add_argument("model", help="model.scad, or a CadQuery model.py")
+    robust.add_argument("--design", required=True, help="the design folder; the trials go into studies/robust")
+    robust.add_argument("--params", help="comma-separated sizes to try (default: every top-level number, up to 12)")
+    robust.add_argument("--percent", type=float, default=10.0)
+    robust.add_argument("--poses", help="poses JSON, checked at every value")
+    robust.add_argument("--clearance", type=float, default=0.3)
+    robust.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file)")
+    robust.add_argument("-D", dest="define", action="append", default=[], help="name=value held for every trial, repeatable")
+    robust.add_argument("--timeout", type=int, default=600, help="seconds per body")
+    robust.set_defaults(run=cmd_robust)
     return parser
 
 

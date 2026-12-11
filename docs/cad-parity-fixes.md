@@ -124,7 +124,7 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | C6 | A sketch or photo can be attached to a design | A host hook and the page | Waits for the owner's decision |
 | H3 | Attachments | See C6 | Waits with C6 |
 | A7 | History search for design runs | Config, then a hook | Moved to item 69 (2026-12-08) |
-| E3 | Threads, gears and hardware | cadkit modules | Moved to item 77 (2026-12-08); threads and gears on to item 80's BOSL2 (2026-12-11) |
+| E3 | Threads, gears and hardware | cadkit modules | Landed: hardware and coupons in item 77, threads and gears in item 80's BOSL2 (2026-12-11) |
 
 ## Where item 79 stands (2026-12-09)
 
@@ -679,6 +679,10 @@ nothing for it.
 **Status (2026-12-11):** the owner allowed a library. Threads and gears moved on to roadmap
 item 80, which installs BOSL2 in the CAD image for OpenSCAD designs; item 77 keeps the
 hardware holes and the coupon.
+
+**Status (2026-12-11, later):** item 77 landed (`cadkit.py hardware`, `coupon`, `robust`,
+the attempt ledger and `waivers.json`; FORK.md §61), and item 80 landed with BOSL2. E3 is
+closed.
 
 **E4. One command for the check cycle.** *Checked.* Before a first version counts as
 checked the model runs 7 commands, writes 2 side files, makes 2 `view_image` calls and

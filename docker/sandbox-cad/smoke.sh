@@ -3,8 +3,9 @@
 #
 # Runs the cad-modeling skill's cadkit.py through its whole loop (render, check,
 # views, print --slice, export --step --3mf, testpiece, guide, export --zip,
-# study, compare, cycle, which runs render to print in one command, and the
-# geometry checks fit, stop, bores, belt and diff) on a
+# study, compare, cycle, which runs render to print in one command, the
+# geometry checks fit, stop, bores, belt and diff, and the generated parts
+# hardware, coupon and robust) on a
 # small two-body model, export on bodies made of several shells, and the
 # skill's worked example (references/example.md and its rounded tray, with the
 # CadQuery lid of references/cadquery.md), the BOSL2 gear pair of
@@ -171,6 +172,11 @@ run_step 0 "bores" bores "$design"
 run_step 0 "belt" belt --pulley 0,0,12.73 --pulley 60,0,12.73
 run_step 0 "render a pin drawn in the air" render model.scad --design /mnt/user-data/outputs/floating -D gap=3
 run_step 1 "check finds the pin floating" check /mnt/user-data/outputs/floating
+# The parts cadkit writes (roadmap item 77): a nut trap along the bed, its fit coupon, and the model's sizes at +-10%.
+run_step 0 "hardware: an M3 nut trap along the bed" hardware M3 --kind nut-trap --axis x
+run_step 0 "coupon: three M3 nut traps" coupon coupon.scad --design /mnt/user-data/outputs/coupon --hardware M3 --kind nut-trap
+run_step 0 "print the coupon" print /mnt/user-data/outputs/coupon
+run_step 0 "robust: gap and plate_t at +-10%" robust model.scad --design "$design" --params gap,plate_t --poses poses.json --clearance 0.3
 
 # The worked example, taken from the pages the agent reads: the model and poses
 # of example.md, cadquery.md's lid, which writes box/v1/lid-cq.step itself,
@@ -230,6 +236,8 @@ for file in model.scad plate.stl pin.stl assembly.glb report.json check.json \
   test/plate.stl test/pin.stl test/test.json test/report.json guide.pdf export.json \
   design-v1.zip pin.compare.json plate.compare.json \
   ../studies/gap/0.5/plate.stl ../studies/gap/0.4/pin.stl ../studies/gap/study.json ../studies/gap/compare.png \
+  ../studies/robust/robust.json ../studies/robust/plate_t_4/plate.stl \
+  ../../coupon/v1/coupon.stl ../../coupon/v1/print/print.json \
   ../../pieces/v1/pair.step ../../pieces/v1/captive.step ../../pieces/v1/pieces-v1.zip \
   ../../cycle/v1/check.json ../../cycle/v1/stability.json ../../cycle/v1/views/shaded.png ../../cycle/v1/print/print.json \
   ../../box/v1/lid.stl ../../box/v1/print/lid.stl ../../box/v1/check.json ../../box/v1/lid-cq.compare.json ../../box/v2/report.json \

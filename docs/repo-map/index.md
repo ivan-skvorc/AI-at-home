@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-11, level 1, "CAD checks that need more geometry: floating bodies, sealed voids, the first layer, fits, stops, bores, belts and diff (roadmap item 76)"
+Synced by change cycle: 2026-12-11, level 1, "CAD parts cadkit writes: hardware holes, fit coupons, a robustness pass, an attempt ledger and print waivers (roadmap item 77)"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

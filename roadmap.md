@@ -147,9 +147,10 @@ far each was checked, is in [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)
 
 Items **76** — CAD checks that need more geometry (floating bodies, sealed cavities, the
 first layer, coupled sweeps, loose fits and stops, bores, belt loops, poses that name the
-model's sizes) — and **80** — designs in OpenSCAD with BOSL2 or in CadQuery, picked on New
-design and labelled by colour — landed: see [FORK.md §61 and §58](./FORK.md). Their numbers
-stay retired like 12–15.
+model's sizes) — **77** — hardware holes and fit coupons cadkit writes, a robustness pass, an
+attempt ledger and waivers for judgement calls — and **80** — designs in OpenSCAD with BOSL2
+or in CadQuery, picked on New design and labelled by colour — landed: see
+[FORK.md §61 and §58](./FORK.md). Their numbers stay retired like 12–15.
 
 ---
 
@@ -230,9 +231,6 @@ Open items, one line each. The full orchestrator prompts follow.
 - **75. Local first, cloud on a failed check** — a delegation starts on a local model and
   moves to a cloud model only on a deterministic failure signal.
 
-- **77. CAD parts the tool writes for the model** — hardware holes and fit coupons as tested
-  OpenSCAD text, plus a robustness pass and an attempt ledger; threads and gears come from
-  item 80's BOSL2.
 - **78. CAD print and strength by tools that need new programs** — the parse pass inside
   render, per-body slicing with supports, loads across layers and an optional FEA.
 - **79. CAD fixes: a design run as good as the vendor's own chat app** — the run keeps its
@@ -281,10 +279,8 @@ delegation change, a listed handle's first use or eviction, and a reference capt
 outside a result's text (listed at once). The stock `ChatAnthropic` block still
 sends no `cache_control`, so only `ClaudeChatModel` gets explicit cache breakpoints.
 
-**Suggested order for 77–78** (from the 2026-12-05 CAD pass, FORK.md §61). 77 first,
-starting with the hardware generator, which removes the commonest miscount. 78 last: each
-part needs a new waiver or an image change. Every one lands as two pull requests, the
-waiver preapproval first.
+**78** (from the 2026-12-05 CAD pass, FORK.md §61): each part needs a new waiver or an
+image change, so each lands as two pull requests, the waiver preapproval first.
 
 **Suggested order for 79** (what is left after #191 to #204; see *Where item 79 stands*
 in [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)). The live checks first: of what is
@@ -2147,31 +2143,6 @@ retried once on the cloud model and its card names both; one that passes locally
 reaches the cloud.
 
 ---
-
-## 77. CAD parts the tool writes for the model
-
-**Goal** — Hardware features and fit coupons come from cadkit as tested OpenSCAD text the
-model pastes into its own file, instead of being derived by the model each time.
-
-**Why it fits** — The models get across-corners sizes and teardrops wrong in ways the
-checks catch only after a render. A generator moves the derivation into code that a test
-pins against `fdm.md` and `elements.md`. Threads and gears left this item on 2026-12-11:
-item 80 installs BOSL2 in the image, whose `threading.scad` and `gears.scad` an OpenSCAD
-design includes. The holes and coupons stay here, because their sizes are the fork's own
-print allowances, which BOSL2 does not know.
-
-**Depends on** — nothing shipped; the waiver order in §61.
-
-**Scope** — `cadkit.py hardware M3 --kind clearance|tap|insert|nut-trap|counterbore
---axis z|x` (a teardrop when the axis lies along the bed), with one table pinned equal to
-`fdm.md`'s; `cadkit.py coupon`, which writes and renders the fit-test coupon `fdm.md`
-describes (variants, notches, the part's orientation); a robustness pass that
-renders each parameter in the report's parameter table at plus and minus 10% and names the
-ones that break a render, a shell count or a check; and an attempt ledger that counts the
-same failing check across versions and says when to build the feature another way.
-
-**Done when** — every generated snippet renders, `check` proves a generated nut trap with
-its nut, and a test ties each table to its page.
 
 ## 78. CAD print and strength by tools that need new programs
 

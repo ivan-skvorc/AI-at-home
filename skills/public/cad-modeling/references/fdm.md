@@ -101,8 +101,8 @@ smallest gap you designed as `--clearance` to `check`, so a tighter one shows.
 ## A fit-test coupon
 
 Offer one when the part must fit real hardware or another part and its print
-takes more than about an hour: the coupon prints in about 10 minutes. Make it
-its own small design:
+takes more than about an hour: the coupon prints in about 10 minutes.
+`cadkit.py coupon` writes and renders it (`checks.md`) as its own small design:
 
 - a plate 1.5 mm thicker than its deepest feature, as small as they allow;
 - only the features the part depends on, each three times: the table value,

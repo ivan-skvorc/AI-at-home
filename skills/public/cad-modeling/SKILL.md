@@ -9,12 +9,9 @@ description: Use this skill when the user asks for a physical part, mechanism or
 
 You design the part as parametric OpenSCAD and prove it on the model before
 anyone prints it. `scripts/cadkit.py` does the mechanical work and the
-arithmetic inside the container: it renders every body to its own STL, measures
-the bodies against the requirements, checks them against each other in every
-pose, draws sections and a shaded render, checks the print layout and runs a
-slicer, works out loads, writes STEP and 3MF and reads each back, and makes a
-guide and a zip. You decide what to build, read every result, and fix what
-failed. Every version runs the same loop until every check passes or a check
+arithmetic inside the container: it renders, measures, checks every pose,
+draws, slices, works out loads and exports. You decide what to build, read
+every result, and fix what failed. Every version runs the same loop until every check passes or a check
 shows the idea cannot work:
 
 1. requirements, and the concept you pick;
@@ -89,6 +86,8 @@ draw gears, threads and rounded edges. In short:
   edit it in place; every render copies it into its version folder.
 - Include only BOSL2 (`references/bosl2.md`); `use` or `import` only files
   you wrote in this conversation.
+- For a screw hole, insert, nut trap or counterbore, paste the module
+  `cadkit.py hardware M3 --kind nut-trap --axis z` prints (`x` along the bed).
 - Parse it before every render, as `references/openscad.md` shows: every
   ERROR and WARNING line is a defect to fix first.
 
@@ -125,8 +124,8 @@ swing, and the paths for putting the parts together and taking them apart
 Every `CLASH` is a defect until you can name why it is not (listed under
 `ignore`). Read `tight` gaps against the fit you intended, `TIPS` as a stand
 that falls over and `FLOATING` as a part drawn in the air; add the user's load
-to `cycle` with `--load`. When one
-size decides between a clash and a fit, try several in one run:
+to `cycle` with `--load`. When one size decides between a clash and a fit, try
+several in one run:
 `cadkit.py study /mnt/user-data/workspace/<design>/model.scad --design
 /mnt/user-data/outputs/<design> --param r=8,10,12 --poses
 /mnt/user-data/workspace/<design>/poses.json`, then set the value it picks.
@@ -151,15 +150,19 @@ area, holes and centres). Without `view_image`, they are all you can see.
 
 ## Step 6: Print and strength
 
-Fix every `PROBLEM`, or tell the user why it stays. `--slice` on `cycle` adds
+Fix every `PROBLEM`, or keep a judgement call in `waivers.json` beside the
+model with its reason (`references/checks.md`). `--slice` on `cycle` adds
 the slicer's warnings, grams and time: use it on the version you deliver. For a
 body that prints badly, `cadkit.py orient /mnt/user-data/outputs/<design> --body
 <body>` ranks the ways down and prints the `place()` line for each. For a joint
 that matters,
 `cadkit.py testpiece /mnt/user-data/outputs/<design> --box x0,y0,z0,x1,y1,z1`
-cuts it out for a short print first. For each part that carries load, work the
-force, stress and safety factor with `cadkit.py calc beam --force 24.5 --length
-40 --rect 10,4` (and `snap`, `pin`, `flex`), as `references/strength.md` says.
+cuts it out for a short print first; a fit to real hardware gets a coupon:
+`cadkit.py coupon /mnt/user-data/workspace/<design>/coupon.scad --design
+/mnt/user-data/outputs/<design>-coupon --hardware M3 --kind clearance`. For
+each part that carries load, work the force, stress and safety factor with
+`cadkit.py calc beam --force 24.5 --length 40 --rect 10,4` (and `snap`, `pin`,
+`flex`), as `references/strength.md` says.
 
 ## Step 7: Fix and run the cycle again
 
@@ -167,14 +170,16 @@ Say the cause in one sentence and the volume change you expect, change that,
 and run `cycle` again. Keep a log: version, what changed, which check
 drove it. Keep every size in the top block, so a fix is one edit. Fix the
 geometry, never the check: add no `ignore` pair and loosen no flag unless a
-requirement sets the value, and say so. Count attempts per failing check: after
-the third version fails the same check, stop, show the line and the three
-changes, and ask. A real print the user reports outranks every model check:
-change the clearance it names and say so.
+requirement sets the value, and say so. On an `ATTEMPT 3` line, stop, show the
+line and the three changes, and ask. A real print the user reports outranks
+every model check: change the clearance it names and say so.
 
 ## Step 8: Deliver
 
-Write the assembly steps to `steps.md` beside the model, one step per paragraph.
+First, `cadkit.py robust /mnt/user-data/workspace/<design>/model.scad --design
+/mnt/user-data/outputs/<design>` tries each size 10% either side: tie each
+`FRAGILE` feature to the sizes it sits on. Write the assembly steps to
+`steps.md` beside the model, one step per paragraph.
 
 ```bash
 python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py guide /mnt/user-data/outputs/<design> --steps /mnt/user-data/workspace/<design>/steps.md

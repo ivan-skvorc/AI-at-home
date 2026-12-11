@@ -8655,6 +8655,68 @@ ratio, centre and steps; the pair cycles clean with its chamfers) and
 `smoke.sh` runs `fit`, `stop`, `bores`, `belt`, a floating pin and `diff` in the
 image.
 
+#### Parts cadkit writes, a robustness pass and an attempt ledger (roadmap item 77)
+
+**What.** cadkit writes the parts a model kept deriving by hand, tries a design's
+sizes either side, and counts a failure that repeats. The research findings on
+judgement calls and gear numbers (2026-12-11) are folded in:
+
+- `hardware M3 --kind clearance|tap|insert|nut-trap|counterbore --axis z|x`
+  prints one OpenSCAD module to subtract, sized from the table `bores` checks
+  against. Along the bed (`x`) a round hole is a teardrop with its point up and
+  a hexagon lies flat on top. A round hole is drawn wider by 1 / cos(180 / 48),
+  so its 48 flats keep the size.
+- `coupon` writes and renders `fdm.md`'s fit-test coupon: the table value and
+  one step either side (0.2 mm, 0.1 for a printed peg), marked by 1 to 3
+  notches, upright with bed chamfers or along the bed as the part prints. It
+  never overwrites a file it did not write.
+- `robust` renders the model as written, then each top-level plain number (up
+  to 12, or `--params`) at 10% either side, whole numbers by at least 1.
+  `FRAGILE` names a value that fails to render, opens a body, changes a shell
+  count or clashes in a pose, and the command exits 1; a model that fails as
+  written is refused.
+- `cycle` prints `ATTEMPT n` once the newest three versions or more fail the
+  same check: a clash, a floating body, a `SPEC FAIL`, or a print problem of
+  the same kind on the same body, matched with its measures removed.
+- `waivers.json` beside the model (`print --waive`) keeps a judgement call, an
+  overhang, ledge, bridge, thin wall, first layer or slicer note, with a reason
+  of three words or more. A part in mid-air, off the bed or fused to another,
+  and a clash, cannot be waived. A waiver that matches nothing prints a
+  `WAIVER` line and does not fail.
+- `bores` no longer names a ring under 1 mm long (a bed chamfer's) or a round
+  bore that is a table insert hole. A model line that sets several names
+  (`w = 40; h = 30;`) now reads as several names, for poses as well.
+- `elements.md` gains the contact ratio, 1.2 or more and 1.4 for a gear that
+  carries load (Machinery's Handbook).
+
+**Why these choices.** The holes come from the table `bores` checks against, so
+a pasted hole passes it. A coupon's smaller clearance variant is ISO's 3.4 mm as
+drawn, so `bores` names it there, as it should. The waiver list is the print
+problems a person can judge; matching nothing is a warning rather than a
+failure, so an old file does not block a model that was fixed. The ledger
+removes numbers before it compares, so an overhang that moved still counts as
+the same failure. The research's module 0.6 and backlash 0.15 to 0.25 are
+looser than `elements.md`'s measured m 1.5 and 0.1 to 0.2, so the page keeps
+its own.
+
+**What it costs.** `SKILL.md` names `hardware`, `coupon`, `robust`, the waivers
+and the `ATTEMPT` stop in steps 2 and 6 to 8. It grows from 11,156 to 11,489
+bytes, about 85 tokens on every CAD conversation, and its cap rose to 11.5 KiB.
+`checks.md` grew from 20.8 to 23.8 KB, read on demand, and no design brief
+changed. cadkit added no `subprocess` call. The `print` hook keeps its line
+count, so the four waived lines stay at 427, 509, 977 and 3649, and the change
+followed the waiver order above.
+
+Pinned by `tests/skills/test_cad_generated_parts.py`. Offline, it covers each
+kind's sizes, the teardrop and the flat hexagon, the refusals, robust's values,
+the ledger and the waivers. End to end, every kind and axis cuts a block as one
+closed shell. `check` proves a nut trap with its nut, and each coupon prints
+without supports. `robust` passes, finds a fragile boss and refuses a broken
+model, and `cycle` prints its ledger and reads its waivers.
+`test_cad_elements.py` recomputes the contact ratio, and `test_cad_modeling.py`
+covers the cap and the command set. `smoke.sh` runs `hardware`, `coupon` with
+its print and `robust` in the image.
+
 ### 62. Design runs as good as the vendor's app (roadmap item 79)
 
 **Why.** The owner's report (2026-12-08): a fairly complex part asked for in
