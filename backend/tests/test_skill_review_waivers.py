@@ -115,12 +115,13 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
     lines = [("scripts/cadkit.py", 427), ("scripts/cadkit.py", 509), ("scripts/cadkit.py", 977), ("scripts/cadkit.py", 3649)]
     assert [(waiver.path, waiver.line) for waiver in cad] == lines
     assert [waiver.file_sha256 for waiver in cad] == ["sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4"] * 3 + ["sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772"]
-    # Roadmap item 76's geometry checks keep every call on its line, so all four waivers preapprove that file.
-    assert cad[3].preapproved_file_sha256s == ("sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028",)
+    # Roadmap items 76 and 77 keep every call on its line, so all four waivers preapprove those files.
+    assert cad[3].preapproved_file_sha256s == ("sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028", "sha256:6aca7d3bf3eef9d6e625a0f2c0a7e049aed499c7294f9ebd0c47d5a0cdeb9b19")
     cad = cad[:3]
     # Each cadkit pass (FORK.md §61) is preapproved here, before the pull request that changes the file:
     # the shared skill pass, then holes, gaps and reference bodies, then roadmap item 79's
-    # depth-buffered views and `cycle` command, then roadmap item 80's CadQuery designs, then item 76's checks.
+    # depth-buffered views and `cycle` command, then roadmap item 80's CadQuery designs, then item 76's checks,
+    # then item 77's generated parts.
     assert all(
         waiver.preapproved_file_sha256s
         == (
@@ -129,6 +130,7 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
             "sha256:8764212122254b904f68bb98993e1ea4d702bc7554aa355573362302334576d5",
             "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772",
             "sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028",
+            "sha256:6aca7d3bf3eef9d6e625a0f2c0a7e049aed499c7294f9ebd0c47d5a0cdeb9b19",
         )
         for waiver in cad
     )
