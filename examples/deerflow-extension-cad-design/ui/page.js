@@ -127,6 +127,14 @@ const button = (label, onClick, className) => {
   node.addEventListener("click", onClick);
   return node;
 };
+/** The languages New design offers; each design keeps the one it was made in. */
+const LANGUAGES = ["openscad", "cadquery"];
+/** A design's language: a design from before the choice has none and is OpenSCAD. */
+const languageOf = (design) =>
+  design?.language === "cadquery" ? "cadquery" : "openscad";
+/** The working file each version of the design holds, as cadkit copies it. */
+const workingFileOf = (design) =>
+  languageOf(design) === "cadquery" ? "model.py" : "model.scad";
 const storage = {
   get(key) {
     try {
@@ -260,7 +268,51 @@ export function mountPage(root, context) {
   };
   const libraryToggle = viewToggle("library", text.library);
   const trashToggle = viewToggle("trash", text.trash);
-  const newButton = button(text.newDesign, () => createDesign(), "primary");
+  const newButton = button(
+    text.newDesign,
+    () => showLanguages(languagePicker.hidden),
+    "primary",
+  );
+  // A label with the language's name on its colour, so it reads without the colour too.
+  const languageTag = (design) => {
+    const language = languageOf(design);
+    const name = text.languages[language];
+    const tag = element("span", `lang ${language}`, name);
+    tag.title = text.languageOf(name);
+    return tag;
+  };
+  // New design asks for the language first: picked once, fixed for the design's life.
+  const languagePicker = element("div", "picker");
+  languagePicker.id = "cad-language-picker";
+  languagePicker.hidden = true;
+  languagePicker.setAttribute("role", "group");
+  languagePicker.setAttribute("aria-label", text.pickLanguage);
+  newButton.setAttribute("aria-expanded", "false");
+  newButton.setAttribute("aria-controls", languagePicker.id);
+  const languageChoices = LANGUAGES.map((language) => {
+    const choice = button("", () => createDesign(language), "choice");
+    choice.dataset.language = language;
+    choice.append(
+      languageTag({ language }),
+      element("span", "help", text.languageHelp[language]),
+    );
+    return choice;
+  });
+  languagePicker.append(
+    element("span", "label muted", text.pickLanguage),
+    ...languageChoices,
+    button(text.cancel, () => showLanguages(false)),
+  );
+  languagePicker.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    showLanguages(false);
+    newButton.focus();
+  });
+  function showLanguages(open) {
+    languagePicker.hidden = !open;
+    newButton.setAttribute("aria-expanded", String(open));
+    if (open) languageChoices[0].focus();
+  }
   listBar.append(
     listTitle,
     element("span", "grow"),
@@ -351,13 +403,21 @@ export function mountPage(root, context) {
   });
 
   const list = element("ul", "list");
-  listView.append(listBar, listBanner, listNotice, libraryBar, list);
+  listView.append(
+    listBar,
+    languagePicker,
+    listBanner,
+    listNotice,
+    libraryBar,
+    list,
+  );
 
   const designView = element("div", "design");
   designView.hidden = true;
   const designBar = element("header", "bar");
   const back = button(`← ${text.backToDesigns}`, () => closeDesign());
   const title = element("h1");
+  const designLanguage = element("span", "lang");
   const renameButton = button(text.rename, () => renameDesign(S.design, title));
   // The design's detailed log: every model call of its runs, recorded in full for the Library.
   const detailButton = button(text.detailed, () => toggleDetailed());
@@ -378,6 +438,7 @@ export function mountPage(root, context) {
   designBar.append(
     back,
     title,
+    designLanguage,
     renameButton,
     element("span", "grow"),
     detailButton,
@@ -797,7 +858,7 @@ export function mountPage(root, context) {
           ? element("span", "thumb")
           : null;
       thumb?.setAttribute("aria-hidden", "true");
-      const shown = [thumb, name, meta].filter(Boolean);
+      const shown = [thumb, name, languageTag(design), meta].filter(Boolean);
       const actions = element("div", "actions");
       if (trash) {
         card.append(...shown);
@@ -919,7 +980,8 @@ export function mountPage(root, context) {
             ? text.logOnNoRuns
             : text.noLog,
       );
-      card.append(pick, meta, stats);
+      // Outside the label, which names the box with the title alone.
+      card.append(pick, languageTag(design), meta, stats);
       // Its calls are counted but no longer stored: the export would miss them.
       if (design.full === true)
         card.append(element("span", "meta stats error", text.logFull));
@@ -1361,19 +1423,21 @@ export function mountPage(root, context) {
     input.addEventListener("blur", () => finish(true));
   }
 
-  async function createDesign() {
-    newButton.disabled = true;
+  async function createDesign(language) {
+    const controls = [newButton, ...languageChoices];
+    for (const node of controls) node.disabled = true;
     try {
       // The new design starts from the last choice; the server stores it as the design's.
-      const { design } = await call(
-        "create_design",
-        lastChoice ? { choice: lastChoice } : {},
-      );
+      const { design } = await call("create_design", {
+        ...(lastChoice ? { choice: lastChoice } : {}),
+        language,
+      });
+      showLanguages(false);
       if (design?.id) await openDesign(design.id);
     } catch (error) {
       failNotice(listNotice, error);
     } finally {
-      newButton.disabled = false;
+      for (const node of controls) node.disabled = false;
     }
   }
 
@@ -1516,6 +1580,10 @@ export function mountPage(root, context) {
     models.clear();
     reads.clear();
     title.textContent = S.design.title || text.untitled;
+    const language = languageOf(S.design);
+    designLanguage.className = `lang ${language}`;
+    designLanguage.textContent = text.languages[language];
+    designLanguage.title = text.languageOf(text.languages[language]);
     usage?.setThread(
       ID.test(S.design.thread_id ?? "") ? S.design.thread_id : null,
     );
@@ -1972,7 +2040,9 @@ export function mountPage(root, context) {
           ),
         );
       if (summary.warnings.length) {
-        render.append(element("p", "", c.warnings));
+        render.append(
+          element("p", "", c.warnings(text.languages[languageOf(S.design)])),
+        );
         render.append(bullets(summary.warnings));
       }
       if (summary.echo)
@@ -2040,15 +2110,16 @@ export function mountPage(root, context) {
   let codeKey = null;
   async function renderCode() {
     const loaded = S.loaded;
-    const entry = loaded?.top.get("model.scad");
+    const file = workingFileOf(S.design);
+    const entry = loaded?.top.get(file);
     if (!entry) {
       codeKey = null;
-      codeBox.textContent = loaded ? text.noCode : "";
+      codeBox.textContent = loaded ? text.noCode(file) : "";
       return;
     }
     if (typeof entry.size === "number" && entry.size > MAX_SOURCE_BYTES) {
       codeKey = null;
-      codeBox.textContent = text.codeTooLarge;
+      codeBox.textContent = text.codeTooLarge(file);
       return;
     }
     const key = fileKey(entry);
@@ -2067,7 +2138,7 @@ export function mountPage(root, context) {
     }
     if (codeKey !== key) return;
     if (source === null) codeKey = null;
-    codeBox.textContent = source ?? text.codeTooLarge;
+    codeBox.textContent = source ?? text.codeTooLarge(file);
   }
 
   function renderFiles() {
@@ -2371,7 +2442,13 @@ export function mountPage(root, context) {
     }
     if (S.note) live.push(element("div", "working note", S.note));
     if (!historyBox.childElementCount && !live.length)
-      live.push(element("p", "muted", text.noMessages));
+      live.push(
+        element(
+          "p",
+          "muted",
+          text.noMessages(text.languages[languageOf(S.design)]),
+        ),
+      );
     liveBox.replaceChildren(...live);
   }
 

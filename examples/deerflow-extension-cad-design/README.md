@@ -25,7 +25,8 @@ each version's bodies in 3D, its view images, its checks and its files.
   and start runs; cadkit runs in the design thread's own container.
 - **Versions are folders.** A design's thread always works in
   `/mnt/user-data/outputs/design`: the model edits
-  `/mnt/user-data/workspace/design/model.scad` in place, and every
+  `/mnt/user-data/workspace/design/model.scad` (`model.py` in a CadQuery
+  design) in place, and every
   `cadkit.py cycle --design /mnt/user-data/outputs/design` writes the next
   `v<N>/` (the `.scad`, one STL per body, `assembly.glb`, `report.json` and
   `print/`) and runs `spec`, `check`, `views` and `print` on it, which add
@@ -34,6 +35,12 @@ each version's bodies in 3D, its view images, its checks and its files.
   thread file routes (`context.threadFiles`, outputs only, owner-checked,
   usable while a run streams), shows the newest by default, and lists them again
   on each tool result and when the run settles.
+- **Each design has a language.** New design asks for OpenSCAD (with BOSL2:
+  fast renders, meshes) or CadQuery (true fillets and an editable STEP, slower
+  renders), and the design keeps it for life, in the `design_languages` table.
+  Cards, Library rows and the open design's bar label it with its name on its
+  colour (amber OpenSCAD, blue CadQuery); the brief names the language and its
+  working file. Designs from before the choice are OpenSCAD.
 - **The list shows each design's newest render.** Each card shows the shaded
   render of the newest version that has one (`views/shaded.png`, else the
   first posed `shaded-<pose>.png`; the last three versions are tried), cropped
@@ -45,11 +52,11 @@ each version's bodies in 3D, its view images, its checks and its files.
 - **The tabs.** Preview draws every body of the selected version in its own
   colour, each with a show/hide switch; Views shows the PNGs; Checks summarises
   `report.json`, `check.json` and `print/print.json`; Code shows the version's
-  `model.scad` read-only; Files links every file for download.
+  `model.scad` or `model.py` read-only; Files links every file for download.
 - **A run that made no version says so in the preview pane.** Once a run has
   ended (one the page started, one it followed again after a reload, or the
   design's `last_run` when it is opened), the page checks whether the newest
-  version's `model.scad` was written since the run's `started_at`; cadkit
+  version's `model.scad` (or `model.py`) was written since the run's `started_at`; cadkit
   copies it into each new folder first. When it was not, a banner above the
   tabs (also in the phone's Preview pane) says that nothing was rendered into
   `/mnt/user-data/outputs/design` and the preview still shows the version on

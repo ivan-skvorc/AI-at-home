@@ -61,6 +61,16 @@ async function setup(
   return backend;
 }
 
+/** The language picker New design opens: a design's language is fixed at creation. */
+const picker = (page: Page) =>
+  page.getByRole("group", { name: "Write the new design in" });
+/** New design, written in `language` (its button's name starts with the language's label). */
+async function newDesign(page: Page, language = "OpenSCAD") {
+  await page.getByRole("button", { name: "New design" }).click();
+  await picker(page)
+    .getByRole("button", { name: new RegExp(`^${language} `) })
+    .click();
+}
 const prompt = (page: Page) =>
   page.getByRole("textbox", { name: /Describe the part/ });
 const send = (page: Page) =>
@@ -121,7 +131,7 @@ test("a prompt streams the run and the preview shows the new version's bodies, v
     page.getByText("make sandbox-enable MODE=container"),
   ).toHaveCount(0);
 
-  await page.getByRole("button", { name: "New design" }).click();
+  await newDesign(page);
   await expect(
     page.getByText("Untitled design", { exact: true }),
   ).toBeVisible();
@@ -225,6 +235,77 @@ test("a prompt streams the run and the preview shows the new version's bodies, v
   );
   await expect(
     page.getByRole("link", { name: "Download report.json" }),
+  ).toBeVisible();
+});
+
+test("New design asks for the language, and each card, Library row and the design's bar label it in its own colour", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  await backend.seed("Bracket", 1);
+  await page.goto(pageURL);
+
+  // The picker opens on New design with the first language focused; Escape closes it.
+  const newButton = page.getByRole("button", { name: "New design" });
+  await expect(picker(page)).toBeHidden();
+  await newButton.click();
+  await expect(newButton).toHaveAttribute("aria-expanded", "true");
+  const openscad = picker(page).getByRole("button", { name: /^OpenSCAD / });
+  await expect(openscad).toBeFocused();
+  await expect(openscad).toContainText("OpenSCAD with BOSL2");
+  await expect(
+    picker(page).getByRole("button", { name: /^CadQuery / }),
+  ).toContainText("an editable STEP");
+  await page.keyboard.press("Escape");
+  await expect(picker(page)).toBeHidden();
+  await expect(newButton).toHaveAttribute("aria-expanded", "false");
+  await expect(newButton).toBeFocused();
+  expect(backend.calledWith("create_design")).toHaveLength(0);
+
+  // A CadQuery design: the server stores the language and the bar shows it.
+  await newDesign(page, "CadQuery");
+  expect(backend.calledWith("create_design")[0]!.payload).toMatchObject({
+    language: "cadquery",
+  });
+  const barLabel = page.locator(".design .bar .lang");
+  await expect(barLabel).toHaveText("CadQuery");
+  await expect(barLabel).toHaveAttribute("title", "Written in CadQuery");
+  await expect(
+    page.getByText(
+      /^Describe a part to start\. The model writes it in CadQuery,/,
+    ),
+  ).toBeVisible();
+  await expect(picker(page)).toBeHidden();
+
+  // Its first version's Code tab shows model.py, the file a CadQuery run writes.
+  const design = [...backend.designs.values()].find(
+    (d) => d.language === "cadquery",
+  )!;
+  await backend.writeVersion(design);
+  await page.getByRole("button", { name: "← Designs" }).click();
+  await card(page, "Untitled design").getByRole("button").first().click();
+  await tab(page, "Code").click();
+  await expect(page.getByLabel("Code", { exact: true })).toContainText(
+    "import cadquery as cq",
+  );
+
+  // Back on the list each card names its language, each on its own colour.
+  await page.getByRole("button", { name: "← Designs" }).click();
+  const tagOf = (title: string) => card(page, title).locator(".lang");
+  await expect(tagOf("Untitled design")).toHaveText("CadQuery");
+  await expect(tagOf("Bracket")).toHaveText("OpenSCAD");
+  const colour = (tag: Locator) =>
+    tag.evaluate((node) => getComputedStyle(node).borderTopColor);
+  expect(await colour(tagOf("Bracket"))).not.toBe(
+    await colour(tagOf("Untitled design")),
+  );
+
+  // The Library labels its rows too, outside the label that names each box.
+  await page.getByRole("button", { name: "Library" }).click();
+  await expect(tagOf("Bracket")).toHaveText("OpenSCAD");
+  await expect(tagOf("Untitled design")).toHaveText("CadQuery");
+  await expect(
+    page.getByRole("checkbox", { name: "Bracket", exact: true }),
   ).toBeVisible();
 });
 
@@ -431,7 +512,7 @@ test("a turn that makes no version says so, and the next one shows it", async ({
   // A long bash output the host saved for the model to read back: not a file the run made.
   backend.extraFiles = ["/mnt/user-data/outputs/.tool-results/bash-3f9a1c.txt"];
   await page.goto(pageURL);
-  await page.getByRole("button", { name: "New design" }).click();
+  await newDesign(page);
 
   await prompt(page).fill("A plate with two holes");
   await send(page);
@@ -467,7 +548,7 @@ test("a run that asks a question shows it open as the assistant's question and s
   const backend = await setup(page, 1440);
   backend.ask = true;
   await page.goto(pageURL);
-  await page.getByRole("button", { name: "New design" }).click();
+  await newDesign(page);
 
   await prompt(page).fill("A plate with two holes");
   await send(page);
@@ -515,7 +596,7 @@ test("a run that renders into another folder says so in the preview pane, on a p
   backend.renderInto = STAND;
   backend.extraFiles = [`${STAND}.zip`];
   await page.goto(pageURL);
-  await page.getByRole("button", { name: "New design" }).click();
+  await newDesign(page);
 
   await prompt(page).fill("A phone stand");
   await send(page);
@@ -554,7 +635,7 @@ test("a run followed again after a reload says it made no version when it ends",
   const backend = await setup(page, 1440);
   backend.renderInto = STAND;
   await page.goto(pageURL);
-  await page.getByRole("button", { name: "New design" }).click();
+  await newDesign(page);
   backend.holdRun = true;
   await prompt(page).fill("A phone stand");
   await send(page);
@@ -641,7 +722,7 @@ test("a run the step limit stopped keeps its version and says why, in the host's
   backend.stopReason = "recursion_capped";
   backend.endError = STEP_LIMIT;
   await page.goto(pageURL);
-  await page.getByRole("button", { name: "New design" }).click();
+  await newDesign(page);
   await prompt(page).fill("A plate with a peg");
   await send(page);
   await expect(prompt(page)).toBeEnabled();
@@ -704,7 +785,7 @@ test("a run that rendered without present_files ends as a success, not as a fail
   // says success.
   const backend = await setup(page, 1440);
   await page.goto(pageURL);
-  await page.getByRole("button", { name: "New design" }).click();
+  await newDesign(page);
   await prompt(page).fill("A plate with a peg");
   await send(page);
   await expect(prompt(page)).toBeEnabled();
@@ -730,7 +811,7 @@ test("a version whose render was cut short says it stopped once the run has ende
   // The command's time limit killed cadkit after it copied model.scad.
   backend.partial = true;
   await page.goto(pageURL);
-  await page.getByRole("button", { name: "New design" }).click();
+  await newDesign(page);
   backend.holdRun = true;
   await prompt(page).fill("A plate");
   await send(page);
@@ -764,7 +845,7 @@ test("a failed run_status while the run works is asked again, not taken for the 
 }) => {
   const backend = await setup(page, 1440);
   await page.goto(pageURL);
-  await page.getByRole("button", { name: "New design" }).click();
+  await newDesign(page);
   backend.holdRun = true;
   backend.failStatus = 2;
   await prompt(page).fill("A plate with a peg");
@@ -899,7 +980,7 @@ test("run_status answering for another account ends following the run and asks f
 }) => {
   await setup(page, 1440);
   await page.goto(pageURL);
-  await page.getByRole("button", { name: "New design" }).click();
+  await newDesign(page);
   // The plugin route's answer once another account signed in on this browser.
   let asked = 0;
   await page.route("**/api/plugins/cad-design/actions/run_status", (route) => {
@@ -1100,10 +1181,11 @@ test("each design keeps its own model, a new design starts from the last choice,
 
   // A new design starts from the last choice, Beta's, and the server keeps it.
   await page.getByRole("button", { name: "← Designs" }).click();
-  await page.getByRole("button", { name: "New design" }).click();
+  await newDesign(page);
   await expect(page.getByText(/^No version yet/)).toBeVisible();
   expect(backend.calledWith("create_design")[0]!.payload).toMatchObject({
     choice: { model_name: "smart-model", mode: "ultra" },
+    language: "openscad",
   });
   await expect(controls.getByText("Smart Model")).toBeVisible();
   await expect(

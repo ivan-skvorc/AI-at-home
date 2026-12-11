@@ -96,12 +96,13 @@ export function runEndedLines(
 
 /**
  * Whether the run that started at `startedAt` made a version: "made" when the
- * newest version folder's model.scad (else its report.json) was written since,
+ * newest version folder's working file (model.scad, or a CadQuery design's
+ * model.py; else its report.json) was written since,
  * "none" when it was not or there is no version, null while a run is active or
  * when a time is unknown. `newestEntries` is that folder's listing, null when
  * the design has no version.
  *
- * cadkit render copies model.scad into the new folder before anything else,
+ * cadkit render copies the working file into the new folder before anything else,
  * with a fresh time, so every version a run made has one. The folder's own
  * time says nothing: it moves whenever check, views, print or export add a
  * file to an older version.
@@ -115,7 +116,8 @@ export function lastRunOutcome({
   const start = timeOf(startedAt);
   if (start === null) return null;
   const files = filesByName(newestEntries ?? []);
-  const marker = files.get("model.scad") ?? files.get("report.json");
+  const marker =
+    files.get("model.scad") ?? files.get("model.py") ?? files.get("report.json");
   if (!marker) return "none";
   const written = timeOf(marker.modified_at);
   if (written === null) return null;

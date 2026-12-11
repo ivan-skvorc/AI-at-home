@@ -23,8 +23,11 @@ cd ../frontend && pnpm exec playwright test cad-design
   commands, and the middleware gives the model the setup line, because a `bash`
   tool alone may be host bash or the one external container every thread shares.
 - **The version folders are the versions.** The store keeps designs, each
-  design's last run choice and its last run, in the added `design_choices` and
-  `design_runs` tables. Files from the first release also hold a `versions`
+  design's last run choice, its last run and its language, in the added
+  `design_choices`, `design_runs` and `design_languages` tables. A design
+  without a language row is OpenSCAD, so older files read unchanged; the
+  language is fixed at creation because the brief, the working file and every
+  version follow it. Files from the first release also hold a `versions`
   table and a `head_version_id` column; they must keep opening
   (`tests/test_store.py`), so never alter or drop the first release's objects,
   and add tables beside them. The detailed log has its own `traces.sqlite`,
@@ -48,7 +51,7 @@ cd ../frontend && pnpm exec playwright test cad-design
   computed from the filtered rows. The Library's files are built in the
   browser from `export_run` records; the backend serves no file.
 - **Whether a run made a version is read from the files** (`ui/outcomes.js`):
-  the newest `v<N>/model.scad` written at or after `last_run.started_at`, never
+  the newest `v<N>/model.scad` (or `model.py`) written at or after `last_run.started_at`, never
   the folder's own time, which check, views, print and export move on older
   versions. The banner comes from `get_design.last_run` and `run_status`, not
   page memory, so a reload or a reopen shows it; keep it for failed runs, and

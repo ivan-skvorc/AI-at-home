@@ -111,6 +111,21 @@ test("a run made a version when the newest version's model.scad was written sinc
     lastRunOutcome({ newestEntries: version(BEFORE), startedAt: STARTED }),
     "none",
   );
+  // A CadQuery design's version holds model.py, which cadkit copies first as it does model.scad.
+  assert.equal(
+    lastRunOutcome({
+      newestEntries: version(AFTER, "model.py"),
+      startedAt: STARTED,
+    }),
+    "made",
+  );
+  assert.equal(
+    lastRunOutcome({
+      newestEntries: version(BEFORE, "model.py"),
+      startedAt: STARTED,
+    }),
+    "none",
+  );
   // report.json stands in for a folder without model.scad.
   assert.equal(
     lastRunOutcome({

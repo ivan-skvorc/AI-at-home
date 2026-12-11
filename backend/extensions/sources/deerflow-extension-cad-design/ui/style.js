@@ -40,6 +40,14 @@ a{color:var(--primary)}
 .card .open:focus-visible{outline:2px solid var(--ring)}
 .card .name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card .meta{font-size:12px;color:var(--muted-foreground)}
+.lang{--lang:#3B82C4;align-self:flex-start;font-size:11px;font-weight:600;line-height:18px;padding:0 7px;border-radius:999px;border:1px solid var(--lang);background:color-mix(in oklch,var(--lang) 22%,var(--background));color:var(--foreground);white-space:nowrap}
+.lang.openscad{--lang:#D9A400}
+.lang.cadquery{--lang:#3B82C4}
+.bar .lang{align-self:center}
+.picker{display:flex;align-items:stretch;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.picker .choice{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;max-width:340px;padding:8px 10px}
+.picker .choice .help{font-size:12px;color:var(--muted-foreground);white-space:normal}
+.picker .label{align-self:center}
 .card .actions{display:flex;gap:6px;flex-wrap:wrap}
 /* The list thumbnail shows the top-left quarter of the newest shaded render:
    cadkit.py _shaded draws iso, front, right and top on a 2x2 grid of a

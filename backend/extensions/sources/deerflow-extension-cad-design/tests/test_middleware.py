@@ -15,7 +15,7 @@ from langchain.agents.middleware.types import ModelRequest
 from langchain_core.messages import SystemMessage
 
 from deerflow_extension_cad_design.middleware import Contributor, DesignMode
-from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER
+from deerflow_extension_cad_design.notes import CADQUERY_BRIEF, DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER
 from deerflow_extension_cad_design.store import Store
 from deerflow_extension_cad_design.trace_middleware import DesignTrace
 
@@ -171,6 +171,28 @@ def test_the_brief_names_the_fixed_paths_and_stays_short():
     # design runs dropped plan mode at the same time, which saves far more than this costs.
     # backend/tests/test_context_fit_critical.py measures the whole request.
     assert len(DESIGN_BRIEF) + len(NO_CONTAINER) <= 1470
+
+
+def test_a_cadquery_design_gets_its_own_brief_through_the_host_wrapper(tmp_path):
+    store = Store(tmp_path / "d.sqlite")
+    store.create_design("alice", DESIGN, "Gears", "thread-1", language="cadquery")
+    middleware, diagnostics = wrapped(store, container=True)
+    assert run(middleware, request(flagged())).system_message.content == "BASE\n\n" + CADQUERY_BRIEF
+    assert run(middleware, request(flagged(), tools=(OTHER_TOOL,))).system_message.content == "BASE\n\n" + CADQUERY_BRIEF + "\n\n" + NO_CONTAINER
+    assert not diagnostics
+
+
+def test_the_cadquery_brief_is_the_openscad_brief_with_its_working_file_and_one_line():
+    """The OpenSCAD brief stays byte for byte (item 69's standard); the CadQuery one differs only where it must."""
+    command = "cadkit.py cycle /mnt/user-data/workspace/design/model.py --design /mnt/user-data/outputs/design"
+    assert command in CADQUERY_BRIEF and "model.scad" not in CADQUERY_BRIEF
+    assert "/mnt/skills/public/cad-modeling/references/cadquery.md" in CADQUERY_BRIEF and "never OpenSCAD" in CADQUERY_BRIEF
+    added = [line for line in CADQUERY_BRIEF.splitlines() if line not in DESIGN_BRIEF.replace("model.scad", "model.py").splitlines()]
+    assert len(added) == 1 and added[0].startswith("This design is written in CadQuery")
+    # The one line costs about 30 tokens on a CadQuery design run; test_context_fit_critical.py measures the request.
+    assert len(CADQUERY_BRIEF) - len(DESIGN_BRIEF) <= 125
+    # SKILL.md's step 2 writes OpenSCAD unless the brief names CadQuery (tests/skills/test_cad_modeling.py).
+    assert "CadQuery" not in DESIGN_BRIEF
 
 
 def test_the_brief_leaves_no_other_folder_to_render_into():

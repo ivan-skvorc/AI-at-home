@@ -48,6 +48,14 @@ const matching = (n) =>
 const EN = {
   designs: "Designs",
   newDesign: "New design",
+  // A design's language, picked on New design and fixed for its life.
+  pickLanguage: "Write the new design in",
+  languages: { openscad: "OpenSCAD", cadquery: "CadQuery" },
+  languageHelp: {
+    openscad: "OpenSCAD with BOSL2: renders fast and makes meshes.",
+    cadquery: "CadQuery: true fillets and an editable STEP; renders slower.",
+  },
+  languageOf: (name) => `Written in ${name}`,
   untitled: "Untitled design",
   trash: "Trash",
   library: "Library",
@@ -134,8 +142,8 @@ const EN = {
   asks: "The assistant asks",
   toolResult: (name) => `${name || "tool"} result`,
   working: "Working…",
-  noMessages:
-    "Describe a part to start. The model writes it in OpenSCAD, renders and checks each version in this design's container, and the preview shows the newest one.",
+  noMessages: (name) =>
+    `Describe a part to start. The model writes it in ${name}, renders and checks each version in this design's container, and the preview shows the newest one.`,
   resize: "Resize panes",
   tabs: {
     prompt: "Prompt",
@@ -182,7 +190,7 @@ const EN = {
     collisions: "Collisions",
     print: "Print",
     seconds: (s) => `Rendered in ${s} s.`,
-    warnings: "OpenSCAD warnings",
+    warnings: (name) => `${name} warnings`,
     echo: (n) => `${n} echo lines in report.json.`,
     asModelled: "Overlaps as modelled",
     noOverlap: "No overlap between the bodies as modelled.",
@@ -203,8 +211,9 @@ const EN = {
     sliced: (grams, time, settings) =>
       `${grams ?? "?"} g, ${time ?? "?"}${settings ? ` (${settings})` : ""}`,
   },
-  noCode: "This version has no model.scad.",
-  codeTooLarge: "model.scad is too large to show here; download it from Files.",
+  noCode: (file) => `This version has no ${file}.`,
+  codeTooLarge: (file) =>
+    `${file} is too large to show here; download it from Files.`,
   noFiles: "No files yet.",
   download: (name) => `Download ${name}`,
   noNewVersion:
@@ -269,6 +278,12 @@ const ZH = {
   ...EN,
   designs: "设计",
   newDesign: "新建设计",
+  pickLanguage: "新设计使用的语言",
+  languageHelp: {
+    openscad: "OpenSCAD 与 BOSL2：渲染快，生成网格。",
+    cadquery: "CadQuery：真正的圆角和可编辑的 STEP；渲染较慢。",
+  },
+  languageOf: (name) => `使用 ${name} 编写`,
   untitled: "未命名设计",
   trash: "回收站",
   library: "资料库",
@@ -351,8 +366,8 @@ const ZH = {
   asks: "助手提问",
   toolResult: (name) => `${name || "工具"} 结果`,
   working: "处理中…",
-  noMessages:
-    "描述一个零件即可开始。模型用 OpenSCAD 编写，在此设计的容器中渲染并检查每个版本，预览显示最新版本。",
+  noMessages: (name) =>
+    `描述一个零件即可开始。模型用 ${name} 编写，在此设计的容器中渲染并检查每个版本，预览显示最新版本。`,
   resize: "调整窗格大小",
   tabs: {
     prompt: "对话",
@@ -395,7 +410,7 @@ const ZH = {
     collisions: "碰撞",
     print: "打印",
     seconds: (s) => `渲染用时 ${s} 秒。`,
-    warnings: "OpenSCAD 警告",
+    warnings: (name) => `${name} 警告`,
     echo: (n) => `report.json 中有 ${n} 行 echo 输出。`,
     asModelled: "建模状态下的重叠",
     noOverlap: "建模状态下各部件之间没有重叠。",
@@ -410,8 +425,8 @@ const ZH = {
     problems: "问题",
     slicer: "切片",
   },
-  noCode: "此版本没有 model.scad。",
-  codeTooLarge: "model.scad 太大，无法在此显示；请从“文件”下载。",
+  noCode: (file) => `此版本没有 ${file}。`,
+  codeTooLarge: (file) => `${file} 太大，无法在此显示；请从“文件”下载。`,
   noFiles: "还没有文件。",
   download: (name) => `下载 ${name}`,
   noNewVersion: "模型这次回答没有生成新版本，所以预览没有变化。",

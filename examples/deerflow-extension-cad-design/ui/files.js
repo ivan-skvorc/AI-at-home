@@ -24,7 +24,7 @@ export const PALETTE = [
 ];
 /** report.json, check.json and print.json are read up to this size. */
 export const MAX_JSON_BYTES = 1024 * 1024;
-/** model.scad is shown up to this size; a larger file is a download. */
+/** The working file (model.scad or model.py) is shown up to this size; a larger file is a download. */
 export const MAX_SOURCE_BYTES = 512 * 1024;
 export const MAX_BODIES = 64;
 export const MAX_LINES = 20;

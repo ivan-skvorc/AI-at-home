@@ -11,6 +11,14 @@ NAMESPACE = "cad-design"
 FOLDER = "/mnt/user-data/outputs/design"
 #: The working file the model edits in place; every render copies it into its version.
 WORKING_FILE = "/mnt/user-data/workspace/design/model.scad"
+#: The languages a design is written in, picked on New design and fixed for its life: one
+#: design's versions come from one working file. A design stored before the choice existed
+#: has no language row and is an OpenSCAD design.
+OPENSCAD = "openscad"
+CADQUERY = "cadquery"
+LANGUAGES = (OPENSCAD, CADQUERY)
+#: Each language's working file; cadkit copies it into every version under its own name.
+WORKING_FILES = {OPENSCAD: WORKING_FILE, CADQUERY: "/mnt/user-data/workspace/design/model.py"}
 #: The numbered requirements the skill writes beside the working file; cadkit's ``cycle``
 #: checks each version against it (``spec``), and the brief names it so the model re-reads
 #: them once compaction has summarised the message that stated them.

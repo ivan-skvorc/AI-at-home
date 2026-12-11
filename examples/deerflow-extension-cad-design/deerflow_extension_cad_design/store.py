@@ -12,7 +12,8 @@ removes a purged design's old version rows. The schema is never altered or
 dropped, so a downgrade still opens the file. New data goes in new tables
 only: ``design_choices`` holds the model, mode and effort of each design's last
 prompt, ``design_runs`` the id and start time of the last run a prompt started,
-and a downgrade's ``SELECT *`` on ``designs`` never sees either.
+``design_languages`` the language a design was created in (none: OpenSCAD), and
+a downgrade's ``SELECT *`` on ``designs`` never sees any of them.
 
 The file is created on first use, not at install, so a Gateway that never opens
 the page never touches DEER_FLOW_HOME. Every query that a caller reaches names
@@ -32,7 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .constants import CHOICE_KEYS
+from .constants import CHOICE_KEYS, LANGUAGES, OPENSCAD
 
 #: Bounds that keep one owner's page loadable and the file small.
 MAX_DESIGNS_PER_OWNER = 200
@@ -102,15 +103,22 @@ class Store:
             # The last run a prompt started. Unlike designs.run_id it outlives the run, so the page
             # can tell, after a reload or a reopen, whether that run left a version folder.
             db.execute("CREATE TABLE IF NOT EXISTS design_runs (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, run_id TEXT NOT NULL, started_at TEXT NOT NULL)")
+            # The language a design was created in; a design without a row is an OpenSCAD design.
+            db.execute("CREATE TABLE IF NOT EXISTS design_languages (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, language TEXT NOT NULL)")
 
     # -- reading ---------------------------------------------------------------
 
     @staticmethod
     def _design(row: sqlite3.Row) -> dict[str, Any]:
-        return {key: row[key] for key in FIELDS}
+        """A design's fields and its language; a row read without the join, or an unknown value, reads as OpenSCAD."""
+        language = row["language"] if "language" in row.keys() else None
+        return {**{key: row[key] for key in FIELDS}, "language": language if language in LANGUAGES else OPENSCAD}
+
+    #: Every read of a design for a caller carries its language.
+    SELECT = "SELECT d.*, l.language FROM designs d LEFT JOIN design_languages l ON l.design_id=d.id"
 
     def _owned(self, db: sqlite3.Connection, owner: str, design_id: str, *, deleted: bool | None = False) -> sqlite3.Row:
-        row = db.execute("SELECT * FROM designs WHERE id=? AND owner=?", (design_id, owner)).fetchone()
+        row = db.execute(f"{self.SELECT} WHERE d.id=? AND d.owner=?", (design_id, owner)).fetchone()
         if row is None or (deleted is False and row["deleted_at"] is not None) or (deleted is True and row["deleted_at"] is None):
             raise NotFound("design unavailable")
         return row
@@ -118,7 +126,7 @@ class Store:
     def list_designs(self, owner: str, *, trash: bool = False) -> list[dict[str, Any]]:
         with closing(self.connect()) as db:
             rows = db.execute(
-                "SELECT * FROM designs WHERE owner=? AND (deleted_at IS NOT NULL)=? ORDER BY updated_at DESC, rowid DESC",
+                f"{self.SELECT} WHERE d.owner=? AND (d.deleted_at IS NOT NULL)=? ORDER BY d.updated_at DESC, d.rowid DESC",
                 (owner, 1 if trash else 0),
             ).fetchall()
         return [self._design(row) for row in rows]
@@ -180,13 +188,13 @@ class Store:
         if not self.exists():
             return None
         with closing(self.connect()) as db:
-            row = db.execute("SELECT * FROM designs WHERE id=? AND thread_id=? AND deleted_at IS NULL", (design_id, thread_id)).fetchone()
+            row = db.execute(f"{self.SELECT} WHERE d.id=? AND d.thread_id=? AND d.deleted_at IS NULL", (design_id, thread_id)).fetchone()
         return self._design(row) if row is not None else None
 
     # -- writing ---------------------------------------------------------------
 
-    def create_design(self, owner: str, design_id: str, title: str, thread_id: str, *, choice: Mapping[str, str] | None = None) -> dict[str, Any]:
-        """Create a design. It starts from ``choice``, else from the owner's most recent one.
+    def create_design(self, owner: str, design_id: str, title: str, thread_id: str, *, choice: Mapping[str, str] | None = None, language: str = OPENSCAD) -> dict[str, Any]:
+        """Create a design in ``language``. It starts from ``choice``, else from the owner's most recent one.
 
         Flash is never carried over: a new design keeps the model (and the
         subagent model) but opens in that model's default mode and effort.
@@ -194,6 +202,8 @@ class Store:
         it, so one quick Flash design made every later one think less. A design
         that runs in Flash still keeps Flash as its own choice.
         """
+        if language not in LANGUAGES:
+            raise ValueError(f"language must be one of {', '.join(LANGUAGES)}")
         stamp = now()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -206,6 +216,7 @@ class Store:
                 "INSERT INTO designs (id, owner, title, thread_id, created_at, updated_at) VALUES (?,?,?,?,?,?)",
                 (design_id, owner, title, thread_id, stamp, stamp),
             )
+            db.execute("INSERT INTO design_languages (design_id, language) VALUES (?,?)", (design_id, language))
             if start:
                 self._put_choice(db, design_id, start)
         return self.get_design(owner, design_id)

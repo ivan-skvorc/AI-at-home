@@ -16,7 +16,7 @@ def test_the_file_is_created_on_first_use_only(tmp_path):
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         # Versions are the run's folders: a new file has no table for them. A design's run
         # choice and last run sit in tables of their own, never in columns on designs.
-        assert [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["designs", "design_choices", "design_runs"]
+        assert [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["designs", "design_choices", "design_runs", "design_languages"]
 
 
 def test_a_relative_path_is_refused():
@@ -35,7 +35,7 @@ def test_designs_are_owner_scoped(store):
 
 def test_a_design_records_its_run(store):
     design = store.create_design("alice", "a" * 32, "One", "thread-1")
-    assert set(design) == {"id", "title", "thread_id", "run_id", "created_at", "updated_at", "deleted_at"}
+    assert set(design) == {"id", "title", "thread_id", "run_id", "created_at", "updated_at", "deleted_at", "language"}
     store.set_run("alice", "a" * 32, "run-1")
     assert store.get_design("alice", "a" * 32)["run_id"] == "run-1"
     store.set_run("alice", "a" * 32, None)
@@ -126,7 +126,8 @@ def test_a_file_from_the_first_release_keeps_working_unchanged(tmp_path):
 
     store = Store(path)
     (old,) = store.list_designs("alice")
-    assert (old["id"], old["title"], old["thread_id"]) == ("a" * 32, "Old", "thread-1")
+    # It predates the language choice, so it has no language row and is an OpenSCAD design.
+    assert (old["id"], old["title"], old["thread_id"], old["language"]) == ("a" * 32, "Old", "thread-1", "openscad")
     assert "head_version_id" not in old
     assert store.design_for_thread("a" * 32, "thread-1")["id"] == "a" * 32
     new = store.create_design("alice", "b" * 32, "New", "thread-2")
@@ -141,12 +142,14 @@ def test_a_file_from_the_first_release_keeps_working_unchanged(tmp_path):
         after = sorted(db.execute("SELECT type, name, sql FROM sqlite_master").fetchall())
         assert db.execute("SELECT count(*) FROM versions").fetchone()[0] == 0
         assert db.execute("SELECT head_version_id FROM designs WHERE id=?", ("b" * 32,)).fetchone()[0] is None
-    # The first release's objects are byte-identical, and the only additions are the choice and last-run tables.
+    # The first release's objects are byte-identical, and the only additions are the choice, last-run and language tables.
     assert [entry for entry in after if entry in before] == before, "the first release's schema was altered"
     assert [entry[:2] for entry in after if entry not in before] == [
         ("index", "sqlite_autoindex_design_choices_1"),
+        ("index", "sqlite_autoindex_design_languages_1"),
         ("index", "sqlite_autoindex_design_runs_1"),
         ("table", "design_choices"),
+        ("table", "design_languages"),
         ("table", "design_runs"),
     ]
     assert store.last_run("alice", "b" * 32) is None
@@ -251,3 +254,26 @@ def test_a_purged_design_takes_its_choice_and_a_bad_row_reads_as_none(store):
     store.purge("alice", "a" * 32)
     with sqlite3.connect(store.path) as db:
         assert db.execute("SELECT design_id FROM design_choices").fetchall() == [("b" * 32,)]
+
+
+def test_a_design_keeps_the_language_it_was_created_in(tmp_path):
+    store = Store(tmp_path / "designs.sqlite")
+    made = store.create_design("alice", "a" * 32, "Gears", "thread-1", language="cadquery")
+    store.create_design("alice", "b" * 32, "Stand", "thread-2")
+    assert made["language"] == "cadquery"
+    assert {d["id"]: d["language"] for d in store.list_designs("alice")} == {"a" * 32: "cadquery", "b" * 32: "openscad"}
+    assert store.design_for_thread("a" * 32, "thread-1")["language"] == "cadquery"
+    store.rename("alice", "a" * 32, "Gear pair")
+    store.delete("alice", "a" * 32)
+    assert store.list_designs("alice", trash=True)[0]["language"] == "cadquery"
+    assert store.restore("alice", "a" * 32)["language"] == "cadquery"
+    with pytest.raises(ValueError, match="language must be one of openscad, cadquery"):
+        store.create_design("alice", "c" * 32, "Other", "thread-3", language="build123d")
+    # The purge takes the language row with its design.
+    store.delete("alice", "a" * 32)
+    store.purge("alice", "a" * 32)
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT design_id FROM design_languages").fetchall() == [("b" * 32,)]
+        # A value no release writes reads as OpenSCAD rather than failing the list.
+        db.execute("UPDATE design_languages SET language='lisp'")
+    assert store.get_design("alice", "b" * 32)["language"] == "openscad"
