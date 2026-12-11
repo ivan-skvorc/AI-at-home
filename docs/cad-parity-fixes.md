@@ -97,7 +97,7 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | E6 | The skill shows how to round an edge | Skill text | Landed (#195) |
 | E2 | A current OpenSCAD with the Manifold backend | Image | Waits for a stable OpenSCAD after 2021.01 (or the owner's pick of a 2026.11 release candidate) and a host with Docker that reaches files.openscad.org |
 | G1 | The step budget counts turns | Config or runtime | Landed in part (#199: the docs); the budget waits for the owner's decision |
-| E1 | A B-rep body where OpenSCAD cannot make the shape | Owner's decision | Waits for the owner's decision (it reopens an entry under *Deliberately not*) |
+| E1 | A B-rep body where OpenSCAD cannot make the shape | Owner's decision | Decided 2026-12-11: moved to item 80, CadQuery as a design language of its own |
 | A3 | More than ten messages kept | Config and a migration | Landed (#191) |
 | A4 | The summary is not cut in the middle | Middleware | Landed (#191) |
 | F2 | A higher mode buys more reasoning | Mode table and config | Landed in part (#201: ChatGPT; #202: Claude); the Grok half waits for a live check of api.x.ai |
@@ -124,7 +124,7 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | C6 | A sketch or photo can be attached to a design | A host hook and the page | Waits for the owner's decision |
 | H3 | Attachments | See C6 | Waits with C6 |
 | A7 | History search for design runs | Config, then a hook | Moved to item 69 (2026-12-08) |
-| E3 | Threads, gears and hardware | cadkit modules | Moved to item 77 (2026-12-08) |
+| E3 | Threads, gears and hardware | cadkit modules | Moved to item 77 (2026-12-08); threads and gears on to item 80's BOSL2 (2026-12-11) |
 
 ## Where item 79 stands (2026-12-09)
 
@@ -146,8 +146,8 @@ What has landed came in #191 to #204; #192 is the waiver preapproval that
 
 What is not fully landed, and what each part waits on:
 
-- **The owner's decision.** E1 reopens *Deliberately not → CadQuery or build123d as the
-  language the model writes*. C6, and H3 with it, reopens FORK.md §58's line that a page
+- **The owner's decision.** E1 was decided on 2026-12-11 and moved to roadmap item 80. C6,
+  and H3 with it, reopens FORK.md §58's line that a page
   has no business with uploads, and needs a host hook of its own. G1's larger step budget
   is a cost decision, made after a count of `recursion_capped` design runs.
 - **A live check of an endpoint.** C1, C2 and B3 give the steps, for the owner on the host
@@ -641,6 +641,12 @@ and the skill's OpenSCAD page already has one body `import()` another's STL
 (`S/references/openscad.md:135-139`). Not tried. build123d would need an image rebuild and
 cannot share the kernel, as that entry already says.
 
+**Status (2026-12-11):** decided. The owner allowed CadQuery, and roadmap item 80 makes it
+a design language of its own rather than this narrow form: the language is picked on **New
+design** and fixed for the design's life, because one design's versions come from one
+working file, and an imported CadQuery STL splits that file's parameters and goes stale
+when its script is not run again before `cycle`. build123d stays declined.
+
 **E2. A current OpenSCAD.** *Checked in part.* The image installs Ubuntu's OpenSCAD
 (`docker/sandbox-cad/Dockerfile:18-21`), which the skill's own page gives as 2021.01
 (`S/references/openscad.md:4`). `_openscad_flags` already adds `--backend=manifold` when
@@ -667,6 +673,10 @@ and the files each step writes, so it neither regenerates `example.md` nor measu
 **Status (2026-12-08):** moved to roadmap item 77 (`cadkit.py hardware`, `coupon`, and
 library-free thread and gear modules), as item 79's *Done when* allows. Item 79 changes
 nothing for it.
+
+**Status (2026-12-11):** the owner allowed a library. Threads and gears moved on to roadmap
+item 80, which installs BOSL2 in the CAD image for OpenSCAD designs; item 77 keeps the
+hardware holes and the coupon.
 
 **E4. One command for the check cycle.** *Checked.* Before a first version counts as
 checked the model runs 7 commands, writes 2 side files, makes 2 `view_image` calls and
