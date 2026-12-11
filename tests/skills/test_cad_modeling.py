@@ -125,8 +125,9 @@ def test_the_skill_links_every_reference_and_stays_small():
         assert f"references/{reference.name}" in skill, reference.name
     assert "scripts/cadkit.py" in skill
     # 10.5 KiB since BOSL2 joined the image (roadmap item 80): its include rule and its page's reading line. 11 KiB since
-    # item 76's fit, stop, bores, belt and diff: one line each, about 100 tokens on every CAD conversation.
-    assert (SKILL / "SKILL.md").stat().st_size <= 11 * 1024
+    # item 76's fit, stop, bores, belt and diff: one line each, about 100 tokens on every CAD conversation. 11.5 KiB since
+    # item 77's hardware, coupon, robust, the ATTEMPT line and waivers.json, about 85 tokens more; the overview shrank.
+    assert (SKILL / "SKILL.md").stat().st_size <= 11.5 * 1024
     assert (SKILL / "references" / "fdm.md").stat().st_size <= 7 * 1024
 
 
@@ -215,7 +216,7 @@ def test_every_quoted_command_and_flag_is_one_cadkit_takes():
     assert (
         {command for _, command, _ in quoted}
         == set(COMMANDS)
-        == {"render", "cycle", "check", "views", "print", "export", "guide", "study", "testpiece", "compare", "spec", "section", "calc", "orient", "diff", "fit", "stop", "bores", "belt"}
+        == {"render", "cycle", "check", "views", "print", "export", "guide", "study", "testpiece", "compare", "spec", "section", "calc", "orient", "diff", "fit", "stop", "bores", "belt", "hardware", "coupon", "robust"}
     )
     for where, command, rest in quoted:
         assert command in COMMANDS, f"{where}: cadkit.py {command}"

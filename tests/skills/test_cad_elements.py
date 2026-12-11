@@ -184,6 +184,10 @@ def test_lewis_y_rises_with_the_teeth_and_the_gear_rules_follow_their_formulas()
     assert f"2 / sin² 20 = {2 / math.sin(alpha) ** 2:.1f}" in FLAT and "Below 17 teeth" in FLAT
     assert f"d × cos 20 = {math.cos(alpha):.3f} d" in FLAT
     assert f"about {2 * math.tan(alpha):.2f} w (2 w tan 20)" in FLAT
+    # Contact ratio of two 14 tooth gears at a = m z, per unit module: tip radius 8, base radius 7 cos 20.
+    reach = 2 * math.sqrt(8**2 - (7 * math.cos(alpha)) ** 2) - 14 * math.sin(alpha)
+    assert f"Two 14 tooth gears at the standard distance give {reach / (math.pi * math.cos(alpha)):.2f}" in FLAT
+    assert "Keep it 1.2 or more, 1.4 for a gear that carries load" in FLAT
     # A 0.4 nozzle needs about six line widths of tooth at the pitch circle: m 1.5 gives 2.4 mm.
     module = float(re.search(r"m ([\d.]+) or more with a 0.4 nozzle \(a ([\d.]+) mm tooth", FLAT).group(1))
     assert module >= 1.5 and f"a {math.pi * module / 2:.1f} mm tooth" in FLAT

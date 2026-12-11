@@ -705,7 +705,10 @@ change is rendered and checked the same way.
   for grams and time. The slicer's own warnings count as problems. A hole on the
   bed without a chamfer fails, because the squashed first layer closes it; a
   body printed inside another is named as captive; a cavity sealed inside a body
-  is named at render, since it prints as infill.
+  is named at render, since it prints as infill. A problem that is a judgement
+  call (an overhang the user will support, say) can stay only in `waivers.json`
+  beside the model, with its reason, which the report repeats; a part in
+  mid-air, off the bed or fused to another cannot be waived.
 - **Fits, stops, bores and belts**: `cadkit.py fit` measures how far a lid or
   plug moves in its socket and calls it loose past twice the clearance;
   `stop` follows a hinge or slide to its first contact; `bores` compares holes
@@ -713,6 +716,16 @@ change is rendered and checked the same way.
   checks that holes in different parts line up; `belt` says whether a belt or
   chain loop closes on whole teeth. `diff` shows where a body changed between
   two versions.
+- **Parts cadkit writes**: screw holes, heat-set insert holes, nut traps and
+  counterbores come from `cadkit.py hardware` at the fork's print allowances,
+  as teardrops when the hole lies along the bed. `cadkit.py coupon` makes a
+  small fit-test print with the size and one step either side, marked by
+  notches, to print before the part.
+- **Robustness and repeats**: `cadkit.py robust` tries each size at 10% either
+  side and names the ones that break a body or a pose (`FRAGILE`), so a
+  feature tied to one number shows before you change it. When three versions
+  in a row fail the same check, `cycle` prints `ATTEMPT 3` and the assistant
+  stops to ask you rather than try a fourth time.
 - **Strength**: worked out from the loads you gave by `cadkit.py calc` (beams,
   snap fits, pins, flexures), with each step of the arithmetic and a safety
   factor, on the real cross-section `cadkit.py section` measured. It is a
@@ -723,8 +736,9 @@ change is rendered and checked the same way.
   the body they came from (volume within 0.5%, bounding box within 0.05 mm); a
   mismatch fails the export and no zip is written.
 
-The checks' own tests are in `tests/skills/test_cadkit.py` and
-`tests/skills/test_cad_geometry_checks.py`. Skill Review CI runs
+The checks' own tests are in `tests/skills/test_cadkit.py`,
+`tests/skills/test_cad_geometry_checks.py` and
+`tests/skills/test_cad_generated_parts.py`. Skill Review CI runs
 them without OpenSCAD, so the end-to-end ones skip there; run them where
 OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
 `python -m pytest tests/skills -q -rs`.

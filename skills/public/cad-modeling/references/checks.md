@@ -108,6 +108,23 @@ them for the user:
 - Write it from the requirements before the first render and change it only
   when the user changes a requirement.
 
+## waivers.json
+
+A print problem that is a judgement call may stay, with a reason the user can
+check. `cycle` reads `waivers.json` beside the model (`print --waive` takes
+one):
+
+```json
+{"waive": [{"body": "rest", "kind": "overhang", "reason": "the lip prints over a support the user removes"}]}
+```
+
+- `kind` is `overhang`, `ledge`, `bridge`, `wall`, `first layer` or `slicer`;
+  `body` leaves it to one body. A part in mid-air, off the bed or fused to
+  another is a physical defect and cannot be waived, nor can a clash.
+- `WAIVED <problem>: <reason>` replaces its `PROBLEM` line and no longer fails
+  `print`; `WAIVER ... matches no problem` is one to remove. Say each waiver in
+  the report.
+
 ## Reading the answers
 
 `cycle`
@@ -118,6 +135,10 @@ them for the user:
   `cycle v3: render 0, spec 1, check 0, views 0, print 1 -> exit 1`, the worst
   stage's exit; `no usable version; nothing else ran` means the render made
   none.
+- `ATTEMPT 3 in v4, v5, v6: CLASH lid / box; stop, ...`: the newest three
+  versions or more failed the same check (a clash, a floating body, a `SPEC
+  FAIL`, a print problem of the same kind on the same body). Stop, show the
+  line and the three changes, and ask, or build that feature another way.
 - One `cycle` is one shell command, which the shell stops at its time limit,
   keeping the stages that finished. Bodies render side by side, as many at once
   as the container's CPUs allow, and a body the system killed for memory
@@ -372,3 +393,39 @@ them for the user:
 - `cadkit.py diff <design>` compares the newest version with the one before
   (`--against v3` for another): the `since` line `render` prints, with the
   `changed at` boxes.
+
+`hardware`
+
+- `cadkit.py hardware M3 --kind clearance|tap|insert|nut-trap|counterbore
+  --axis z|x [--depth 10]` prints one OpenSCAD module, sized from `fdm.md`'s
+  table, to paste and subtract: comment lines with each cut's size and where
+  it comes from, then the module. The cut enters at the origin and runs down
+  -z, or along -x with `--axis x`, where a round hole is a teardrop with its
+  point up and a nut trap's hexagon lies flat on top, so neither needs support.
+  A round hole is drawn wider by 1 / cos(180 / 48) so its flats keep the size.
+- `tap` is 0.9 x the size, for a screw that cuts its thread; `insert` is the
+  hole for a heat-set insert, `--depth` its length + 1; `nut-trap` and
+  `counterbore` add the trap or the head bore at the entry to the clearance.
+
+`coupon`
+
+- `cadkit.py coupon <workspace>/coupon.scad --design <outputs>/<design>-coupon
+  --hardware M3 --kind nut-trap` (or `--peg 5 --gap 0.2` for a printed fit)
+  writes `fdm.md`'s fit-test coupon and renders it: three variants of the
+  fit, the table value and `--step` smaller and larger (0.2 mm, 0.1 for a
+  peg), with 1, 2 and 3 notches beside them, upright or along the bed
+  (`--axis x`) as the part prints. A peg is a second body. It lists which
+  notches mark which size; give the user that list with the coupon.
+- It refuses to overwrite a file it did not write.
+
+`robust`
+
+- `cadkit.py robust <model> --design <design> [--poses <file>]` renders the
+  model once as written, then each top-level size set to a plain number (up
+  to 12, or `--params`) at 10% either side: a whole number moves by 10%, at
+  least 1, so a count stays a count. A line per size: `wall = 2: 1.8 ok; 2.2
+  lid: 2 shells (was 1)`.
+- `FRAGILE wall = 2.2: lid: 2 shells (was 1)`: that value fails to render,
+  leaves a body open, changes a body's shell count or clashes in a pose. A
+  feature placed by a number rather than by the sizes it sits on breaks
+  first; tie it to them. `the model fails as written`: run `cycle` first.

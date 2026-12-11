@@ -167,6 +167,12 @@ ISO coarse pitches and basic minor diameters:
   itself, which moves the centres off m (z1 + z2) / 2.
 - Backlash 0.1 to 0.2 in total: thin each flank 0.05 to 0.1, or widen the
   centre distance: widening it by w adds about 0.73 w (2 w tan 20).
+- Contact ratio (teeth in mesh on average), with ra the tip and rb the base
+  radius: (√(ra1² - rb1²) + √(ra2² - rb2²) - a sin 20) / (pi m cos 20). Keep it
+  1.2 or more, 1.4 for a gear that carries load (Machinery's Handbook). Two 14
+  tooth gears at the standard distance give 1.46; a wider centre distance and
+  tips the nozzle rounds both lower it, so work it out from the a and tip Ø
+  you draw.
 - Tooth bending (Lewis): sigma = F_t / (b m Y), with F_t = 2 T / d at the
   pitch circle and b the face width. A tooth sees millions of cycles: use
   `strength.md`'s factor of 10, which leaves PLA about 4 MPa. Example: 0.5 N m
