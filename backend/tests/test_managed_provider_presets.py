@@ -474,3 +474,20 @@ def test_reasoning_contract_override_is_preserved_and_validated(store):
     assert runtime.when_thinking_enabled is None
     assert runtime.when_thinking_disabled == {"extra_body": {"thinking": {"type": "disabled"}}}
     assert store.list()[0].reasoning.thinking == "unsupported"
+
+
+@pytest.mark.parametrize("provider", ["zai", "zhipu-cn"])
+def test_glm_5_4_always_reasons_and_keeps_its_reasoning(provider):
+    """GLM-5.4 added in Settings → Models matches its key block (model audit 2026-12-11).
+
+    z.ai's GLM-5.4 page: "thinking.type only supports enabled", so the preset is
+    `required` and never sends a disabled block; clear_thinking defaults to false
+    from GLM-5.4, so history is preserved. It reads images, like GLM-5.3 Flash.
+    """
+    config = ManagedModel(provider=provider, model="glm-5.4", api_key="test-key").runtime_config()
+    assert config.supports_vision
+    assert config.reasoning.thinking == "required"
+    assert config.reasoning.history == "preserve"
+    assert config.when_thinking_disabled is None
+    assert config.reasoning.effort.values == ["low", "high", "max"]
+    assert config.reasoning.effort.default == "high"

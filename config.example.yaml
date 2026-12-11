@@ -304,25 +304,25 @@ models:
   #   ANTHROPIC_API_KEY  -> Claude Fable 5.2 / Opus 5.5 / Opus 5 / Sonnet 5.5 /
   #                         Sonnet 5 / Haiku 5.5 (direct Anthropic API)
   #   OPENROUTER_API_KEY -> Claude Fable 5.2 / Claude Opus 5.5 / Grok 4.7 /
-  #                         GPT-6.2 Astra / GPT-6.2 Sol /
-  #                         Gemini 3.8 Flash / Llama 4 Maverick /
-  #                         MiniMax M3 / Qwen4 Max /
+  #                         GPT-6.3 Astra / GPT-6.2 Sol /
+  #                         Gemini 4 Neon / Llama 4 Maverick /
+  #                         MiniMax M4 / Qwen4 Max /
   #                         Kimi K3.1 Pro / Mistral Large 4 / DeepSeek V4 Pro /
-  #                         DeepSeek V4.1 Flash / GLM-5.3 / Nemotron 3 Ultra
+  #                         DeepSeek V4.1 Flash / GLM-5.4 / Nemotron 3 Ultra
   #                         (via OpenRouter)
   # Each big-name lab that ships its own API also has a first-party "home" block,
   # enabled when THAT lab's key is present, carrying the lab's full lineup on its
   # direct API (see the "FIRST-PARTY HOME API BLOCKS" section after OpenRouter):
-  #   OPENAI_API_KEY     -> GPT-6.2 Astra / GPT-6.2 Sol / GPT-6.1 Terra /
+  #   OPENAI_API_KEY     -> GPT-6.3 Astra / GPT-6.2 Sol / GPT-6.1 Terra /
   #                         GPT-6 Luna (OpenAI)
   #   XAI_API_KEY        -> Grok 4.7 / Grok 4.3 (xAI)
-  #   GEMINI_API_KEY     -> Gemini 3.8 Flash / 3.5 Flash-Lite / 4 Carbon (Google)
+  #   GEMINI_API_KEY     -> Gemini 4 Neon / 3.8 Flash / 3.5 Flash-Lite (Google)
   #   DEEPSEEK_API_KEY   -> DeepSeek V4 Pro / V4.1 Flash (DeepSeek)
   #   MISTRAL_API_KEY    -> Mistral Large 4 / Small 4 (Mistral)
   #   MOONSHOT_API_KEY   -> Kimi K3.1 Pro / Kimi K3 (Moonshot)
   #   DASHSCOPE_API_KEY  -> Qwen4 Max / Qwen3.7 Plus (Qwen)
-  #   MINIMAX_API_KEY    -> MiniMax M3 / MiniMax M3.1 Flash (MiniMax)
-  #   ZAI_API_KEY        -> GLM-5.3 / GLM-5.3 Flash (z-ai)
+  #   MINIMAX_API_KEY    -> MiniMax M4 / MiniMax M3.1 Flash (MiniMax)
+  #   ZAI_API_KEY        -> GLM-5.4 / GLM-5.3 / GLM-5.3 Flash (z-ai)
   # A lab's flagship is thus reachable through both its home API AND OpenRouter.
   # It only ever uncomments (never re-comments), skips a block whose models are
   # already active, and no-ops when the key is missing — so hand edits are safe.
@@ -390,6 +390,7 @@ models:
   #   default_request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 64000
+  #   context_window: 1000000      # Anthropic's overview, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   reasoning:
@@ -453,6 +454,7 @@ models:
   #   default_request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 64000
+  #   context_window: 1000000      # Anthropic's overview, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   reasoning:
@@ -516,6 +518,7 @@ models:
   #   default_request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 64000
+  #   context_window: 1000000      # Anthropic's overview, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   reasoning:
@@ -578,7 +581,7 @@ models:
   # The set below is one flagship per lab, routed for OpenRouter-only users, with
   # two deliberate exceptions where the lab's top tier is really two models at
   # two very different prices: Anthropic ships **Fable 5.2 and Opus 5.5** here, and
-  # OpenAI ships **GPT-6.2 Astra and GPT-6.2 Sol**. Routing only the dearer of each
+  # OpenAI ships **GPT-6.3 Astra and GPT-6.2 Sol**. Routing only the dearer of each
   # pair charged an OpenRouter-only user 2x for work the cheaper one does, and
   # routing only the cheaper one put the lab's best model out of reach on that
   # key — so both travel. Every other Claude still lives on the direct Anthropic
@@ -595,15 +598,11 @@ models:
   #          and keep sensitive work on the direct Anthropic or local Ollama models.
   # Prices are NOT markers on these names — see the note above. Each entry carries
   # a structured `price:` block, and a `discount:` block only while the provider
-  # is actually running a promotion. Two promos are live in this bundle: Gemini
-  # 3.8 Flash ($1.50/7.50 standard, $0.75/3.75 discounted, 50% off on every Google
-  # endpoint OpenRouter routes it to). OpenRouter shows no end date, so its
-  # `until:` is inherited from the home entry's Google-announced window — the
-  # same introductory rate, served only by Google's own endpoints. And Qwen4 Max
-  # ($1.50/4.50 standard, $1.425/4.275 discounted, 5% off on the one Alibaba
-  # endpoint standard routing reaches; open-ended, so no `until:`). MiniMax M3's
-  # old 60%-off promo is gone: MiniMax made a 50% cut permanent, so $0.30/1.20 is
-  # now its plain price. Re-read each model page's "N% off" badge when refreshing
+  # is actually running a promotion. One promo is live on these routed entries:
+  # Qwen4 Max ($1.50/4.50 standard, $1.425/4.275 discounted, 5% off on the one
+  # Alibaba endpoint standard routing reaches; open-ended, so no `until:`). Gemini
+  # 3.8 Flash's introductory 50% off (to 2026-12-31) now rides only on its home
+  # entry, since Gemini 4 Neon took Google's routed slot on 2026-12-11. Re-read each model page's "N% off" badge when refreshing
   # (OpenRouter has no separate promotions page): an ended promo means deleting
   # the `discount:` block, not editing a name.
   # Two slugs were corrected in the 2026-07 refresh — both named models that never
@@ -613,10 +612,10 @@ models:
   # still unreleased — Google shipped 3.6 Flash / 3.5 Flash-Lite / Flash Cyber on
   # 2026-07-21 with no Pro). The newest shipped Gemini Pro was then the older
   # `gemini-3.1-pro-preview`, which 3.5+ Flash already beat on coding, agentic
-  # work and tool use, so the Gemini slot is a single Flash entry, now at 3.8
-  # (GA 2026-09-02; 3.7 Flash shipped in between). The Pro slot lives in
-  # Google's home block: Gemini 4 Argon (GA 2026-10-13) held it until Gemini 4
-  # Carbon passed it on OpenRouter usage and took it on 2026-11-16.
+  # work and tool use, so the Gemini slot was a single Flash entry, 3.8 by
+  # 2026-09-02. Gemini 4 Neon (2026-11-18, Google's mid-priced Gemini 4 tier)
+  # took it on 2026-12-11, once it out-used 3.8 Flash and Gemini 4 Carbon every
+  # day on OpenRouter and reached its weekly board (docs/model-audit-log.md).
   # The startup auto-config (scripts/sync-api-key-models.py) uncomments the entries
   # between the markers below when it finds a real OPENROUTER_API_KEY in your .env.
   # Delete any you don't want after they are enabled.
@@ -630,6 +629,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1000000      # OpenRouter's smallest host window, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -671,15 +671,16 @@ models:
   #     input: 2.0
   #     output: 6.0
   #
-  # - name: openrouter-gpt-6.2-astra
-  #   display_name: GPT-6.2 Astra (OpenRouter) (p)
+  # - name: openrouter-gpt-6.3-astra
+  #   display_name: GPT-6.3 Astra (OpenRouter) (p)
   #   use: langchain_openai:ChatOpenAI
-  #   model: openai/gpt-6.2-astra
+  #   model: openai/gpt-6.3-astra
   #   api_key: $OPENROUTER_API_KEY
   #   base_url: https://openrouter.ai/api/v1
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1050000      # OpenRouter's smallest host window, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -696,6 +697,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1050000      # OpenRouter's smallest host window, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -703,24 +705,23 @@ models:
   #     input: 2.0
   #     output: 10.0
   #
-  # - name: openrouter-minimax-m3
-  #   display_name: MiniMax M3 (OpenRouter) (p)
+  # - name: openrouter-minimax-m4
+  #   display_name: MiniMax M4 (OpenRouter) (p)
   #   use: langchain_openai:ChatOpenAI
-  #   model: minimax/minimax-m3
+  #   model: minimax/minimax-m4
   #   api_key: $OPENROUTER_API_KEY
   #   base_url: https://openrouter.ai/api/v1
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 16000
+  #   context_window: 1000000      # OpenRouter's smallest host window, 2026-12-11 audit
   #   temperature: 1.0
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
-  #     input: 0.3                     # MiniMax's "permanent 50% off" rate, now its standard price
-  #     output: 1.2
-  #   # No `discount:` — the 60%-off OpenRouter promotion ended; MiniMax's own
-  #   # endpoint there charges this rate with no discount (2026-11-10).
+  #     input: 0.8                     # MiniMax's own endpoint, its only host, discount 0 (2026-12-11)
+  #     output: 3.1
   #
   # - name: openrouter-qwen4-max
   #   display_name: Qwen4 Max (OpenRouter) (p)
@@ -731,6 +732,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1000000      # OpenRouter's smallest host window, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -750,6 +752,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 770000       # OpenRouter's smallest host window, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -758,25 +761,22 @@ models:
   #     output: 10.0
   #     cache_hit: 0.2
   #
-  # - name: openrouter-gemini-3.8-flash
-  #   display_name: Gemini 3.8 Flash (OpenRouter) (p)
+  # - name: openrouter-gemini-4-neon
+  #   display_name: Gemini 4 Neon (OpenRouter) (p)
   #   use: langchain_openai:ChatOpenAI
-  #   model: google/gemini-3.8-flash
+  #   model: google/gemini-4-neon
   #   api_key: $OPENROUTER_API_KEY
   #   base_url: https://openrouter.ai/api/v1
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1048576      # OpenRouter's smallest host window, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
-  #     input: 1.5
-  #     output: 7.5
-  #   discount:                       # OpenRouter: 50% off on every (Google-run) endpoint; shown beside the standard rate, never billed instead of it
-  #     input: 0.75
-  #     output: 3.75
-  #     until: 2026-12-31             # OpenRouter shows no end date; inherited from the home entry's Google-announced window
+  #     input: 3.0                     # every standard Google endpoint, discount 0 (2026-12-11)
+  #     output: 15.0
   #
   # - name: openrouter-llama-4-maverick
   #   display_name: Llama 4 Maverick (OpenRouter) (p)
@@ -787,6 +787,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 16000
+  #   context_window: 524288       # OpenRouter's smallest host window, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: false
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -803,6 +804,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1000000      # OpenRouter's smallest host window, 2026-12-11 audit
   #   supports_vision: false
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -819,6 +821,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 262144       # OpenRouter's smallest host window, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -826,24 +829,25 @@ models:
   #     input: 0.3                     # DeepSeek's own endpoint, peak rate (off-peak 0.15/0.6), as on the home block
   #     output: 1.2
   #
-  # - name: openrouter-glm-5.3
-  #   display_name: GLM-5.3 (OpenRouter) (p)
+  # - name: openrouter-glm-5.4
+  #   display_name: GLM-5.4 (OpenRouter) (p)
   #   use: langchain_openai:ChatOpenAI
-  #   model: z-ai/glm-5.3
+  #   model: z-ai/glm-5.4
   #   api_key: $OPENROUTER_API_KEY
   #   base_url: https://openrouter.ai/api/v1
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 16000
-  #   supports_vision: false
+  #   context_window: 1048576      # OpenRouter's smallest host window, 2026-12-11 audit
+  #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 1.4
   #     output: 4.4
-  #   # No `discount:` — GLM-5.2's 76%-off OpenRouter promotion belonged to that
-  #   # entry and left with it. Re-add one only when this model's OpenRouter page
-  #   # shows an "N% off" badge on every endpoint.
+  #   # No `discount:` — Z.AI's own fp8 endpoint charges this rate (2026-12-11).
+  #   # Re-add one only when this model's OpenRouter page shows an "N% off" badge
+  #   # on every endpoint.
   #
   # - name: openrouter-mistral-large-4
   #   display_name: Mistral Large 4 (OpenRouter) (p)
@@ -854,6 +858,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1048576      # OpenRouter's smallest host window, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: false
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -871,6 +876,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 16000
+  #   context_window: 202800       # OpenRouter's smallest host window, 2026-12-11 audit
   #   supports_vision: false
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -901,9 +907,11 @@ models:
   # ══════════════════════════════════════════════════════════════════════════
 
   # ── OpenAI — auto-enabled when OPENAI_API_KEY is set ──────────────────────
-  # GPT-6.2 Astra (flagship) and the GPT-6 tiers below it — GPT-6.2 Sol, GPT-6.1
+  # GPT-6.3 Astra (flagship) and the GPT-6 tiers below it — GPT-6.2 Sol, GPT-6.1
   # Terra (balanced) and GPT-6 Luna (cheap, high volume) — on the direct OpenAI
-  # API. GPT-6.2 Astra and Sol replaced GPT-6 Astra and GPT-6.1 Sol on 2026-11-21.
+  # API. GPT-6.2 Astra and Sol replaced GPT-6 Astra and GPT-6.1 Sol on 2026-11-21,
+  # and GPT-6.3 Astra replaced GPT-6.2 Astra on 2026-12-11, its release day, when
+  # OpenAI's pricing and models pages dropped 6.2 Astra.
   # GPT-5.3 Codex left on 2026-11-13: OpenAI deprecated it for GPT-6 Sol.
   # None of these tiers is a `-mini`/`-nano` pair; Terra is the tier that
   # replaced `mini`. Each block's `reasoning:` contract is the Settings → Models
@@ -912,15 +920,16 @@ models:
   # The startup auto-config (scripts/sync-api-key-models.py) uncomments the
   # entries below when it finds a real OPENAI_API_KEY in your .env.
   # === BEGIN auto-model-config: openai (uncommented at startup when OPENAI_API_KEY is set) ===
-  # - name: openai-gpt-6.2-astra
-  #   display_name: GPT-6.2 Astra (OpenAI)
+  # - name: openai-gpt-6.3-astra
+  #   display_name: GPT-6.3 Astra (OpenAI)
   #   use: langchain_openai:ChatOpenAI
-  #   model: gpt-6.2-astra
+  #   model: gpt-6.3-astra
   #   api_key: $OPENAI_API_KEY
   #   base_url: https://api.openai.com/v1
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1050000      # OpenAI's model page, 2026-12-11 audit
   #   use_responses_api: true        # gpt-6 tools 400 on /v1/chat/completions
   #   output_version: responses/v1
   #   supports_vision: true
@@ -946,6 +955,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1050000      # OpenAI's own host on OpenRouter, 2026-12-11 audit
   #   use_responses_api: true        # gpt-6 tools 400 on /v1/chat/completions
   #   output_version: responses/v1
   #   supports_vision: true
@@ -1065,15 +1075,31 @@ models:
   # === END auto-model-config: xai ===
 
   # ── Google Gemini — auto-enabled when GEMINI_API_KEY is set ───────────────
-  # Gemini 3.8 Flash + 3.5 Flash-Lite + Gemini 4 Carbon (the Pro tier, 2026-11-10),
-  # via the native Gemini SDK. Carbon took Gemini 4 Argon's slot on 2026-11-16,
-  # once its OpenRouter usage passed Argon's (docs/model-audit-log.md). The
+  # Gemini 4 Neon (flagship, 2026-11-18) + 3.8 Flash + 3.5 Flash-Lite, via the
+  # native Gemini SDK. Neon took Gemini 4 Carbon's slot on 2026-12-11: at $3/$15
+  # to Carbon's $4/$20, it out-used Carbon four- to eightfold every day on
+  # OpenRouter, as Carbon had once passed Argon (docs/model-audit-log.md). The
   # native SDK path has no thinking toggle here (the OpenRouter Gemini copy
   # carries supports_thinking) — use the OpenRouter entry or a
   # gemini_openai_gateway for Gemini thinking.
   # The startup auto-config (scripts/sync-api-key-models.py) uncomments the
   # entries below when it finds a real GEMINI_API_KEY in your .env.
   # === BEGIN auto-model-config: google (uncommented at startup when GEMINI_API_KEY is set) ===
+  # - name: google-gemini-4-neon
+  #   display_name: Gemini 4 Neon (Google)
+  #   use: langchain_google_genai:ChatGoogleGenerativeAI
+  #   model: gemini-4-neon
+  #   gemini_api_key: $GEMINI_API_KEY
+  #   timeout: 600.0
+  #   max_retries: 2
+  #   max_tokens: 8192
+  #   context_window: 1048576      # Google's own host on OpenRouter, 2026-12-11 audit
+  #   supports_vision: true
+  #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
+  #     currency: USD
+  #     input: 3.0
+  #     output: 15.0
+  #
   # - name: google-gemini-3.8-flash
   #   display_name: Gemini 3.8 Flash (Google)
   #   use: langchain_google_genai:ChatGoogleGenerativeAI
@@ -1082,6 +1108,7 @@ models:
   #   timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 8192
+  #   context_window: 1048576      # Google's own host on OpenRouter, 2026-12-11 audit
   #   supports_vision: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
@@ -1105,20 +1132,6 @@ models:
   #     currency: USD
   #     input: 0.3
   #     output: 2.5
-  #
-  # - name: google-gemini-4-carbon
-  #   display_name: Gemini 4 Carbon (Google)
-  #   use: langchain_google_genai:ChatGoogleGenerativeAI
-  #   model: gemini-4-carbon
-  #   gemini_api_key: $GEMINI_API_KEY
-  #   timeout: 600.0
-  #   max_retries: 2
-  #   max_tokens: 8192
-  #   supports_vision: true
-  #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
-  #     currency: USD
-  #     input: 4.0                     # the standard rate; Google's $2/$10 introductory rate (to 2026-11-30) is not shipped
-  #     output: 20.0
 # === END auto-model-config: google ===
 
   # ── DeepSeek — auto-enabled when DEEPSEEK_API_KEY is set ──────────────────
@@ -1145,6 +1158,7 @@ models:
   #   timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 8192
+  #   context_window: 1000000      # DeepSeek's pricing page, 2026-12-11 audit
   #   supports_vision: false
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -1169,6 +1183,7 @@ models:
   #   timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 8192
+  #   context_window: 1000000      # DeepSeek's pricing page, 2026-12-11 audit
   #   supports_vision: false
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -1205,6 +1220,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1048576      # Mistral's own host on OpenRouter, 2026-12-11 audit
   #   supports_vision: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
@@ -1245,6 +1261,7 @@ models:
   #   timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32768
+  #   context_window: 1048576      # Moonshot's own host on OpenRouter, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -1287,6 +1304,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1000000      # Alibaba's pricing page, 2026-12-11 audit
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -1312,29 +1330,31 @@ models:
   # === END auto-model-config: qwen ===
 
   # ── MiniMax — auto-enabled when MINIMAX_API_KEY is set ────────────────────
-  # MiniMax M3 + M3.1 Flash (both multimodal), on the direct MiniMax international
+  # MiniMax M4 + M3.1 Flash (both multimodal), on the direct MiniMax international
   # API. M3.1 Flash replaced M2.7, which MiniMax closed to new users on 2026-10-19
-  # and retires on 2026-11-18. M3's price is MiniMax's "permanent 50% off" rate for
-  # prompts up to 512K tokens; a longer prompt bills $0.60/$2.40.
+  # and retires on 2026-11-18. M4, MiniMax's open-weight flagship of 2026-12-03,
+  # replaced M3 on 2026-12-11, once MiniMax listed M3 under "Legacy Models".
   # The startup auto-config (scripts/sync-api-key-models.py) uncomments the
   # entries below when it finds a real MINIMAX_API_KEY in your .env.
   # === BEGIN auto-model-config: minimax (uncommented at startup when MINIMAX_API_KEY is set) ===
-  # - name: minimax-m3
-  #   display_name: MiniMax M3 (MiniMax)
+  # - name: minimax-m4
+  #   display_name: MiniMax M4 (MiniMax)
   #   use: langchain_openai:ChatOpenAI
-  #   model: MiniMax-M3
+  #   model: MiniMax-M4
   #   api_key: $MINIMAX_API_KEY
   #   base_url: https://api.minimax.io/v1
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 16000
+  #   context_window: 1000000      # MiniMax's models page, 2026-12-11 audit
   #   temperature: 1.0
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
-  #     input: 0.3                    # prompts up to 512K tokens; a longer prompt bills $0.60/$2.40
-  #     output: 1.2
+  #     input: 0.8
+  #     output: 3.1
+  #     cache_hit: 0.05
   #
   # - name: minimax-m3.1-flash
   #   display_name: MiniMax M3.1 Flash (MiniMax)
@@ -1345,6 +1365,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 16000
+  #   context_window: 1000000      # MiniMax's models page, 2026-12-11 audit
   #   temperature: 1.0
   #   supports_vision: true
   #   supports_thinking: true
@@ -1356,7 +1377,12 @@ models:
   # === END auto-model-config: minimax ===
 
   # ── Zhipu z.ai (GLM) — auto-enabled when ZAI_API_KEY is set ───────────────
-  # GLM-5.3 + GLM-5.3 Flash, on the direct z.ai API. GLM-5.3 Flash replaced
+  # GLM-5.4 + GLM-5.3 + GLM-5.3 Flash, on the direct z.ai API. GLM-5.4 (2026-12-02)
+  # joined on 2026-12-11 as the flagship; GLM-5.3 stays beside it as the previous
+  # generation, because it still out-used 5.4 on most days on OpenRouter. GLM-5.4
+  # only accepts thinking enabled and keeps its reasoning between turns by default
+  # (clear_thinking false), so it carries a reasoning contract with history
+  # `preserve`. GLM-5.3 Flash replaced
   # GLM-4.5 Air as the cheap pick on 2026-10-02: newer, cheaper ($0.15/0.50 against
   # $0.2/1.1), and near the top of OpenRouter's weekly token share. It cannot
   # disable thinking and only accepts low/high/max effort, so it carries the same
@@ -1366,6 +1392,37 @@ models:
   # The startup auto-config (scripts/sync-api-key-models.py) uncomments the
   # entries below when it finds a real ZAI_API_KEY in your .env.
   # === BEGIN auto-model-config: zai (uncommented at startup when ZAI_API_KEY is set) ===
+  # - name: zai-glm-5.4
+  #   display_name: GLM-5.4 (z-ai)
+  #   use: deerflow.models.patched_deepseek:PatchedChatDeepSeek
+  #   model: glm-5.4
+  #   api_base: https://api.z.ai/api/paas/v4
+  #   api_key: $ZAI_API_KEY
+  #   timeout: 600.0
+  #   max_retries: 2
+  #   temperature: 1.0               # z.ai's recommended settings: temperature 1, top_p 0.95
+  #   top_p: 0.95
+  #   max_tokens: 131072
+  #   context_window: 1000000        # z.ai's GLM-5.4 page: 1M context, 128K output
+  #   supports_vision: true
+  #   stream_usage: false
+  #   reasoning:
+  #     thinking: required           # z.ai: "thinking.type only supports enabled"
+  #     dialect: openai_extra_body
+  #     history: preserve            # z.ai recommends clear_thinking: false
+  #     effort:
+  #       values: [low, high, max]
+  #       default: high
+  #       aliases:
+  #         minimal: low
+  #         medium: high
+  #   extra_body:
+  #     tool_stream: true
+  #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
+  #     currency: USD
+  #     input: 1.4
+  #     output: 4.4
+  #
   # - name: zai-glm-5.3
   #   display_name: GLM-5.3 (z-ai)
   #   use: langchain_openai:ChatOpenAI
@@ -1375,6 +1432,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 16000
+  #   context_window: 1048576      # Z.AI's own host on OpenRouter, 2026-12-11 audit
   #   supports_vision: false
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets

@@ -253,11 +253,11 @@ class TestRealExampleConfig:
             # Anthropic and OpenAI each route a *pair* — FORK.md step 3.
             "anthropic/claude-opus-5.5",
             "x-ai/grok-4.7",
-            "openai/gpt-6.2-astra",
+            "openai/gpt-6.3-astra",
             "openai/gpt-6.2-sol",
-            "google/gemini-3.8-flash",
+            "google/gemini-4-neon",
             "meta-llama/llama-4-maverick",
-            "minimax/minimax-m3",
+            "minimax/minimax-m4",
             "qwen/qwen4-max",
             "moonshotai/kimi-k3.1-pro",
             "mistralai/mistral-large-4-0",
@@ -266,7 +266,7 @@ class TestRealExampleConfig:
             # The acclaimed smaller sibling (FORK.md step 2): the snapshot DeepSeek's
             # own `deepseek-flash` id serves.
             "deepseek/deepseek-v4.1-flash-1017",
-            "z-ai/glm-5.3",
+            "z-ai/glm-5.4",
             "nvidia/nemotron-3-ultra-550b-a55b",
         }
         assert expected == ids
@@ -428,14 +428,16 @@ class TestHomeApiBlocks:
         out = sync_api.sync(self.text, all_slugs)
         names = [m["name"] for m in yaml.safe_load(out)["models"]]
         assert len(names) == len(set(names)), "model names collide when every key is set"
-        # 6 Anthropic + 15 OpenRouter + 21 home = 42 distinct models.
+        # 6 Anthropic + 15 OpenRouter + 22 home = 43 distinct models.
         # OpenRouter gained Opus 5 and GPT-6 Astra (the two paired labs of
         # FORK.md step 3); the OpenAI home block gained Astra's direct twin.
         # Mistral's home block lost Medium 3.5 on 2026-11-10 (deprecated, with
         # Large 4 as its replacement), GPT-5.3 Codex left both blocks on
         # 2026-11-13 (deprecated for GPT-6 Sol), and OpenRouter gained DeepSeek
-        # V4.1 Flash on 2026-11-16 (the acclaimed-smaller-sibling rule).
-        assert len(names) == 42
+        # V4.1 Flash on 2026-11-16 (the acclaimed-smaller-sibling rule). On
+        # 2026-12-11 z.ai's home block gained GLM-5.4 and kept GLM-5.3, while
+        # Gemini 4 Neon took Carbon's home slot.
+        assert len(names) == 43
 
     def test_openai_home_and_openrouter_gpt_are_distinct_entries(self):
         """The GPT flagship is doubled: a direct OpenAI entry AND the OpenRouter
@@ -445,7 +447,7 @@ class TestHomeApiBlocks:
         assert by_name["openai-gpt-6.2-sol"]["model"] == "gpt-6.2-sol"
         assert by_name["openai-gpt-6.2-sol"]["api_key"] == "$OPENAI_API_KEY"
         assert by_name["openrouter-gpt-6.2-sol"]["model"] == "openai/gpt-6.2-sol"
-        assert by_name["openrouter-gpt-6.2-astra"]["model"] == "openai/gpt-6.2-astra"
+        assert by_name["openrouter-gpt-6.3-astra"]["model"] == "openai/gpt-6.3-astra"
         assert "openrouter-gpt-5.3-codex" not in by_name, "GPT-5.3 Codex is deprecated and left the bundle"
 
 
@@ -557,7 +559,7 @@ class TestFirstPartyKeyCoverage:
     # because their top tier is really two models a factor of two apart in price.
     PAIRED_ROUTED_LABS = {
         "anthropic": ("anthropic/claude-fable-5.2", "anthropic/claude-opus-5.5"),
-        "openai": ("openai/gpt-6.2-astra", "openai/gpt-6.2-sol"),
+        "openai": ("openai/gpt-6.3-astra", "openai/gpt-6.2-sol"),
     }
 
     def test_the_paired_labs_route_both_halves(self):

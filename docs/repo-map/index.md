@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-11, level 1, "CAD print and strength: render's parse pass, per-body slicing with supports, loads across the layers, a drawing per body and fea (roadmap item 78)"
+Synced by change cycle: 2026-12-11, level 1, "Model audit 2026-12-11: GPT-6.3 Astra, MiniMax M4, GLM-5.4 and Gemini 4 Neon roll in; 29 more sourced context windows"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

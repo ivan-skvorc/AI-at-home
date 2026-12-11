@@ -85,7 +85,7 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 
 | # | Fix | Size | Status |
 |---|---|---|---|
-| A1 | Compaction starts at a share of a large window, not at 32,000 | Config and a pinned test | Landed in part (#191: stock windows with a source); the other windows, Haiku 5.5's aside, wait for a model audit |
+| A1 | Compaction starts at a share of a large window, not at 32,000 | Config and a pinned test | Landed (#191, then the 2026-12-11 model audit: 29 more sourced windows); six entries with no source and Haiku 5.5, on purpose, stay undeclared |
 | B1 | The front of the conversation stops changing, so Claude's thinking survives | Middleware | Landed (#200: handles listed once their result leaves the request) |
 | F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Landed (#201: the ceiling field and the `xhigh` mode ladder; #202: the stock Claude contracts) |
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
@@ -159,9 +159,9 @@ What is not fully landed, and what each part waits on:
   grok-4.3 accept on api.x.ai, with no steps written yet. A2's transport tag: whether
   ChatGPT's `/models` items carry a window, and under which key; C1's second snippet prints
   each item's keys, which should answer it.
-- **A model audit.** A1's windows for Fable 5.2, Opus 5, Sonnet 5, the GPT-6 family and the
-  other OpenRouter entries wait for a pass that sources them; the audit runs when the owner
-  asks for one.
+- **A source.** A1's windows for GPT-6.1 Terra, GPT-6 Luna, Gemini 3.5 Flash-Lite, Mistral
+  Small 4, Kimi K3 and Qwen3.7 Plus wait for a page that gives them; the 2026-12-11 audit
+  sourced the rest.
 - **A release and an image build.** E2, a current OpenSCAD, waits for the first stable
   OpenSCAD release after 2021.01 (2026.11 is at its release candidates), or the owner's
   choice to pin one, and for a host with Docker that reaches files.openscad.org: to take the
@@ -254,6 +254,12 @@ undeclared because of its 100K price tier; Fable 5.2, Opus 5, Sonnet 5, the GPT-
 (GPT-6.2 Astra among them) and the other OpenRouter entries wait for a model-audit pass to
 source their windows. `config_version` 81's migration moves only the exact shipped trigger;
 existing model entries get their window by hand or by re-installing the bundle. FORK.md §45.
+
+**Status (2026-12-11):** the model audit sourced 29 more windows: every routed entry, from
+the smallest window among its OpenRouter hosts, and the home entries whose lab's page or own
+OpenRouter host gives one (`docs/model-audit-log.md`). GPT-6.1 Terra, GPT-6 Luna, Gemini 3.5
+Flash-Lite, Mistral Small 4, Kimi K3 and Qwen3.7 Plus have no source yet, and Haiku 5.5 stays
+undeclared on purpose.
 
 **A2. One measure of "full" for every route.** *Checked.* The ChatGPT-subscription
 transport returns no `model_provider` tag (`H/models/openai_codex_provider.py:552-555`), so

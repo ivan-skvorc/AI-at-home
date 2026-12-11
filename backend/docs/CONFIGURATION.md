@@ -412,11 +412,11 @@ with provider filtering and favorites/recent groups. The eight recent selections
 are browser-local and user-scoped, and only currently available models appear.
 Selecting a model continues to use the existing conversation/account preferences.
 
-The `openai` preset recognizes the exact IDs `gpt-6.2-astra`, `gpt-6.2-sol`,
-`gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol` and `gpt-6-luna`.
-They use the Responses API for both the connection probe and chat, including
-tool calls and tool-result follow-ups. Both Astras and the GPT-6.2 and GPT-6.1
-Sols require thinking, default to `medium`, and accept `low`, `medium`,
+The `openai` preset recognizes the exact IDs `gpt-6.3-astra`, `gpt-6.2-astra`,
+`gpt-6.2-sol`, `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol` and
+`gpt-6-luna`. They use the Responses API for both the connection probe and chat,
+including tool calls and tool-result follow-ups. The three Astras and the GPT-6.2
+and GPT-6.1 Sols require thinking, default to `medium`, and accept `low`, `medium`,
 `high`, `xhigh` and `max`. The other three also accept
 `none`: disabling thinking uses `none`, while enabling it without an explicit
 effort uses `medium`. Generic `minimal` maps to `low`. Image input is enabled.
@@ -438,6 +438,12 @@ connection probe lets the model choose. Opus 5, Sonnet 5 and Haiku 5.5 can turn
 thinking off; Opus 5 and Haiku 5.5 then send at most `high`, the highest effort
 they accept without thinking. The Claude 4 and 4.5 IDs keep their budget-thinking
 preset, and other IDs get the provider's 4096-token default and no thinking.
+
+The `zai` and `zhipu-cn` presets recognize `glm-5.4` as the stock key block does:
+image input and required thinking (z.ai's GLM-5.4 page: "thinking.type only
+supports enabled"), so no disabled-thinking template is sent, with the reasoning
+history kept, since GLM-5.4 defaults `clear_thinking` to false, and the `low`,
+`high` and `max` effort values with `high` as the default.
 
 The `moonshot-cn` preset recognizes the exact IDs `kimi-k3.1-pro` and
 `kimi-k3.1-pro-highspeed`. Both require thinking, preserve reasoning history,
