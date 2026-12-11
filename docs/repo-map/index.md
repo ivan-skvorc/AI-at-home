@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-09, level 1, "item 79 status: every fix entry has a row, each open one says what it waits on, and C4's subagent half is declined under Deliberately not"
+Synced by change cycle: 2026-12-11, level 1, "BOSL2 in the CAD image and the skill's bosl2.md page (roadmap item 80, first of four pull requests)"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

@@ -146,6 +146,8 @@ ISO coarse pitches and basic minor diameters:
   M12; coarse custom threads (P 3 or more, a jar lid) take 0.6 to 1, which is
   0.3 to 0.5 per flank. Print a short nut and bolt first.
 - Print a thread with its axis along z.
+- Draw it with BOSL2 (`bosl2.md`): its `$slop` is half the radial offset, so
+  0.3 to 0.4 is a `$slop` of 0.15 to 0.2.
 
 ## Spur gears
 
@@ -160,6 +162,9 @@ ISO coarse pitches and basic minor diameters:
 - m 1.5 or more with a 0.4 nozzle (a 2.4 mm tooth at the pitch circle); m 1
   prints with care.
 - Face width 8 to 12 m. Print gears flat, axis along z.
+- Draw them with BOSL2's `spur_gear` (`bosl2.md`) and take the centre
+  distance from its `gear_dist`: it shifts the profile below 17 teeth by
+  itself, which moves the centres off m (z1 + z2) / 2.
 - Backlash 0.1 to 0.2 in total: thin each flank 0.05 to 0.1, or widen the
   centre distance: widening it by w adds about 0.73 w (2 w tan 20).
 - Tooth bending (Lewis): sigma = F_t / (b m Y), with F_t = 2 T / d at the

@@ -219,3 +219,24 @@ def test_make_sandbox_cad_image_is_the_scripts_labelled_build():
     assert recipe.group(1).strip() == "@$(RUN_SHELL_SCRIPT) ./scripts/sandbox_cad_image.sh build"
     script = (REPO_ROOT / "scripts" / "sandbox_cad_image.sh").read_text(encoding="utf-8")
     assert '--label "$SOURCE_LABEL=$hash"' in script and 'SOURCE_LABEL="org.deerflow.sandbox-cad.source"' in script
+
+
+def test_bosl2_is_held_to_one_commit_and_is_the_version_the_skill_names():
+    """The skill's BOSL2 page quotes measured gaps from one BOSL2 release (roadmap item 80).
+
+    A moved tag or a bumped version would change the gears and threads under that
+    page's numbers, so the clone is checked against a full commit and the page names
+    the same tag. Only OpenSCAD's built-in library folder is searched without
+    OPENSCADPATH, which the agent's shell may not carry.
+    """
+    args = {name: value for keyword, rest in _instructions() if keyword == "ARG" for name, _, value in [rest.partition("=")]}
+    version, commit = args["BOSL2_VERSION"], args["BOSL2_COMMIT"]
+    assert re.fullmatch(r"v2\.0\.\d+", version) and re.fullmatch(r"[0-9a-f]{40}", commit)
+    run = next(rest for keyword, rest in _instructions() if keyword == "RUN" and "BelfrySCAD/BOSL2" in rest)
+    assert '--branch "${BOSL2_VERSION}"' in run and 'rev-parse HEAD)" = "${BOSL2_COMMIT}"' in run
+    assert "/usr/share/openscad/libraries/BOSL2" in run and "LICENSE" in run
+    page = (REPO_ROOT / "skills" / "public" / "cad-modeling" / "references" / "bosl2.md").read_text(encoding="utf-8")
+    assert f"BOSL2 {version} (BSD-2-Clause)" in page
+    # The build renders an include, so a library the image's OpenSCAD cannot read fails the build.
+    check = next(rest for keyword, rest in _instructions() if keyword == "RUN" and "openscad --version" in rest)
+    assert "include <BOSL2/std.scad>" in check

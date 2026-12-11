@@ -29,6 +29,7 @@ SKILL = REPO_ROOT / "skills" / "public" / "cad-modeling"
 CADKIT = SKILL / "scripts" / "cadkit.py"
 PAGES = [
     "SKILL.md",
+    "references/bosl2.md",
     "references/cadquery.md",
     "references/checks.md",
     "references/elements.md",
@@ -123,7 +124,8 @@ def test_the_skill_links_every_reference_and_stays_small():
     for reference in sorted((SKILL / "references").iterdir()):
         assert f"references/{reference.name}" in skill, reference.name
     assert "scripts/cadkit.py" in skill
-    assert (SKILL / "SKILL.md").stat().st_size <= 10 * 1024
+    # 10.5 KiB since BOSL2 joined the image (roadmap item 80): its include rule and its page's reading line.
+    assert (SKILL / "SKILL.md").stat().st_size <= 10.5 * 1024
     assert (SKILL / "references" / "fdm.md").stat().st_size <= 7 * 1024
 
 

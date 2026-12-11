@@ -81,7 +81,7 @@ original. A custom `image:` is never touched.
   `make docker-start`, whose sandboxes run on Docker.
 - **The cost is Docker and a large image.** The image is the pinned AIO sandbox
   (`ghcr.io/agent-infra/sandbox:1.11.0`, over 13 GB unpacked) plus OpenSCAD
-  2021.01, PrusaSlicer 2.4, the DejaVu and Liberation fonts, and trimesh,
+  2021.01 with the BOSL2 library, PrusaSlicer 2.4, the DejaVu and Liberation fonts, and trimesh,
   manifold3d, shapely, rtree and CadQuery 2.7.0 in the image's own Python. A
   rebuild leaves the replaced image behind; `docker image prune` removes it.
   The image details are in
@@ -732,6 +732,9 @@ OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
   time says to render again with more time, not to drop the feature.
 - **2 GiB of memory by default** for the whole container, as above.
 - **Two font families.** `text()` can draw with DejaVu and Liberation only.
+- **One library: BOSL2.** The assistant draws gears, threads and rounded edges
+  with BOSL2 v2.0.791, which the image installs; it includes nothing else
+  except files it wrote. Building the image fetches BOSL2 from github.com.
 - **Designs made before this version** keep their conversation, but their
   browser-rendered drafts are no longer shown; ask the assistant to render the
   design again in the container.

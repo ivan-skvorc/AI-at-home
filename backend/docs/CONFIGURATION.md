@@ -1998,7 +1998,7 @@ sandbox:
 
 #### The shipped example: the CAD image
 
-`docker/sandbox-cad/` is a custom image this repository ships for the CAD design page and the `cad-modeling` skill (FORK.md §58). It extends `ghcr.io/agent-infra/sandbox:1.11.0`, the stock tag `make sandbox-enable MODE=container IMAGE=stock` pins, rather than the mirror's `:latest`, which lacks the `/v1/bash/*` routes. It adds OpenSCAD, PrusaSlicer, the DejaVu and Liberation fonts, and the Python mesh and CAD libraries (trimesh, manifold3d, shapely, rtree, CadQuery) that the skill's `cadkit.py` runs. It follows the rules above and adds three of its own:
+`docker/sandbox-cad/` is a custom image this repository ships for the CAD design page and the `cad-modeling` skill (FORK.md §58). It extends `ghcr.io/agent-infra/sandbox:1.11.0`, the stock tag `make sandbox-enable MODE=container IMAGE=stock` pins, rather than the mirror's `:latest`, which lacks the `/v1/bash/*` routes. It adds OpenSCAD with the BOSL2 library, PrusaSlicer, the DejaVu and Liberation fonts, and the Python mesh and CAD libraries (trimesh, manifold3d, shapely, rtree, CadQuery) that the skill's `cadkit.py` runs. BOSL2 is cloned from github.com at a tag and the build fails unless the clone is the pinned commit, so a build needs that host as well as the apt mirrors and PyPI. It follows the rules above and adds three of its own:
 
 - It installs into the image's own `python3` and holds every package the base image already ships at its version with a constraints file, so the CAD wheels cannot move numpy or matplotlib under the image's Jupyter.
 - Every requirement is an exact pin, so a rebuild gives the image that was tested.
