@@ -116,8 +116,9 @@ def test_the_parse_step_gives_a_command_that_reads_the_lines_not_the_exit_code()
     assert command in section
     assert "exit 0" in section and "read the lines, not the exit code" in section
     assert "-D 'layout=\"print\"'" in section
-    # SKILL.md sends the model here before every render.
-    assert "Parse it before every render, as `references/openscad.md` shows" in " ".join((SKILL / "SKILL.md").read_text(encoding="utf-8-sig").split())
+    # render runs the parse pass itself since roadmap item 78, so SKILL.md no longer sends the model here first.
+    assert "`render` runs it first and stops on an error" in " ".join(section.split())
+    assert "Parse it before every render" not in " ".join((SKILL / "SKILL.md").read_text(encoding="utf-8-sig").split())
 
 
 # ---------------------------------------------------------------- lettering

@@ -148,7 +148,9 @@ far each was checked, is in [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)
 Items **76** — CAD checks that need more geometry (floating bodies, sealed cavities, the
 first layer, coupled sweeps, loose fits and stops, bores, belt loops, poses that name the
 model's sizes) — **77** — hardware holes and fit coupons cadkit writes, a robustness pass, an
-attempt ledger and waivers for judgement calls — and **80** — designs in OpenSCAD with BOSL2
+attempt ledger and waivers for judgement calls — **78** — render's own parse pass, slicing
+per body with supports, loads across the layers, a drawing per body and an optional FEA —
+and **80** — designs in OpenSCAD with BOSL2
 or in CadQuery, picked on New design and labelled by colour — landed: see
 [FORK.md §61 and §58](./FORK.md). Their numbers stay retired like 12–15.
 
@@ -231,8 +233,6 @@ Open items, one line each. The full orchestrator prompts follow.
 - **75. Local first, cloud on a failed check** — a delegation starts on a local model and
   moves to a cloud model only on a deterministic failure signal.
 
-- **78. CAD print and strength by tools that need new programs** — the parse pass inside
-  render, per-body slicing with supports, loads across layers and an optional FEA.
 - **79. CAD fixes: a design run as good as the vendor's own chat app** — the run keeps its
   context and its reasoning, the model sees its part, and the tool and the checklist stop
   holding a frontier model back; the fixes are listed in
@@ -278,9 +278,6 @@ no longer changes at each render, only at compaction, a skill read, a goal, task
 delegation change, a listed handle's first use or eviction, and a reference captured
 outside a result's text (listed at once). The stock `ChatAnthropic` block still
 sends no `cache_control`, so only `ClaudeChatModel` gets explicit cache breakpoints.
-
-**78** (from the 2026-12-05 CAD pass, FORK.md §61): each part needs a new waiver or an
-image change, so each lands as two pull requests, the waiver preapproval first.
 
 **Suggested order for 79** (what is left after #191 to #204; see *Where item 79 stands*
 in [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)). The live checks first: of what is
@@ -2144,28 +2141,6 @@ reaches the cloud.
 
 ---
 
-## 78. CAD print and strength by tools that need new programs
-
-**Goal** — The parse pass, per-body grams and supports, a load's direction across the
-layers and a real stress field, where today the model runs the parse itself, the slicer
-sees the whole plate and strength is a hand calculation.
-
-**Why it fits** — Son et al. (*Self-Improving CAD Generation Agents with FEA as Feedback*,
-2026) and CADEngBench judge parts by engineering behaviour. Each of these needs either a
-new `subprocess` call in cadkit, so a new waiver, or a new program in the CAD image.
-
-**Depends on** — the waiver order in §61; an image change for the solver.
-
-**Scope** — `render` runs the parse pass itself and refuses to make a version on a parse
-error (report proposal 1); `print --slice` per body, and once more with supports for each
-body's support grams; `print --load body=x,y,z`, which recovers each body's print rotation
-and says when a load runs across the layers; a dimensioned drawing per body in `guide.pdf`;
-and an optional `fea` command (gmsh and CalculiX in `docker/sandbox-cad`), always printed
-beside `calc`'s hand figure.
-
-**Done when** — each runs in `smoke.sh` inside the image, the image size change is stated,
-and `fea` agrees with `calc` within 15% on a cantilever.
-
 ## 79. CAD fixes: a design run as good as the vendor's own chat app
 
 **Goal** — The same request on the same model gives a part on the Designs page that is as
@@ -2180,7 +2155,7 @@ every render, because the harness rewrites the front of the conversation; a
 ChatGPT-subscription model never sees a render, and a model with vision sees one for a
 single call, drawn without a depth buffer; and the skill holds the model to OpenSCAD
 2021.01 with no library and a seven-command checklist. On the subscription routes three
-fixes (C1, C2, B3) also depend on what the provider's endpoint accepts. Items 76 to 78 add
+fixes (C1, C2, B3) also depend on what the provider's endpoint accepts. Items 76 to 78 added
 checks; this item removes what stands between a frontier model and using them.
 
 **Depends on** — item 69's bench for the measurement in *Done when*; it is not built yet
@@ -2235,7 +2210,7 @@ wait for a live check of each endpoint; A1's other model windows wait for a mode
 and E2, with G4's image limits after it, waits for a stable OpenSCAD release after 2021.01
 (or the owner's pick of a 2026.11 release candidate) and a host with Docker that reaches
 files.openscad.org; CI builds and smoke-tests the image. A7 moved to item 69, E3 to item
-77 (its threads and gears on to item 80), E7's "Think concisely" to item 37 and E4's parse pass to item 78; C4's subagent half is
+77 (its threads and gears on to item 80), E7's "Think concisely" to item 37 and E4's parse pass to item 78, which landed it; C4's subagent half is
 declined under *Deliberately not*. B2, though landed, leaves two questions: whether its
 four-image cap rises (item 69's bench), and a fallback chain's non-vision model now gets
 images on more calls. The item stays until every entry is landed, declined or moved, item

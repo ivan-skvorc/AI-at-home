@@ -80,6 +80,28 @@
       "preapproved_file_sha256s": ["sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028", "sha256:6aca7d3bf3eef9d6e625a0f2c0a7e049aed499c7294f9ebd0c47d5a0cdeb9b19", "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff"],
       "reason": "builds one body of a CadQuery model.py: fixed executable sys.executable with -I, an argv list of a temporary copy of the model and the version's own output paths, shell=False, a timeout; the -D values are Python literals checked first; runs only in the per-thread sandbox container.",
       "expires_on": "2027-02-28"
+    },
+    {
+      "package": "skills/public/cad-modeling",
+      "source": "skillscan",
+      "rule_id": "python-subprocess",
+      "path": "scripts/cadkit.py",
+      "line": 4824,
+      "evidence": "subprocess.run",
+      "file_sha256": "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
+      "reason": "openscad's parse pass before a render, writing a .csg into a temporary folder: fixed executable from shutil.which, an argv list, shell=False, a 60 s timeout; the -D defines are validated first; runs only in the per-thread sandbox container.",
+      "expires_on": "2027-02-28"
+    },
+    {
+      "package": "skills/public/cad-modeling",
+      "source": "skillscan",
+      "rule_id": "python-subprocess",
+      "path": "scripts/cadkit.py",
+      "line": 5278,
+      "evidence": "subprocess.run",
+      "file_sha256": "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
+      "reason": "CalculiX (ccx) solves fea's deck: fixed executable from shutil.which, an argv list of fixed flags and a fixed job name, shell=False, a timeout, in the version's own fea folder; runs only in the per-thread sandbox container.",
+      "expires_on": "2027-02-28"
     }
   ]
 }

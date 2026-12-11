@@ -90,7 +90,7 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | F1 | Claude on the API is sent an effort | Config, a mode table and a pinned test | Landed (#201: the ceiling field and the `xhigh` mode ladder; #202: the stock Claude contracts) |
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
 | B2 | A viewed render stays in the conversation | Middleware | Landed (#195: the skill's step 5 sentence; #203: the middleware half) |
-| E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194, without the parse pass) |
+| E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194; the parse pass inside `render` with item 78) |
 | C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Landed in part (#198: the transport); the flag waits for a live check of the plan endpoint and its catalog |
 | G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Landed (#199: the brief line; the detector unchanged) |
 | G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
@@ -171,7 +171,7 @@ What is not fully landed, and what each part waits on:
   quoted lines or the image's size. G4's memory and CPU limits for the CAD image wait for E2 and a render measured in the image.
 - **Moved, on 2026-12-08.** A7 to item 69, whose bench evaluates history search. E3 to item
   77. E7's "Think concisely" to item 37, whose Scope names it. E4's parse pass
-  stays a command of its own, outside `cycle`, until item 78 puts it inside `render`.
+  to item 78, which put it inside `render` on 2026-12-11, so `cycle` runs it too.
 - **Declined.** C4's subagent half, because the lead cannot tell which subagent models read
   images (FORK.md §61; revisit once the brief or `task` names them), now under the
   roadmap's *Deliberately not*. The alternatives not taken where another fix
@@ -705,6 +705,11 @@ run it. Correction: item 78 is not built, so `render` does not run the parse pas
 `cycle` leaves it out too, because running it needs a new `subprocess` call the waiver
 order cannot allow; the parse stays its own command before `cycle`. A fix is about four
 turns, not three (FORK.md §58, §61).
+
+**Status (2026-12-11):** the parse pass landed with item 78. `render`, and so `cycle`, runs
+OpenSCAD's `.csg` evaluation first, and again with `layout="print"` when the model has a
+`layout`; a parse error or a failed `assert()` exits 2 with no version folder. The skill no
+longer asks for a separate parse, so a fix is back to about three turns (FORK.md §61).
 
 **E5. The concept question does not block the first version.** *Checked.* For anything
 that moves or carries load the skill has the model settle the concept before any code

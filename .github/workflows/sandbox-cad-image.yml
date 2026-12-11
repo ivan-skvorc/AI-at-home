@@ -66,7 +66,13 @@ jobs:
 
       - name: Build the CAD image
         timeout-minutes: 40
-        run: make sandbox-cad-image
+        run: |
+          set -euo pipefail
+          make sandbox-cad-image
+          # What the CAD layers add over the base, the figure FORK.md §61 states for each image change.
+          base="$(sed -n 's/^SANDBOX_AIO_IMAGE = //p' Makefile)"
+          cad="$(docker image inspect deerflow-sandbox-cad:local --format '{{.Size}}')"
+          printf 'CAD image: %s MB, %s MB over the base\n' "$((cad / 1000000))" "$(((cad - $(docker image inspect "$base" --format '{{.Size}}')) / 1000000))" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Run the cadkit loop inside the image
         timeout-minutes: 15

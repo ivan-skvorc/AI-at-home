@@ -98,7 +98,7 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(payload)
     parsed = parse_manifest(manifest_path.read_bytes(), source=str(manifest_path))
 
-    assert len(parsed.waivers) == 6
+    assert len(parsed.waivers) == 8
     assert parsed.waivers[0].preapproved_file_sha256s == (
         "sha256:2877bde08bf3f437b9dae3d57585a0840b9b1024736d2e5c6c657b71899269d0",
         "sha256:83e82d6049147a1d8b28a5155b35eed270e9053e9bde8f99893b597a2e7c3974",
@@ -110,11 +110,17 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
         "sha256:9de295d782b3d8e88b03c2489ea2bac64c894bab1f88302ce68b8fc61f72c535",
     )
     # cad-modeling's cadkit.py runs openscad, prusa-slicer and, for a CadQuery design, a child python3 (roadmap
-    # item 80): the first three waivers pin one reviewed file, the fourth the file that added its call.
+    # item 80): the first three waivers pin one reviewed file, the fourth the file that added its call. Roadmap item
+    # 78 added the last two, render's parse pass and CalculiX for fea, pinned to its own file.
     cad = [waiver for waiver in parsed.waivers if waiver.package == "skills/public/cad-modeling"]
-    lines = [("scripts/cadkit.py", 427), ("scripts/cadkit.py", 509), ("scripts/cadkit.py", 977), ("scripts/cadkit.py", 3649)]
-    assert [(waiver.path, waiver.line) for waiver in cad] == lines
-    assert [waiver.file_sha256 for waiver in cad] == ["sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4"] * 3 + ["sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772"]
+    lines = [427, 509, 977, 3649, 4824, 5278]
+    assert [(waiver.path, waiver.line) for waiver in cad] == [("scripts/cadkit.py", line) for line in lines]
+    assert [waiver.file_sha256 for waiver in cad] == ["sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4"] * 3 + [
+        "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772",
+        "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
+        "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
+    ]
+    assert all(not waiver.preapproved_file_sha256s for waiver in cad[4:])
     # Roadmap items 76 to 78 keep every call on its line, so all four waivers preapprove those files.
     assert cad[3].preapproved_file_sha256s == (
         "sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028",
