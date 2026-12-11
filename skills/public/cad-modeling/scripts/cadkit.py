@@ -960,7 +960,7 @@ def _thin_walls(mesh, minimum: float, samples: int = 3000) -> dict:
     return result
 
 
-def _slice(version: Path, files: list[Path], bed: list[float]) -> dict:
+def _slice(version: Path, files: list[Path], bed: list[float], supports: bool = False) -> dict:
     exe = shutil.which("prusa-slicer") or shutil.which("PrusaSlicer")
     if not exe:
         return {"skipped": "no slicer here (prusa-slicer is in the CAD sandbox image)"}
@@ -971,7 +971,7 @@ def _slice(version: Path, files: list[Path], bed: list[float]) -> dict:
         "--layer-height", "0.2", "--fill-density", "15%", "--perimeters", "2", "--filament-density", str(PLA_DENSITY_G_CM3),
         "--filament-diameter", "1.75", "--nozzle-diameter", "0.4",
         # One plate: without --merge the slicer slices each file on its own and the last one overwrites the G-code.
-        "--merge", *[str(f) for f in files],
+        "--merge", *(["--support-material"] if supports else []), *[str(f) for f in files],
     ]  # fmt: skip
     try:
         run = subprocess.run(command, capture_output=True, text=True, timeout=600)
@@ -990,7 +990,7 @@ def _slice(version: Path, files: list[Path], bed: list[float]) -> dict:
             for key, label in (("filament used [g]", "filament_g"), ("filament used [mm]", "filament_mm"), ("estimated printing time (normal mode)", "time")):
                 if line.startswith(f"; {key} ="):
                     found[label] = line.split("=", 1)[1].strip()
-    found["settings"] = "0.4 mm nozzle, 0.2 mm layers, 2 perimeters, 15% infill, PLA, no supports"
+    found["settings"] = _gcode_settings(gcode, found, supports)
     found["gcode"] = gcode.name
     return found
 
@@ -1039,7 +1039,7 @@ def cmd_print(args) -> int:
         clashes, gaps = _overlaps(solids, None, [], 0.01, args.min_gap)
         problems += [f"{c['pair'][0]} / {c['pair'][1]} overlap on the bed ({c['overlap_mm3']} mm3): they would print fused" for c in clashes]
         problems += [f"{g['pair'][0]} / {g['pair'][1]} only {g['min_gap_mm']} mm apart (< {args.min_gap}): may fuse" for g in gaps if g["tight"]]
-    sliced = _slice(version, [version / report["bodies"][n]["file"] for n in meshes], bed) if args.slice else {"skipped": "run with --slice"}
+    sliced = _slice_bodies(version, meshes, report, bed) if args.slice else {"skipped": "run with --slice"}
     # A slicer warning (low bed adhesion, "consider enabling supports") is a print problem like ours.
     problems += [f"slicer says: {warning}" for warning in sliced.get("warnings", [])]
     out = {"version": label, "bed_mm": bed, "overhang_deg": args.overhang, "min_wall_mm": args.min_wall, "layout_mm": [_r(v, 2) for v in size], "bodies": bodies, "gaps": gaps, "slicer": sliced, "problems": problems}
@@ -1060,8 +1060,8 @@ def cmd_print(args) -> int:
     elif "skipped" in sliced:
         print(f"  slicer: {sliced['skipped']}")
     else:
-        print(f"  slicer: {sliced.get('filament_g', '?')} g, {sliced.get('time', '?')} ({sliced['settings']})")
-    problems = _waived(out, Path(args.waive).resolve() if args.waive else None)
+        print(_slicer_text(sliced))
+    problems = _waived(_loads(out, args, version, meshes), Path(args.waive).resolve() if args.waive else None)
     for problem in problems:
         print(f"  PROBLEM {problem}")
     return _print_verdict(out, problems, sliced, version)
@@ -1807,7 +1807,7 @@ def cmd_guide(args) -> int:
                 ax.set_title("laid out for printing (the print layout)" if name in layout else "as assembled (no print layout)", fontsize=10)
                 if rest:
                     fig.text(0.07, 0.69, f"... {len(rest)} more lines in print.json", fontsize=8, parse_math=False)
-                guide.finish(fig)
+                _finish_body(guide, fig, name, mesh)
 
             # Assembly: the model's steps next to the assembled render.
             if steps is None:
@@ -3611,7 +3611,7 @@ def _engine(source_path: Path, defines: list[str]) -> str:
     A model.py is checked first: it parses, sets part and layout once at the top level, and takes every -D.
     """
     if source_path.suffix != ".py":
-        return _openscad()
+        return _parsed(_openscad(), source_path, defines)
     import importlib.util
 
     _cq_source(source_path.read_text(errors="replace"), ['part="part"', 'layout="print"', *defines], source_path.name)
@@ -3777,8 +3777,9 @@ def cmd_cycle(args) -> int:
     check = [str(version), "--stability", f"--clearance={args.clearance}", *([f"--poses={poses}"] if poses else []), *(f"--load={load}" for load in args.load)]
     codes["check"] = _stage("check", (poses.name + ("" if args.poses else " beside the model")) if poses else "as modelled: no poses.json beside the model", check)
     codes["views"] = _stage("views", "", [str(version), *([f"--sections={args.sections}"] if args.sections else [])])
-    printing = [str(version / "print"), *(["--slice"] if args.slice else []), *([f"--waive={waive}"] if waive else [])]
-    codes["print"] = _stage("print", "the print layout" + (", sliced" if args.slice else "") + (f", {waive.name}" if waive else ""), printing)
+    loads = _body_loads(args.load)
+    printing = [str(version / "print"), *(["--slice"] if args.slice else []), *([f"--waive={waive}"] if waive else []), *loads]
+    codes["print"] = _stage("print", "the print layout" + (", sliced" if args.slice else "") + (f", {waive.name}" if waive else "") + (", the loads on bodies" if loads else ""), printing)
     for line in _ledger(design):
         print(line)
     worst = max(code for code in codes.values() if code is not None)
@@ -4434,7 +4435,7 @@ BED_CHAMFER_MM = 0.4
 ROBUST_MAX_PARAMS = 12
 LEDGER_ATTEMPTS = 3
 # Print problems a stated reason may keep: the printer copes, or a support or a drill does. The rest are physical.
-JUDGEMENT_KINDS = {"overhang": "overhang steeper", "ledge": "flat ledge", "bridge": "bridge spans", "wall": "samples thinner", "first layer": ": first layer:", "slicer": "slicer says:"}
+JUDGEMENT_KINDS = {"overhang": "overhang steeper", "ledge": "flat ledge", "bridge": "bridge spans", "wall": "samples thinner", "first layer": ": first layer:", "slicer": "slicer says:", "layers": "across the layers"}
 
 
 def _hardware_row(size: str) -> dict:
@@ -4776,10 +4777,574 @@ def _waived(out: dict, path: Path | None) -> list[str]:
 
 
 def _print_verdict(out: dict, problems: list, sliced: dict, version: Path) -> int:
-    if out.get("waived"):
+    if out.get("waived") or out.get("loads"):
         _write_json(version / "print.json", out)
     _print_end(out, problems)
     return 1 if problems or "error" in sliced else 0
+
+
+# ---------------------------------------------------------------- parse pass, per-body slices, loads, drawings, fea
+
+# The parse pass evaluates the file without building geometry, in well under a second where a render takes minutes.
+PARSE_TIMEOUT_S = 60
+# Below this, a support the slicer adds is a tip or a seam, not a region that needs one.
+SUPPORT_MIN_G = 0.05
+# What print --slice asks PrusaSlicer for; the G-code's own config block says what it used.
+SLICER_ASKED = {"layer_height": "0.2", "fill_density": "15%", "perimeters": "2", "nozzle_diameter": "0.4", "filament_diameter": "1.75"}
+SLICER_TAIL_LINES = 2000
+# A load within 45 degrees of z runs across the layers; a body 1.5 x longer than wide has a long axis that bends.
+LAYER_ACROSS_COS = math.cos(math.radians(45))
+ELONGATED = 1.5
+TURN_SAMPLES = 200
+FEA_NU = 0.35
+FEA_MAX_NODES = 250_000
+FEA_FRD_FIELD = 12
+# gmsh's 10-node tetrahedron lists its last two edges the other way round from CalculiX's C3D10.
+GMSH_TO_C3D10 = [0, 1, 2, 3, 4, 5, 6, 7, 9, 8]
+REGION_TERM = re.compile(r"([xyz])\s*([<>])\s*(-?\d+(?:\.\d+)?)")
+
+
+def _parsed(exe: str, source_path: Path, defines: list[str]) -> str:
+    """OpenSCAD's parse pass before a render: the file evaluated to CSG as written, and laid out for print when it has a
+    layout. A parser error or an ERROR line (a failed assert) stops here, before a version folder exists; warnings are
+    left to the render, which names each. Returns *exe*."""
+    import tempfile
+
+    for define in defines:
+        if not DEFINE.match(define):
+            raise Unusable(f"-D {define!r}: write name=value, like -D wall=2 or -D 'label=\"A\"'.")
+    layouts = [[], ['layout="print"']] if re.search(r"\blayout\b", source_path.read_text(errors="replace")) else [[]]
+    with tempfile.TemporaryDirectory(prefix="cadkit-parse-") as scratch:
+        for extra in layouts:
+            command = [exe, "-o", str(Path(scratch) / "parse.csg")]
+            for define in [*defines, *extra]:
+                command += ["-D", define]
+            command.append(str(source_path))
+            try:
+                run = subprocess.run(command, capture_output=True, text=True, timeout=PARSE_TIMEOUT_S, cwd=source_path.parent, shell=False)
+            except subprocess.TimeoutExpired:
+                # A file this slow to evaluate is left to the render and its own --timeout.
+                return exe
+            log = [line.strip() for line in (run.stdout + run.stderr).splitlines()]
+            errors = [line.removeprefix("ERROR: ") for line in log if line.startswith("ERROR")] or ([f"openscad exited {run.returncode}"] if run.returncode != 0 else [])
+            if errors:
+                where = ' with layout="print"' if extra else ""
+                raise Unusable(f"{source_path.name} does not parse{where}, so no version was made: {'; '.join(errors[:3])}. Fix it, then render again.")
+    return exe
+
+
+def _same_setting(used: str, asked: str) -> bool:
+    try:
+        return math.isclose(float(used.split(",")[0].rstrip("%")), float(asked.rstrip("%")), abs_tol=1e-6)
+    except ValueError:
+        return used == asked
+
+
+def _gcode_settings(gcode: Path, found: dict, supports: bool) -> str:
+    """The settings the G-code says it was sliced with (PrusaSlicer writes its whole config at its end), and a slicer
+    warning for each that is not what print asked for."""
+    import collections
+
+    used = {}
+    with gcode.open(errors="replace") as handle:
+        for line in collections.deque(handle, maxlen=SLICER_TAIL_LINES):
+            match = re.match(r"; (\w+) = (.*)$", line.rstrip())
+            if match:
+                used[match.group(1)] = match.group(2).strip()
+    if "layer_height" not in used:
+        return "settings not recorded in the G-code"
+    for key, asked in {**SLICER_ASKED, "support_material": "1" if supports else "0"}.items():
+        if key in used and not _same_setting(used[key], asked):
+            found.setdefault("warnings", []).append(f"the G-code records {key} = {used[key]}, not the {asked} print asked for")
+    first = lambda key, default="?": used.get(key, default).split(",")[0]  # noqa: E731
+    return (
+        f"{first('nozzle_diameter')} mm nozzle, {first('layer_height')} mm layers ({first('first_layer_height')} mm first), "
+        f"{first('perimeters')} perimeters, {first('top_solid_layers')} top and {first('bottom_solid_layers')} bottom layers, "
+        f"{first('fill_density')} {first('fill_pattern', '')} infill, {'supports' if first('support_material') == '1' else 'no supports'}, "
+        f"brim {first('brim_width', '0')} mm, as the G-code records them"
+    )
+
+
+def _grams(sliced: dict) -> float | None:
+    try:
+        return float(str(sliced["filament_g"]).split(",")[0])
+    except (KeyError, ValueError):
+        return None
+
+
+def _slice_bodies(version: Path, meshes: dict, report: dict, bed: list[float]) -> dict:
+    """print --slice: the plate as one print, then each body alone, without supports and with those the slicer adds."""
+    import tempfile
+
+    files = {name: version / report["bodies"][name]["file"] for name in meshes}
+    plate = _slice(version, list(files.values()), bed)
+    if _grams(plate) is None:
+        return plate
+    plate["bodies"] = {}
+    with tempfile.TemporaryDirectory(prefix="cadkit-slice-") as scratch:
+        for name, file in files.items():
+            alone = plate if len(files) == 1 else _slice(Path(scratch), [file], bed)
+            held = _slice(Path(scratch), [file], bed, supports=True)
+            grams = (_grams(alone), _grams(held))
+            if None in grams:
+                plate["bodies"][name] = {"error": alone.get("error") or held.get("error") or "the G-code records no grams"}
+                continue
+            support = max(0.0, grams[1] - grams[0])
+            plate["bodies"][name] = {"filament_g": _r(grams[0], 2), "with_supports_g": _r(grams[1], 2), "support_g": _r(support, 2)}
+            if support >= SUPPORT_MIN_G:
+                plate.setdefault("warnings", []).append(f"{name} takes {support:.2f} g of support when supports are allowed: it overhangs somewhere")
+    return plate
+
+
+def _body_loads(items: list[str]) -> list[str]:
+    """cycle's loads that ride on a body (body@x,y,z:N, pressing down) as print's --load body=0,0,-N, for the layers."""
+    found = []
+    for text in items:
+        match = re.fullmatch(r"([A-Za-z0-9_-]{1,40})@[^:]+:(\d+(?:\.\d+)?)", text.strip())
+        if match and float(match.group(2)) > 0:
+            found.append(f"--load={match.group(1)}=0,0,{-float(match.group(2)):g}")
+    return found
+
+
+def _slicer_text(sliced: dict) -> str:
+    lines = [f"  slicer: {sliced.get('filament_g', '?')} g, {sliced.get('time', '?')} ({sliced['settings']})"]
+    for name, body in sliced.get("bodies", {}).items():
+        lines.append(f"    {name}: " + (f"ERROR {body['error']}" if "error" in body else f"{body['filament_g']} g alone, {body['support_g']} g more with supports"))
+    return "\n".join(lines)
+
+
+def _square_turns() -> list:
+    np, _ = _lazy_imports()
+    turns = []
+    for order in itertools.permutations(range(3)):
+        for signs in itertools.product((1, -1), repeat=3):
+            turn = np.zeros((3, 3))
+            for row, (column, sign) in enumerate(zip(order, signs)):
+                turn[row, column] = sign
+            if np.linalg.det(turn) > 0:
+                turns.append(turn)
+    return turns
+
+
+def _print_turns(assembled, printed) -> list:
+    """The rotations that carry a body as assembled onto its print-layout copy: the 24 square turns and the turns
+    between their principal axes, kept when every sampled point of the turned body lies on the printed one."""
+    np, trimesh = _lazy_imports()
+    candidates = _square_turns()
+    for signs in itertools.product((1, -1), repeat=3):
+        turn = printed.principal_inertia_vectors.T @ np.diag(signs) @ assembled.principal_inertia_vectors
+        if np.linalg.det(turn) > 0:
+            candidates.append(turn)
+    points = trimesh.sample.sample_surface(assembled, TURN_SAMPLES, seed=7)[0]
+    tolerance = 0.05 + 1e-3 * float(max(assembled.extents))
+    kept = []
+    for turn in candidates:
+        turned = assembled.vertices @ turn.T
+        if abs(np.ptp(turned, axis=0) - printed.extents).max() > 2 * tolerance:
+            continue
+        moved = points @ turn.T + (printed.bounds[0] - turned.min(axis=0))
+        _, distance, _ = trimesh.proximity.closest_point(printed, moved)
+        if distance.max() <= tolerance and not any(np.allclose(turn, other, atol=1e-6) for other in kept):
+            kept.append(turn)
+    return kept
+
+
+def _load_note(name: str, force, printed, turns: list) -> tuple[str, bool]:
+    """What a load does to the layers of a body as printed, and whether that is a problem. A long body bends along its
+    length, a flat one in its own plane, so each is weak when that length or plane stands up; a compact body is pulled
+    across its layers by a load along z."""
+    np, _ = _lazy_imports()
+    shown = ",".join(f"{v:g}" for v in force)
+    spans = sorted(((float(np.ptp(printed.vertices @ v)), np.asarray(v, dtype=float)) for v in printed.principal_inertia_vectors), key=lambda item: -item[0])
+    unit = np.asarray(force, dtype=float) / np.linalg.norm(force)
+    turned = [turn @ unit for turn in turns]
+    half = "half the strength (strength.md); turn it in place(), or check it with calc --across"
+    if spans[0][0] >= ELONGATED * spans[1][0]:
+        if abs(spans[0][1][2]) >= LAYER_ACROSS_COS:
+            return f"{name}: the load {shown} N bends or pulls a long body that stands up as printed, so it acts across the layers: {half}", True
+        return f"{name}: the load {shown} N bends or pulls a long body lying along the bed, along its layers", False
+    if spans[1][0] >= ELONGATED * spans[2][0]:
+        normal = spans[2][1]
+        if abs(normal[2]) >= LAYER_ACROSS_COS:
+            return f"{name}: the load {shown} N acts on a flat body lying on the bed, in the plane of its layers", False
+        if not turns:
+            return f"{name}: a flat body standing on edge, and no turn carries the assembled body onto the printed one, so the load's direction as printed is unknown; check it with calc --across", False
+        across = [abs(float(d @ normal)) >= LAYER_ACROSS_COS or abs(float(d[2])) >= LAYER_ACROSS_COS for d in turned]
+        if all(across):
+            return f"{name}: the load {shown} N bends or pulls a flat body that stands on edge as printed, so it acts across the layers: {half}", True
+        if any(across):
+            return f"{name}: the load {shown} N acts across the layers or along them, depending on how the body is turned, which its shape does not show; check it with calc --across", False
+        return f"{name}: the load {shown} N acts in the plane of a flat body standing on edge, along its layers", False
+    if not turns:
+        return f"{name}: no square or principal turn carries the assembled body onto the printed one, so the load's direction as printed is unknown; check it with calc --across", False
+    rising = [abs(float(d[2])) for d in turned]
+    if min(rising) >= LAYER_ACROSS_COS:
+        angle = math.degrees(math.asin(min(1.0, min(rising))))
+        return f"{name}: the load {shown} N runs across the layers as printed ({angle:.0f} deg from them): pulling them apart takes {half}", True
+    if max(rising) >= LAYER_ACROSS_COS:
+        return f"{name}: the load {shown} N runs across the layers or along them, depending on how the body is turned, which its shape does not show; check it with calc --across", False
+    return f"{name}: the load {shown} N runs along the layers as printed", False
+
+
+def _load_arg(text: str) -> tuple[str, list[float]]:
+    name, _, vector = text.partition("=")
+    try:
+        force = [float(v) for v in vector.split(",")]
+    except ValueError:
+        force = []
+    if not name.strip() or len(force) != 3 or not all(math.isfinite(v) for v in force) or not any(force):
+        raise argparse.ArgumentTypeError(f"{text!r}: write body=x,y,z in N, as the body sits in the assembly, like rest=0,0,-20")
+    return name.strip(), force
+
+
+def _loads(out: dict, args, version: Path, meshes: dict) -> dict:
+    """print --load body=x,y,z: each load turned into the print layout, and a problem when it acts across the layers."""
+    if not getattr(args, "load", None):
+        return out
+    assembled = _load_meshes(version.parent) if version.name == "print" else meshes
+    out["loads"] = []
+    for name, force in args.load:
+        if name not in meshes or name not in assembled:
+            raise Unusable(f"--load {name}: no such body made in {_label(version)}; the bodies are {', '.join(meshes)}.")
+        turns = _print_turns(assembled[name], meshes[name]) if version.name == "print" else [_square_turns()[0]]
+        note, across = _load_note(name, force, meshes[name], turns)
+        out["loads"].append({"body": name, "force_n": force, "across_layers": across, "note": note})
+        if across:
+            out["problems"].append(note)
+        else:
+            print(f"  load {note}")
+    _write_json(version / "print.json", out)
+    return out
+
+
+def _outline(mesh, axis: int, keep: tuple[int, int]):
+    """The body's outline seen along *axis*: the union of its faces that look that way, in the two kept coordinates."""
+    np, _ = _lazy_imports()
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    facing = mesh.face_normals[:, axis] > 1e-6
+    triangles = [Polygon(t) for t in mesh.triangles[facing][:, :, list(keep)]]
+    return unary_union([t for t in triangles if t.area > 1e-9]).buffer(1e-4).buffer(-1e-4)
+
+
+def _round_holes(outline) -> list[tuple[float, float, float]]:
+    """The round holes through an outline: diameter and centre of each interior ring as round as a 48-sided polygon.
+    The diameter is across the corners, as OpenSCAD's d draws it."""
+    from shapely.geometry import Polygon
+
+    holes = []
+    for polygon in getattr(outline, "geoms", [outline]):
+        for ring in getattr(polygon, "interiors", []):
+            hole = Polygon(ring)
+            if hole.length > 0 and 4 * math.pi * hole.area / hole.length**2 > 0.95:
+                centre = hole.centroid
+                corners = max(math.hypot(u - centre.x, v - centre.y) for u, v in ring.coords)
+                holes.append((2 * corners, centre.x, centre.y))
+    return sorted(holes, key=lambda h: (round(h[2], 1), h[1]))
+
+
+def _dimension(ax, start, end, offset, text: str, vertical: bool) -> None:
+    (a, b), (c, d) = start, end
+    ax.annotate("", xy=(a, b), xytext=(c, d), arrowprops={"arrowstyle": "<->", "lw": 0.6, "shrinkA": 0, "shrinkB": 0})
+    middle = ((a + c) / 2, (b + d) / 2)
+    ax.text(middle[0] + (offset if vertical else 0), middle[1] + (0 if vertical else offset), text, fontsize=7, ha="center", va="center", rotation=90 if vertical else 0, parse_math=False)
+
+
+def _finish_body(guide, fig, name: str, mesh) -> None:
+    """The body's page, then its drawing: plan, front and side outlines as assembled, each with its overall sizes and
+    the round holes through the body in that view."""
+    guide.finish(fig)
+    fig = guide.page(f"Drawing: {name}")
+    lines = ["Sizes in mm, the body as assembled, in the model's own coordinates. Each view gives its overall sizes and the round holes that go through the body in that view: diameter, and centre in the view's two coordinates."]
+    views = (("plan, from above (x, y)", 2, (0, 1), [0.08, 0.47, 0.4, 0.34]), ("front, from -y (x, z)", 1, (0, 2), [0.08, 0.07, 0.4, 0.34]), ("side, from +x (y, z)", 0, (1, 2), [0.55, 0.07, 0.4, 0.34]))
+    for title, axis, keep, box in views:
+        ax = fig.add_axes(box)
+        ax.set_aspect("equal")
+        ax.axis("off")
+        ax.set_title(title, fontsize=9)
+        outline = _outline(mesh, axis, keep)
+        if outline.is_empty:
+            continue
+        for polygon in getattr(outline, "geoms", [outline]):
+            for ring in [polygon.exterior, *polygon.interiors]:
+                xs, ys = ring.xy
+                ax.plot(xs, ys, color="#222222", lw=0.8)
+        u0, v0, u1, v1 = outline.bounds
+        pad = 0.12 * max(u1 - u0, v1 - v0, 1.0)
+        _dimension(ax, (u0, v0 - pad / 2), (u1, v0 - pad / 2), -pad / 3, f"{u1 - u0:.1f}", False)
+        _dimension(ax, (u0 - pad / 2, v0), (u0 - pad / 2, v1), -pad / 3, f"{v1 - v0:.1f}", True)
+        holes = _round_holes(outline)
+        for index, (diameter, u, v) in enumerate(holes[:12], 1):
+            ax.text(u, v, str(index), fontsize=6, ha="center", va="center", color="#B03030", parse_math=False)
+        if holes:
+            lines.append(f"{title.split(',')[0]}: " + "; ".join(f"{index}. Ø{d:.2f} at {u:.1f}, {v:.1f}" for index, (d, u, v) in enumerate(holes[:12], 1)) + (f"; {len(holes) - 12} more" if len(holes) > 12 else ""))
+        ax.set_xlim(u0 - 1.2 * pad, u1 + 0.4 * pad)
+        ax.set_ylim(v0 - 1.2 * pad, v1 + 0.4 * pad)
+    guide.text(fig, lines, top=0.9, bottom=0.83 if len(lines) < 3 else 0.82, size=8.5)
+    guide.finish(fig)
+
+
+def _region(text: str, flag: str) -> list[tuple[int, str, float]]:
+    terms = [term.strip() for term in text.split("&")]
+    found = [REGION_TERM.fullmatch(term) for term in terms]
+    if not all(found):
+        raise Unusable(f"{flag} {text!r}: write a region of the body as x<1, or z>79.5&y<10, in mm as the model draws it.")
+    return [("xyz".index(m.group(1)), m.group(2), float(m.group(3))) for m in found]
+
+
+def _in_region(nodes, terms: list):
+    np, _ = _lazy_imports()
+    inside = np.ones(len(nodes), dtype=bool)
+    for axis, op, value in terms:
+        inside &= nodes[:, axis] < value if op == "<" else nodes[:, axis] > value
+    return inside
+
+
+def _tet_mesh(stl: Path, size: float):
+    """Second-order tetrahedra filling the body: gmsh remeshes the STL's surface, then fills it."""
+    np, _ = _lazy_imports()
+    import gmsh
+
+    gmsh.initialize(readConfigFiles=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.merge(str(stl))
+        gmsh.model.mesh.classifySurfaces(math.radians(40), True, True, math.pi)
+        gmsh.model.mesh.createGeometry()
+        loop = gmsh.model.geo.addSurfaceLoop([tag for _, tag in gmsh.model.getEntities(2)])
+        gmsh.model.geo.addVolume([loop])
+        gmsh.model.geo.synchronize()
+        gmsh.option.setNumber("Mesh.MeshSizeMax", size)
+        gmsh.option.setNumber("Mesh.MeshSizeMin", size / 3)
+        gmsh.option.setNumber("Mesh.SecondOrderLinear", 1)
+        gmsh.model.mesh.generate(3)
+        gmsh.model.mesh.setOrder(2)
+        tags, coords, _ = gmsh.model.mesh.getNodes()
+        types, _, connectivity = gmsh.model.mesh.getElements(3)
+        surface_types, _, surface = gmsh.model.mesh.getElements(2)
+    except Exception as exc:  # gmsh raises a bare Exception with its own message
+        raise Unusable(f"gmsh could not fill the body with tetrahedra ({str(exc)[:160]}); a body that renders closed and in one piece meshes, so render and check it first, or try another --size.") from exc
+    finally:
+        gmsh.finalize()
+    if 11 not in list(types):
+        raise Unusable("gmsh made no 10-node tetrahedra; render and check the body first.")
+    index = {int(tag): i for i, tag in enumerate(tags)}
+    nodes = np.asarray(coords, dtype=float).reshape(-1, 3)
+    tets = np.array([index[int(t)] for t in connectivity[list(types).index(11)]]).reshape(-1, 10)[:, GMSH_TO_C3D10]
+    faces = np.array([index[int(t)] for t in surface[list(surface_types).index(9)]]).reshape(-1, 6)[:, :3] if 9 in list(surface_types) else np.zeros((0, 3), dtype=int)
+    # CalculiX needs each tetrahedron turned the right way; a mirrored one swaps two corners and their edges.
+    a, b, c, d = (nodes[tets[:, i]] for i in range(4))
+    mirrored = np.einsum("ij,ij->i", np.cross(b - a, c - a), d - a) < 0
+    tets[mirrored] = tets[mirrored][:, [0, 2, 1, 3, 6, 5, 4, 7, 9, 8]]
+    return nodes, tets, faces
+
+
+def _numbers_block(values, per_line: int = 16) -> str:
+    items = [str(int(v) + 1) for v in values]
+    return "\n".join(", ".join(items[i : i + per_line]) for i in range(0, len(items), per_line))
+
+
+def _ccx_input(nodes, tets, fixed, loaded, force, material: dict) -> str:
+    lines = ["** cadkit.py fea: linear static, second-order tetrahedra", "*NODE"]
+    lines += [f"{i + 1}, {x:.6g}, {y:.6g}, {z:.6g}" for i, (x, y, z) in enumerate(nodes)]
+    lines.append("*ELEMENT, TYPE=C3D10, ELSET=EALL")
+    lines += [f"{i + 1}, " + ", ".join(str(int(n) + 1) for n in tet) for i, tet in enumerate(tets)]
+    lines += ["*NSET, NSET=FIXED", _numbers_block(fixed), "*BOUNDARY", "FIXED, 1, 3"]
+    lines += ["*MATERIAL, NAME=PRINTED", "*ELASTIC", f"{material['E']:g}, {FEA_NU:g}", "*SOLID SECTION, ELSET=EALL, MATERIAL=PRINTED", "*STEP", "*STATIC", "*CLOAD"]
+    for node in loaded:
+        lines += [f"{int(node) + 1}, {axis + 1}, {value / len(loaded):.9g}" for axis, value in enumerate(force) if value]
+    lines += ["*NODE FILE", "U", "*EL FILE", "S", "*END STEP", ""]
+    return "\n".join(lines)
+
+
+def _frd_block(path: Path, name: str, count: int, width: int):
+    """One nodal result block of CalculiX's ASCII .frd: node number, then *width* values per node."""
+    np, _ = _lazy_imports()
+    values = np.zeros((count, width))
+    inside = False
+    with path.open(errors="replace") as handle:
+        for line in handle:
+            if line.startswith(" -4"):
+                inside = line.split()[1] == name
+            elif inside and line.startswith(" -1"):
+                node = int(line[3:13]) - 1
+                if 0 <= node < count:
+                    values[node] = [float(line[13 + FEA_FRD_FIELD * i : 13 + FEA_FRD_FIELD * (i + 1)]) for i in range(width)]
+            elif inside and line.startswith(" -3"):
+                inside = False
+    return values
+
+
+def _von_mises(stress):
+    np, _ = _lazy_imports()
+    sxx, syy, szz, sxy, syz, szx = stress.T
+    return np.sqrt(0.5 * ((sxx - syy) ** 2 + (syy - szz) ** 2 + (szz - sxx) ** 2) + 3 * (sxy**2 + syz**2 + szx**2))
+
+
+def _hand_figure(text: str) -> tuple:
+    """calc run on the same load: its arguments, its exit code, its lines and its stress and deflection figures."""
+    import io
+    import shlex
+
+    try:
+        calc = _parser().parse_args(["calc", *shlex.split(text)])
+    except SystemExit as exc:
+        raise Unusable(f"--calc {text!r}: give calc's own arguments for the same load, like --calc 'beam --force 5 --length 79 --rect 10,4'.") from exc
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured):
+        code = cmd_calc(calc)
+    lines = captured.getvalue().splitlines()
+    stress = re.search(r"stress = .*?= ([\d.]+) MPa", captured.getvalue())
+    bend = re.search(r"deflection at the end = .*?= ([\d.]+) mm", captured.getvalue())
+    return calc, code, lines, float(stress.group(1)) if stress else None, float(bend.group(1)) if bend else None
+
+
+def _fea_picture(path: Path, nodes, faces, stress, title: str) -> None:
+    np, _ = _lazy_imports()
+    plt = _plt()
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+    fig = plt.figure(figsize=(6, 4.5), dpi=150)
+    ax = fig.add_subplot(projection="3d")
+    shade = stress[faces].mean(axis=1)
+    top = float(shade.max()) or 1.0
+    collection = Poly3DCollection(nodes[faces], facecolors=plt.cm.viridis(shade / top), edgecolors="none")
+    ax.add_collection3d(collection)
+    lo, hi = nodes.min(axis=0), nodes.max(axis=0)
+    centre, half = (lo + hi) / 2, float((hi - lo).max()) / 2
+    for setter, c in zip((ax.set_xlim, ax.set_ylim, ax.set_zlim), centre):
+        setter(c - half, c + half)
+    ax.view_init(28, -58)
+    ax.set_title(title, fontsize=8)
+    bar = fig.colorbar(plt.cm.ScalarMappable(cmap="viridis", norm=plt.Normalize(0, top)), ax=ax, shrink=0.7)
+    bar.set_label("von Mises, MPa", fontsize=8)
+    fig.savefig(path)
+    plt.close(fig)
+
+
+def cmd_fea(args) -> int:
+    np, trimesh = _lazy_imports()
+    version = _version_root(Path(args.path))
+    report = _load_report(version)
+    info = report.get("bodies", {}).get(args.body)
+    if not isinstance(info, dict) or "error" in info or not (version / info.get("file", "")).is_file():
+        raise Unusable(f"{args.body}: no rendered body of that name in {version.name}; the bodies are {', '.join(report.get('bodies', {}))}.")
+    if not args.calc:
+        raise Unusable("fea prints beside calc's hand figure: give --calc with calc's arguments for the same load, like --calc 'beam --force 5 --length 79 --rect 10,4' (strength.md).")
+    fixed_terms = [_region(text, "--fix") for text in args.fix]
+    loads = []
+    for text in args.load:
+        where, _, vector = text.rpartition(":")
+        try:
+            force = [float(v) for v in vector.split(",")]
+        except ValueError:
+            force = []
+        if len(force) != 3 or not all(math.isfinite(v) for v in force) or not any(force):
+            raise Unusable(f"--load {text!r}: write region:fx,fy,fz in N, like --load 'x>79:0,0,-5'.")
+        loads.append((_region(where, "--load"), force))
+    calc, calc_code, calc_lines, hand_stress, hand_bend = _hand_figure(args.calc)
+    exe = shutil.which("ccx")
+    if not exe:
+        raise Unusable("CalculiX (ccx) is not installed here; fea runs in the CAD sandbox image: make sandbox-enable MODE=container IMAGE=cad.")
+    mesh = trimesh.load(version / info["file"], force="mesh", process=True)
+    if not mesh.is_volume:
+        raise Unusable(f"{args.body} is not a closed solid; fix it (render says why) before fea.")
+    size = args.size or min(max(float(min(mesh.extents)) / 3, 0.5), 5.0)
+    started = time.monotonic()
+    nodes, tets, faces = _tet_mesh(version / info["file"], size)
+    if len(nodes) > FEA_MAX_NODES:
+        raise Unusable(f"{len(nodes)} nodes at --size {size:g} is more than {FEA_MAX_NODES}; give a larger --size.")
+    fixed = np.flatnonzero(np.any([_in_region(nodes, terms) for terms in fixed_terms], axis=0))
+    if not len(fixed):
+        raise Unusable(f"--fix {' '.join(args.fix)} holds no node of {args.body}, which spans {_fmt_box(*mesh.bounds)}.")
+    folder = version / "fea" / args.body
+    folder.mkdir(parents=True, exist_ok=True)
+    material = MATERIALS[calc.material]
+    applied = []
+    for terms, force in loads:
+        loaded = np.flatnonzero(_in_region(nodes, terms) & ~np.isin(np.arange(len(nodes)), fixed))
+        if not len(loaded):
+            raise Unusable(f"a --load region holds no free node of {args.body}, which spans {_fmt_box(*mesh.bounds)}.")
+        applied.append((loaded, force))
+    deck = _ccx_input(nodes, tets, fixed, applied[0][0], applied[0][1], material)
+    for loaded, force in applied[1:]:
+        extra = [f"{int(node) + 1}, {axis + 1}, {value / len(loaded):.9g}" for node in loaded for axis, value in enumerate(force) if value]
+        deck = deck.replace("*NODE FILE", "\n".join(extra) + "\n*NODE FILE", 1)
+    for stale in folder.iterdir():
+        stale.unlink()
+    (folder / "fea.inp").write_text(deck)
+    try:
+        run = subprocess.run([exe, "-i", "fea"], capture_output=True, text=True, timeout=args.timeout, cwd=folder, shell=False)
+    except subprocess.TimeoutExpired as exc:
+        raise Unusable(f"CalculiX took longer than {args.timeout} s; give a larger --size or a higher --timeout.") from exc
+    frd = folder / "fea.frd"
+    if run.returncode != 0 or not frd.is_file() or "error" in run.stdout.lower():
+        tail = [line.strip() for line in (run.stdout + run.stderr).splitlines() if line.strip()][-3:]
+        raise Unusable(f"CalculiX failed: {' / '.join(tail) or f'exit {run.returncode}'}.")
+    moved = _frd_block(frd, "DISP", len(nodes), 3)
+    stress = _von_mises(_frd_block(frd, "STRESS", len(nodes), 6))
+    # Keep the input deck; CalculiX's result and log files are read now, and large.
+    for scratch in folder.iterdir():
+        if scratch.name != "fea.inp":
+            scratch.unlink()
+    # A fixed node is held rigidly, which no real clamp does: the stress on it, and one element beside it, is not the part's.
+    from scipy.spatial import cKDTree
+
+    free = cKDTree(nodes[fixed]).query(nodes, distance_upper_bound=size)[0] > size
+    if not free.any():
+        free[:] = True
+    peak = int(np.flatnonzero(free)[np.argmax(stress[free])])
+    far = int(np.argmax(np.linalg.norm(moved, axis=1)))
+    seconds = time.monotonic() - started
+    strength = material["tensile"] / (2 if calc.across else 1)
+    target = 10.0 if calc.fatigue else (5.0 if calc.cycled else 3.0)
+    factor = strength / float(stress[peak]) if stress[peak] > 0 else math.inf
+    result = {
+        "version": version.name,
+        "body": args.body,
+        "elements": int(len(tets)),
+        "nodes": int(len(nodes)),
+        "size_mm": _r(size, 2),
+        "material": calc.material,
+        "E_mpa": material["E"],
+        "nu": FEA_NU,
+        "fixed": {"regions": args.fix, "nodes": int(len(fixed))},
+        "loads": [{"region": text, "nodes": int(len(loaded)), "force_n": force} for text, (loaded, force) in zip(args.load, applied)],
+        "max_displacement_mm": _r(float(np.linalg.norm(moved[far])), 3),
+        "max_displacement_at": [_r(v, 2) for v in nodes[far]],
+        "max_von_mises_mpa": _r(float(stress[peak]), 2),
+        "max_von_mises_at": [_r(v, 2) for v in nodes[peak]],
+        "hand": {"calc": args.calc, "stress_mpa": hand_stress, "deflection_mm": hand_bend, "lines": calc_lines},
+        "strength_mpa": strength,
+        "safety_factor": _r(factor, 2),
+        "target": target,
+        "seconds": _r(seconds, 1),
+    }
+    if hand_stress:
+        result["ratio_stress"] = _r(float(stress[peak]) / hand_stress, 2)
+    if hand_bend:
+        result["ratio_deflection"] = _r(float(np.linalg.norm(moved[far])) / hand_bend, 2)
+    _write_json(folder / "fea.json", result)
+    _fea_picture(folder / "fea.png", nodes, faces, stress, f"{args.body}: von Mises, MPa (largest {stress[peak]:.1f})")
+
+    print(f"fea {args.body}: {len(tets)} second-order tetrahedra, {len(nodes)} nodes, element size {size:.2g} mm, {calc.material} E {material['E'] / 1000:g} GPa, nu {FEA_NU:g}, in {seconds:.1f} s -> {folder}")
+    print(f"  fixed: {len(fixed)} nodes at {' or '.join(args.fix)}")
+    for text, (loaded, force) in zip(args.load, applied):
+        print(f"  load: {','.join(f'{v:g}' for v in force)} N spread over {len(loaded)} nodes at {text.rpartition(':')[0]}")
+    print(f"  largest displacement {np.linalg.norm(moved[far]):.3f} mm at ({', '.join(f'{v:.1f}' for v in nodes[far])})")
+    print(f"  largest von Mises stress {stress[peak]:.2f} MPa at ({', '.join(f'{v:.1f}' for v in nodes[peak])}), one element or more from the fixed nodes")
+    print(f"  hand figure, calc {args.calc}:")
+    for line in calc_lines:
+        print(f"    {line.strip()}")
+    if "ratio_stress" in result or "ratio_deflection" in result:
+        ratios = [f"{what} {result[key]:.2f}" for what, key in (("stress", "ratio_stress"), ("deflection", "ratio_deflection")) if key in result]
+        print(f"  fea / hand: {', '.join(ratios)}")
+        if any(abs(result[key] - 1) > 0.3 for key in ("ratio_stress", "ratio_deflection") if key in result):
+            print("  the two differ by more than 30%: the hand figure's case (a plain beam, its length, its section) is not this body; trust where fea puts the stress, and check the --fix and --load regions")
+    passed = factor >= target
+    print(f"  {'PASS' if passed else 'FAIL'}: fea safety factor {factor:.2f} {'>=' if passed else '<'} {target:g} ({strength:g} MPa, {'across' if calc.across else 'along'} the layers)")
+    return 0 if passed else 1
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -4839,7 +5404,8 @@ def _parser() -> argparse.ArgumentParser:
     print_.add_argument("--narrow", type=float, default=6.0, help="overhang strips this narrow and under 1.5 mm tall print anyway (small holes, short chamfers), mm")
     print_.add_argument("--min-wall", type=float, default=0.8, help="thinnest wall, mm (two 0.4 mm lines)")
     print_.add_argument("--min-gap", type=float, default=0.3, help="smallest gap between separate bodies, mm")
-    print_.add_argument("--slice", action="store_true", help="run PrusaSlicer without supports for grams and time")
+    print_.add_argument("--slice", action="store_true", help="run PrusaSlicer for grams and time: the plate, then each body alone without and with supports")
+    print_.add_argument("--load", action="append", type=_load_arg, default=[], metavar="BODY=X,Y,Z", help="a load in N as the body sits in the assembly; says whether it acts across the layers as printed, repeatable")
     print_.add_argument("--waive", help="waivers.json: judgement calls kept with a reason (an overhang, a slicer warning); physical defects are never waived")
     print_.set_defaults(run=cmd_print)
 
@@ -4991,6 +5557,16 @@ def _parser() -> argparse.ArgumentParser:
     robust.add_argument("-D", dest="define", action="append", default=[], help="name=value held for every trial, repeatable")
     robust.add_argument("--timeout", type=int, default=600, help="seconds per body")
     robust.set_defaults(run=cmd_robust)
+
+    fea = sub.add_parser("fea", help="a linear static stress field of one body (gmsh and CalculiX), printed beside calc's hand figure")
+    fea.add_argument("path", help="a version folder")
+    fea.add_argument("--body", required=True)
+    fea.add_argument("--fix", action="append", required=True, help="a region held still, like x<1 or z<0.5&y>10, in mm as the model draws the body, repeatable")
+    fea.add_argument("--load", action="append", required=True, help="region:fx,fy,fz in N spread over the region's nodes, like 'x>79:0,0,-5', repeatable")
+    fea.add_argument("--calc", help="calc's arguments for the same load, like 'beam --force 5 --length 79 --rect 10,4': its material, layers and factor are fea's too")
+    fea.add_argument("--size", type=float, help="element size, mm (default a third of the body's smallest size, 0.5 to 5)")
+    fea.add_argument("--timeout", type=int, default=600, help="seconds for CalculiX")
+    fea.set_defaults(run=cmd_fea)
     return parser
 
 

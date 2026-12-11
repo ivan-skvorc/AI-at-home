@@ -658,9 +658,10 @@ in place with `str_replace`, and every render writes the next folder, `design/v<
 | `section.json`, `orient-<body>.json` | Cut areas, centroids, second moments and holes; ranked ways to lay a body on the bed |
 | `views/shaded*.png`, `views/sections*.png` | The shaded render, four orthographic views with hidden faces removed, edges drawn and a scale bar, and the cross-sections |
 | `print/` | Every body laid flat for printing: its STLs, `report.json`, `print.json` and the slicer's `print.gcode` |
+| `fea/<body>/` | A stress field from `cadkit.py fea`: `fea.json`, `fea.png` and the solver's input `fea.inp` |
 | `<body>.step`, `bodies.3mf` | Written on export and read back: one STEP per body and a 3MF of the bodies |
 | `export.json` | What export read back: each STL, STEP and the 3MF against the body it came from |
-| `guide.pdf` | The print and assembly guide: parts, a page per body, the assembly steps, the checks |
+| `guide.pdf` | The print and assembly guide: parts, a page and a dimensioned drawing per body, the assembly steps, the checks |
 | `design-v<N>.zip` | The delivery: print-layout STLs, 3MF, STEP, `model.scad`, the guide, the views, the results and `manifest.json` with each file's size and sha256 |
 | `test/` | Test pieces: the bodies cut by a box around one joint, to print first, with `test.json` |
 | `<body>-cq.step` | An editable STEP rebuilt in CadQuery, with `<body>-cq.compare.json` proving it matches the body |
@@ -677,8 +678,9 @@ Every check runs on the model in the container; none of them is a print. The
 assistant runs them as one `cadkit.py cycle` command per version, so each
 change is rendered and checked the same way.
 
-- **Render**: every body renders, is a closed solid and is one piece unless meant
-  otherwise; two bodies that overlap where they sit are a clash as modelled. A
+- **Render**: a model that does not parse, or whose `assert` fails, makes no
+  version at all, and the error names the line. Every body renders, is a closed
+  solid and is one piece unless meant otherwise; two bodies that overlap where they sit are a clash as modelled. A
   warning that means OpenSCAD left part of the file out (an unknown name, a 2D
   shape in a 3D body, a variable set twice) fails the render, and each render
   says what changed since the last one, or that nothing did.
@@ -702,7 +704,12 @@ change is rendered and checked the same way.
 - **Print**: the print layout sits on the bed with a flat face; overhangs,
   bridges, one-sided ledges, thin walls and bodies close enough to fuse are
   named, the layout must fit the bed, and PrusaSlicer slices it without supports
-  for grams and time. The slicer's own warnings count as problems. A hole on the
+  for grams and time, then each body alone and with supports, so a body that
+  needs support is named with its grams. The settings come from the G-code
+  itself, and one that differs from what was asked is a warning. The slicer's
+  own warnings count as problems. A load you name on a body
+  (`print --load body=0,0,-20`) is turned with the body as it prints; a load
+  that pulls the layers apart is a problem. A hole on the
   bed without a chamfer fails, because the squashed first layer closes it; a
   body printed inside another is named as captive; a cavity sealed inside a body
   is named at render, since it prints as infill. A problem that is a judgement
@@ -729,7 +736,9 @@ change is rendered and checked the same way.
 - **Strength**: worked out from the loads you gave by `cadkit.py calc` (beams,
   snap fits, pins, flexures), with each step of the arithmetic and a safety
   factor, on the real cross-section `cadkit.py section` measured. It is a
-  textbook calculation with typical material values, not a simulation.
+  textbook calculation with typical material values, not a simulation. Where
+  no textbook case fits the shape, `cadkit.py fea` meshes the body and solves
+  it with CalculiX, and always prints the textbook figure beside it.
 - **Orientation**: for a body that prints badly as laid out, `cadkit.py orient`
   ranks the ways to lay it on the bed and gives the line to paste.
 - **Export**: every STEP, the 3MF and every STL are read back and compared with

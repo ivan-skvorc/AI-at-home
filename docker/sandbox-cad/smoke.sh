@@ -5,8 +5,8 @@
 # views, print --slice, export --step --3mf, testpiece, guide, export --zip,
 # study, compare, cycle, which runs render to print in one command, the
 # geometry checks fit, stop, bores, belt and diff, and the generated parts
-# hardware, coupon and robust) on a
-# small two-body model, export on bodies made of several shells, and the
+# hardware, coupon and robust, fea, a load on print and render's parse
+# refusal) on a small two-body model, export on bodies made of several shells, and the
 # skill's worked example (references/example.md and its rounded tray, with the
 # CadQuery lid of references/cadquery.md), the BOSL2 gear pair of
 # references/bosl2.md and cadquery.md's CadQuery design, through cycle and
@@ -116,6 +116,14 @@ BODIES = ["pair", "captive"];
 if (part == "pair" || part == "all") { cube(5); translate([10, 0, 0]) cube(5); }
 if (part == "captive" || part == "all") translate([20, 0, 0]) { difference() { cube(12); translate([2, 2, 2]) cube(8); } translate([4, 4, 4]) cube(4); }
 SCAD
+# A model whose assert fails: render's parse pass refuses it before a version folder exists (roadmap item 78).
+cat > "$work/workspace/broken.scad" <<'SCAD'
+part = "all";
+BODIES = ["block"];
+slip = -0.2;
+assert(slip > 0, "the lip needs a gap to the opening");
+cube(10);
+SCAD
 cat > "$work/workspace/steps.md" <<'STEPS'
 1. Lay the plate flat.
 
@@ -149,7 +157,8 @@ run_step 0 "render" render model.scad --design "$design" --print-layout
 run_step 0 "check poses" check "$design" --poses poses.json --clearance 0.3
 run_step 1 "check a pose that clashes" check "$design" --poses clash.json
 run_step 0 "views" views "$design" --sections z=2.5,x=20
-run_step 0 "print --slice" print "$design" --slice
+# Slices the plate, then each body alone and with supports; the plate lies flat, so a load pressing it down passes.
+run_step 0 "print --slice with a load on the plate" print "$design" --slice --load plate=0,0,-20
 run_step 0 "export --step --3mf" export "$design" --step --3mf
 # The pin and the plate around its hole, to print the fit first.
 run_step 0 "testpiece" testpiece "$design" --box 12,7,0,28,23,8
@@ -160,6 +169,7 @@ run_step 0 "study two values" study model.scad --design "$design" --param gap=0.
 run_step 0 "compare an STL with its STEP" compare "$design/v1/pin.stl" "$design/v1/pin.step"
 run_step 1 "compare two different bodies" compare "$design/v1/pin.stl" "$design/v1/plate.step"
 run_step 2 "render a missing file" render missing.scad --design "$design"
+run_step 2 "render a model whose assert fails" render broken.scad --design "$design"
 run_step 0 "render bodies in pieces" render pieces.scad --design /mnt/user-data/outputs/pieces
 run_step 0 "export bodies in pieces" export /mnt/user-data/outputs/pieces --step --3mf --zip
 # One command for render, spec, check --stability, views and print, with poses.json beside the model.
@@ -177,6 +187,9 @@ run_step 0 "hardware: an M3 nut trap along the bed" hardware M3 --kind nut-trap 
 run_step 0 "coupon: three M3 nut traps" coupon coupon.scad --design /mnt/user-data/outputs/coupon --hardware M3 --kind nut-trap
 run_step 0 "print the coupon" print /mnt/user-data/outputs/coupon
 run_step 0 "robust: gap and plate_t at +-10%" robust model.scad --design "$design" --params gap,plate_t --poses poses.json --clearance 0.3
+# Strength where no calc case fits (roadmap item 78): the plate held at one end and pressed at the other, solved by
+# gmsh and CalculiX beside calc's beam figure.
+run_step 0 "fea: the plate as a cantilever" fea "$design" --body plate --fix 'x<1' --load 'x>39:0,0,-5' --calc 'beam --force 5 --length 39 --rect 30,5'
 
 # The worked example, taken from the pages the agent reads: the model and poses
 # of example.md, cadquery.md's lid, which writes box/v1/lid-cq.step itself,
@@ -237,7 +250,7 @@ for file in model.scad plate.stl pin.stl assembly.glb report.json check.json \
   design-v1.zip pin.compare.json plate.compare.json \
   ../studies/gap/0.5/plate.stl ../studies/gap/0.4/pin.stl ../studies/gap/study.json ../studies/gap/compare.png \
   ../studies/robust/robust.json ../studies/robust/plate_t_4/plate.stl \
-  ../../coupon/v1/coupon.stl ../../coupon/v1/print/print.json \
+  ../../coupon/v1/coupon.stl ../../coupon/v1/print/print.json fea/plate/fea.json fea/plate/fea.png fea/plate/fea.inp \
   ../../pieces/v1/pair.step ../../pieces/v1/captive.step ../../pieces/v1/pieces-v1.zip \
   ../../cycle/v1/check.json ../../cycle/v1/stability.json ../../cycle/v1/views/shaded.png ../../cycle/v1/print/print.json \
   ../../box/v1/lid.stl ../../box/v1/print/lid.stl ../../box/v1/check.json ../../box/v1/lid-cq.compare.json ../../box/v2/report.json \

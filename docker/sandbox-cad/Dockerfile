@@ -13,11 +13,14 @@ FROM ${BASE_IMAGE}
 # layer installs as root and leaves USER, ENTRYPOINT and CMD as they are.
 USER root
 
-# OpenSCAD renders each body, PrusaSlicer slices without supports, and the two
-# font families give OpenSCAD's text() something to draw with.
+# OpenSCAD renders each body, PrusaSlicer slices the plate and each body with and
+# without supports, CalculiX (ccx) solves fea's stress field, and the two font
+# families give OpenSCAD's text() something to draw with. gmsh's wheel loads the
+# GL and X libraries after ccx even with no display (roadmap item 78).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      openscad prusa-slicer fonts-dejavu-core fonts-liberation2 git ca-certificates \
+      openscad prusa-slicer calculix-ccx libglu1-mesa libxcursor1 libxft2 libxinerama1 libgomp1 \
+      fonts-dejavu-core fonts-liberation2 git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 # BOSL2, the one OpenSCAD library the cad-modeling skill lets a design include
@@ -48,4 +51,5 @@ RUN openscad --version \
  && openscad -o /tmp/bosl2-check.stl /tmp/bosl2-check.scad \
  && rm /tmp/bosl2-check.scad /tmp/bosl2-check.stl \
  && prusa-slicer --help > /dev/null \
- && python3 -c "import trimesh, manifold3d, shapely, rtree, scipy, networkx, matplotlib, lxml, cadquery; print('cad libraries ok')"
+ && command -v ccx > /dev/null \
+ && python3 -c "import trimesh, manifold3d, shapely, rtree, scipy, networkx, matplotlib, lxml, cadquery, gmsh; print('cad libraries ok')"

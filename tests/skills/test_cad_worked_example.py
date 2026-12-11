@@ -258,8 +258,10 @@ def test_the_example_renders_checks_and_breaks_as_the_page_says(tmp_path, capsys
     code, out = _run(capsys, "render", model, "--design", design, "-D", "join=-0.1")
     assert code == 0 and "2 separate shells" in out, out
     outputs.append(out)
+    versions = sorted(p.name for p in design.iterdir())
     code, out = _run(capsys, "render", model, "--design", design, "-D", "slip=-0.3")
-    assert code == 2 and "Assertion '(slip > 0)' failed" in out, out
+    # The parse pass stops it before a version folder exists (roadmap item 78).
+    assert code == 2 and "Assertion '(slip > 0)' failed" in out and sorted(p.name for p in design.iterdir()) == versions, out
     outputs.append(out)
     answers = _normal("\n".join(outputs), tmp_path)
     for line in _quoted_lines(EXAMPLE, "box"):
