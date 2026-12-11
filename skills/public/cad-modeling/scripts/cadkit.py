@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cadkit: render, check, look at and export a multi-body OpenSCAD model.
+"""cadkit: render, check, look at and export a multi-body OpenSCAD or CadQuery model.
 
 Runs inside the conversation's sandbox container (the CAD image), never in the Gateway. Every command reads and
 writes one version folder, so a design keeps its history: ``render`` makes ``<design>/v<N>/`` and the other
@@ -23,7 +23,7 @@ commands take that folder, or the design folder for its newest version.
 ``study`` renders into ``<design>/studies/<name>/<value>/``, outside the versions; ``testpiece`` writes
 ``v<N>/test/``. Both of those folders, like ``v<N>/print/``, hold a report.json, so ``views`` and ``print`` take them too.
 
-Units are millimetres, Z up, as OpenSCAD writes them. A model of several bodies declares them in one top-level list:
+Units are millimetres, Z up. A model of several bodies declares them in one top-level list (model.py: cadquery.md):
 
     part = "all";                       // cadkit sets this per body
     BODIES = ["base", "strut"];
@@ -134,12 +134,12 @@ def _next_version(design: Path) -> Path:
     return target
 
 
-def _bodies_of(source: str, given: str | None) -> list[str]:
+def _bodies_of(source: str, given: str | None, python: bool = False) -> list[str]:
     if given:
         names = [n.strip() for n in given.split(",") if n.strip()]
     else:
-        match = BODIES_LINE.search(_strip_comments(source))
-        names = QUOTED.findall(match.group(1)) if match else []
+        match = None if python else BODIES_LINE.search(_strip_comments(source))
+        names = _python_bodies(source) if python else (QUOTED.findall(match.group(1)) if match else [])
     for name in names:
         if not NAME.match(name):
             raise Unusable(f"body name {name!r}: use letters, digits, '-' or '_' (at most 40).")
@@ -543,14 +543,14 @@ def cmd_render(args) -> int:
     if not source_path.is_file():
         raise Unusable(f"{source_path} does not exist.")
     source = source_path.read_text(errors="replace")
-    bodies = _bodies_of(source, args.bodies)
+    bodies = _bodies_of(source, args.bodies, source_path.suffix == ".py")
     for define in args.define:
         if not DEFINE.match(define):
             raise Unusable(f"-D {define!r}: write name=value, like -D wall=2 or -D 'label=\"A\"'.")
-    exe = _openscad()
-    flags = _openscad_flags(exe)
+    exe = _engine(source_path, args.define)
+    flags = _engine_flags(exe)
     version = _next_version(Path(args.design).resolve())
-    shutil.copyfile(source_path, version / "model.scad")
+    shutil.copyfile(source_path, version / _working_name(source_path))
     report = {"version": version.name, **_render_bodies(exe, flags, source_path, version, bodies, args.define, args.timeout, args.jobs)}
     meshes = {n: trimesh.load(version / i["file"], force="mesh") for n, i in report["bodies"].items() if "error" not in i}
     if meshes:
@@ -1378,7 +1378,7 @@ def _zip_candidates(version: Path) -> list[str]:
         return sorted(f"{folder}/{p.name}" for p in path.glob(pattern)) if path.is_dir() and not path.is_symlink() else []
 
     return [
-        *meshes, "bodies.3mf", *steps, "model.scad", "guide.pdf", *listing("views", "*.png"),
+        *meshes, "bodies.3mf", *steps, _working_file(version).name, "guide.pdf", *listing("views", "*.png"),
         "report.json", "check.json", "print/report.json", "print/print.json", "print.json",
         *listing("test", "*.stl"), "test/test.json",
     ]  # fmt: skip
@@ -1453,6 +1453,14 @@ def _write_zip(version: Path, verified: list[dict]) -> dict:
     return entry
 
 
+def _exact_steps(version: Path, meshes: dict) -> list[str]:
+    """The <body>.step files a CadQuery render wrote with this version's STLs, for each body that has one."""
+    if not (version / "model.py").is_file():
+        return []
+    bodies = _load_report(version).get("bodies", {})
+    return [f"{n}.step" for n in meshes if isinstance(bodies.get(n), dict) and bodies[n].get("step") == f"{n}.step" and (version / f"{n}.step").is_file()]
+
+
 def cmd_export(args) -> int:
     np, trimesh = _lazy_imports()
     version = _version_root(Path(args.path))
@@ -1461,14 +1469,17 @@ def cmd_export(args) -> int:
     every = _load_meshes(version)
     meshes = _made(every, version)
     written = []
+    # A CadQuery design's render wrote each body's exact STEP beside its STL: export keeps it, and meshes no other.
+    exact = _exact_steps(version, meshes) if args.step else []
     if args.step:
         for name, mesh in meshes.items():
-            if len(mesh.faces) > MAX_STEP_TRIANGLES:
+            if f"{name}.step" not in exact and len(mesh.faces) > MAX_STEP_TRIANGLES:
                 raise Unusable(f"{name} has {len(mesh.faces)} triangles (> {MAX_STEP_TRIANGLES}); render the export with a lower $fn, e.g. -D '$fn=64'.")
         for name, mesh in meshes.items():
             target = version / f"{name}.step"
-            _step(mesh, target)
-            written.append(target.name)
+            if target.name not in exact:
+                _step(mesh, target)
+                written.append(target.name)
     if args.threemf:
         scene = trimesh.Scene()
         for name, mesh in meshes.items():
@@ -1486,7 +1497,7 @@ def cmd_export(args) -> int:
                 verified.append(_verify_stl(version / sub / info["file"], info, f"{sub}/{info['file']}".lstrip("/")))
     for name, mesh in meshes.items():
         path = version / f"{name}.step"
-        if path.name in written or (args.zip and path.is_file()):
+        if path.name in written or path.name in exact or (args.zip and path.is_file()):
             verified.append(_verify_step(path, mesh))
     if "bodies.3mf" in written or (args.zip and (version / "bodies.3mf").is_file()):
         verified.append(_verify_3mf(version / "bodies.3mf", meshes))
@@ -1504,6 +1515,8 @@ def cmd_export(args) -> int:
     _write_json(version / "export.json", {"version": version.name, "written": written, "verified": verified, "zip": zipped, "mismatches": len(failed)})
 
     print(f"{version.name}: wrote {', '.join(written) or 'nothing'} in {version}")
+    if exact:
+        print(f"  kept the exact STEP CadQuery wrote at render: {', '.join(exact)}")
     if len(every) > len(meshes):
         print(f"  references, not exported: {', '.join(n for n in every if n not in meshes)}")
     good = [v["file"] for v in verified if v["ok"]] + ([zipped["file"]] if zipped and zipped["ok"] else [])
@@ -1517,8 +1530,10 @@ def cmd_export(args) -> int:
         print(f"  zip not written{f', and the earlier {stale.name} removed' if removed else ''}: a file above does not match its body. Fix the cause and export again.")
     for name in unproven:
         print(f"  {name} left out of the zip: no passing compare. Run cadkit.py compare {name.removesuffix('-cq.step')}.stl {name} in this folder.")
-    if args.step:
+    if args.step and len(exact) < len(meshes):
         print("  STEP files are faceted: each triangle of the mesh is a face. Good for fit-checking in a CAD program, not for editing features.")
+    elif args.step:
+        print("  STEP files are CadQuery's exact solids: faces, holes and fillets open as features in a CAD program.")
     print("  PASS: every file reads back as the body it came from" if not failed else f"  FAIL: {len(failed)} {'file does' if len(failed) == 1 else 'files do'} not read back as written")
     return 1 if failed else 0
 
@@ -1895,7 +1910,7 @@ def cmd_study(args) -> int:
     if not source_path.is_file():
         raise Unusable(f"{source_path} does not exist.")
     source = source_path.read_text(errors="replace")
-    bodies = _bodies_of(source, args.bodies)
+    bodies = _bodies_of(source, args.bodies, source_path.suffix == ".py")
     for define in args.define:
         if not DEFINE.match(define):
             raise Unusable(f"-D {define!r}: write name=value, like -D wall=2 or -D 'label=\"A\"'.")
@@ -1909,12 +1924,12 @@ def cmd_study(args) -> int:
     poses_path = Path(args.poses).resolve() if args.poses else None
     if poses_path is not None:
         _read_poses(poses_path, bodies)  # a bad file stops the study before any render
-    exe = _openscad()
-    flags = _openscad_flags(exe)
+    exe = _engine(source_path, [*args.define, *(f"{name}={value}" for value, _ in values)])
+    flags = _engine_flags(exe)
     root = Path(args.design).resolve() / "studies" / name
     _clear(root)  # a study run again replaces its last run
     root.mkdir(parents=True)
-    shutil.copyfile(source_path, root / "model.scad")
+    shutil.copyfile(source_path, root / _working_name(source_path))
     started = time.monotonic()
     names = bodies or ["part"]
     colours = {body: PALETTE[index % len(PALETTE)] for index, body in enumerate(names)}
@@ -2029,7 +2044,7 @@ def cmd_testpiece(args) -> int:
     folder = version / "test"
     _clear(folder)  # a new cut replaces the last one
     folder.mkdir()
-    report = {"version": f"{version.name}/test", "model": str(version / "model.scad"), "box_mm": [*lo, *hi], "bodies": {}}
+    report = {"version": f"{version.name}/test", "model": str(_working_file(version)), "box_mm": [*lo, *hi], "bodies": {}}
     loaded, results = {}, {}
     for name, (piece, whole) in pieces.items():
         target = folder / f"{name}.stl"
@@ -2216,7 +2231,8 @@ def _render_changes(version: Path, report: dict, previous: Path | None) -> dict:
         return {}
     earlier = _read_json(previous / "report.json") or {}
     before, now = earlier.get("bodies", {}), report.get("bodies", {})
-    same_file = (previous / "model.scad").is_file() and (version / "model.scad").read_bytes() == (previous / "model.scad").read_bytes()
+    source = _working_file(version)
+    same_file = (previous / source.name).is_file() and source.is_file() and source.read_bytes() == (previous / source.name).read_bytes()
     same_defines = report.get("defines", []) == earlier.get("defines", [])
     bodies = _body_changes(before, now)
     layouts = [(_read_json(v / "print" / "report.json") or {}).get("bodies") for v in (previous, version)]
@@ -2260,7 +2276,8 @@ def cmd_render_checked(args) -> int:
     _write_json(version / "report.json", report)
     if changes:
         if changes["same_source"]:
-            print(f"  WARNING: model.scad, the -D values and every body are the same as {changes['previous']}: the edit did not land; read model.scad again before the next render")
+            source = _working_file(version).name
+            print(f"  WARNING: {source}, the -D values and every body are the same as {changes['previous']}: the edit did not land; read {source} again before the next render")
         else:
             print(f"  since {changes['previous']}: " + "; ".join(f"{name} {what}" for name, what in changes["bodies"].items()))
     if defects:
@@ -2845,7 +2862,11 @@ def cmd_orient(args) -> int:
     print(f"{version.name} {args.body}: {len(rows)} resting faces tried, best {min(args.top, len(rows))} first (overhang {args.overhang:g} deg, bridges up to {args.max_bridge:g} mm)")
     for index, row in enumerate(rows[: args.top], start=1):
         print(f"  {index}. rotate([{fmt(row['rotate'])}]): bed contact {row['contact_mm2']:g} mm2, unsupported {row['unsupported_mm2']:g} mm2, height {row['height_mm']:g} mm")
-        print(f'     else if (name == "{args.body}") translate([{fmt(row["translate"])}]) rotate([{fmt(row["rotate"])}]) children();')
+        if (version / "model.py").is_file():
+            turns = "".join(f".rotate((0, 0, 0), {axis}, {a:g})" for a, axis in zip(row["rotate"], ("(1, 0, 0)", "(0, 1, 0)", "(0, 0, 1)")) if a)
+            print(f'     if name == "{args.body}": return body{turns}.translate(({fmt(row["translate"])}))')
+        else:
+            print(f'     else if (name == "{args.body}") translate([{fmt(row["translate"])}]) rotate([{fmt(row["rotate"])}]) children();')
     if now:
         print(f"  now (print/{args.body}): bed contact {now['contact_mm2']:g} mm2, unsupported {now['unsupported_mm2']:g} mm2, height {now['height_mm']:g} mm")
     print("  The translate puts the body's corner at the bed origin: move x and y so each body stays 5 mm from the others, keep z, then render --print-layout and run print.")
@@ -3465,6 +3486,191 @@ def _cpu_budget(flags: list[str], cpu_max: Path = CGROUP_CPU_MAX) -> int:
     return max(1, min(count, MAX_RENDER_JOBS))
 
 
+# ---------------------------------------------------------------- CadQuery
+
+#: Chord and angle tolerance of a CadQuery body's STL: finer than a 0.4 mm nozzle and than VERIFY_BOX_MM.
+CQ_STL_DEFLECTION_MM = 0.01
+CQ_STL_ANGLE_RAD = 0.1
+#: Appended to the copy of model.py that the child runs (never to model.py): it builds the one body -D part names and
+#: writes its STL and exact STEP to the two paths it is given.
+CQ_FOOTER = f"""
+
+# cadkit: write the body that part names; appended to a copy of model.py.
+import sys as _cadkit_sys
+
+
+def _cadkit_export(stl, step):
+    import cadquery as cq
+
+    made = build(part)
+    if isinstance(made, cq.Workplane):
+        shapes = [v for v in made.vals() if isinstance(v, cq.Shape)]
+        made = shapes[0] if len(shapes) == 1 else (cq.Compound.makeCompound(shapes) if shapes else None)
+    if not isinstance(made, cq.Shape):
+        raise SystemExit(f"build({{part!r}}) returned {{type(made).__name__}}: return a cq.Workplane or a cq.Shape")
+    if not made.isValid():
+        print(f"WARNING: build({{part!r}}) made a shape that is not a valid solid (isValid() is False)", file=_cadkit_sys.stderr)
+    cq.exporters.export(made, stl, exportType="STL", tolerance={CQ_STL_DEFLECTION_MM}, angularTolerance={CQ_STL_ANGLE_RAD})
+    cq.exporters.export(made, step, exportType="STEP")
+
+
+_cadkit_export(*_cadkit_sys.argv[1:3])
+"""
+
+
+def _working_name(source_path: Path) -> str:
+    """The name a version keeps its working file under: model.py for a CadQuery design, else model.scad."""
+    return "model.py" if source_path.suffix == ".py" else "model.scad"
+
+
+def _working_file(version: Path) -> Path:
+    """The working file a version was rendered from (model.py or model.scad); model.scad when it holds neither."""
+    python = version / "model.py"
+    return python if python.is_file() else version / "model.scad"
+
+
+def _python_tree(source: str, where: str):
+    import ast
+
+    try:
+        return ast.parse(source)
+    except SyntaxError as exc:
+        raise Unusable(f"{where} line {exc.lineno}: {exc.msg}; it must parse as Python before it renders.") from exc
+
+
+def _python_bodies(source: str) -> list[str]:
+    """The names in model.py's top-level BODIES = ["a", "b"] list; none when it has no such line."""
+    import ast
+
+    for node in _python_tree(source, "model.py").body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "BODIES" for t in node.targets):
+            items = node.value.elts if isinstance(node.value, (ast.List, ast.Tuple)) else []
+            if not items or not all(isinstance(i, ast.Constant) and isinstance(i.value, str) for i in items):
+                raise Unusable(f'model.py line {node.lineno}: BODIES is a list of names in quotes, like BODIES = ["base", "lid"].')
+            return [i.value for i in items]
+    return []
+
+
+def _python_value(text: str, define: str):
+    """The value of a -D for a CadQuery model: a Python literal; OpenSCAD's true, false and undef read as True, False, None."""
+    import ast
+
+    text = text.strip()
+    if text in ("true", "false", "undef"):
+        return {"true": True, "false": False, "undef": None}[text]
+    try:
+        return ast.literal_eval(text)
+    except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError) as exc:
+        raise Unusable(f"-D {define!r}: a CadQuery model takes a Python value, like -D wall=2, -D 'label=\"A\"' or -D vent=True.") from exc
+
+
+def _cq_source(source: str, defines: list[str], where: str) -> str:
+    """model.py with each -D name=value in place of that name's one top-level assignment, as openscad's -D sets it.
+
+    Only the value is replaced, padded to its old line count inside parentheses, so a traceback's line numbers
+    are model.py's. The last -D of a name wins, as in openscad.
+    """
+    import ast
+
+    tree = _python_tree(source, where)
+    assigned: dict[str, list] = {}
+    packed = set()  # names set with others in one line (a, b = 1, 2), which a -D cannot replace alone
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            assigned.setdefault(node.targets[0].id, []).append(node.value)
+        elif isinstance(node, ast.Assign):
+            packed.update(n.id for t in node.targets for n in ast.walk(t) if isinstance(n, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            assigned.setdefault(node.target.id, []).append(node.value)
+    values = {}
+    for define in defines:
+        name, _, text = define.partition("=")
+        values[name.strip()] = (_python_value(text, define), define)
+    lines = [line.encode() for line in source.splitlines(keepends=True)]
+    edits = []
+    for name, (value, define) in values.items():
+        nodes = assigned.get(name, [])
+        if len(nodes) != 1:
+            found = "assigns it more than once" if nodes else ("sets it together with other names" if name in packed else "has no such line")
+            raise Unusable(f"-D {define!r}: {where} {found}; set {name} once at the top level, as `{name} = ...` on its own line.")
+        edits.append(nodes[0])
+    # From the last value up, so each splice leaves the offsets of the ones above it as they were; offsets are UTF-8 bytes.
+    for node, name in sorted(((n, nm) for nm, n in zip(values, edits)), key=lambda item: (item[0].lineno, item[0].col_offset), reverse=True):
+        text = repr(values[name][0])
+        if node.end_lineno > node.lineno:
+            text = f"({text}" + "\n" * (node.end_lineno - node.lineno) + ")"
+        first, last = node.lineno - 1, node.end_lineno - 1
+        head, tail = lines[first][: node.col_offset], lines[last][node.end_col_offset :]
+        lines[first : last + 1] = [head + text.encode() + tail]
+    return b"".join(lines).decode()
+
+
+def _engine(source_path: Path, defines: list[str]) -> str:
+    """The program that renders *source_path*: openscad for a .scad, and for a CadQuery model.py this python3.
+
+    A model.py is checked first: it parses, sets part and layout once at the top level, and takes every -D.
+    """
+    if source_path.suffix != ".py":
+        return _openscad()
+    import importlib.util
+
+    _cq_source(source_path.read_text(errors="replace"), ['part="part"', 'layout="print"', *defines], source_path.name)
+    if importlib.util.find_spec("cadquery") is None:
+        raise Unusable(OCP_MISSING)
+    return sys.executable
+
+
+def _engine_flags(exe: str) -> list[str]:
+    return [] if exe == sys.executable else _openscad_flags(exe)
+
+
+def _python_error(stderr: str, script: Path, source: str) -> str:
+    """The child's last stderr line, and the deepest line of model.py its traceback names, with that line's text."""
+    lines = source.splitlines()
+    last = next((line.strip() for line in reversed(stderr.splitlines()) if line.strip()), "")
+    hits = [int(n) for n in re.findall(rf'File "{re.escape(str(script))}", line (\d+)', stderr) if 0 < int(n) <= len(lines)]
+    return f"{last} (model.py line {hits[-1]}: {lines[hits[-1] - 1].strip()[:120]})" if hits else last
+
+
+def _render_set_cq(exe: str, flags: list[str], source_path: Path, folder: Path, bodies: list[str], defines: list[str], timeout: int) -> dict:
+    """_render_set for a CadQuery model.py: each body built in its own child python3 -I, as its STL and exact STEP."""
+    import tempfile
+
+    np, trimesh = _lazy_imports()
+    started = time.monotonic()
+    source = source_path.read_text(errors="replace")
+    report = {"model": str(source_path), "defines": defines, "bodies": {}, "warnings": [], "echo": []}
+    for name in bodies or ["part"]:
+        out, step = folder / f"{name}.stl", folder / f"{name}.step"
+        with tempfile.TemporaryDirectory(prefix="cadkit-") as scratch:
+            script = Path(scratch) / source_path.name
+            script.write_text(_cq_source(source, [f'part="{name}"', *defines], source_path.name) + CQ_FOOTER)
+            try:
+                run = subprocess.run([exe, "-I", str(script), str(out), str(step)], capture_output=True, text=True, timeout=timeout, cwd=source_path.parent, shell=False)
+            except subprocess.TimeoutExpired:
+                report["bodies"][name] = {"error": f"build took longer than {timeout} s; render again with a higher --timeout, and fillet fewer edges at once."}
+                continue
+            failed = _python_error(run.stderr, script, source) if run.returncode != 0 else ""
+        warned = [line.replace(str(script), source_path.name) for line in run.stderr.splitlines() if line.startswith("WARNING") or re.search(r"\w+Warning: ", line)]
+        report["warnings"] += [f"{name}: {line}" for line in warned]
+        report["echo"] += [f"{name}: {line}" for line in run.stdout.splitlines()][:50]
+        if run.returncode != 0 or not out.is_file():
+            report["bodies"][name] = {"error": failed or f"python3 exited {run.returncode}", "file": out.name}
+            continue
+        mesh = trimesh.load(out, force="mesh", process=True)
+        if len(mesh.faces) == 0:
+            report["bodies"][name] = {"error": "the body is empty: build drew nothing for this part value", "file": out.name}
+            continue
+        report["bodies"][name] = {"file": out.name, "step": step.name, **_measure(mesh)}
+    report["seconds"] = _r(time.monotonic() - started, 1)
+    return report
+
+
+def _killed(error) -> bool:
+    """An error that says the kernel killed the render (exit -9), from openscad or a CadQuery child."""
+    return isinstance(error, str) and error.split(":")[0].endswith(" exited -9")
+
+
 def _render_bodies(exe: str, flags: list[str], source_path: Path, folder: Path, bodies: list[str], defines: list[str], timeout: int, jobs: int | None = None) -> dict:
     """_render_set with the bodies side by side, *jobs* at a time (default: _cpu_budget); the report in body order.
 
@@ -3472,20 +3678,22 @@ def _render_bodies(exe: str, flags: list[str], source_path: Path, folder: Path, 
     kernel killed (exit -9: two CGAL renders can run out of the container's memory together) renders again alone
     afterwards; killed again, its error says so. Seconds are the wall time of the whole set.
     """
+    render = _render_set_cq if source_path.suffix == ".py" else _render_set
     jobs = _cpu_budget(flags) if jobs is None else jobs
     if jobs <= 1 or len(bodies) < 2:
-        return _render_set(exe, flags, source_path, folder, bodies, defines, timeout)
+        return render(exe, flags, source_path, folder, bodies, defines, timeout)
     from concurrent.futures import ThreadPoolExecutor
 
     started = time.monotonic()
     jobs = min(jobs, len(bodies))
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        parts = list(pool.map(lambda name: _render_set(exe, flags, source_path, folder, [name], defines, timeout), bodies))
+        parts = list(pool.map(lambda name: render(exe, flags, source_path, folder, [name], defines, timeout), bodies))
     for index, name in enumerate(bodies):
-        if parts[index]["bodies"][name].get("error") == KILLED:
-            parts[index] = _render_set(exe, flags, source_path, folder, [name], defines, timeout)
-            if parts[index]["bodies"][name].get("error") == KILLED:
-                parts[index]["bodies"][name]["error"] = f"{KILLED}: killed, most likely out of memory, even rendering alone; lower $fn for a draft, or give the sandbox more memory (DEER_FLOW_SANDBOX_MEMORY=4g)"
+        if _killed(parts[index]["bodies"][name].get("error")):
+            parts[index] = render(exe, flags, source_path, folder, [name], defines, timeout)
+            error = parts[index]["bodies"][name].get("error")
+            if _killed(error):
+                parts[index]["bodies"][name]["error"] = f"{error}: killed, most likely out of memory, even rendering alone; lower $fn for a draft, or give the sandbox more memory (DEER_FLOW_SANDBOX_MEMORY=4g)"
     report = {"model": str(source_path), "defines": defines, "bodies": {}, "warnings": [], "echo": []}
     for name, part in zip(bodies, parts):
         report["bodies"][name] = part["bodies"][name]
@@ -3583,7 +3791,7 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     render = sub.add_parser("render", help="render each body to STL in a new version folder")
-    render.add_argument("model", help="the .scad file")
+    render.add_argument("model", help="model.scad, or a CadQuery model.py")
     render.add_argument("--design", required=True, help="the design folder; the render goes into its next v<N>")
     render.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file)")
     render.add_argument("-D", dest="define", action="append", default=[], help="name=value passed to openscad, repeatable")
@@ -3594,7 +3802,7 @@ def _parser() -> argparse.ArgumentParser:
     render.set_defaults(run=cmd_render_checked)
 
     cycle = sub.add_parser("cycle", help="render the next version, then spec, check --stability, views and print on it, in one report")
-    cycle.add_argument("model", help="the .scad file")
+    cycle.add_argument("model", help="model.scad, or a CadQuery model.py")
     cycle.add_argument("--design", required=True, help="the design folder; the render goes into its next v<N>")
     cycle.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file)")
     cycle.add_argument("-D", dest="define", action="append", default=[], help="name=value passed to openscad, repeatable")
@@ -3650,7 +3858,7 @@ def _parser() -> argparse.ArgumentParser:
     guide.set_defaults(run=cmd_guide)
 
     study = sub.add_parser("study", help="render and check the model once per value of one parameter, outside the versions")
-    study.add_argument("model", help="the .scad file")
+    study.add_argument("model", help="model.scad, or a CadQuery model.py")
     study.add_argument("--design", required=True, help="the design folder; the study goes into its studies/<name>/<value>/")
     study.add_argument("--param", required=True, help=f"name=v1,v2,... (at most {MAX_STUDY_VALUES} values)")
     study.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file)")

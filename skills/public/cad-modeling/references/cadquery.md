@@ -1,9 +1,82 @@
-# CadQuery: an editable STEP of one body
+# CadQuery: a CadQuery design, and an editable STEP
 
-`export --step` writes the mesh as a faceted STEP. When the user will edit a
-body in a CAD program, rebuild that body in CadQuery 2.7.0 from the same named
-sizes, where `model.scad` draws it. Run the script with `python3`, save the STEP
-as `v<N>/<body>-cq.step`, and prove it with `compare`.
+A design made in CadQuery 2.7.0 keeps its working file at
+`/mnt/user-data/workspace/<design>/model.py`, and every cadkit command takes it
+where the loop names `model.scad`. `render`, `cycle` and `study` build each body
+in its own `python3`, write its STL and its exact STEP, and copy `model.py` into
+the version. No other library: take gears and threads from `elements.md`.
+
+## The file cadkit reads
+
+- `part`, `layout` and `BODIES` at the top level, and every size a top-level
+  name on its own line: `-D wall=2.4` replaces that line's value, as OpenSCAD's
+  `-D` does. `slip, seat = 0.25, 0.2` takes no `-D`.
+- One `build(name)` returns each body (a `cq.Workplane` or a shape) where it
+  sits in use, and laid flat on the bed when `layout == "print"`. cadkit calls
+  it: write no export, `show_object` or `__main__` block.
+- An error names the line: `ERROR ... (model.py line 22: ...)`. `print()` lines
+  go to `echo` in `report.json`. `orient` prints the `return body.rotate(...)`
+  line for the print branch.
+- `export --step` keeps the exact STEP the render wrote: faces, holes and
+  fillets open as features.
+
+## Worked example: the box and lid of `example.md`, with rounded corners
+
+```python
+import cadquery as cq
+
+part = "all"  # cadkit sets this per body
+layout = "assembled"  # "print" lays each body flat on the bed
+BODIES = ["box", "lid"]
+
+box_l = 60
+box_w = 40
+box_h = 30
+wall = 2
+corner_r = 4  # outside corners, rounded in B-rep
+lid_t = 2
+lip_h = 6
+lip_wall = 1.6
+slip = 0.25  # gap per side, lip in the opening
+seat = 0.2  # lid drawn this far above the rim; in use it rests on it
+
+
+def box():
+    block = cq.Workplane("XY").box(box_l, box_w, box_h, centered=(True, True, False))
+    return block.edges("|Z").fillet(corner_r).faces(">Z").shell(-wall)
+
+
+def lid():
+    plate = cq.Workplane("XY").box(box_l, box_w, lid_t, centered=(True, True, False)).edges("|Z").fillet(corner_r)
+    lip_l, lip_w = box_l - 2 * (wall + slip), box_w - 2 * (wall + slip)
+    lip = cq.Workplane("XY").box(lip_l, lip_w, lip_h, centered=(True, True, False))
+    lip = lip.edges("|Z").fillet(corner_r - wall - slip).faces(">Z or <Z").shell(-lip_wall)
+    return plate.union(lip.translate((0, 0, -lip_h)))
+
+
+def build(name):
+    if name == "box":
+        return box()
+    if name == "lid":
+        if layout == "print":  # turned over beside the box, plate down
+            return lid().rotate((0, 0, 0), (1, 0, 0), 180).translate((0, box_w + 10, lid_t))
+        return lid().translate((0, 0, box_h + seat))
+    raise ValueError(f"no body {name!r}")
+```
+
+With `example.md`'s `poses.json` beside it:
+
+```bash
+python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py cycle /mnt/user-data/workspace/box/model.py --design /mnt/user-data/outputs/box --clearance 0.2
+```
+
+```text
+  box: 60 x 40 x 30 mm, vol 15235.6 mm3, ~18.9 g solid PLA, 1052 triangles
+  lid: 60 x 40 x 8 mm, vol 6442.6 mm3, ~8 g solid PLA, 1580 triangles
+  smallest gap: 0.2 mm, box / lid at [seated]
+  PASS: no overlap in any state
+  PASS: prints without supports on this layout
+```
 
 ## Facts that cost a run
 
@@ -33,7 +106,12 @@ as `v<N>/<body>-cq.step`, and prove it with `compare`.
   `intersect`. Faces that touch fuse into one solid; a union of parts apart
   is a compound of several solids.
 
-## Template: the lid of `example.md`
+## An editable STEP of an OpenSCAD body
+
+`export --step` writes an OpenSCAD design's mesh as a faceted STEP. When the
+user will edit a body in a CAD program, rebuild that body in CadQuery from the
+same named sizes, where `model.scad` draws it. Run the script with `python3`,
+save the STEP as `v<N>/<body>-cq.step`, and prove it with `compare`.
 
 ```python
 import os

@@ -735,6 +735,13 @@ OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
 - **One library: BOSL2.** The assistant draws gears, threads and rounded edges
   with BOSL2 v2.0.791, which the image installs; it includes nothing else
   except files it wrote. Building the image fetches BOSL2 from github.com.
+- **CadQuery when you ask for it.** Ask for CadQuery and the assistant writes
+  the design as `model.py` in CadQuery 2.7.0 instead of OpenSCAD, and runs
+  the same checks on it. Its edges can carry true fillets, and its STEP is
+  exact: faces, holes and fillets open as features in a CAD program. Each
+  body takes about two seconds to build, mostly loading CadQuery. A CadQuery
+  design has no gear or thread library, so the assistant draws those from
+  formulas. A design keeps one language for all its versions.
 - **Designs made before this version** keep their conversation, but their
   browser-rendered drafts are no longer shown; ask the assistant to render the
   design again in the container.

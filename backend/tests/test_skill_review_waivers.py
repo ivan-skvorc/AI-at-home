@@ -98,7 +98,7 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
     Draft202012Validator(schema, format_checker=FormatChecker()).validate(payload)
     parsed = parse_manifest(manifest_path.read_bytes(), source=str(manifest_path))
 
-    assert len(parsed.waivers) == 5
+    assert len(parsed.waivers) == 6
     assert parsed.waivers[0].preapproved_file_sha256s == (
         "sha256:2877bde08bf3f437b9dae3d57585a0840b9b1024736d2e5c6c657b71899269d0",
         "sha256:83e82d6049147a1d8b28a5155b35eed270e9053e9bde8f99893b597a2e7c3974",
@@ -109,10 +109,14 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
         "sha256:bd7bc409540265f91eac3f2c82e104b6db0e0aeb12b3aa7ef4d79116cff8791b",
         "sha256:9de295d782b3d8e88b03c2489ea2bac64c894bab1f88302ce68b8fc61f72c535",
     )
-    # cad-modeling's cadkit.py runs openscad and prusa-slicer; its three waivers pin one reviewed file.
+    # cad-modeling's cadkit.py runs openscad, prusa-slicer and, for a CadQuery design, a child python3 (roadmap
+    # item 80): the first three waivers pin one reviewed file, the fourth the file that added its call.
     cad = [waiver for waiver in parsed.waivers if waiver.package == "skills/public/cad-modeling"]
-    assert [(waiver.path, waiver.line) for waiver in cad] == [("scripts/cadkit.py", 427), ("scripts/cadkit.py", 509), ("scripts/cadkit.py", 977)]
-    assert {waiver.file_sha256 for waiver in cad} == {"sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4"}
+    lines = [("scripts/cadkit.py", 427), ("scripts/cadkit.py", 509), ("scripts/cadkit.py", 977), ("scripts/cadkit.py", 3649)]
+    assert [(waiver.path, waiver.line) for waiver in cad] == lines
+    assert [waiver.file_sha256 for waiver in cad] == ["sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4"] * 3 + ["sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772"]
+    assert cad[3].preapproved_file_sha256s == ()
+    cad = cad[:3]
     # Each cadkit pass (FORK.md §61) is preapproved here, before the pull request that changes the file:
     # the shared skill pass, then holes, gaps and reference bodies, then roadmap item 79's
     # depth-buffered views and `cycle` command, then roadmap item 80's CadQuery designs.
