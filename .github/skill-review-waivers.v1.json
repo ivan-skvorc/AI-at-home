@@ -41,7 +41,7 @@
       "line": 427,
       "evidence": "subprocess.run",
       "file_sha256": "sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4",
-      "preapproved_file_sha256s": ["sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4", "sha256:4b9614a7afe8d8141da7a63b69c55fa59fb1c127261b7ab7c14b2593ad0368dd", "sha256:8764212122254b904f68bb98993e1ea4d702bc7554aa355573362302334576d5", "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772"],
+      "preapproved_file_sha256s": ["sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4", "sha256:4b9614a7afe8d8141da7a63b69c55fa59fb1c127261b7ab7c14b2593ad0368dd", "sha256:8764212122254b904f68bb98993e1ea4d702bc7554aa355573362302334576d5", "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772", "sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028"],
       "reason": "openscad --help to detect the Manifold backend: fixed executable from shutil.which, an argv list, shell=False, a 30 s timeout.",
       "expires_on": "2027-02-28"
     },
@@ -53,7 +53,7 @@
       "line": 509,
       "evidence": "subprocess.run",
       "file_sha256": "sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4",
-      "preapproved_file_sha256s": ["sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4", "sha256:4b9614a7afe8d8141da7a63b69c55fa59fb1c127261b7ab7c14b2593ad0368dd", "sha256:8764212122254b904f68bb98993e1ea4d702bc7554aa355573362302334576d5", "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772"],
+      "preapproved_file_sha256s": ["sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4", "sha256:4b9614a7afe8d8141da7a63b69c55fa59fb1c127261b7ab7c14b2593ad0368dd", "sha256:8764212122254b904f68bb98993e1ea4d702bc7554aa355573362302334576d5", "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772", "sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028"],
       "reason": "openscad renders one body: fixed executable from shutil.which, an argv list, shell=False, a timeout; the body name, -D defines and paths are validated first; runs only in the per-thread sandbox container.",
       "expires_on": "2027-02-28"
     },
@@ -65,7 +65,7 @@
       "line": 977,
       "evidence": "subprocess.run",
       "file_sha256": "sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4",
-      "preapproved_file_sha256s": ["sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4", "sha256:4b9614a7afe8d8141da7a63b69c55fa59fb1c127261b7ab7c14b2593ad0368dd", "sha256:8764212122254b904f68bb98993e1ea4d702bc7554aa355573362302334576d5", "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772"],
+      "preapproved_file_sha256s": ["sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4", "sha256:4b9614a7afe8d8141da7a63b69c55fa59fb1c127261b7ab7c14b2593ad0368dd", "sha256:8764212122254b904f68bb98993e1ea4d702bc7554aa355573362302334576d5", "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772", "sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028"],
       "reason": "prusa-slicer slices the print layout: fixed executable from shutil.which, an argv list of fixed flags and the version's own STL paths, shell=False, a 600 s timeout; runs only in the per-thread sandbox container.",
       "expires_on": "2027-02-28"
     },
@@ -77,6 +77,7 @@
       "line": 3649,
       "evidence": "subprocess.run",
       "file_sha256": "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772",
+      "preapproved_file_sha256s": ["sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028"],
       "reason": "builds one body of a CadQuery model.py: fixed executable sys.executable with -I, an argv list of a temporary copy of the model and the version's own output paths, shell=False, a timeout; the -D values are Python literals checked first; runs only in the per-thread sandbox container.",
       "expires_on": "2027-02-28"
     }

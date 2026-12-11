@@ -115,11 +115,12 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
     lines = [("scripts/cadkit.py", 427), ("scripts/cadkit.py", 509), ("scripts/cadkit.py", 977), ("scripts/cadkit.py", 3649)]
     assert [(waiver.path, waiver.line) for waiver in cad] == lines
     assert [waiver.file_sha256 for waiver in cad] == ["sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4"] * 3 + ["sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772"]
-    assert cad[3].preapproved_file_sha256s == ()
+    # Roadmap item 76's geometry checks keep every call on its line, so all four waivers preapprove that file.
+    assert cad[3].preapproved_file_sha256s == ("sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028",)
     cad = cad[:3]
     # Each cadkit pass (FORK.md §61) is preapproved here, before the pull request that changes the file:
     # the shared skill pass, then holes, gaps and reference bodies, then roadmap item 79's
-    # depth-buffered views and `cycle` command, then roadmap item 80's CadQuery designs.
+    # depth-buffered views and `cycle` command, then roadmap item 80's CadQuery designs, then item 76's checks.
     assert all(
         waiver.preapproved_file_sha256s
         == (
@@ -127,6 +128,7 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
             "sha256:4b9614a7afe8d8141da7a63b69c55fa59fb1c127261b7ab7c14b2593ad0368dd",
             "sha256:8764212122254b904f68bb98993e1ea4d702bc7554aa355573362302334576d5",
             "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772",
+            "sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028",
         )
         for waiver in cad
     )
