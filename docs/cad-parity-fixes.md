@@ -645,7 +645,9 @@ cannot share the kernel, as that entry already says.
 a design language of its own rather than this narrow form: the language is picked on **New
 design** and fixed for the design's life, because one design's versions come from one
 working file, and an imported CadQuery STL splits that file's parameters and goes stale
-when its script is not run again before `cycle`. build123d stays declined.
+when its script is not run again before `cycle`. build123d stays declined. cadkit takes a
+CadQuery `model.py` since item 80's third step: each body built in a child `python3`, its
+exact STEP kept by `export` (FORK.md §58).
 
 **E2. A current OpenSCAD.** *Checked in part.* The image installs Ubuntu's OpenSCAD
 (`docker/sandbox-cad/Dockerfile:18-21`), which the skill's own page gives as 2021.01

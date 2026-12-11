@@ -6,8 +6,9 @@
 # study, compare, and cycle, which runs render to print in one command) on a
 # small two-body model, export on bodies made of several shells, and the
 # skill's worked example (references/example.md and its rounded tray, with the
-# CadQuery lid of references/cadquery.md) and the BOSL2 gear pair of
-# references/bosl2.md as the page writes it, inside the
+# CadQuery lid of references/cadquery.md), the BOSL2 gear pair of
+# references/bosl2.md and cadquery.md's CadQuery design, through cycle and
+# export, as the pages write them, inside the
 # image, the way the agent runs it in a per-thread container: the repo's
 # skills mounted read-only at /mnt/skills, a scratch directory at
 # /mnt/user-data, the shell as uid 1000 without capabilities, and the default
@@ -162,28 +163,33 @@ run_step 0 "cycle" cycle model.scad --design /mnt/user-data/outputs/cycle
 
 # The worked example, taken from the pages the agent reads: the model and poses
 # of example.md, cadquery.md's lid, which writes box/v1/lid-cq.step itself,
-# example.md's tray, whose edges are rounded in 2D, and bosl2.md's gear pair,
-# which includes the BOSL2 library installed in the image.
+# example.md's tray, whose edges are rounded in 2D, bosl2.md's gear pair,
+# which includes the BOSL2 library installed in the image, and cadquery.md's
+# box and lid as a CadQuery design, with example.md's poses.
 pages=/mnt/skills/public/cad-modeling/references
 box=/mnt/user-data/workspace/box
 tray=/mnt/user-data/workspace/tray
 gears=/mnt/user-data/workspace/gears
+cqbox=/mnt/user-data/workspace/cqbox
 if ! docker run --rm --network none --user 1000:1000 -v "$skills:/mnt/skills:ro" -v "$work:/mnt/user-data" \
   --entrypoint python3 "$image" -c '
 import pathlib, re, sys
-pages, box, tray, gears = (pathlib.Path(arg) for arg in sys.argv[1:5])
+pages, box, tray, gears, cqbox = (pathlib.Path(arg) for arg in sys.argv[1:6])
 box.mkdir()
 tray.mkdir()
 gears.mkdir()
+cqbox.mkdir()
 def block(page, language, index=0):
     return re.findall(rf"```{language}\n(.*?)```", (pages / page).read_text(), flags=re.DOTALL)[index]
 (box / "model.scad").write_text(block("example.md", "openscad"))
 (box / "poses.json").write_text(block("example.md", "json"))
-(box / "lid_cq.py").write_text(block("cadquery.md", "python"))
+(box / "lid_cq.py").write_text(block("cadquery.md", "python", 1))
 (tray / "model.scad").write_text(block("example.md", "openscad", 2))
 (gears / "model.scad").write_text(block("bosl2.md", "openscad", 1))
 (gears / "poses.json").write_text(block("bosl2.md", "json"))
-' "$pages" "$box" "$tray" "$gears"; then
+(cqbox / "model.py").write_text(block("cadquery.md", "python"))
+(cqbox / "poses.json").write_text(block("example.md", "json"))
+' "$pages" "$box" "$tray" "$gears" "$cqbox"; then
   echo "FAIL: the worked example's blocks could not be read from $pages" >&2
   failures=$((failures + 1))
 fi
@@ -201,6 +207,9 @@ run_step 1 "render the worked example with the lid in the rim" render "$box/mode
 run_step 0 "render the rounded tray" render "$tray/model.scad" --design /mnt/user-data/outputs/tray
 # bosl2.md's gear pair: BOSL2 from the image's library folder, its poses beside it, the backlash as the clearance.
 run_step 0 "cycle the BOSL2 gear pair" cycle "$gears/model.scad" --design /mnt/user-data/outputs/gears --clearance 0.1
+# cadquery.md's design: each body built in a child python3, its STL and exact STEP; export keeps that STEP.
+run_step 0 "cycle the CadQuery box and lid" cycle "$cqbox/model.py" --design /mnt/user-data/outputs/cqbox --clearance 0.2
+run_step 0 "export the CadQuery design's exact STEP" export /mnt/user-data/outputs/cqbox --step --zip
 
 version="$work/outputs/design/v1"
 for file in model.scad plate.stl pin.stl assembly.glb report.json check.json \
@@ -212,7 +221,9 @@ for file in model.scad plate.stl pin.stl assembly.glb report.json check.json \
   ../../pieces/v1/pair.step ../../pieces/v1/captive.step ../../pieces/v1/pieces-v1.zip \
   ../../cycle/v1/check.json ../../cycle/v1/stability.json ../../cycle/v1/views/shaded.png ../../cycle/v1/print/print.json \
   ../../box/v1/lid.stl ../../box/v1/print/lid.stl ../../box/v1/check.json ../../box/v1/lid-cq.compare.json ../../box/v2/report.json \
-  ../../tray/v1/tray.stl ../../gears/v1/pinion.stl ../../gears/v1/wheel.stl ../../gears/v1/check.json; do
+  ../../tray/v1/tray.stl ../../gears/v1/pinion.stl ../../gears/v1/wheel.stl ../../gears/v1/check.json \
+  ../../cqbox/v1/model.py ../../cqbox/v1/box.step ../../cqbox/v1/lid.step ../../cqbox/v1/print/lid.stl \
+  ../../cqbox/v1/check.json ../../cqbox/v1/cqbox-v1.zip; do
   if [[ ! -s "$version/$file" ]]; then
     echo "FAIL: v1/$file is missing or empty" >&2
     failures=$((failures + 1))

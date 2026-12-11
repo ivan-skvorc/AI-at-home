@@ -7385,6 +7385,32 @@ code runs **never in the Gateway, and only in the per-thread container**.
   environment), a GitHub archive pinned by sha256 (archive bytes are not
   promised stable; a commit is), and putting the card in `openscad.md`, which
   every design run reads before its first file.
+- **CadQuery designs in cadkit (2026-12-11, roadmap item 80).** A design can
+  be written in CadQuery 2.7.0 as `model.py`, and `render`, `cycle`, `study`,
+  `testpiece`, `orient` and `export` take it where they take `model.scad`. The
+  contract matches OpenSCAD's: top-level `part`, `layout` and `BODIES`, every
+  size a top-level name on its own line, and one `build(name)` that returns
+  each body where it sits in use, laid flat when `layout == "print"`. cadkit
+  builds each body in its own child `python3 -I` with a timeout, on a temporary
+  copy of `model.py` whose `-D` names have their one top-level value replaced
+  (Python literals only, checked with `ast.literal_eval`; the line count is
+  kept, so an error names the model's own line) and with an export footer
+  appended. The child writes the body's STL (0.01 mm chord) and its exact STEP;
+  `export --step` keeps that STEP and reads it back instead of meshing one.
+  The language is fixed per design because one design's versions come from one
+  working file: a CadQuery body brought into `model.scad` as an STL would
+  split the parameters `study` reads and go stale between versions.
+  `references/cadquery.md` is now the CadQuery page (the contract, the box and
+  lid of `example.md` with rounded corners and its quoted `cycle` lines, the
+  facts that cost a run, then the editable STEP of an OpenSCAD body), its cap
+  raised to 7 KiB; `SKILL.md`'s step 2 picks the language. A CadQuery design
+  takes gears and threads from `elements.md`: no permissive CadQuery gear
+  library is in the image. Pinned by `tests/skills/test_cadkit.py` (the `-D`
+  splice, its refusals, the error line, the runner choice; end to end: two
+  bodies with STL and STEP, a failing fillet, the exact STEP through `export`,
+  `orient`'s CadQuery line) and `test_cad_worked_example.py` (the page's design
+  cycles and exports as quoted); `smoke.sh` cycles and exports it in the
+  image. The new `subprocess.run` is cadkit's fourth waiver (§61).
   `docker/sandbox-cad/smoke.sh` runs the whole cadkit loop in the image
   as uid 1000 without capabilities, under the default memory and CPU caps and
   with no network; `.github/workflows/sandbox-cad-image.yml` builds the image and runs
@@ -8312,6 +8338,13 @@ rather than by edits above line 977, and the docstring was rewrapped to keep
 lines 427, 509 and 977 where they were. The change landed as two pull
 requests: a manifest-only one adding the new hash to
 `preapproved_file_sha256s`, then this one. Items 76–79 follow the same order.
+A new call cannot follow that order: the proposed manifest is checked against
+the findings on its own revision, so a waiver for a line main does not have
+yet fails there. Roadmap item 80's CadQuery runner added the fourth call
+(line 3649, a child `python3 -I` on a temporary copy of `model.py`): its hash
+was preapproved for the three old waivers first (#207), and its own waiver
+landed with it, leaving that pull request's skill-review red on the one line
+until the owner merged it, as #179 did for the first three.
 
 **The shared skill pass** (report recommendations; item 69's first phase):
 

@@ -2371,7 +2371,9 @@ the image and runs `smoke.sh`, which no offline test replaces.
    `elements.md`'s gear and thread sections point to it. `smoke.sh` renders a BOSL2 gear
    pair through `cycle`.
 2. **The waiver preapproval** for cadkit's next revision (FORK.md §61): the future hash on
-   the existing entries, and a new entry for each finding the CadQuery runner adds.
+   the existing entries. The CadQuery runner's own call cannot be preapproved, because the
+   proposed manifest is checked against its revision's findings: its entry lands with
+   step 3, whose skill-review stays red on that one line until the owner merges it.
 3. **CadQuery in cadkit and the skill.** `render`, `cycle` and `study` take a `model.py` as
    they take a `model.scad`, under the same contract: module-level `part`, `layout` and
    `BODIES`, every size a module-level name, and one `build(name)` that draws each body where
@@ -2410,9 +2412,12 @@ the image and runs `smoke.sh`, which no offline test replaces.
 `frontend/tests/e2e/cad-design.spec.ts`, FORK.md §58 and §61, the CAD design guide, and
 `docs/cad-parity-fixes.md` (E1, E3).
 
-**Status (2026-12-11)** — Step 1 is in its pull request: BOSL2 v2.0.791 in the image, the
-include rule, and the card as its own page, `references/bosl2.md`, rather than in
-`openscad.md`, which every design run reads before its first file (FORK.md §58).
+**Status (2026-12-11)** — Step 1 merged (#206): BOSL2 v2.0.791 in the image, the include
+rule, and the card as its own page, `references/bosl2.md`, rather than in `openscad.md`,
+which every design run reads before its first file (FORK.md §58). Step 2 preapproved the
+next cadkit hash (#207). Step 3 is in its pull request: cadkit takes a `model.py`,
+`cadquery.md` is the CadQuery page, and `SKILL.md` writes OpenSCAD unless the design or
+the user names CadQuery, until step 4's brief names the language.
 
 **Done when** — a design in each language renders a two-body part through `cycle` in the
 image (`smoke.sh`); a BOSL2 gear pair passes `check` through a sweep; a CadQuery design's

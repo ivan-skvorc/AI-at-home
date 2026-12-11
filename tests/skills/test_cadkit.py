@@ -1929,11 +1929,11 @@ def test_spec_finds_the_files_d_in_a_default_teardrop_and_a_d_hole(tmp_path, cap
 # ---------------------------------------------------------------- the picture, cycle, bodies side by side (FORK.md §61, item 79)
 
 
-def test_the_three_waived_calls_stay_on_their_lines():
-    """Skill Review CI waives cadkit's three subprocess.run calls by file hash and line (.github/skill-review-waivers.v1.json).
+def test_the_waived_calls_stay_on_their_lines():
+    """Skill Review CI waives cadkit's four subprocess.run calls by file hash and line (.github/skill-review-waivers.v1.json).
 
-    A call moved off its line, or a new one, is an error no manifest can waive; this fails in the skill tests before
-    the review job does. The env-dump-plus-network-sink rule is a blocker that cannot be waived at all: cadkit reads
+    A call moved off its line is an error no manifest can waive, and a new one is waived only with the owner's merge
+    over a red review (FORK.md §61); this fails in the skill tests before the review job does. The env-dump-plus-network-sink rule is a blocker that cannot be waived at all: cadkit reads
     os.environ, so it holds no http(s):// string.
     """
     tree = ast.parse(CADKIT.read_text(encoding="utf-8"))
@@ -1943,7 +1943,8 @@ def test_the_three_waived_calls_stay_on_their_lines():
             owner, name = node.func.value.id, node.func.attr
             if owner == "subprocess" or (owner == "os" and (name in ("system", "popen") or name.startswith(("exec", "spawn")))):
                 calls.append((node.lineno, f"{owner}.{name}"))
-    assert sorted(calls) == [(427, "subprocess.run"), (509, "subprocess.run"), (977, "subprocess.run")]
+    # 3649 runs a CadQuery model.py in a child python3 -I (_render_set_cq).
+    assert sorted(calls) == [(427, "subprocess.run"), (509, "subprocess.run"), (977, "subprocess.run"), (3649, "subprocess.run")]
     imports = [alias for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names]
     assert all(alias.asname is None for alias in imports if alias.name.startswith("subprocess"))
     assert not any(isinstance(node, ast.ImportFrom) and node.module == "subprocess" for node in ast.walk(tree))
@@ -2302,3 +2303,146 @@ def test_render_with_two_jobs_matches_one_job(tmp_path, capsys):
         for name in ("a", "b"):
             keys = ("size_mm", "min_mm", "max_mm", "volume_mm3", "triangles", "shells")
             assert {k: two["bodies"][name][k] for k in keys} == {k: one["bodies"][name][k] for k in keys}, (folder, name)
+
+
+# ---------------------------------------------------------------- CadQuery designs (roadmap item 80)
+
+
+def test_a_define_replaces_only_the_value_of_its_one_top_level_assignment_and_keeps_every_line_number():
+    source = 'import cadquery as cq\n\npart = "all"  # cadkit sets it\nlabel = "Ä"\nwall = max(\n    2,\n    1)\nwidth: float = 10\n\n\ndef build(name):\n    wall = 1\n    return wall\n'
+    out = cadkit._cq_source(source, ['part="lid"', "wall=2.5", "width=12", 'label="Ö"', "wall=3"], "model.py")
+    assert out.splitlines()[2] == "part = 'lid'  # cadkit sets it" and out.splitlines()[3] == "label = 'Ö'"
+    # The last -D of a name wins, as in openscad; a value over several lines keeps its line count, so tracebacks match.
+    assert "wall = (3\n\n)" in out and len(out.splitlines()) == len(source.splitlines())
+    assert "width: float = 12" in out and "    wall = 1\n" in out
+    assert cadkit._cq_source(source, ["wall=true"], "model.py").count("wall = (True") == 1
+
+
+@pytest.mark.parametrize(
+    ("source", "define", "message"),
+    [
+        ("a, b = 1, 2\n", "a=3", "sets it together with other names"),
+        ("a = 1\na = 2\n", "a=3", "assigns it more than once"),
+        ("def f():\n    a = 1\n", "a=3", "has no such line"),
+        ("a = 1\n", 'a=__import__("os")', "a CadQuery model takes a Python value"),
+        ("a = 1\n", "a=b", "a CadQuery model takes a Python value"),
+        ("a = (1\n", "a=2", "model.py line 1: "),
+    ],
+)
+def test_a_define_cadquery_cannot_apply_stops_before_any_build(source, define, message):
+    with pytest.raises(cadkit.Unusable, match=re.escape(message)):
+        cadkit._cq_source(source, [define], "model.py")
+
+
+def test_cadquery_bodies_come_from_the_top_level_bodies_list():
+    assert cadkit._bodies_of('BODIES = [\n    "box",\n    "lid",\n]\n', None, python=True) == ["box", "lid"]
+    assert cadkit._bodies_of("x = 1\n", None, python=True) == []
+    with pytest.raises(cadkit.Unusable, match="list of names in quotes"):
+        cadkit._bodies_of("BODIES = [box, lid]\n", None, python=True)
+
+
+def test_a_cadquery_error_names_the_deepest_line_of_model_py(tmp_path):
+    script = tmp_path / "model.py"
+    source = "import cadquery as cq\n\ndef lid():\n    return cq.Workplane().box(1, 1, 1).edges().fillet(5)\n"
+    stderr = (
+        "Traceback (most recent call last):\n"
+        f'  File "{script}", line 30, in <module>\n'
+        f'  File "{script}", line 4, in lid\n'
+        '  File "/usr/lib/python3/dist-packages/cadquery/cq.py", line 1300, in fillet\n'
+        "OCP.OCP.StdFail.StdFail_NotDone: BRep_API: command not done\n"
+    )
+    error = cadkit._python_error(stderr, script, source)
+    # Line 30 is the appended footer, past model.py's end, so the error points at line 4.
+    assert error == "OCP.OCP.StdFail.StdFail_NotDone: BRep_API: command not done (model.py line 4: return cq.Workplane().box(1, 1, 1).edges().fillet(5))"
+    assert cadkit._killed("python3 exited -9") and cadkit._killed(cadkit.KILLED) and not cadkit._killed("python3 exited 1")
+
+
+def test_render_picks_the_runner_by_the_working_file(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(cadkit, "_render_set", lambda *a: seen.append("openscad") or {"bodies": {}})
+    monkeypatch.setattr(cadkit, "_render_set_cq", lambda *a: seen.append("cadquery") or {"bodies": {}})
+    for name in ("model.scad", "model.py"):
+        cadkit._render_bodies("exe", [], tmp_path / name, tmp_path, ["a"], [], 10, 1)
+    assert seen == ["openscad", "cadquery"]
+    assert (cadkit._working_name(Path("x/model.py")), cadkit._working_name(Path("x/model.scad"))) == ("model.py", "model.scad")
+
+
+CQ_MISSING = [name for name in ("cadquery", "trimesh", "manifold3d") if importlib.util.find_spec(name) is None]
+needs_cq = pytest.mark.skipif(bool(CQ_MISSING), reason=f"CadQuery end to end needs {', '.join(CQ_MISSING)} (the CAD sandbox image has them)")
+
+# A 20 mm cube with filleted vertical edges, and a 10 mm one 5 mm beside it that the print layout moves 10 mm further.
+CQ_TWO = """import cadquery as cq
+
+part = "all"
+layout = "assembled"
+BODIES = ["block", "cap"]
+size = 20
+fillet_r = 2
+
+
+def build(name):
+    if name == "block":
+        return cq.Workplane("XY").box(size, size, size, centered=False).edges("|Z").fillet(fillet_r)
+    if name == "cap":
+        shift = 10 if layout == "print" else 0
+        return cq.Workplane("XY").box(10, 10, 10, centered=False).translate((size + 5 + shift, 0, 0))
+    raise ValueError(f"no body {name!r}")
+"""
+
+
+def _cq_render(capsys, tmp_path, source, *extra):
+    work = tmp_path / "workspace"
+    work.mkdir(exist_ok=True)
+    (work / "model.py").write_text(source)
+    design = tmp_path / "outputs" / "design"
+    code, out, err = run(capsys, "render", work / "model.py", "--design", design, *extra)
+    return design, code, out, err
+
+
+@needs_cq
+def test_a_cadquery_design_renders_each_body_as_an_stl_and_its_exact_step(tmp_path, capsys):
+    design, code, out, err = _cq_render(capsys, tmp_path, CQ_TWO, "--print-layout")
+    assert code == 0 and out.startswith("v1: 2/2 bodies rendered"), out + err
+    v1 = design / "v1"
+    for name in ("block.stl", "block.step", "cap.stl", "cap.step", "model.py", "print/cap.stl"):
+        assert (v1 / name).is_file(), name
+    assert not (v1 / "model.scad").exists() and (v1 / "model.py").read_text() == CQ_TWO
+    report = json.loads((v1 / "report.json").read_text())
+    # A filleted cube: 20^3 less the four corners a fillet of 2 takes, (4 - pi) * 2^2 * 20 mm3.
+    assert report["bodies"]["block"]["volume_mm3"] == pytest.approx(8000 - (4 - math.pi) * 4 * 20, abs=1)
+    assert report["bodies"]["block"]["step"] == "block.step" and report["bodies"]["cap"]["min_mm"][0] == 25
+    assert json.loads((v1 / "print" / "report.json").read_text())["bodies"]["cap"]["min_mm"][0] == 35
+
+    design, code, out, err = _cq_render(capsys, tmp_path, CQ_TWO, "-D", "size=30")
+    assert code == 0 and "block: 30 x 30 x 30 mm" in out and "cap: 10 x 10 x 10 mm" in out, out + err
+
+
+@needs_cq
+def test_a_cadquery_body_that_fails_names_its_line_and_the_other_body_still_renders(tmp_path, capsys):
+    design, code, out, err = _cq_render(capsys, tmp_path, CQ_TWO, "-D", "fillet_r=15")
+    assert code == 2 and out.startswith("v1: 1/2 bodies rendered"), out + err
+    assert re.search(r"block: ERROR .*StdFail_NotDone.*\(model\.py line 12: return cq\.Workplane", out), out
+    assert "cap: 10 x 10 x 10 mm" in out
+
+
+@needs_cq
+def test_export_keeps_a_cadquery_design_s_exact_step_and_reads_it_back(tmp_path, capsys):
+    design, code, out, err = _cq_render(capsys, tmp_path, CQ_TWO, "--print-layout")
+    assert code == 0, out + err
+    before = (design / "v1" / "block.step").read_bytes()
+    code, out, err = run(capsys, "export", design, "--step", "--zip")
+    assert code == 0, out + err
+    assert "kept the exact STEP CadQuery wrote at render: block.step, cap.step" in out and "STEP files are CadQuery's exact solids" in out
+    assert "faceted" not in out and (design / "v1" / "block.step").read_bytes() == before
+    with zipfile.ZipFile(design / "v1" / "design-v1.zip") as archive:
+        assert {"model.py", "block.step", "cap.step"} <= set(archive.namelist()) and "model.scad" not in archive.namelist()
+    steps = {v["file"]: v for v in json.loads((design / "v1" / "export.json").read_text())["verified"] if v["kind"] == "STEP"}
+    assert steps["block.step"]["ok"] and steps["block.step"]["volume_off_pct"] < 0.1
+
+
+@needs_cq
+def test_orient_prints_a_cadquery_line_for_a_cadquery_design(tmp_path, capsys):
+    design, code, out, err = _cq_render(capsys, tmp_path, CQ_TWO)
+    assert code == 0, out + err
+    code, out, _ = run(capsys, "orient", design, "--body", "block", "--top", "1")
+    assert code == 0 and 'if name == "block": return body' in out and "children();" not in out

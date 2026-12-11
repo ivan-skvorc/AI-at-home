@@ -3,8 +3,9 @@
 references/example.md quotes a model, its poses, the cadkit commands and the
 lines cadkit prints, then a round part (a knob) with its spec.json and the
 spec lines it gets, then a tray whose edges are rounded in 2D and the line its
-render prints; references/cadquery.md quotes a CadQuery template that
-rebuilds the example's lid. A page whose model no longer renders, or that
+render prints; references/cadquery.md quotes the same box and lid as a
+CadQuery design with the lines its cycle prints, then a CadQuery template that
+rebuilds the OpenSCAD example's lid. A page whose model no longer renders, or that
 quotes a line cadkit no longer prints, teaches the model a wrong answer to
 expect. The offline tests read the pages and cadkit's source; the end-to-end
 group renders the example and needs openscad, trimesh and manifold3d (and
@@ -132,7 +133,9 @@ def test_the_example_holds_one_model_one_poses_file_and_the_loop_on_absolute_pat
         args = PARSER.parse_args(argv)
         for value in (getattr(args, "model", None), getattr(args, "design", None), getattr(args, "path", None), getattr(args, "poses", None)):
             assert value is None or value.startswith((WORKSPACE, DESIGN)), argv
-    (compare,) = _cadkit_commands(CADQUERY)
+    cycle, compare = _cadkit_commands(CADQUERY)
+    args = PARSER.parse_args(cycle)
+    assert (args.command, args.model, args.design) == ("cycle", f"{WORKSPACE}/model.py", DESIGN)
     args = PARSER.parse_args(compare)
     assert (args.a, args.b) == (f"{DESIGN}/v1/lid.stl", f"{DESIGN}/v1/lid-cq.step")
 
@@ -182,10 +185,22 @@ def test_every_line_a_page_quotes_as_cadkit_output_has_words_cadkit_prints(page)
 
 
 def test_the_cadquery_page_stays_small_and_its_template_writes_the_editable_step():
-    assert CADQUERY.stat().st_size <= 3.5 * 1024
-    (template,) = _blocks(CADQUERY, "python")
+    # 3.5 KiB held the editable-STEP template alone; the CadQuery design's contract and worked example (roadmap
+    # item 80) take the rest. Only a CadQuery design run, or an OpenSCAD delivery with an editable STEP, reads it.
+    assert CADQUERY.stat().st_size <= 7 * 1024
+    _, template = _blocks(CADQUERY, "python")
     compile(template, "cadquery.md", "exec")
     assert f'OUT = "{DESIGN}/v1/lid-cq.step"' in template and "cq.exporters.export(" in template and "isValid()" in template
+
+
+def test_the_cadquery_design_follows_the_contract_cadkit_reads():
+    model, _ = _blocks(CADQUERY, "python")
+    assert cadkit._bodies_of(model, None, python=True) == ["box", "lid"]
+    # Every size takes a -D, and part and layout are set as cadkit sets them.
+    sizes = re.findall(r"^([a-z_]+) = ", model, flags=re.MULTILINE)
+    assert {"part", "layout", "wall", "slip", "seat"} <= set(sizes)
+    cadkit._cq_source(model, ['part="lid"', 'layout="print"', *(f"{name}=1" for name in sizes if name not in ("part", "layout"))], "model.py")
+    assert "def build(name):" in model and 'layout == "print"' in model and "export" not in model and "show_object" not in model
 
 
 # ---------------------------------------------------------------- end to end
@@ -297,7 +312,7 @@ def test_the_cadquery_template_writes_a_step_that_compare_passes(tmp_path, capsy
     model, _, design = _example(tmp_path)
     code, out = _run(capsys, "render", model, "--design", design)
     assert code == 0, out
-    (template,) = _blocks(CADQUERY, "python")
+    _, template = _blocks(CADQUERY, "python")
     step = design / "v1" / "lid-cq.step"
     script = tmp_path / "lid_cq.py"
     script.write_text(template.replace(f"{DESIGN}/v1/lid-cq.step", str(step)))
@@ -308,5 +323,28 @@ def test_the_cadquery_template_writes_a_step_that_compare_passes(tmp_path, capsy
     assert claimed and run.stdout.splitlines() == claimed
     code, out = _run(capsys, "compare", design / "v1" / "lid.stl", step)
     assert code == 0, out
-    for line in _quoted_lines(CADQUERY):
+    for line in _quoted_lines(CADQUERY)[CADQUERY_CYCLE_LINES:]:
         assert line.strip() in out, line
+
+
+#: The lines cadquery.md quotes from its design's cycle come before the editable STEP's compare line.
+CADQUERY_CYCLE_LINES = 5
+
+
+@needs_cad
+def test_the_cadquery_design_cycles_and_exports_as_the_page_says(tmp_path, capsys):
+    pytest.importorskip("cadquery")
+    work = tmp_path / "workspace" / "box"
+    work.mkdir(parents=True)
+    (work / "model.py").write_text(_blocks(CADQUERY, "python")[0])
+    (work / "poses.json").write_text(_blocks(EXAMPLE, "json")[0])
+    (cycle, _) = _cadkit_commands(CADQUERY)
+    argv = [arg.replace(WORKSPACE, str(work)).replace(DESIGN, str(tmp_path / "outputs" / "box")) for arg in cycle]
+    code, out = _run(capsys, *argv)
+    assert code == 0 and out.splitlines()[-1].startswith("cycle v1: render 0,"), out
+    quoted = _quoted_lines(CADQUERY)[:CADQUERY_CYCLE_LINES]
+    assert quoted[-1] == "  PASS: prints without supports on this layout"
+    for line in quoted:
+        assert line in out, line
+    code, out = _run(capsys, "export", tmp_path / "outputs" / "box", "--step")
+    assert code == 0 and "kept the exact STEP CadQuery wrote at render: box.step, lid.step" in out, out

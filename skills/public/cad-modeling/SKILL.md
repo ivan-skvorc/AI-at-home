@@ -63,10 +63,13 @@ separates them. Do not wait for answers before the first version: choose what is
 missing, list it as assumptions, and ask at most three questions, only about
 what decides the shape, after the draft; never ask for printer facts.
 
-## Step 2: Write the OpenSCAD
+## Step 2: Write the model
 
-Read `references/openscad.md` and `references/example.md` before the first
-file; `references/fdm.md` for a part to print, `references/elements.md` for
+Write OpenSCAD unless the design's brief or the user names CadQuery. For
+CadQuery, read `references/cadquery.md` instead of `openscad.md` and
+`example.md`, and use `model.py` wherever this page says `model.scad`; the loop
+is the same. Read `references/openscad.md` and `references/example.md` before
+the first file; `references/fdm.md` for a part to print, `references/elements.md` for
 bearings, magnets, threads, gears, hinges and slides, `references/bosl2.md` to
 draw gears, threads and rounded edges. In short:
 
@@ -171,9 +174,10 @@ python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py export /mnt/user-data/
 ```
 
 `export` reads every file back; a `FAIL` line is a file that does not match its
-body, so fix it first. For a STEP the user will edit, rebuild that body in
-CadQuery (`references/cadquery.md`), save it as `v<N>/<body>-cq.step`, and prove
-it with `cadkit.py compare /mnt/user-data/outputs/<design>/v<N>/<body>.stl
+body, so fix it first. A CadQuery design's STEP is exact already. For an
+OpenSCAD body the user will edit, rebuild it in CadQuery
+(`references/cadquery.md`), save it as `v<N>/<body>-cq.step`, and prove it
+with `cadkit.py compare /mnt/user-data/outputs/<design>/v<N>/<body>.stl
 /mnt/user-data/outputs/<design>/v<N>/<body>-cq.step`; only a `PASS` joins the
 zip.
 
