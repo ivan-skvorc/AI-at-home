@@ -205,6 +205,7 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "default_request_timeout": 600.0,
         "max_retries": 2,
         "max_tokens": 64000,
+        "context_window": 1000000,  # Anthropic's overview, 2026-12-11 audit
         "supports_vision": True,
         **ANTHROPIC_ALWAYS_ON_THINKING_CONFIG,
         "reasoning": _anthropic_effort_contract(),
@@ -232,6 +233,7 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "default_request_timeout": 600.0,
         "max_retries": 2,
         "max_tokens": 64000,
+        "context_window": 1000000,  # Anthropic's overview, 2026-12-11 audit
         "supports_vision": True,
         **ANTHROPIC_ADAPTIVE_THINKING_CONFIG,
         "reasoning": _anthropic_effort_contract(max_without_thinking="high"),
@@ -259,6 +261,7 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "default_request_timeout": 600.0,
         "max_retries": 2,
         "max_tokens": 64000,
+        "context_window": 1000000,  # Anthropic's overview, 2026-12-11 audit
         "supports_vision": True,
         **ANTHROPIC_ADAPTIVE_THINKING_CONFIG,
         "reasoning": _anthropic_effort_contract(),
@@ -339,7 +342,7 @@ def _openrouter_model(
 #
 # One flagship per lab, with two deliberate exceptions where a lab's top tier is
 # really two models at very different prices: Anthropic routes **Fable 5.2 and
-# Opus 5.5**, OpenAI routes **GPT-6.2 Astra and GPT-6.2 Sol**. Routing only the
+# Opus 5.5**, OpenAI routes **GPT-6.3 Astra and GPT-6.2 Sol**. Routing only the
 # dearer of each pair bills an OpenRouter-only user 2x for work the cheaper one
 # does; routing only the cheaper puts the lab's best model out of reach on that
 # key. FORK.md's audit, step 3, is where the rule and its exceptions live.
@@ -358,25 +361,38 @@ def _openrouter_model(
 # read and the number they were billed against were two copies that could drift
 # — and a discount could only "end" by someone editing a string.
 OPENROUTER_BUNDLE_MODELS: list[dict] = [
-    _openrouter_model("openrouter-fable-5-2", "Claude Fable 5.2 (OpenRouter) (p)", "anthropic/claude-fable-5.2", supports_vision=True),
+    # 1,000,000 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-fable-5-2", "Claude Fable 5.2 (OpenRouter) (p)", "anthropic/claude-fable-5.2", supports_vision=True, context_window=1000000),
     # 1M (the OpenRouter catalog; docs/model-aware-skills.md).
     _openrouter_model("openrouter-opus-5-5", "Claude Opus 5.5 (OpenRouter) (p)", "anthropic/claude-opus-5.5", supports_vision=True, context_window=1000000),
     # 500K (docs.x.ai; docs/model-audit-log.md, 2026-10-02 pass).
     _openrouter_model("openrouter-grok-4.7", "Grok 4.7 (OpenRouter) (p)", "x-ai/grok-4.7", supports_vision=True, context_window=500000),
-    _openrouter_model("openrouter-gpt-6.2-astra", "GPT-6.2 Astra (OpenRouter) (p)", "openai/gpt-6.2-astra", supports_vision=True),
-    _openrouter_model("openrouter-gpt-6.2-sol", "GPT-6.2 Sol (OpenRouter) (p)", "openai/gpt-6.2-sol", supports_vision=True),
-    _openrouter_model("openrouter-gemini-3.8-flash", "Gemini 3.8 Flash (OpenRouter) (p)", "google/gemini-3.8-flash", supports_vision=True),
-    _openrouter_model("openrouter-llama-4-maverick", "Llama 4 Maverick (OpenRouter) (p)", "meta-llama/llama-4-maverick", supports_vision=True, supports_thinking=False),
-    _openrouter_model("openrouter-minimax-m3", "MiniMax M3 (OpenRouter) (p)", "minimax/minimax-m3", supports_vision=True, max_tokens=16000, temperature=1.0),
-    _openrouter_model("openrouter-qwen4-max", "Qwen4 Max (OpenRouter) (p)", "qwen/qwen4-max", supports_vision=True),
-    _openrouter_model("openrouter-kimi-k3.1-pro", "Kimi K3.1 Pro (OpenRouter) (p)", "moonshotai/kimi-k3.1-pro", supports_vision=True),
-    _openrouter_model("openrouter-mistral-large-4", "Mistral Large 4 (OpenRouter) (p)", "mistralai/mistral-large-4-0", supports_vision=True, supports_thinking=False),
+    # 1,050,000 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-gpt-6.3-astra", "GPT-6.3 Astra (OpenRouter) (p)", "openai/gpt-6.3-astra", supports_vision=True, context_window=1050000),
+    # 1,050,000 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-gpt-6.2-sol", "GPT-6.2 Sol (OpenRouter) (p)", "openai/gpt-6.2-sol", supports_vision=True, context_window=1050000),
+    # 1,048,576 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-gemini-4-neon", "Gemini 4 Neon (OpenRouter) (p)", "google/gemini-4-neon", supports_vision=True, context_window=1048576),
+    # 524,288 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-llama-4-maverick", "Llama 4 Maverick (OpenRouter) (p)", "meta-llama/llama-4-maverick", supports_vision=True, supports_thinking=False, context_window=524288),
+    # 1,000,000 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-minimax-m4", "MiniMax M4 (OpenRouter) (p)", "minimax/minimax-m4", supports_vision=True, max_tokens=16000, temperature=1.0, context_window=1000000),
+    # 1,000,000 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-qwen4-max", "Qwen4 Max (OpenRouter) (p)", "qwen/qwen4-max", supports_vision=True, context_window=1000000),
+    # 770,000 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-kimi-k3.1-pro", "Kimi K3.1 Pro (OpenRouter) (p)", "moonshotai/kimi-k3.1-pro", supports_vision=True, context_window=770000),
+    # 1,048,576 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-mistral-large-4", "Mistral Large 4 (OpenRouter) (p)", "mistralai/mistral-large-4-0", supports_vision=True, supports_thinking=False, context_window=1048576),
     # The GA build DeepSeek's own API serves as `deepseek-v4-pro`; bare `deepseek/deepseek-v4-pro` is the 0423 pre-GA build.
-    _openrouter_model("openrouter-deepseek-v4-pro", "DeepSeek V4 Pro (OpenRouter) (p)", "deepseek/deepseek-v4-pro-0813"),
+    # 1,000,000 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-deepseek-v4-pro", "DeepSeek V4 Pro (OpenRouter) (p)", "deepseek/deepseek-v4-pro-0813", context_window=1000000),
     # The snapshot DeepSeek's own `deepseek-flash` id serves (DeepSeek's pricing page, 2026-11-16).
-    _openrouter_model("openrouter-deepseek-v4.1-flash", "DeepSeek V4.1 Flash (OpenRouter) (p)", "deepseek/deepseek-v4.1-flash-1017", supports_vision=True),
-    _openrouter_model("openrouter-glm-5.3", "GLM-5.3 (OpenRouter) (p)", "z-ai/glm-5.3", max_tokens=16000),
-    _openrouter_model("openrouter-nemotron-3-ultra", "Nemotron 3 Ultra (OpenRouter) (p)", "nvidia/nemotron-3-ultra-550b-a55b", max_tokens=16000),
+    # 262,144 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-deepseek-v4.1-flash", "DeepSeek V4.1 Flash (OpenRouter) (p)", "deepseek/deepseek-v4.1-flash-1017", supports_vision=True, context_window=262144),
+    # 1,048,576 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-glm-5.4", "GLM-5.4 (OpenRouter) (p)", "z-ai/glm-5.4", supports_vision=True, max_tokens=16000, context_window=1048576),
+    # 202,800 (OpenRouter's smallest host window, 2026-12-11 audit).
+    _openrouter_model("openrouter-nemotron-3-ultra", "Nemotron 3 Ultra (OpenRouter) (p)", "nvidia/nemotron-3-ultra-550b-a55b", max_tokens=16000, context_window=202800),
 ]
 
 
@@ -498,6 +514,7 @@ def _home_deepseek_style_model(
     supports_vision: bool = False,
     max_tokens: int = 32000,
     thinking_toggle: bool = True,
+    context_window: int | None = None,
 ) -> dict:
     """Build one first-party `PatchedChatDeepSeek` entry (DeepSeek / Moonshot).
 
@@ -517,15 +534,17 @@ def _home_deepseek_style_model(
         "timeout": 600.0,
         "max_retries": 2,
         "max_tokens": max_tokens,
-        "supports_vision": supports_vision,
-        "supports_thinking": True,
     }
+    if context_window is not None:
+        entry["context_window"] = context_window
+    entry["supports_vision"] = supports_vision
+    entry["supports_thinking"] = True
     if thinking_toggle:
         entry.update(OPENAI_COMPAT_THINKING_CONFIG)
     return entry
 
 
-def _home_gemini_model(name: str, display_name: str, model: str, *, max_tokens: int = 8192, supports_vision: bool = True) -> dict:
+def _home_gemini_model(name: str, display_name: str, model: str, *, max_tokens: int = 8192, supports_vision: bool = True, context_window: int | None = None) -> dict:
     """Build one first-party Gemini entry via the native `ChatGoogleGenerativeAI` SDK.
 
     The native SDK path in this repo does not wire a thinking toggle (the
@@ -534,7 +553,7 @@ def _home_gemini_model(name: str, display_name: str, model: str, *, max_tokens: 
     the existing ``google`` wizard provider. Users who want Gemini thinking use
     the OpenRouter entry or the `gemini_openai_gateway` provider.
     """
-    return {
+    entry = {
         "name": name,
         "display_name": display_name,
         "use": "langchain_google_genai:ChatGoogleGenerativeAI",
@@ -543,28 +562,33 @@ def _home_gemini_model(name: str, display_name: str, model: str, *, max_tokens: 
         "timeout": 600.0,
         "max_retries": 2,
         "max_tokens": max_tokens,
-        "supports_vision": supports_vision,
     }
+    if context_window is not None:
+        entry["context_window"] = context_window
+    entry["supports_vision"] = supports_vision
+    return entry
 
 
-# OpenAI: GPT-6.2 Astra (flagship) + GPT-6.2 Sol (the cheaper half of the routed
+# OpenAI: GPT-6.3 Astra (flagship) + GPT-6.2 Sol (the cheaper half of the routed
 # pair) + the two cheaper tiers. GPT-5.3 Codex left both blocks on 2026-11-13:
 # OpenAI deprecated it for GPT-6 Sol. The tiers ship as Sol / Terra /
 # Luna rather than a `-mini`/`-nano` pair, so `gpt-5.6-mini` never existed —
 # Terra is the tier that took `mini`'s place and Luna the one below it.
 # GPT-6.1 Terra (2026-10-26) replaced GPT-5.6 Terra in that tier, and GPT-6.2
-# Astra and Sol (2026-11-21) replaced GPT-6 Astra and GPT-6.1 Sol. Their effort
+# Astra and Sol (2026-11-21) replaced GPT-6 Astra and GPT-6.1 Sol, and GPT-6.3
+# Astra replaced GPT-6.2 Astra on 2026-12-11, its release day. Their effort
 # contracts mirror the Settings → Models preset (`_capabilities("openai", id)`).
 OPENAI_HOME_BUNDLE_MODELS: list[dict] = [
     _home_openai_compat_model(
-        "openai-gpt-6.2-astra",
-        "GPT-6.2 Astra (OpenAI)",
-        "gpt-6.2-astra",
+        "openai-gpt-6.3-astra",
+        "GPT-6.3 Astra (OpenAI)",
+        "gpt-6.3-astra",
         api_key_env="OPENAI_API_KEY",
         base_url="https://api.openai.com/v1",
         supports_vision=True,
         responses_api=True,
         effort_contract=_openai_gpt6_effort_contract(always_reasons=True),
+        context_window=1050000,  # OpenAI's model page, 2026-12-11 audit
     ),
     _home_openai_compat_model(
         "openai-gpt-6.2-sol",
@@ -575,6 +599,7 @@ OPENAI_HOME_BUNDLE_MODELS: list[dict] = [
         supports_vision=True,
         responses_api=True,
         effort_contract=_openai_gpt6_effort_contract(always_reasons=True),
+        context_window=1050000,  # OpenAI's own host on OpenRouter, 2026-12-11 audit
     ),
     _home_openai_compat_model(
         "openai-gpt-6.1-terra",
@@ -609,20 +634,26 @@ XAI_HOME_BUNDLE_MODELS: list[dict] = [
     _home_openai_compat_model("xai-grok-4.3", "Grok 4.3 (xAI)", "grok-4.3", api_key_env="XAI_API_KEY", base_url="https://api.x.ai/v1", supports_vision=True, max_tokens=16000, context_window=1000000),
 ]
 
-# Google: Gemini 3.8 Flash (flagship) + 3.5 Flash-Lite (cheaper) + Gemini 4
-# Carbon (2026-11-10, the Pro tier). Carbon took Gemini 4 Argon's slot on
-# 2026-11-16, once its OpenRouter usage passed Argon's.
+# Google: Gemini 4 Neon (flagship, the routed and doubled entry) + 3.8 Flash +
+# 3.5 Flash-Lite (cheaper). Neon took Gemini 4 Carbon's slot, and 3.8 Flash's
+# routed one, on 2026-12-11: it out-used both on OpenRouter every day from
+# 12-01, while Carbon cost $4/$20 to its $3/$15. Carbon had taken Argon's slot
+# the same way on 2026-11-16.
 GOOGLE_HOME_BUNDLE_MODELS: list[dict] = [
-    _home_gemini_model("google-gemini-3.8-flash", "Gemini 3.8 Flash (Google)", "gemini-3.8-flash"),
+    # 1,048,576 (Google's own host on OpenRouter, 2026-12-11 audit).
+    _home_gemini_model("google-gemini-4-neon", "Gemini 4 Neon (Google)", "gemini-4-neon", context_window=1048576),
+    # 1,048,576 (Google's own host on OpenRouter, 2026-12-11 audit).
+    _home_gemini_model("google-gemini-3.8-flash", "Gemini 3.8 Flash (Google)", "gemini-3.8-flash", context_window=1048576),
     _home_gemini_model("google-gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (Google)", "gemini-3.5-flash-lite"),
-    _home_gemini_model("google-gemini-4-carbon", "Gemini 4 Carbon (Google)", "gemini-4-carbon"),
 ]
 
 # DeepSeek: V4 Pro (flagship) + V4.1 Flash (cheaper). V4.1 Flash's id is
 # `deepseek-flash`; the old `deepseek-v4-flash` id is only temporarily routed to it.
 DEEPSEEK_HOME_BUNDLE_MODELS: list[dict] = [
-    _home_deepseek_style_model("deepseek-v4-pro", "DeepSeek V4 Pro (DeepSeek)", "deepseek-v4-pro", api_key_env="DEEPSEEK_API_KEY", api_base="https://api.deepseek.com", supports_vision=False, max_tokens=8192),
-    _home_deepseek_style_model("deepseek-v4.1-flash", "DeepSeek V4.1 Flash (DeepSeek)", "deepseek-flash", api_key_env="DEEPSEEK_API_KEY", api_base="https://api.deepseek.com", supports_vision=False, max_tokens=8192),
+    # 1,000,000 (DeepSeek's pricing page, 2026-12-11 audit).
+    _home_deepseek_style_model("deepseek-v4-pro", "DeepSeek V4 Pro (DeepSeek)", "deepseek-v4-pro", api_key_env="DEEPSEEK_API_KEY", api_base="https://api.deepseek.com", supports_vision=False, max_tokens=8192, context_window=1000000),
+    # 1,000,000 (DeepSeek's pricing page, 2026-12-11 audit).
+    _home_deepseek_style_model("deepseek-v4.1-flash", "DeepSeek V4.1 Flash (DeepSeek)", "deepseek-flash", api_key_env="DEEPSEEK_API_KEY", api_base="https://api.deepseek.com", supports_vision=False, max_tokens=8192, context_window=1000000),
 ]
 
 # Mistral: Large 4 (flagship, GA 2026-11-05) + Small 4. Mistral deprecated Large 3
@@ -633,7 +664,8 @@ DEEPSEEK_HOME_BUNDLE_MODELS: list[dict] = [
 # alias: an alias re-points silently, so the name, the slug and the price drift
 # apart with nothing raising.
 MISTRAL_HOME_BUNDLE_MODELS: list[dict] = [
-    _home_openai_compat_model("mistral-large-4", "Mistral Large 4 (Mistral)", "mistral-large-4-0", api_key_env="MISTRAL_API_KEY", base_url="https://api.mistral.ai/v1", supports_vision=True, supports_thinking=False),
+    # 1,048,576 (Mistral's own host on OpenRouter, 2026-12-11 audit).
+    _home_openai_compat_model("mistral-large-4", "Mistral Large 4 (Mistral)", "mistral-large-4-0", api_key_env="MISTRAL_API_KEY", base_url="https://api.mistral.ai/v1", supports_vision=True, supports_thinking=False, context_window=1048576),
     _home_openai_compat_model("mistral-small-4", "Mistral Small 4 (Mistral)", "mistral-small-2603", api_key_env="MISTRAL_API_KEY", base_url="https://api.mistral.ai/v1", supports_vision=True, supports_thinking=False, max_tokens=16000),
 ]
 
@@ -651,6 +683,7 @@ MOONSHOT_HOME_BUNDLE_MODELS: list[dict] = [
         supports_vision=True,
         max_tokens=32768,
         thinking_toggle=False,
+        context_window=1048576,  # Moonshot's own host on OpenRouter, 2026-12-11 audit
     ),
     _home_deepseek_style_model(
         "moonshot-kimi-k3",
@@ -668,25 +701,63 @@ MOONSHOT_HOME_BUNDLE_MODELS: list[dict] = [
 # (flagship, pay-as-you-go from 2026-11-16, replacing Qwen3.8 Max) + 3.7 Plus
 # (cheaper).
 QWEN_HOME_BUNDLE_MODELS: list[dict] = [
-    _home_openai_compat_model("qwen-4-max", "Qwen4 Max (Qwen)", "qwen4-max", api_key_env="DASHSCOPE_API_KEY", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1", supports_vision=True),
+    # 1,000,000 (Alibaba's pricing page, 2026-12-11 audit).
+    _home_openai_compat_model("qwen-4-max", "Qwen4 Max (Qwen)", "qwen4-max", api_key_env="DASHSCOPE_API_KEY", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1", supports_vision=True, context_window=1000000),
     _home_openai_compat_model("qwen-3.7-plus", "Qwen3.7 Plus (Qwen)", "qwen3.7-plus", api_key_env="DASHSCOPE_API_KEY", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1", supports_vision=False, max_tokens=16000),
 ]
 
-# MiniMax (international endpoint): M3 (flagship) + M3.1 Flash (cheaper), both
+# MiniMax (international endpoint): M4 (flagship) + M3.1 Flash (cheaper), both
 # multimodal. M3.1 Flash replaced M2.7, which MiniMax closed to new users on
-# 2026-10-19 and retires on 2026-11-18.
+# 2026-10-19 and retires on 2026-11-18; M4 replaced M3 on 2026-12-11, once
+# MiniMax listed M3 under "Legacy Models".
 MINIMAX_HOME_BUNDLE_MODELS: list[dict] = [
-    _home_openai_compat_model("minimax-m3", "MiniMax M3 (MiniMax)", "MiniMax-M3", api_key_env="MINIMAX_API_KEY", base_url="https://api.minimax.io/v1", supports_vision=True, max_tokens=16000, temperature=1.0),
-    _home_openai_compat_model("minimax-m3.1-flash", "MiniMax M3.1 Flash (MiniMax)", "MiniMax-M3.1-Flash", api_key_env="MINIMAX_API_KEY", base_url="https://api.minimax.io/v1", supports_vision=True, max_tokens=16000, temperature=1.0),
+    # 1,000,000 (MiniMax's models page, 2026-12-11 audit).
+    _home_openai_compat_model("minimax-m4", "MiniMax M4 (MiniMax)", "MiniMax-M4", api_key_env="MINIMAX_API_KEY", base_url="https://api.minimax.io/v1", supports_vision=True, max_tokens=16000, temperature=1.0, context_window=1000000),
+    # 1,000,000 (MiniMax's models page, 2026-12-11 audit).
+    _home_openai_compat_model(
+        "minimax-m3.1-flash", "MiniMax M3.1 Flash (MiniMax)", "MiniMax-M3.1-Flash", api_key_env="MINIMAX_API_KEY", base_url="https://api.minimax.io/v1", supports_vision=True, max_tokens=16000, temperature=1.0, context_window=1000000
+    ),
 ]
 
-# Zhipu / z.ai: GLM-5.3 (flagship) + GLM-5.3 Flash (cheaper; replaced GLM-4.5 Air
-# on 2026-10-02). GLM-5.3 Flash cannot disable thinking and only accepts
+# Zhipu / z.ai: GLM-5.4 (flagship, 2026-12-11) + GLM-5.3 (the previous
+# generation, which still out-used 5.4 on most days on OpenRouter) + GLM-5.3
+# Flash (cheaper; replaced GLM-4.5 Air on 2026-10-02). GLM-5.4 only accepts
+# thinking enabled and keeps its reasoning between turns by default
+# (clear_thinking false), so it carries a reasoning contract with history
+# `preserve`; its effort vocabulary is GLM-5.3 Flash's. GLM-5.3 Flash cannot disable thinking and only accepts
 # low/high/max effort, so it carries the same reasoning contract as the
 # standalone `zai` GLM-5.3-Flash provider below rather than the plain
 # OpenAI-compatible shape GLM-5.3 uses.
 ZAI_HOME_BUNDLE_MODELS: list[dict] = [
-    _home_openai_compat_model("zai-glm-5.3", "GLM-5.3 (z-ai)", "glm-5.3", api_key_env="ZAI_API_KEY", base_url="https://api.z.ai/api/paas/v4", supports_vision=False, max_tokens=16000),
+    {
+        "name": "zai-glm-5.4",
+        "display_name": "GLM-5.4 (z-ai)",
+        "use": "deerflow.models.patched_deepseek:PatchedChatDeepSeek",
+        "model": "glm-5.4",
+        "api_base": "https://api.z.ai/api/paas/v4",
+        "api_key": "$ZAI_API_KEY",
+        "timeout": 600.0,
+        "max_retries": 2,
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "max_tokens": 131072,
+        "context_window": 1000000,
+        "supports_vision": True,
+        "stream_usage": False,
+        "reasoning": {
+            "thinking": "required",
+            "dialect": "openai_extra_body",
+            "history": "preserve",
+            "effort": {
+                "values": ["low", "high", "max"],
+                "default": "high",
+                "aliases": {"minimal": "low", "medium": "high"},
+            },
+        },
+        "extra_body": {"tool_stream": True},
+    },
+    # 1,048,576 (Z.AI's own host on OpenRouter, 2026-12-11 audit).
+    _home_openai_compat_model("zai-glm-5.3", "GLM-5.3 (z-ai)", "glm-5.3", api_key_env="ZAI_API_KEY", base_url="https://api.z.ai/api/paas/v4", supports_vision=False, max_tokens=16000, context_window=1048576),
     {
         "name": "zai-glm-5.3-flash",
         "display_name": "GLM-5.3 Flash (z-ai)",
@@ -750,31 +821,31 @@ MODEL_PRICES: dict[str, dict] = {
     "google-gemini-3.5-flash-lite": {"price": {"currency": "USD", "input": 0.3, "output": 2.5}},
     # The standard rate: Google's $2/$10 introductory rate through 2026-11-30 is a
     # discount that could not be read off Google's own page, so it is not shipped.
-    "google-gemini-4-carbon": {"price": {"currency": "USD", "input": 4.0, "output": 20.0}},
+    "google-gemini-4-neon": {"price": {"currency": "USD", "input": 3.0, "output": 15.0}},
     # MiniMax made M3's 50% cut permanent (pricing page, 2026-11-10): this is the
     # <=512K-token rate, now its standard price; longer prompts bill $0.60/$2.40.
-    "minimax-m3": {"price": {"currency": "USD", "input": 0.3, "output": 1.2}},
+    "minimax-m4": {"price": {"currency": "USD", "input": 0.8, "output": 3.1, "cache_hit": 0.05}},
     "minimax-m3.1-flash": {"price": {"currency": "USD", "input": 0.15, "output": 0.6, "cache_hit": 0.015}},
     "mistral-large-4": {"price": {"currency": "USD", "input": 0.7, "output": 2.1, "cache_hit": 0.07}},
     "mistral-small-4": {"price": {"currency": "USD", "input": 0.15, "output": 0.6}},
     "moonshot-kimi-k3.1-pro": {"price": {"currency": "USD", "input": 2.0, "output": 10.0, "cache_hit": 0.2}},
     "moonshot-kimi-k3": {"price": {"currency": "USD", "input": 3.0, "output": 15.0, "cache_hit": 0.3}},
-    "openai-gpt-6.2-astra": {"price": {"currency": "USD", "input": 8.0, "output": 40.0}},
+    "openai-gpt-6.3-astra": {"price": {"currency": "USD", "input": 8.0, "output": 40.0}},
     "openai-gpt-6.2-sol": {"price": {"currency": "USD", "input": 2.0, "output": 10.0}},
     "openai-gpt-6.1-terra": {"price": {"currency": "USD", "input": 1.0, "output": 5.0}},
     "openai-gpt-6-luna": {"price": {"currency": "USD", "input": 0.1, "output": 0.5}},
     "openrouter-fable-5-2": {"price": {"currency": "USD", "input": 8.0, "output": 40.0}},
     "openrouter-opus-5-5": {"price": {"currency": "USD", "input": 4.0, "output": 20.0}},
     "openrouter-grok-4.7": {"price": {"currency": "USD", "input": 2.0, "output": 6.0}},
-    "openrouter-gpt-6.2-astra": {"price": {"currency": "USD", "input": 8.0, "output": 40.0}},
+    "openrouter-gpt-6.3-astra": {"price": {"currency": "USD", "input": 8.0, "output": 40.0}},
     "openrouter-gpt-6.2-sol": {"price": {"currency": "USD", "input": 2.0, "output": 10.0}},
     # OpenRouter shows 50% off on every endpoint for this model, all of them Google's
     # own, and no end date; the `until` is inherited from the home entry's
     # Google-announced window for the same introductory rate.
-    "openrouter-gemini-3.8-flash": {"price": {"currency": "USD", "input": 1.5, "output": 7.5}, "discount": {"input": 0.75, "output": 3.75, "until": date(2026, 12, 31)}},
+    "openrouter-gemini-4-neon": {"price": {"currency": "USD", "input": 3.0, "output": 15.0}},
     "openrouter-llama-4-maverick": {"price": {"currency": "USD", "input": 0.35, "output": 1.0}},
     # MiniMax's permanent rate; the old 60%-off OpenRouter promotion ended.
-    "openrouter-minimax-m3": {"price": {"currency": "USD", "input": 0.3, "output": 1.2}},
+    "openrouter-minimax-m4": {"price": {"currency": "USD", "input": 0.8, "output": 3.1}},
     # The list rate is Alibaba's own $1.50/$4.50 International price. OpenRouter
     # badges the model 5% off, on the one endpoint standard routing reaches; only
     # the opt-in US regional endpoint charges list (model page, 2026-12-05). No
@@ -786,12 +857,13 @@ MODEL_PRICES: dict[str, dict] = {
     # this is the peak (upper-bound) rate, the same as the home block.
     "openrouter-deepseek-v4-pro": {"price": {"currency": "USD", "input": 1.32, "output": 3.96}},
     "openrouter-deepseek-v4.1-flash": {"price": {"currency": "USD", "input": 0.3, "output": 1.2}},
-    "openrouter-glm-5.3": {"price": {"currency": "USD", "input": 1.4, "output": 4.4}},
+    "openrouter-glm-5.4": {"price": {"currency": "USD", "input": 1.4, "output": 4.4}},
     "openrouter-nemotron-3-ultra": {"price": {"currency": "USD", "input": 0.5, "output": 2.2}},
     "qwen-4-max": {"price": {"currency": "USD", "input": 1.5, "output": 4.5}},
     "qwen-3.7-plus": {"price": {"currency": "USD", "input": 0.4, "output": 1.6}},
     "xai-grok-4.7": {"price": {"currency": "USD", "input": 2.0, "output": 6.0}},
     "xai-grok-4.3": {"price": {"currency": "USD", "input": 1.25, "output": 2.5}},
+    "zai-glm-5.4": {"price": {"currency": "USD", "input": 1.4, "output": 4.4}},
     "zai-glm-5.3": {"price": {"currency": "USD", "input": 1.4, "output": 4.4}},
     "zai-glm-5.3-flash": {"price": {"currency": "USD", "input": 0.15, "output": 0.5}},
 }
@@ -968,7 +1040,7 @@ LLM_PROVIDERS: list[LLMProvider] = [
     LLMProvider(
         name="openai",
         display_name="OpenAI",
-        description="GPT-6.2 Astra + GPT-6.2 Sol + GPT-6.1 Terra + GPT-6 Luna (direct OpenAI API)",
+        description="GPT-6.3 Astra + GPT-6.2 Sol + GPT-6.1 Terra + GPT-6 Luna (direct OpenAI API)",
         use="langchain_openai:ChatOpenAI",
         models=[entry["model"] for entry in OPENAI_HOME_BUNDLE_MODELS],
         default_model=OPENAI_HOME_BUNDLE_MODELS[0]["model"],
@@ -1041,7 +1113,7 @@ LLM_PROVIDERS: list[LLMProvider] = [
     LLMProvider(
         name="google",
         display_name="Google Gemini",
-        description="Gemini 3.8 Flash + 3.5 Flash-Lite + 4 Carbon (native Gemini SDK, no thinking)",
+        description="Gemini 4 Neon + 3.8 Flash + 3.5 Flash-Lite (native Gemini SDK, no thinking)",
         use="langchain_google_genai:ChatGoogleGenerativeAI",
         models=[entry["model"] for entry in GOOGLE_HOME_BUNDLE_MODELS],
         default_model=GOOGLE_HOME_BUNDLE_MODELS[0]["model"],
@@ -1176,7 +1248,7 @@ LLM_PROVIDERS: list[LLMProvider] = [
     LLMProvider(
         name="minimax",
         display_name="MiniMax",
-        description="MiniMax M3 + M3.1 Flash (international OpenAI-compatible endpoint)",
+        description="MiniMax M4 + M3.1 Flash (international OpenAI-compatible endpoint)",
         use="langchain_openai:ChatOpenAI",
         models=[entry["model"] for entry in MINIMAX_HOME_BUNDLE_MODELS],
         default_model=MINIMAX_HOME_BUNDLE_MODELS[0]["model"],
@@ -1223,7 +1295,7 @@ LLM_PROVIDERS: list[LLMProvider] = [
     LLMProvider(
         name="openrouter",
         display_name="OpenRouter",
-        description="One key: Claude Fable 5.2 + Opus 5.5, GPT-6.2 Astra + GPT-6.2 Sol, xAI/Google flagships & open alternatives",
+        description="One key: Claude Fable 5.2 + Opus 5.5, GPT-6.3 Astra + GPT-6.2 Sol, xAI/Google flagships & open alternatives",
         use="langchain_openai:ChatOpenAI",
         models=[entry["model"] for entry in OPENROUTER_BUNDLE_MODELS],
         default_model=OPENROUTER_BUNDLE_MODELS[0]["model"],
@@ -1297,7 +1369,7 @@ LLM_PROVIDERS: list[LLMProvider] = [
     LLMProvider(
         name="zai",
         display_name="Zhipu z.ai (GLM)",
-        description="GLM-5.3 + GLM-5.3 Flash (direct z.ai API)",
+        description="GLM-5.4 + GLM-5.3 + GLM-5.3 Flash (direct z.ai API)",
         use="langchain_openai:ChatOpenAI",
         models=[entry["model"] for entry in ZAI_HOME_BUNDLE_MODELS],
         default_model=ZAI_HOME_BUNDLE_MODELS[0]["model"],

@@ -267,7 +267,7 @@ class TestBundleProviders:
         # which is what the Sonnet/Haiku exclusions below hold.
         assert "anthropic/claude-fable-5.2" in bundle_ids
         assert "anthropic/claude-opus-5.5" in bundle_ids
-        assert "openai/gpt-6.2-astra" in bundle_ids
+        assert "openai/gpt-6.3-astra" in bundle_ids
         assert "openai/gpt-6.2-sol" in bundle_ids
         for below_the_pair in ("anthropic/claude-opus-5", "anthropic/claude-sonnet-5", "anthropic/claude-haiku-4.5"):
             assert below_the_pair not in bundle_ids, f"{below_the_pair} belongs to the direct Anthropic bundle only"
@@ -320,13 +320,44 @@ class TestBundleProviders:
         """
         declared = {m["name"]: m["context_window"] for bundle in (ANTHROPIC_BUNDLE_MODELS, OPENROUTER_BUNDLE_MODELS, *(b for _, b in HOME_API_BUNDLES.values())) for m in bundle if "context_window" in m}
         assert declared == {
+            "claude-fable-5-2": 1_000_000,
             "claude-opus-5-5": 1_000_000,
+            "claude-opus-5": 1_000_000,
             "claude-sonnet-5-5": 1_000_000,
+            "claude-sonnet-5": 1_000_000,
+            # Routed: the smallest window among the slug's OpenRouter hosts, since
+            # OpenRouter may send a request to any of them (2026-12-11 audit).
+            "openrouter-fable-5-2": 1_000_000,
             "openrouter-opus-5-5": 1_000_000,
             "openrouter-grok-4.7": 500_000,
+            "openrouter-gpt-6.3-astra": 1_050_000,
+            "openrouter-gpt-6.2-sol": 1_050_000,
+            "openrouter-gemini-4-neon": 1_048_576,
+            "openrouter-llama-4-maverick": 524_288,
+            "openrouter-minimax-m4": 1_000_000,
+            "openrouter-qwen4-max": 1_000_000,
+            "openrouter-kimi-k3.1-pro": 770_000,
+            "openrouter-mistral-large-4": 1_048_576,
+            "openrouter-deepseek-v4-pro": 1_000_000,
+            "openrouter-deepseek-v4.1-flash": 262_144,
+            "openrouter-glm-5.4": 1_048_576,
+            "openrouter-nemotron-3-ultra": 202_800,
+            # Home: the lab's own page, else the lab's own host on OpenRouter.
+            "openai-gpt-6.3-astra": 1_050_000,
+            "openai-gpt-6.2-sol": 1_050_000,
             "xai-grok-4.7": 500_000,
             "xai-grok-4.3": 1_000_000,
-            # Declared with its block, before item 79.
+            "google-gemini-4-neon": 1_048_576,
+            "google-gemini-3.8-flash": 1_048_576,
+            "deepseek-v4-pro": 1_000_000,
+            "deepseek-v4.1-flash": 1_000_000,
+            "mistral-large-4": 1_048_576,
+            "moonshot-kimi-k3.1-pro": 1_048_576,
+            "qwen-4-max": 1_000_000,
+            "minimax-m4": 1_000_000,
+            "minimax-m3.1-flash": 1_000_000,
+            "zai-glm-5.4": 1_000_000,
+            "zai-glm-5.3": 1_048_576,
             "zai-glm-5.3-flash": 1_000_000,
         }
 
@@ -392,7 +423,7 @@ class TestHomeApiBundleProviders:
             return False
 
         assert "deepseek/deepseek-v4-pro-0813" in openrouter_ids
-        for flagship in ("gpt-6.2-sol", "gpt-6.2-astra", "grok-4.7", "gemini-3.8-flash", "deepseek-v4-pro", "mistral-large-4-0", "kimi-k3.1-pro", "MiniMax-M3", "glm-5.3", "qwen4-max"):
+        for flagship in ("gpt-6.2-sol", "gpt-6.3-astra", "grok-4.7", "gemini-4-neon", "deepseek-v4-pro", "mistral-large-4-0", "kimi-k3.1-pro", "MiniMax-M4", "glm-5.4", "qwen4-max"):
             assert flagship in home_ids, f"{flagship} missing from a home block"
             assert routed(flagship), f"{flagship} not doubled on OpenRouter"
 

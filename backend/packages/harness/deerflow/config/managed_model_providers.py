@@ -19,7 +19,7 @@ MOONSHOT_K31_MODELS = frozenset({"kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"})
 # Haiku 5.5 accept disabled thinking only at effort `high` or below.
 ANTHROPIC_ALWAYS_ON_THINKING_MODELS = frozenset({"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"})
 ANTHROPIC_ADAPTIVE_MODELS = ANTHROPIC_ALWAYS_ON_THINKING_MODELS | {"claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5"}
-OPENAI_GPT6_MODELS = frozenset({"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"})
+OPENAI_GPT6_MODELS = frozenset({"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"})
 
 
 @dataclass(frozen=True)
@@ -95,7 +95,7 @@ def _capabilities(provider: str, model: str) -> dict[str, Any]:
     if provider == "openai" and model in OPENAI_GPT6_MODELS:
         # Presets supply base_url, so the factory deliberately skips its
         # endpoint-agnostic GPT-6 routing fallback. Own the official route here.
-        required = model in {"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol"}
+        required = model in {"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol"}
         effort = {"values": ["low", "medium", "high", "xhigh", "max"], "aliases": {"minimal": "low"}}
         result.update(
             use_responses_api=True,
@@ -145,6 +145,18 @@ def _capabilities(provider: str, model: str) -> dict[str, Any]:
             reasoning={"thinking": "optional", "dialect": "openai_extra_body", "history": "preserve"},
             when_thinking_enabled={"extra_body": {"thinking": {"type": "enabled"}}},
             when_thinking_disabled={"extra_body": {"thinking": {"type": "disabled"}}},
+        )
+    elif provider in {"zai", "zhipu-cn"} and model == "glm-5.4":
+        # z.ai: "thinking.type only supports enabled", and from GLM-5.4 clear_thinking
+        # defaults to false, so the model keeps its reasoning between turns.
+        result.update(
+            supports_vision=True,
+            reasoning={
+                "thinking": "required",
+                "dialect": "openai_extra_body",
+                "history": "preserve",
+                "effort": {"values": ["low", "high", "max"], "default": "high", "aliases": {"minimal": "low", "medium": "high"}},
+            },
         )
     elif provider == "doubao" and model == "doubao-seed-1-8-251228":
         result.update(

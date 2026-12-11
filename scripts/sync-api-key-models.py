@@ -9,10 +9,10 @@ in ``config.yaml`` so the models light up on first start with no manual editing.
     ANTHROPIC_API_KEY  -> direct Claude Fable 5.2 / Opus 5.5 / Opus 5 / Sonnet 5.5 /
                           Sonnet 5 / Haiku 5.5
     OPENROUTER_API_KEY -> Claude Fable 5.2 / Claude Opus 5.5 / Grok 4.7 /
-                          GPT-6.2 Astra / GPT-6.2 Sol /
-                          MiniMax M3 / Qwen4 Max / Kimi K3.1 Pro /
-                          Mistral Large 4 / Gemini 3.8 Flash /
-                          DeepSeek V4 Pro / DeepSeek V4.1 Flash / GLM-5.3 /
+                          GPT-6.3 Astra / GPT-6.2 Sol /
+                          MiniMax M4 / Qwen4 Max / Kimi K3.1 Pro /
+                          Mistral Large 4 / Gemini 4 Neon /
+                          DeepSeek V4 Pro / DeepSeek V4.1 Flash / GLM-5.4 /
                           Llama 4 Maverick / Nemotron 3 Ultra (all via OpenRouter)
 
 Every big-name lab that ships a first-party API also gets a "home" block enabled
@@ -20,16 +20,16 @@ by that lab's own key, mirroring how Anthropic is handled — the lab's full lin
 on its direct API, so its flagship is reachable through both the home API and
 OpenRouter:
 
-    OPENAI_API_KEY     -> GPT-6.2 Astra / GPT-6.2 Sol / GPT-6.1 Terra /
+    OPENAI_API_KEY     -> GPT-6.3 Astra / GPT-6.2 Sol / GPT-6.1 Terra /
                           GPT-6 Luna (OpenAI)
     XAI_API_KEY        -> Grok 4.7 / Grok 4.3 (xAI)
-    GEMINI_API_KEY     -> Gemini 3.8 Flash / 3.5 Flash-Lite / 4 Carbon (Google)
+    GEMINI_API_KEY     -> Gemini 4 Neon / 3.8 Flash / 3.5 Flash-Lite (Google)
     DEEPSEEK_API_KEY   -> DeepSeek V4 Pro / V4.1 Flash (DeepSeek)
     MISTRAL_API_KEY    -> Mistral Large 4 / Small 4 (Mistral)
     MOONSHOT_API_KEY   -> Kimi K3.1 Pro / Kimi K3 (Moonshot)
     DASHSCOPE_API_KEY  -> Qwen4 Max / Qwen3.7 Plus (Qwen)
-    MINIMAX_API_KEY    -> MiniMax M3 / MiniMax M3.1 Flash (MiniMax)
-    ZAI_API_KEY        -> GLM-5.3 / GLM-5.3 Flash (z-ai)
+    MINIMAX_API_KEY    -> MiniMax M4 / MiniMax M3.1 Flash (MiniMax)
+    ZAI_API_KEY        -> GLM-5.4 / GLM-5.3 / GLM-5.3 Flash (z-ai)
 
 Idempotent and bounded: the script only ever *uncomments* the model entries
 between a provider's ``BEGIN/END auto-model-config`` markers, and never touches
