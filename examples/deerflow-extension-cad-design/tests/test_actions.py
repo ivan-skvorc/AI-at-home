@@ -30,9 +30,23 @@ async def test_create_makes_a_hidden_owned_thread(designs, runs):
     assert runs.threads == [{"thread_id": "thread-1", "metadata": {"cad_design_id": design["id"], "deerflow_listed": False}}]
     assert design["thread_id"] == "thread-1" and design["title"] == "Bracket"
     listed = await designs.list_designs({}, action_context("alice", runs))
-    assert listed["designs"] == [{"id": design["id"], "title": "Bracket", "thread_id": "thread-1", "updated_at": design["updated_at"], "deleted_at": None}]
+    assert listed["designs"] == [{"id": design["id"], "title": "Bracket", "thread_id": "thread-1", "updated_at": design["updated_at"], "deleted_at": None, "language": "openscad"}]
     assert listed["container"] is False
     assert (await designs.list_designs({}, action_context("bob", runs)))["designs"] == []
+
+
+async def test_a_design_is_created_in_the_language_picked_and_lists_with_it(designs, runs):
+    context = action_context("alice", runs)
+    made = (await designs.create_design({"title": "Gears", "language": "cadquery"}, context))["design"]
+    assert made["language"] == "cadquery"
+    assert (await designs.get_design({"design_id": made["id"]}, context))["design"]["language"] == "cadquery"
+    assert [d["language"] for d in (await designs.list_designs({}, context))["designs"]] == ["cadquery"]
+    assert [d["language"] for d in (await designs.library({}, context))["designs"]] == ["cadquery"]
+    # An unknown language is refused before a conversation is made for it.
+    for language in ("build123d", "", None, ["cadquery"]):
+        with pytest.raises(ValueError, match="language must be one of openscad, cadquery"):
+            await designs.create_design({"title": "Other", "language": language}, context)
+    assert len(runs.threads) == 1
 
 
 async def test_a_refused_create_deletes_its_thread(designs, runs, monkeypatch):
@@ -764,6 +778,7 @@ async def test_the_library_lists_the_owners_live_designs_with_their_logs(designs
         "title": "Logged",
         "thread_id": logged["thread_id"],
         "updated_at": logged["updated_at"],
+        "language": "openscad",
         "detailed": True,
         "runs": 0,
         "calls": 0,

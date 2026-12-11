@@ -26,7 +26,7 @@ delivery check counts a version under it as presented.
 
 from __future__ import annotations
 
-from .constants import FOLDER, SPEC_FILE, WORKING_FILE
+from .constants import CADQUERY, FOLDER, OPENSCAD, SPEC_FILE, WORKING_FILE, WORKING_FILES
 
 #: cadkit as the cad-modeling skill installs it in the CAD container.
 CADKIT = "/mnt/skills/public/cad-modeling/scripts/cadkit.py"
@@ -39,6 +39,23 @@ Follow the cad-modeling skill (read /mnt/skills/public/cad-modeling/SKILL.md fir
 - Export when the user asks for files or is happy.
 - Before any change, read the newest version's report.json and the requirements in {SPEC_FILE}.
 End each turn with what changed, which checks pass and what is left. If the turn should have made a version and no render printed `v<N>: ... -> {FOLDER}/v<N>`, begin with "No new version:" and why; never say done."""
+
+#: A CadQuery design's brief: the same rules with its own working file, and the language named
+#: once, so the skill's step 2 (which writes OpenSCAD unless the brief names CadQuery) and
+#: cadquery.md's contract apply. The OpenSCAD brief stays byte for byte as it was.
+CADQUERY_BRIEF = DESIGN_BRIEF.replace(WORKING_FILE, WORKING_FILES[CADQUERY]).replace(
+    "Follow the cad-modeling skill",
+    "This design is written in CadQuery: model.py as /mnt/skills/public/cad-modeling/references/cadquery.md says, never OpenSCAD.\nFollow the cad-modeling skill",
+    1,
+)
+
+BRIEFS = {OPENSCAD: DESIGN_BRIEF, CADQUERY: CADQUERY_BRIEF}
+
+
+def brief(language: str) -> str:
+    """The brief for a design in *language*; an unknown one gets the OpenSCAD brief, as the store reads it."""
+    return BRIEFS.get(language, DESIGN_BRIEF)
+
 
 #: Added when the run cannot render in a per-thread CAD container (no container mode, or
 #: no bash tool): the page cannot work, and the model must not pretend it does or run the

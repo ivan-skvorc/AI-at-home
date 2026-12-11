@@ -37,7 +37,7 @@ from typing import Any
 
 from deerflow_extension_api import PLUGIN_OPTIONS_CONTEXT_KEY, SURFACE_PRESENTED_PATHS_CONTEXT_KEY, AgentRunError
 
-from .constants import CHOICE_KEYS, FOLDER, ID, NAMESPACE, RUN_ID
+from .constants import CHOICE_KEYS, FOLDER, ID, LANGUAGES, NAMESPACE, OPENSCAD, RUN_ID
 from .export import build_record, check_options, image_refs, needed_bodies
 from .notes import VIEWING_SUFFIX
 from .store import Conflict, NotFound, Store, clean_title, new_id, now
@@ -413,20 +413,26 @@ class Designs:
         if type(trash) is not bool:
             raise ValueError("trash must be boolean")
         designs = await self._call(self.store.list_designs, self._owner(context), trash=trash)
-        # thread_id lets the page list each design's outputs for its thumbnail.
-        return {"designs": [{key: d[key] for key in ("id", "title", "thread_id", "updated_at", "deleted_at")} for d in designs], "container": self.sandbox.container}
+        # thread_id lets the page list each design's outputs for its thumbnail; language labels its card.
+        return {"designs": [{key: d[key] for key in ("id", "title", "thread_id", "updated_at", "deleted_at", "language")} for d in designs], "container": self.sandbox.container}
 
     async def create_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
-        """Create a design. It starts from ``choice`` (the page's last pick), else the owner's most recent one."""
+        """Create a design in ``language`` (default OpenSCAD), fixed for its life.
+
+        It starts from ``choice`` (the page's last pick), else the owner's most recent one.
+        """
         owner = self._owner(context)
         title = clean_title(payload.get("title"))
         choice = checked_choice(payload.get("choice"))
+        language = payload.get("language", OPENSCAD)
+        if language not in LANGUAGES:
+            raise ValueError(f"language must be one of {', '.join(LANGUAGES)}")
         runs = self._runs(context)
         design_id = new_id()
         # Hidden from the chat lists (deerflow_listed); still reachable by URL.
         thread_id = await runs.create_thread(metadata={"cad_design_id": design_id, "deerflow_listed": False})
         try:
-            design = await self._call(self.store.create_design, owner, design_id, title, thread_id, choice=choice)
+            design = await self._call(self.store.create_design, owner, design_id, title, thread_id, choice=choice, language=language)
         except BaseException:
             # A refused row (the per-owner cap) would orphan the thread: it is unlisted
             # and only purge_design, which needs the row, ever deletes it.
@@ -635,7 +641,7 @@ class Designs:
         trashed = await self._call(self.store.list_designs, owner, trash=True)
         stats = await self._call(self.traces.stats, [design["id"] for design in [*designs, *trashed]])
         return {
-            "designs": [{**{key: design[key] for key in ("id", "title", "thread_id", "updated_at")}, **stats[design["id"]]} for design in designs],
+            "designs": [{**{key: design[key] for key in ("id", "title", "thread_id", "updated_at", "language")}, **stats[design["id"]]} for design in designs],
             "trash": [{"id": design["id"], "title": design["title"], "runs": stats[design["id"]]["runs"], "bytes": stats[design["id"]]["bytes"]} for design in trashed if stats[design["id"]]["bytes"] > 0],
         }
 

@@ -7411,6 +7411,29 @@ code runs **never in the Gateway, and only in the per-thread container**.
   `orient`'s CadQuery line) and `test_cad_worked_example.py` (the page's design
   cycles and exports as quoted); `smoke.sh` cycles and exports it in the
   image. The new `subprocess.run` is cadkit's fourth waiver (§61).
+- **New design picks the language (2026-12-11, roadmap item 80).** The owner
+  asked that New design offer OpenSCAD or CadQuery and that each design show
+  its language by colour. The pick is stored in a new `design_languages` table
+  (a design without a row is OpenSCAD, so first-release files read unchanged)
+  and is fixed for the design's life, because its versions come from one
+  working file. A CadQuery design's brief is the OpenSCAD brief with
+  `model.py` for `model.scad` and one line naming CadQuery and
+  `references/cadquery.md` (about 30 tokens more; the OpenSCAD brief is byte
+  for byte as it was and never names CadQuery). `SKILL.md`'s step 2 writes
+  OpenSCAD unless the brief names CadQuery, or with no brief the user does,
+  and never switches a design. The page's picker opens under the bar on New
+  design (Escape or Cancel closes it); cards, Library rows (outside the
+  check box's label, which stays the title) and the open design's bar carry
+  the language's name on its colour, amber `#D9A400` for OpenSCAD and blue
+  `#3B82C4` for CadQuery, so it reads without the colour too. The Code tab,
+  the start hint, the warnings heading and the no-version check follow the
+  language. Pinned by the extension's `test_store.py`
+  (`test_a_design_keeps_the_language_it_was_created_in`, the first-release
+  file), `test_actions.py`, `test_middleware.py` (the CadQuery brief through
+  the host wrapper; the brief diff), `test_context_fit_critical.py` (both CAD
+  fit tests run for each language), `tests/skills/test_cad_modeling.py`
+  (`test_a_designs_page_design_keeps_the_language_its_brief_names`) and
+  `cad-design.spec.ts` ("New design asks for the language…").
   `docker/sandbox-cad/smoke.sh` runs the whole cadkit loop in the image
   as uid 1000 without capabilities, under the default memory and CPU caps and
   with no network; `.github/workflows/sandbox-cad-image.yml` builds the image and runs

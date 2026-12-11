@@ -2415,9 +2415,11 @@ the image and runs `smoke.sh`, which no offline test replaces.
 **Status (2026-12-11)** — Step 1 merged (#206): BOSL2 v2.0.791 in the image, the include
 rule, and the card as its own page, `references/bosl2.md`, rather than in `openscad.md`,
 which every design run reads before its first file (FORK.md §58). Step 2 preapproved the
-next cadkit hash (#207). Step 3 is in its pull request: cadkit takes a `model.py`,
-`cadquery.md` is the CadQuery page, and `SKILL.md` writes OpenSCAD unless the design or
-the user names CadQuery, until step 4's brief names the language.
+next cadkit hash (#207, merged). Step 3 is #208: cadkit takes a `model.py` and
+`cadquery.md` is the CadQuery page; skill review stays red on its one new waiver until
+the owner merges it. Step 4 waits for it: New design picks the language
+(`design_languages`), the CadQuery brief names it, `SKILL.md` keeps a design in its
+language, and cards, Library rows and the design's bar label it in amber or blue.
 
 **Done when** — a design in each language renders a two-body part through `cycle` in the
 image (`smoke.sh`); a BOSL2 gear pair passes `check` through a sweep; a CadQuery design's

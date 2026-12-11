@@ -65,7 +65,8 @@ what decides the shape, after the draft; never ask for printer facts.
 
 ## Step 2: Write the model
 
-Write OpenSCAD unless the design's brief or the user names CadQuery. For
+Write OpenSCAD unless the brief names CadQuery or, with no brief, the user
+does. A design keeps its language; for the other, the user starts a new one. For
 CadQuery, read `references/cadquery.md` instead of `openscad.md` and
 `example.md`, and use `model.py` wherever this page says `model.scad`; the loop
 is the same. Read `references/openscad.md` and `references/example.md` before

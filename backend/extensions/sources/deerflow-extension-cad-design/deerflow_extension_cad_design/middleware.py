@@ -52,7 +52,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import SystemMessage
 
 from .constants import BASH_TOOL, ID, NAMESPACE, WORKFLOWS_NAMESPACE
-from .notes import DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER
+from .notes import DETAIL_NOTE, NO_CONTAINER, brief
 from .store import Store
 from .trace_middleware import DesignTrace
 from .traces import Traces
@@ -100,10 +100,11 @@ class DesignMode(AgentMiddleware):
         design = self.design_run(request.runtime)
         if design is None:
             return []
+        text = brief(design.get("language", ""))
         if self.container and any(tool_name(tool) == BASH_TOOL for tool in request.tools):
-            return [DESIGN_BRIEF, DETAIL_NOTE] if self.narrates(design["id"], request.runtime) else [DESIGN_BRIEF]
+            return [text, DETAIL_NOTE] if self.narrates(design["id"], request.runtime) else [text]
         # A run that cannot render is told to stop; there is nothing to narrate for the log.
-        return [DESIGN_BRIEF, NO_CONTAINER]
+        return [text, NO_CONTAINER]
 
     def narrates(self, design_id: str, runtime: Any) -> bool:
         """Whether a logged run gets the note: decided at its first model call, while its log is not full, and kept."""

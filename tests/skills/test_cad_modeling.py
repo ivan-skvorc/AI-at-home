@@ -129,6 +129,17 @@ def test_the_skill_links_every_reference_and_stays_small():
     assert (SKILL / "references" / "fdm.md").stat().st_size <= 7 * 1024
 
 
+def test_a_designs_page_design_keeps_the_language_its_brief_names():
+    """The page's brief names CadQuery only on a CadQuery design; a user's ask never switches one.
+
+    Each design's versions come from one working file, and the page labels the
+    design with the language it was created in (roadmap item 80).
+    """
+    skill = _read(SKILL / "SKILL.md")
+    assert "Write OpenSCAD unless the brief names CadQuery or, with no brief, the user\ndoes." in skill
+    assert "A design keeps its language; for the other, the user starts a new one." in skill
+
+
 def test_without_the_cad_container_the_skill_says_how_to_get_one_and_stops():
     skill = _read(SKILL / "SKILL.md")
     section = re.search(r"^## Prerequisites\n(.*?)^## ", skill, flags=re.MULTILINE | re.DOTALL).group(1)

@@ -371,23 +371,25 @@ def test_the_cad_design_page_adds_nothing_outside_a_design_run(stock_config, mod
             assert _fixed_tokens(sent) == _fixed_tokens(sent_request) and sent.system_message.content == sent_request.system_message.content
 
 
+@pytest.mark.parametrize("language", ["openscad", "cadquery"])
 @pytest.mark.parametrize("mode", list(MODES))
-def test_a_cad_design_run_fits_in_every_mode(stock_config, mode):
+def test_a_cad_design_run_fits_in_every_mode(stock_config, mode, language):
     # A design run's context comes from the page's prompt action (_design_run_context): the
     # mode's flags with plan mode off, the cad-design option and other plugins' options, the
     # workflows options of an Ultracode mode among them (the extension's test_actions.py), so
     # the Ultracode brief can ride a design run. This case leaves it out: it measures the setup
     # line's form on the stock config's host-local provider, which runs no per-thread container
     # and binds no bash. test_a_detailed_cad_design_run_fits_in_every_mode measures container
-    # mode, with the workflows brief and tools on for the Ultracode modes.
-    from deerflow_extension_cad_design.notes import DESIGN_BRIEF, NO_CONTAINER
+    # mode, with the workflows brief and tools on for the Ultracode modes. A CadQuery design's
+    # brief (roadmap item 80) is one line longer and is measured the same way.
+    from deerflow_extension_cad_design.notes import NO_CONTAINER, brief
 
     placed = _cad_design_additions()
     context = _design_run_context(mode)
-    placed.middleware.store.create_design("critical", "a" * 32, "Bracket", context["thread_id"])
+    placed.middleware.store.create_design("critical", "a" * 32, "Bracket", context["thread_id"], language=language)
     request = _fresh_request(mode, workflow_brief=False, context=context)
     sent = _through(placed, request, context)
-    assert sent.system_message.content.endswith(DESIGN_BRIEF + "\n\n" + NO_CONTAINER), "the design brief did not render"
+    assert sent.system_message.content.endswith(brief(language) + "\n\n" + NO_CONTAINER), "the design brief did not render"
     assert sent.tools == request.tools
     # A design run never runs in plan mode (item 79 G5): no to-do tool or section rides it.
     assert "write_todos" not in _tool_names(sent) and "<todo_list_system>" not in sent.system_message.content
@@ -395,8 +397,9 @@ def test_a_cad_design_run_fits_in_every_mode(stock_config, mode):
     assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"{mode}: a CAD design run costs ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
 
 
+@pytest.mark.parametrize("language", ["openscad", "cadquery"])
 @pytest.mark.parametrize("mode", list(MODES))
-def test_a_detailed_cad_design_run_fits_in_every_mode(stock_config, mode):
+def test_a_detailed_cad_design_run_fits_in_every_mode(stock_config, mode, language):
     """A design whose detailed log is on, in per-thread container mode, the setup the page renders in.
 
     The run carries ``detail`` in its cad-design option, so the brief gains the
@@ -414,12 +417,13 @@ def test_a_detailed_cad_design_run_fits_in_every_mode(stock_config, mode):
     every other mode. Ultracode fits since design runs stopped running in plan
     mode (item 79 G5: 12,200 to 11,903 tokens, with that day's longer brief).
     """
-    from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER
+    from deerflow_extension_cad_design.notes import DETAIL_NOTE, NO_CONTAINER, brief
 
     placed = _cad_design_additions(container=True)
     ultracode = mode in ("ultracode", "double_ultracode")
     context = _design_run_context(mode, detail=True, workflows=ultracode)
-    placed.middleware.store.create_design("critical", "a" * 32, "Bracket", context["thread_id"])
+    placed.middleware.store.create_design("critical", "a" * 32, "Bracket", context["thread_id"], language=language)
+    DESIGN_BRIEF = brief(language)
     request = _with_container_bash(_fresh_request(mode, workflow_brief=ultracode, context=context))
 
     sent = _through(placed, request, context)

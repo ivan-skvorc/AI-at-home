@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-11, level 1, "CadQuery designs in cadkit and the skill (roadmap item 80, third of four pull requests)"
+Synced by change cycle: 2026-12-11, level 1, "New design picks OpenSCAD or CadQuery, labelled by colour (roadmap item 80, fourth of four pull requests)"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

@@ -103,7 +103,13 @@ original. A custom `image:` is never touched.
    the shaded render of the design's newest version that has one, cropped to
    its iso view, and the card's line names that version (`v3 · …`); a card
    says "No render yet" when none of the design's last three versions has a
-   render. Coming back from a design shows its latest render. Describe the part
+   render. Coming back from a design shows its latest render. New design first
+   asks which language to write it in: **OpenSCAD** (with BOSL2: fast renders
+   and meshes) or **CadQuery** (true fillets and an editable STEP; each body
+   takes about two seconds to build). The design keeps that language for all
+   its versions, and its card, its Library row and the open design's bar carry
+   the language's name on its colour, amber for OpenSCAD and blue for CadQuery.
+   Designs made before the choice are OpenSCAD. Describe the part
    with its sizes in millimetres, what moves and what it must fit. Under the prompt are the chat's own
    controls: the model picker (search, sorting, prices, and which models read
    images: only a model marked *reads images* can look at its render), the
@@ -735,13 +741,14 @@ OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
 - **One library: BOSL2.** The assistant draws gears, threads and rounded edges
   with BOSL2 v2.0.791, which the image installs; it includes nothing else
   except files it wrote. Building the image fetches BOSL2 from github.com.
-- **CadQuery when you ask for it.** Ask for CadQuery and the assistant writes
+- **CadQuery designs.** Pick CadQuery on New design and the assistant writes
   the design as `model.py` in CadQuery 2.7.0 instead of OpenSCAD, and runs
-  the same checks on it. Its edges can carry true fillets, and its STEP is
+  the same checks on it; the Code tab shows `model.py`. Its edges can carry true fillets, and its STEP is
   exact: faces, holes and fillets open as features in a CAD program. Each
   body takes about two seconds to build, mostly loading CadQuery. A CadQuery
   design has no gear or thread library, so the assistant draws those from
-  formulas. A design keeps one language for all its versions.
+  formulas. A design keeps one language for all its versions: asking an
+  OpenSCAD design for CadQuery gets a pointer to a new design, not a switch.
 - **Designs made before this version** keep their conversation, but their
   browser-rendered drafts are no longer shown; ask the assistant to render the
   design again in the container.

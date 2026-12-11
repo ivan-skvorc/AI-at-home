@@ -50,6 +50,19 @@ if (part == "plate") cube([60, 40, 6], center = true);
 if (part == "peg") translate([0, 0, 3]) cube([10, 10, 20]);
 `;
 
+/** The same two bodies as a CadQuery design's model.py (cadquery.md's contract). */
+export const CQ = `import cadquery as cq
+part = "plate"
+BODIES = ["plate", "peg"]
+def build(name):
+    if name == "plate":
+        return cq.Workplane().box(60, 40, 6)
+    return cq.Workplane().box(10, 10, 20).translate((0, 0, 13))
+`;
+
+/** A design's language (store.py LANGUAGES): picked on New design, fixed for its life. */
+export type Language = "openscad" | "cadquery";
+
 /** A 1x1 PNG: the stand-in for cadkit's shaded and section views. */
 const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -132,6 +145,7 @@ export type Design = {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  language: Language;
   /** The mock's own: what get_design returns as `choice`, `detailed` and `log_full`. */
   choice?: Choice | null;
   detailed?: boolean;
@@ -411,8 +425,8 @@ export class DesignBackend {
   endError: string | null = null;
 
   /** A design with `versions` rendered folders already in its thread, an hour old. */
-  async seed(title: string, versions = 1) {
-    const design = this.newDesign(title);
+  async seed(title: string, versions = 1, language: Language = "openscad") {
+    const design = this.newDesign(title, language);
     for (let i = 0; i < versions; i++)
       await this.writeVersion(design, { modified: anHourAgo() });
     return design;
@@ -483,7 +497,7 @@ export class DesignBackend {
     this.logs.set(design.id, logged);
   }
 
-  private newDesign(title: string) {
+  private newDesign(title: string, language: Language = "openscad") {
     const id = hexId();
     const design: Design = {
       id,
@@ -493,6 +507,7 @@ export class DesignBackend {
       created_at: now(),
       updated_at: now(),
       deleted_at: null,
+      language,
     };
     this.designs.set(id, design);
     this.trees.set(design.thread_id, new Map());
@@ -501,7 +516,7 @@ export class DesignBackend {
 
   /**
    * The next v<N> folder of `folder`, as cadkit render, check, views and print
-   * leave it; `partial` leaves only the model.scad render copies first.
+   * leave it; `partial` leaves only the model.scad (or model.py) render copies first.
    */
   async writeVersion(
     design: Design,
@@ -526,7 +541,8 @@ export class DesignBackend {
         modified,
       });
     const json = (value: unknown) => JSON.stringify(value, null, 2);
-    put("model.scad", SCAD);
+    if (design.language === "cadquery") put("model.py", CQ);
+    else put("model.scad", SCAD);
     if (partial) return n;
     put("plate.stl", plate);
     put("peg.stl", boxStl([0, 0, 3], [10, 10, 23 + n]));
@@ -604,17 +620,23 @@ export class DesignBackend {
         return {
           designs: [...this.designs.values()]
             .filter((d) => !!d.deleted_at === !!payload.trash)
-            .map(({ id, title, thread_id, updated_at, deleted_at }) => ({
-              id,
-              title,
-              thread_id,
-              updated_at,
-              deleted_at,
-            })),
+            .map(
+              ({ id, title, thread_id, updated_at, deleted_at, language }) => ({
+                id,
+                title,
+                thread_id,
+                updated_at,
+                deleted_at,
+                language,
+              }),
+            ),
           container: this.container,
         };
       case "create_design": {
-        const design = this.newDesign("Untitled design");
+        const language = payload.language ?? "openscad";
+        if (language !== "openscad" && language !== "cadquery")
+          throw new Error("language must be one of openscad, cadquery");
+        const design = this.newDesign("Untitled design", language);
         // The page's choice, else the most recent one any design recorded.
         const recent = [...this.designs.values()]
           .reverse()
@@ -802,6 +824,7 @@ export class DesignBackend {
                 title: design.title,
                 thread_id: design.thread_id,
                 updated_at: design.updated_at,
+                language: design.language,
                 detailed: design.detailed === true,
                 runs: logged.length,
                 calls: logged.length * 2,
