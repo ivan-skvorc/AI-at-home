@@ -100,19 +100,18 @@ if (part == "strut" || part == "all") place("strut") strut();
 
 ## Parse before you render
 
-A `.csg` output only evaluates the file, in well under a second where a
-render can take minutes:
+A `.csg` output only evaluates the file, in under a second where a
+render can take minutes. `render` runs it first and stops on an error:
 
 ```bash
 openscad -o /tmp/parse.csg /mnt/user-data/workspace/<design>/model.scad 2>&1 | grep -E '^(ERROR|WARNING|DEPRECATED)' || echo clean
 ```
 
-Fix every line before the render. A syntax error exits 1, but an unknown
+Fix every line. A syntax error exits 1, but an unknown
 module, variable or function, a wrong argument name and a failed `assert()`
 all exit 0: read the lines, not the exit code. Add `-D 'layout="print"'` to
-parse the print branches of `place()`. The parse builds no geometry, so a 2D
-shape in a 3D body and a bad `rotate_extrude()` profile still show only in the
-render.
+parse the print branches of `place()`. It builds no geometry: a 2D shape in a
+3D body or a bad `rotate_extrude()` profile shows only in the render.
 
 ## Habits that keep renders clean
 

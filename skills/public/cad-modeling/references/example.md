@@ -100,10 +100,11 @@ read the shells. `-D join=0` meets the plate exactly and merges, but
   lid: 60 x 40 x 8 mm, vol 6457.7 mm3, ~8 g solid PLA, 2 separate shells, 44 triangles
 ```
 
-A value that breaks an `assert()` (`-D slip=-0.3`) exits 2:
+A value that breaks an `assert()` (`-D slip=-0.3`) stops render before it
+makes a version, and exits 2:
 
 ```text
-  box: ERROR ERROR: Assertion '(slip > 0)' failed: "the lip needs a gap to the opening" in file model.scad, line 18; Current top level object is empty.
+ERROR: model.scad does not parse, so no version was made: Assertion '(slip > 0)' failed: "the lip needs a gap to the opening" in file model.scad, line 18. Fix it, then render again.
 ```
 
 For an editable STEP of the lid, see `cadquery.md`.

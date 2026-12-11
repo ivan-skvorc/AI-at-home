@@ -216,7 +216,7 @@ def test_every_quoted_command_and_flag_is_one_cadkit_takes():
     assert (
         {command for _, command, _ in quoted}
         == set(COMMANDS)
-        == {"render", "cycle", "check", "views", "print", "export", "guide", "study", "testpiece", "compare", "spec", "section", "calc", "orient", "diff", "fit", "stop", "bores", "belt", "hardware", "coupon", "robust"}
+        == {"render", "cycle", "check", "views", "print", "export", "guide", "study", "testpiece", "compare", "spec", "section", "calc", "orient", "diff", "fit", "stop", "bores", "belt", "hardware", "coupon", "robust", "fea"}
     )
     for where, command, rest in quoted:
         assert command in COMMANDS, f"{where}: cadkit.py {command}"

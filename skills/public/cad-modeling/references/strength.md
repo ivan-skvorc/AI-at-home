@@ -69,7 +69,7 @@ Safety factors on these values:
   lying flat, so it bends along the layers.
 - Layer direction: a load that pulls layers apart takes half the strength.
   Turn the body in the print layout so the load runs along the layers, or
-  thicken it.
+  thicken it. `cadkit.py print --load` says which way a load runs as printed.
 
 ## When a factor comes out tight
 
@@ -99,6 +99,12 @@ in a printed hole: only the bearing on the hole is checked. For
 the real cross-section of a body, `cadkit.py section <version path> --at z=5,y=0 [--bodies a,b]`
 gives its area, centroid, I and section modulus Z per plane; then
 sigma = M / Z.
+
+Where no case fits the shape (a hole near the root, a fillet, a bracket),
+`cadkit.py fea <design> --body B --fix 'x<1' --load 'x>79:0,0,-5' --calc '<calc arguments>'`
+solves the body itself and prints its stress and deflection beside calc's
+(`checks.md`). On an 80 x 10 x 4 mm PLA cantilever it comes within 4% of
+`calc beam` in stress and 1% in deflection.
 
 ## What to report
 

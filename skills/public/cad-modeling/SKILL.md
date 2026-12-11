@@ -88,8 +88,6 @@ draw gears, threads and rounded edges. In short:
   you wrote in this conversation.
 - For a screw hole, insert, nut trap or counterbore, paste the module
   `cadkit.py hardware M3 --kind nut-trap --axis z` prints (`x` along the bed).
-- Parse it before every render, as `references/openscad.md` shows: every
-  ERROR and WARNING line is a defect to fix first.
 
 ## Step 3: Render and check
 
@@ -124,8 +122,8 @@ swing, and the paths for putting the parts together and taking them apart
 Every `CLASH` is a defect until you can name why it is not (listed under
 `ignore`). Read `tight` gaps against the fit you intended, `TIPS` as a stand
 that falls over and `FLOATING` as a part drawn in the air; add the user's load
-to `cycle` with `--load`. When one size decides between a clash and a fit, try
-several in one run:
+to `cycle` with `--load` (`body@x,y,z:N` also checks the layers that carry
+it). When one size decides between a clash and a fit, try several in one run:
 `cadkit.py study /mnt/user-data/workspace/<design>/model.scad --design
 /mnt/user-data/outputs/<design> --param r=8,10,12 --poses
 /mnt/user-data/workspace/<design>/poses.json`, then set the value it picks.
@@ -152,17 +150,19 @@ area, holes and centres). Without `view_image`, they are all you can see.
 
 Fix every `PROBLEM`, or keep a judgement call in `waivers.json` beside the
 model with its reason (`references/checks.md`). `--slice` on `cycle` adds
-the slicer's warnings, grams and time: use it on the version you deliver. For a
-body that prints badly, `cadkit.py orient /mnt/user-data/outputs/<design> --body
-<body>` ranks the ways down and prints the `place()` line for each. For a joint
-that matters,
+the slicer's warnings, grams, time and each body's support: use it on the
+version you deliver. For a body that prints badly, `cadkit.py orient
+/mnt/user-data/outputs/<design> --body <body>` ranks the ways down and prints
+the `place()` line for each. For a joint that matters,
 `cadkit.py testpiece /mnt/user-data/outputs/<design> --box x0,y0,z0,x1,y1,z1`
 cuts it out for a short print first; a fit to real hardware gets a coupon:
 `cadkit.py coupon /mnt/user-data/workspace/<design>/coupon.scad --design
 /mnt/user-data/outputs/<design>-coupon --hardware M3 --kind clearance`. For
 each part that carries load, work the force, stress and safety factor with
 `cadkit.py calc beam --force 24.5 --length 40 --rect 10,4` (and `snap`, `pin`,
-`flex`), as `references/strength.md` says.
+`flex`), as `references/strength.md` says. Where no `calc` case fits the shape,
+`cadkit.py fea /mnt/user-data/outputs/<design> --body <body> --fix 'x<1' --load
+'x>79:0,0,-5' --calc '<calc arguments>'` solves it beside calc's figure.
 
 ## Step 7: Fix and run the cycle again
 

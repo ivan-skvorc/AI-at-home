@@ -7357,8 +7357,9 @@ code runs **never in the Gateway, and only in the per-thread container**.
   `test_traces.py::test_a_call_records_the_effort_the_model_was_built_with`.
 - **The CAD image.** `docker/sandbox-cad/Dockerfile` with `requirements.txt`:
   `FROM` the pinned `ghcr.io/agent-infra/sandbox:1.11.0` (Ubuntu 22.04, Python
-  3.10), apt `openscad` (2021.01), `prusa-slicer` (2.4), `fonts-dejavu-core` and
-  `fonts-liberation2`, and pip `trimesh`, `manifold3d`, `shapely`, `rtree` and
+  3.10), apt `openscad` (2021.01), `prusa-slicer` (2.4), `calculix-ccx` (2.17,
+  §61's item 78), `fonts-dejavu-core` and `fonts-liberation2`, and pip
+  `trimesh`, `manifold3d`, `shapely`, `rtree`, `gmsh==4.15.2` and
   `cadquery==2.7.0` with `cadquery-ocp==7.8.1.1.post1` into the image's own
   `python3`, every package the image already ships held at its version by a
   constraints file. Its local tag is `deerflow-sandbox-cad:local`.
@@ -8716,6 +8717,74 @@ model, and `cycle` prints its ledger and reads its waivers.
 `test_cad_elements.py` recomputes the contact ratio, and `test_cad_modeling.py`
 covers the cap and the command set. `smoke.sh` runs `hardware`, `coupon` with
 its print and `robust` in the image.
+
+#### Print and strength by tools that need new programs (roadmap item 78)
+
+**What.** The checks that needed a program cadkit could not run before:
+
+- `render` runs OpenSCAD's `.csg` evaluation first, and again with
+  `layout="print"` when the model has a `layout`. A parse error or a failed
+  `assert()` exits 2 and makes no version folder, so `cycle` runs the parse as
+  well and `SKILL.md` no longer asks for a separate one. A parse slower than
+  60 s is left to the render and its own `--timeout`.
+- `print --slice` slices the plate, then each body alone and with supports.
+  A body that takes 0.05 g of support or more is named with its grams. The
+  settings line is read back from the G-code's own config block, and a setting
+  that differs from what `print` asked for is a warning.
+- `print --load body=x,y,z` (newtons, in the model's frame) turns the load
+  with the body's print rotation, recovered from the print layout (24 square
+  turns, then the principal axes). A load that pulls a long body's layers apart,
+  presses a flat body on its edge or presses a compact body along z is a
+  problem naming the layers; `waivers.json` can keep it under kind `layers`.
+  `cycle --load body@x,y,z:N` forwards its loads to `print`.
+- `guide.pdf` adds a dimensioned drawing per body: plan, front and side with
+  overall sizes and each round hole's diameter and centre.
+- `fea <design> --body B --fix 'x<1' --load 'x>79:0,0,-5' --calc '<calc
+  arguments>'` meshes the body in second-order tetrahedra with gmsh, solves it
+  with CalculiX and writes `fea/<body>/` (`fea.json`, `fea.png`, `fea.inp`).
+  It refuses to run without `--calc`, prints calc's hand figure and the ratio
+  of the two, and ignores the stresses within one element of the fixed nodes.
+
+**Why these choices.** The parse pass inside `render` is report proposal 1 and
+E4's missing stage: a model that skipped it rendered for minutes into a version
+it could not use. Supports are measured per body because the plate's total hid
+which body needed them. A load is judged against the layers because a load
+that pulls them apart takes half the strength (`strength.md`). FEA never stands alone: a mesh can be wrong in ways a number
+does not show, so the hand figure sits beside it.
+
+**What it costs.** The CAD image gains apt `calculix-ccx` (2.17 on the base's
+Ubuntu 22.04) with the X and GL libraries gmsh's wheel loads, and pip
+`gmsh==4.15.2`. gmsh's wheel installs 107.8 MB, and the apt packages list about
+19 MB installed on Ubuntu 24.04 (their Installed-Size, some already in the
+base), so the image grows by up to about 127 MB over a base above 13 GB. The
+image job now prints the measured size and its growth over the base in its run
+summary. `SKILL.md` grows from 11,489 to 11,630 bytes, about 35 tokens on every
+CAD conversation, under its 11.5 KiB cap; `checks.md` grows from 23.8 to
+25.9 KB, read on demand. cadkit adds two `subprocess` calls, the parse pass at
+line 4824 and CalculiX at line 5278, each with a fixed executable from
+`shutil.which`, an argument list, `shell=False` and a timeout. The four older
+waived lines stay at 427, 509, 977 and 3649, preapproved first; the two new
+waivers cannot be preapproved, because a proposed waiver is checked against its
+own revision's findings, so the change's skill review is red on those two
+lines alone and it merges with the owner's approval, as item 80's did.
+
+**Measured.** On a cantilever 80 x 10 x 4 mm under 5 N, `fea` gives 14.37 MPa
+and 6.600 mm against calc's 15.00 MPa and 6.667 mm, 4% and 1% apart, from
+7,624 tetrahedra in 2.8 s. The smoke model's plate as a 39 mm cantilever is
+7% and 1% apart, its hole included. Slicing the smoke model per body names
+3.45 g for the plate and 0.4 g for the pin, with no support for either.
+
+Pinned by `tests/skills/test_cad_print_strength.py`. Offline, it covers the
+regions, the load argument, the G-code settings, the square turns, each load
+class, the stress reader and the CalculiX deck, and fea's refusals. End to end,
+a parse error, a failed `assert` and a failing print branch each leave no
+version; `print --load` fails across the layers and passes with a `layers`
+waiver; a tee's arm is named with its support grams (with PrusaSlicer); the
+guide's drawing names the holes; and `fea` agrees with `calc` within 15% (with
+gmsh and CalculiX). `test_cadkit.py` pins the six waived lines and the guide's
+pages, `test_cad_worked_example.py` the parse refusal `example.md` quotes, and
+`backend/tests/test_sandbox_cad_image.py` the image's `ccx`. `smoke.sh` runs
+the refusal, `print --slice --load` and `fea` in the image.
 
 ### 62. Design runs as good as the vendor's app (roadmap item 79)
 

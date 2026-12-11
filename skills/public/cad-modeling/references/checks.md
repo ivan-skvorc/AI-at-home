@@ -118,7 +118,8 @@ one):
 {"waive": [{"body": "rest", "kind": "overhang", "reason": "the lip prints over a support the user removes"}]}
 ```
 
-- `kind` is `overhang`, `ledge`, `bridge`, `wall`, `first layer` or `slicer`;
+- `kind` is `overhang`, `ledge`, `bridge`, `wall`, `first layer`, `slicer` or
+  `layers` (a load across the layers that `calc --across` shows is carried);
   `body` leaves it to one body. A part in mid-air, off the bed or fused to
   another is a physical defect and cannot be waived, nor can a clash.
 - `WAIVED <problem>: <reason>` replaces its `PROBLEM` line and no longer fails
@@ -148,6 +149,9 @@ one):
 
 `render`
 
+- `model.scad does not parse, so no version was made: ...`: render evaluates
+  the file first, as written and with `layout="print"`, and stops on a parser
+  error or a failed `assert()` (exit 2). Fix the line it names.
 - `CLASH as modelled: a / b overlap V mm3 at x .. y .. z ..`: the bodies
   overlap in the assembled position, inside that box.
 - `NOT A CLOSED SOLID`: the mesh has holes or loose faces; see the habits in
@@ -253,8 +257,13 @@ one):
 - `starts above the bed`, `no flat face on the bed`: the print layout is wrong.
 - `may fuse`: two bodies printed together closer than `--min-gap`.
 - `slicer:` grams and time from PrusaSlicer for the whole layout on one plate,
-  at the stated settings, no supports. The grams are the slicer's, not the
-  solid volume's.
+  with the settings the G-code records, no supports. The grams are the
+  slicer's, not the solid volume's. Under it, each body sliced alone: `rest:
+  3.1 g alone, 0.4 g more with supports`.
+- `slicer says: rest takes 0.40 g of support when supports are allowed`: the
+  slicer would hold something of that body up; find it with the overhang lines
+  or `views`. `the G-code records layer_height = 0.3, not the 0.2 print asked
+  for`: the slicer did not take a setting.
 - `slicer says:` the slicer's own warning, such as low bed adhesion or a
   suggestion to enable supports, with the files it names. Treat it like any
   other problem.
@@ -267,6 +276,12 @@ one):
 - `CAPTIVE ball lies inside ring's outline on the bed: it prints in place,
   captive`: 99% of one body lies inside another's hull as laid out. Right
   for a print-in-place joint; otherwise lay it beside.
+- `--load rest=0,0,-20` (N, as assembled; `cycle` passes each `body@x,y,z:N`
+  on) turns the load into the print layout. A long body bends along its
+  length and a flat one in its plane, so each is weak standing up; a compact
+  one is pulled apart by a load along z. `load rest: ... along its layers` is
+  fine; `PROBLEM rest: ... across the layers: half the strength` means turn it
+  in `place()`, or check it with `calc --across` and waive `layers`.
 
 `export`
 
@@ -429,3 +444,19 @@ one):
   leaves a body open, changes a body's shell count or clashes in a pose. A
   feature placed by a number rather than by the sizes it sits on breaks
   first; tie it to them. `the model fails as written`: run `cycle` first.
+
+`fea`
+
+- `cadkit.py fea <design> --body arm --fix 'x<1' --load 'x>79:0,0,-5' --calc
+  '<calc arguments>'` fills the body with second-order tetrahedra (gmsh) and
+  solves it in CalculiX: `--fix` holds every node in the region, `--load`
+  spreads the force (N) over the region's nodes, both in mm as the model draws
+  the body. `--calc` is required: calc's arguments for the same load, whose
+  material, layers and safety factor fea uses too, and whose figure it prints.
+- `largest von Mises stress`: away from the held nodes, which no real clamp
+  holds that rigidly. `fea / hand: stress 0.96, deflection 0.99`; past 30% the
+  shape is not calc's case: trust where fea puts the stress, and check the
+  regions. `PASS` or `FAIL` is the safety factor against calc's target.
+- `fea/<body>/` keeps `fea.inp` (the CalculiX deck), `fea.json` and `fea.png`,
+  the stress on the surface. A linear, isotropic estimate on a solid body: the
+  infill, the layers and large deflections are not in it.

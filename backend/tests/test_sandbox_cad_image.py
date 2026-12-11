@@ -40,6 +40,9 @@ TRIMESH_EXTRAS = {"rtree", "scipy", "networkx", "shapely", "manifold3d", "lxml"}
 # Modules that ship inside another distribution.
 SHIPPED_WITH = {"mpl_toolkits": "matplotlib"}
 
+# Programs whose Ubuntu package has another name.
+PROGRAM_PACKAGE = {"ccx": "calculix-ccx"}
+
 
 def _load_toggle():
     spec = importlib.util.spec_from_file_location("sandbox_toggle", REPO_ROOT / "scripts" / "sandbox_toggle.py")
@@ -152,7 +155,7 @@ def test_the_binaries_cadkit_and_the_skill_run_are_installed():
     lookups = [names for names in lookups if names]
     assert lookups, "cadkit.py no longer looks up any program; update this test"
     for names in lookups:
-        assert any(name.lower() in packages for name in names), f"cadkit.py runs {names}, which the image does not install"
+        assert any(PROGRAM_PACKAGE.get(name, name).lower() in packages for name in names), f"cadkit.py runs {names}, which the image does not install"
     # references/openscad.md promises text() with these two font families.
     assert {"fonts-dejavu-core", "fonts-liberation2"} <= packages
 

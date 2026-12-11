@@ -763,11 +763,11 @@ def test_guide_writes_a_page_per_part_and_says_what_was_not_checked(tmp_path, ca
     # Nothing checked and no steps: every page is still there, each gap a line saying so. A "$" is text, not math.
     code, out, err = run(capsys, "guide", design, "--title", "Two $boxes$ for 5$")
     assert code == 0, out + err
-    # Cover, parts, a page per body, assembly, checks.
-    assert out.startswith("v1: guide.pdf written, 6 pages")
+    # Cover, parts, a page and a dimensioned drawing per body (roadmap item 78), assembly, checks.
+    assert out.startswith("v1: guide.pdf written, 8 pages")
     assert "note: no check.json" in out and "note: no print.json" in out and "note: no --steps" in out
     pdf = (design / "v1" / "guide.pdf").read_bytes()
-    assert pdf.startswith(b"%PDF") and len(re.findall(rb"/Type\s*/Page\b", pdf)) == 6
+    assert pdf.startswith(b"%PDF") and len(re.findall(rb"/Type\s*/Page\b", pdf)) == 8
     assert not list((design / "v1").glob(".*.partial"))
     assert run(capsys, "check", design)[0] == 0
     run(capsys, "print", design)
@@ -1933,10 +1933,10 @@ def test_spec_finds_the_files_d_in_a_default_teardrop_and_a_d_hole(tmp_path, cap
 
 
 def test_the_waived_calls_stay_on_their_lines():
-    """Skill Review CI waives cadkit's four subprocess.run calls by file hash and line (.github/skill-review-waivers.v1.json).
+    """Skill Review CI waives cadkit's six subprocess.run calls by file hash and line (.github/skill-review-waivers.v1.json).
 
-    A call moved off its line is an error no manifest can waive, and a new one is waived only with the owner's merge
-    over a red review (FORK.md §61); this fails in the skill tests before the review job does. The env-dump-plus-network-sink rule is a blocker that cannot be waived at all: cadkit reads
+    A call moved off its line is an error no manifest can waive, and a new one is waived by a waiver the base branch
+    already holds (FORK.md §61's preapproval order); this fails in the skill tests before the review job does. The env-dump-plus-network-sink rule is a blocker that cannot be waived at all: cadkit reads
     os.environ, so it holds no http(s):// string.
     """
     tree = ast.parse(CADKIT.read_text(encoding="utf-8"))
@@ -1946,8 +1946,9 @@ def test_the_waived_calls_stay_on_their_lines():
             owner, name = node.func.value.id, node.func.attr
             if owner == "subprocess" or (owner == "os" and (name in ("system", "popen") or name.startswith(("exec", "spawn")))):
                 calls.append((node.lineno, f"{owner}.{name}"))
-    # 3649 runs a CadQuery model.py in a child python3 -I (_render_set_cq).
-    assert sorted(calls) == [(427, "subprocess.run"), (509, "subprocess.run"), (977, "subprocess.run"), (3649, "subprocess.run")]
+    # 3649 runs a CadQuery model.py in a child python3 -I (_render_set_cq); 4824 is render's parse pass and 5278 runs
+    # CalculiX for fea (roadmap item 78).
+    assert sorted(calls) == [(427, "subprocess.run"), (509, "subprocess.run"), (977, "subprocess.run"), (3649, "subprocess.run"), (4824, "subprocess.run"), (5278, "subprocess.run")]
     imports = [alias for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names]
     assert all(alias.asname is None for alias in imports if alias.name.startswith("subprocess"))
     assert not any(isinstance(node, ast.ImportFrom) and node.module == "subprocess" for node in ast.walk(tree))
