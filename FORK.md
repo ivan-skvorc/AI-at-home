@@ -8603,6 +8603,58 @@ rounds in 2D and insets the same outline; end to end it renders closed, one
 shell, at its drawn 90 × 60 × 25 mm, with the line the page quotes).
 `smoke.sh` renders the tray in the image.
 
+#### Geometry checks: floating, voids, first layer, fits, stops, bores, belts (roadmap item 76)
+
+**What.** cadkit catches the defects that passed every clash test, with the
+research findings on mechanisms (stops and belt loops, 2026-12-11) folded in:
+
+- `check` prints `FLOATING` for a body that no chain of contacts joins to the
+  ground in a pose state. Contact is a clash, a gap up to 0.5 mm (or the
+  clearance when larger: a fit, not air) or an `ignore` pair; the ground is
+  the lowest body the pose leaves where the model draws it, so a lid swung
+  below the table does not lower it. A body the pose places or sweeps is held,
+  and a new `free` key lists bodies a hand or an undrawn part holds.
+- A pose value may be a model name or plain arithmetic on names
+  (`"box_h + seat"`), read from the version's working file with its `-D`
+  values; a sweep's `motions` drive several bodies from one value, by `ratio`
+  or by an `at` table (gears at -z1/z2, a lead screw, a linkage).
+- `render` prints `SEALED void` under a body with a closed cavity, and under
+  `since` each reshaped body's largest two added and removed regions
+  (`changed at`); `diff` prints the same against any earlier version.
+- `print` fails a hole up to 20 mm that is identical 0.1 and 0.5 mm above the
+  bed (`first layer`: no chamfer, so the squashed first layer closes it), and
+  prints `CAPTIVE` for a body lying 99% inside another's hull.
+- New commands: `fit` (travel each way along each axis, `LOOSE` past twice the
+  clearance plus 0.1 mm), `stop` (follows a sweep to the first overlap, to
+  0.01), `bores` (round holes and hexagons merged across planes, against
+  `fdm.md`'s hardware table, and bores in different bodies off one axis) and
+  `belt` (a loop over pulleys on whole teeth, or an even number of links).
+
+**Why these choices.** Names are read from the file, not from an echo pass:
+the roadmap's echo pass needs one more OpenSCAD run per check, and a name set
+by a function call (`gear_dist`) is refused with "write the number". The roadmap
+expected a gear pair's gap at about 0.94 x the backlash; BOSL2's pair measured
+0.106 to 0.108 mm for 0.1, so `bosl2.md` quotes the measurement. `stop` narrows
+at 1e-4 mm3 rather than the check's 0.01 mm3, which placed a corner-on-face
+stop 0.2 degrees late, and falls back to the tolerance when the bodies already
+touch at the start, as a hinged lid does. `bosl2.md`'s gears now chamfer their
+bores at the bed and check the mesh with one coupled sweep of 10 steps across
+a tooth.
+
+**What it costs.** `SKILL.md` names the five commands in one paragraph: 10,682
+to 11,156 bytes, about 120 tokens on every CAD conversation, and its cap rose to
+11 KiB. `checks.md` grew from 16.1 to 20.8 KB, read on demand. No design brief
+changed. cadkit added no `subprocess` call; its four waived lines stay at 427,
+509, 977 and 3649, and the change followed the waiver order above.
+
+Pinned by `tests/skills/test_cad_geometry_checks.py` (the hardware table equals
+`fdm.md`'s; names, motions and belt lengths offline; end to end, each check on a
+model that fails it and one that passes), `test_cad_bosl2.py` (the gear sweep's
+ratio, centre and steps; the pair cycles clean with its chamfers) and
+`test_cad_modeling.py` (each command once in `SKILL.md` with absolute paths).
+`smoke.sh` runs `fit`, `stop`, `bores`, `belt`, a floating pin and `diff` in the
+image.
+
 ### 62. Design runs as good as the vendor's app (roadmap item 79)
 
 **Why.** The owner's report (2026-12-08): a fairly complex part asked for in

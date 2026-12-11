@@ -38,9 +38,24 @@ cadkit's answers means. `cycle` runs `render`, `spec`, `check`, `views` and
   why in the report.
 - Cover every slot, both ends of each swing, the sweep between them, and the
   paths of assembly: a part dropped in, lifted out, slid along its rail.
-- Take every pivot, translation and sweep range from a variable the model
-  `echo()`es, so a size change shows as a pose to update: compare the echo
-  lines in `report.json` with `poses.json` after each change.
+- Write a pivot, a translation or a sweep range as the model's own top-level
+  name, or plain arithmetic on names (`+ - * / %`, `min`, `max`, `abs`):
+  `"about": ["hinge_x", 0, "base_h + 2"]`. cadkit reads it from the version's
+  `model.scad` or `model.py`, with its `-D` values, so a size change moves the
+  pose with it. A name set by a function call, like `gear_dist(...)`, `is not
+  plain arithmetic`: write the number and compare it with the echo lines in
+  `report.json` after each change.
+- `free` lists bodies a hand or a part not drawn holds, `["lid"]`: `check`
+  calls no body in it `FLOATING`.
+- A sweep with `motions` moves several bodies from one value, each by its own
+  share: `{"from": 0, "to": 30, "steps": 10, "motions": [{"body": "pinion",
+  "axis": [0, 0, 1], "about": [0, 0, 0], "ratio": 1}, {"body": "wheel", "axis":
+  [0, 0, 1], "about": [32.2, 0, 0], "ratio": -0.4}]}`. A motion turns about an
+  `axis` (degrees) or slides along a `direction` (mm) by `ratio` x the value,
+  or by an `at` table of `[value, amount]` pairs, read in straight lines
+  between them, for a linkage. Each body takes one motion: a lead screw turns
+  at ratio 1 and its nut slides along the axis at `lead / 360`. Gears: the wheel's ratio is -teeth1 / teeth2, 8 to 12 steps
+  across one tooth (`bosl2.md`).
 - Prove the poses can fail: run `study` with the fit's clearance variable set
   below zero, such as `--param pin_gap=-0.3` (zero only touches and reads as
   `tight`). Its row must show clashes in the poses that use the fit; when it
@@ -120,6 +135,9 @@ them for the user:
   be a set, a defect otherwise. `shells, largest first` under it gives each
   one's volume and box (`void` for a sealed cavity): the small one is the
   stray piece to join or delete.
+- `SEALED void of V mm3 at <box>: it prints as infill`: a cavity closed on
+  every side. The slicer fills it; open it to the outside if it must stay
+  empty.
 - `reference, not printed`: a `ref_` body (`openscad.md`).
 - `ERROR ... top level object is empty`: nothing is drawn for that `part`
   value; check the `if (part == ...)` line and the name in `BODIES`.
@@ -135,6 +153,9 @@ them for the user:
   read. Say the volume change you expect before the render: a hole of `d`
   through `t` removes about pi d^2 t / 4. `vol +0` means the cut missed; a cut
   that adds volume sits in a `union()`, outside the `difference()`.
+  `rest changed at: +1200 mm3 at <box>; -40 mm3 at <box>` under it says where
+  a reshaped body gained and lost material, the two largest of each over 0.5
+  mm3: a box away from the feature you edited is a change you did not mean.
 - `the edit did not land`: `model.scad`, the `-D` values and every body are
   the last version's. Read the file again before you edit it.
 - `DEFECT: N OpenSCAD warning(s)`, each listed under it once, `print/` for the
@@ -175,7 +196,12 @@ them for the user:
   you passed. Right for a press fit, wrong for anything meant to move.
 - `smallest gap`: the tightest pair over every state. Compare it with the gap
   you designed.
-- `PASS` / `FAIL`: whether any state overlaps.
+- `FLOATING lid at [state]: no chain of bodies within C mm joins it to the
+  ground`: no body touching it, or one that touches it, reaches the lowest
+  body, the ground. Gaps up to 0.5 mm, or `--clearance` when larger, count as
+  contact: a fit, not air. A body the pose places or sweeps is held, and one
+  in `free`. A part drawn in the air is a defect: seat it.
+- `PASS: no overlap in any state` / `FAIL: N overlaps, M floating`.
 - A `ref_` body is checked like any other: a clash with it is the part not
   fitting the real object. `--stability` weighs only the bodies that are made;
   give a reference's weight as a load that moves with it,
@@ -213,6 +239,13 @@ them for the user:
   other problem.
 - `references, not printed`: the `ref_` bodies, left out here as in `export`
   and `guide`; the print layout does not draw them.
+- `first layer: hole d5.00 at (0.0, 0.0) opens on the bed with no chamfer`: a
+  hole up to 20 mm the same at 0.1 and 0.5 mm above the bed. The squashed
+  first layer closes it by about 0.2 mm: chamfer its bed edge 0.4 mm
+  (`bosl2.md`'s `bed_chamfer`), or widen its first 0.3 mm by 0.4 mm.
+- `CAPTIVE ball lies inside ring's outline on the bed: it prints in place,
+  captive`: 99% of one body lies inside another's hull as laid out. Right
+  for a print-in-place joint; otherwise lay it beside.
 
 `export`
 
@@ -290,3 +323,52 @@ them for the user:
 - `largest surface deviation`: the farthest a sampled point of one surface lies
   from the other, and where. A missing hole or boss shows here even when the
   volumes are close.
+
+`fit`
+
+- `cadkit.py fit <design> --pair lid,box`: how far the first body slides in
+  the second each way along each axis, `x: -0.30 / +0.30 mm, play 0.60 mm`,
+  as modelled or placed as in `--pose` (`--at` a sweep value). `free past 5`
+  on one side: nothing holds it that way within 5 mm, as for a lid lifted out.
+- `LOOSE lid in box: x play 1.20 mm > 0.70 mm`: more play than twice the
+  `--clearance` (0.3 unless given) plus 0.1 mm; it rattles. Exit 1.
+
+`stop`
+
+- `cadkit.py stop <design> --poses <file> --pose "<name>"` follows the pose's
+  sweep from `from` towards `to` until a moving body first touches another:
+  `first contact at 97.30 deg: rest / base; the joint stops there`, to 0.01.
+  `no contact from 0 to 120 deg: nothing stops the joint in this range` means
+  the stop is past the range, or there is none. `overlap already at`: run
+  `check` on the pose first.
+
+`bores`
+
+- One line per body: its round holes and hexagons, each followed through
+  every plane it crosses (`d3.40 along z at (8.0, 8.0) for 6.0 mm`), all in
+  `v<N>/bores.json`. A hole drawn as a polygon of 7 or more sides counts as
+  round.
+- `BORE ... is the bare M3 size: a screw binds`, `... is M3's clearance as
+  drawn: it prints about 3.2`, `... is the bare M3 nut: it will not go in`:
+  sized from `fdm.md`'s hardware table, M2 to M5, which each line quotes.
+- `BORE a ... and b ... are 0.40 mm off one axis`: two bores on one axis in
+  different bodies that miss each other; a pin or a screw through both binds.
+  Exit 1 on any `BORE`.
+
+`belt`
+
+- `cadkit.py belt --pulley x,y,d --pulley x,y,d [--pitch 2] [--even]`, the
+  pulleys in order round the loop, `d` the pitch diameter. `loop over 2
+  pulleys: 159.99 mm, 80.00 teeth of 2 mm` and `PASS: the loop closes on 160
+  mm (80 teeth)`, within 0.1 mm. `--even` asks a chain for an even number of
+  links.
+- For two pulleys, the centre distance for each nearest whole loop: `a 160 mm
+  loop (80): centres 60.00 mm apart`. Otherwise `move a pulley or an idler to
+  take it up`. `a pulley sits inside the loop`: list only the pulleys the
+  belt wraps.
+
+`diff`
+
+- `cadkit.py diff <design>` compares the newest version with the one before
+  (`--against v3` for another): the `since` line `render` prints, with the
+  `changed at` boxes.

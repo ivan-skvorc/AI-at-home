@@ -123,12 +123,19 @@ swing, and the paths for putting the parts together and taking them apart
 (`references/checks.md`).
 
 Every `CLASH` is a defect until you can name why it is not (listed under
-`ignore`). Read `tight` gaps against the fit you intended, and `TIPS` as a
-stand that falls over; add the user's load to `cycle` with `--load`. When one
+`ignore`). Read `tight` gaps against the fit you intended, `TIPS` as a stand
+that falls over and `FLOATING` as a part drawn in the air; add the user's load
+to `cycle` with `--load`. When one
 size decides between a clash and a fit, try several in one run:
 `cadkit.py study /mnt/user-data/workspace/<design>/model.scad --design
 /mnt/user-data/outputs/<design> --param r=8,10,12 --poses
 /mnt/user-data/workspace/<design>/poses.json`, then set the value it picks.
+Play in a lid or socket: `cadkit.py fit /mnt/user-data/outputs/<design> --pair
+lid,box`. A joint's end: `cadkit.py stop /mnt/user-data/outputs/<design> --poses
+/mnt/user-data/workspace/<design>/poses.json --pose "<name>"`. Screw and pin
+holes: `cadkit.py bores /mnt/user-data/outputs/<design>`. A belt loop:
+`cadkit.py belt --pulley 0,0,12.73 --pulley 60,0,12.73`. What a change moved:
+`cadkit.py diff /mnt/user-data/outputs/<design>`.
 
 ## Step 5: Check by eye
 

@@ -76,19 +76,17 @@ def test_the_examples_follow_the_bodies_convention_cadkit_reads():
         assert 'part = "all";' in source and 'layout = "assembled";' in source and "module place(name)" in source
 
 
-def test_the_gear_poses_turn_the_wheel_by_the_tooth_ratio_about_its_centre(tmp_path):
+def test_the_gear_sweep_turns_the_wheel_by_the_tooth_ratio_about_its_centre(tmp_path):
     (tmp_path / "poses.json").write_text(POSES)
     data = cadkit._read_poses(tmp_path / "poses.json", ["pinion", "wheel"])
     ratio = _value(GEARS, "teeth1") / _value(GEARS, "teeth2")
     dist = float(re.search(r"Here `dist` is ([\d.]+)", " ".join(TEXT.split())).group(1))
-    turned = [pose for pose in data["poses"] if pose.get("place")]
-    assert len(turned) >= 2
-    for pose in turned:
-        pinion, wheel = pose["place"]["pinion"][0], pose["place"]["wheel"][0]
-        assert pinion["about"] == [0, 0, 0] and wheel["about"] == [dist, 0, 0]
-        assert wheel["rotate"][2] == pytest.approx(-pinion["rotate"][2] * ratio)
-        # Across one tooth, so every contact along the flank is checked.
-        assert 0 < pinion["rotate"][2] <= 360 / _value(GEARS, "teeth1")
+    (sweep,) = [pose["sweep"] for pose in data["poses"] if pose.get("sweep")]
+    motions = {m["body"]: m for m in sweep["motions"]}
+    assert motions["pinion"]["about"] == [0, 0, 0] and motions["wheel"]["about"] == [dist, 0, 0]
+    assert motions["wheel"]["ratio"] == pytest.approx(-motions["pinion"]["ratio"] * ratio)
+    # Across one tooth in 8 to 12 steps, so every contact along the flank is checked.
+    assert 0 < sweep["to"] - sweep["from"] <= 360 / _value(GEARS, "teeth1") and 8 <= sweep["steps"] <= 12
 
 
 def test_the_nut_sweep_is_one_cadkit_accepts(tmp_path):

@@ -46,8 +46,16 @@ module place(name) {
   if (name == "pinion") children();
   else right(layout == "print" ? dist + 5 : dist) children();
 }
-module pinion() spur_gear(mod=mod, teeth=teeth1, thickness=thick, shaft_diam=shaft1, gear_spin=-90, anchor=BOT);
-module wheel() spur_gear(mod=mod, teeth=teeth2, thickness=thick, shaft_diam=shaft2, gear_spin=90-180/teeth2, anchor=BOT);
+// A 0.4 mm chamfer on the bore's bed edge: the squashed first layer would close it.
+module bed_chamfer(d) down(0.01) cyl(d1=d+0.8, d2=d, h=0.41, anchor=BOT, $fn=48);
+module pinion() difference() {
+  spur_gear(mod=mod, teeth=teeth1, thickness=thick, shaft_diam=shaft1, gear_spin=-90, anchor=BOT);
+  bed_chamfer(shaft1);
+}
+module wheel() difference() {
+  spur_gear(mod=mod, teeth=teeth2, thickness=thick, shaft_diam=shaft2, gear_spin=90-180/teeth2, anchor=BOT);
+  bed_chamfer(shaft2);
+}
 
 if (part == "pinion" || part == "all") place("pinion") pinion();
 if (part == "wheel" || part == "all") place("wheel") wheel();
@@ -61,22 +69,16 @@ if (part == "wheel" || part == "all") place("wheel") wheel();
   in the other's gap along +x.
 - `backlash` in `gear_dist` spaces the pair: each flank clears its mate by
   about that much. Do not also pass it to `spur_gear`, which thins the teeth
-  for the same play. This pair measured 0.106 to 0.108 mm in every pose below.
-- Check the mesh in turning poses across one tooth (360 / teeth1 degrees):
-  turn the pinion by a and the wheel by -a × teeth1 / teeth2 about its own
-  centre, and pass `--clearance` the backlash, so the gap you meant is not
-  flagged as tight:
+  for the same play. This pair measured 0.106 to 0.108 mm in every state of the sweep below.
+- Check the mesh with one coupled sweep across one tooth (360 / teeth1
+  degrees) in 8 to 12 steps: the pinion turns by the sweep value and the wheel
+  by -teeth1 / teeth2 of it about its own centre. Pass `--clearance` the
+  backlash, so the gap you meant is not flagged as tight:
 
 ```json
-{"poses": [
-  {"name": "pinion 0"},
-  {"name": "pinion 15", "place": {
-    "pinion": [{"rotate": [0, 0, 15], "about": [0, 0, 0]}],
-    "wheel": [{"rotate": [0, 0, -6], "about": [32.2011, 0, 0]}]}},
-  {"name": "pinion 30", "place": {
-    "pinion": [{"rotate": [0, 0, 30], "about": [0, 0, 0]}],
-    "wheel": [{"rotate": [0, 0, -12], "about": [32.2011, 0, 0]}]}}
-]}
+{"poses": [{"name": "mesh", "sweep": {"from": 0, "to": 30, "steps": 10, "motions": [
+  {"body": "pinion", "axis": [0, 0, 1], "about": [0, 0, 0], "ratio": 1},
+  {"body": "wheel", "axis": [0, 0, 1], "about": [32.2011, 0, 0], "ratio": -0.4}]}}]}
 ```
 
 - `helical=` and `herringbone=true` on `spur_gear` (and the same `helical` in
