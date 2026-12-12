@@ -63,7 +63,8 @@ async def test_a_refused_create_deletes_its_thread(designs, runs, monkeypatch):
 async def test_get_design_names_the_fixed_folder_and_the_host_mode(designs, runs, sandbox):
     design = await new_design(designs, runs)
     context = action_context("alice", runs)
-    assert await designs.get_design({"design_id": design["id"]}, context) == {"design": design, "folder": FOLDER, "container": False, "choice": None, "last_run": None, "detailed": False, "log_full": False}
+    steps = {"default_steps": 1000, "min_steps": 20, "max_steps": 100_000}
+    assert await designs.get_design({"design_id": design["id"]}, context) == {"design": design, "folder": FOLDER, "container": False, "choice": None, "last_run": None, "detailed": False, "log_full": False, **steps}
     # The Gateway hands every service the projected host policy when it starts.
     await sandbox.start(ExtensionRuntimeDeps(policy=HostPolicySnapshot(sandbox_container=True)))
     assert (await designs.get_design({"design_id": design["id"]}, context))["container"] is True
@@ -324,6 +325,89 @@ async def test_an_older_viewed_version_is_named_in_the_message(designs, runs):
     for bad in ({"viewing": 0}, {"viewing": True}, {"viewing": "2"}, {"viewing": 1.5}, {"viewing": 6, "newest": 5}, {"newest": -1}):
         with pytest.raises(ValueError):
             await designs.prompt({"design_id": design["id"], "text": "x", **bad}, context)
+
+
+async def test_a_design_runs_with_the_step_limit_its_owner_chose(designs, runs, sandbox):
+    """G1: New design takes a step limit, set_steps changes it, and each run asks for it."""
+    context = action_context("alice", runs)
+    created = (await designs.create_design({"title": "Gearbox", "steps": 4000}, context))["design"]
+    assert created["steps"] == 4000
+    await designs.prompt({"design_id": created["id"], "text": "go"}, context)
+    assert runs.started[-1]["recursion_limit"] == 4000
+    assert (await designs.set_steps({"design_id": created["id"], "steps": 300}, context))["design"]["steps"] == 300
+    await designs.prompt({"design_id": created["id"], "text": "go on"}, context)
+    assert runs.started[-1]["recursion_limit"] == 300
+    assert (await designs.set_steps({"design_id": created["id"], "steps": None}, context))["design"]["steps"] is None
+    await designs.prompt({"design_id": created["id"], "text": "again"}, context)
+    assert runs.started[-1]["recursion_limit"] == DESIGN_RUN_STEPS
+    with pytest.raises(ValueError):
+        await designs.set_steps({"design_id": created["id"]}, context)
+    for bad in (19, 100_001, True, 2.5, "500"):
+        with pytest.raises(ValueError):
+            await designs.set_steps({"design_id": created["id"], "steps": bad}, context)
+        with pytest.raises(ValueError):
+            await designs.create_design({"steps": bad}, context)
+    with pytest.raises(AgentRunError) as denied:
+        await designs.set_steps({"design_id": created["id"], "steps": 500}, action_context("bob", runs))
+    assert denied.value.status_code == 404
+
+
+async def test_the_step_range_follows_the_hosts_ceiling(designs, runs, sandbox):
+    """API 0.2.19 projects max_recursion_limit; the page offers no limit the host would cut."""
+    context = action_context("alice", runs)
+    await sandbox.start(ExtensionRuntimeDeps(policy=HostPolicySnapshot(max_recursion_limit=1500)))
+    listed = await designs.list_designs({}, context)
+    assert (listed["default_steps"], listed["min_steps"], listed["max_steps"]) == (1000, 20, 1500)
+    with pytest.raises(ValueError):
+        await designs.create_design({"steps": 1501}, context)
+    assert (await designs.create_design({"steps": 1500}, context))["design"]["steps"] == 1500
+    await sandbox.start(ExtensionRuntimeDeps(policy=HostPolicySnapshot(max_recursion_limit=500)))
+    design = await new_design(designs, runs)
+    bounds = await designs.get_design({"design_id": design["id"]}, context)
+    assert (bounds["default_steps"], bounds["max_steps"]) == (500, 500), "the default never exceeds the ceiling"
+    # An older host projects no ceiling: the API's own bound applies and the host still clamps.
+    await sandbox.start(SimpleNamespace(policy=SimpleNamespace(max_recursion_limit=True)))
+    assert sandbox.max_steps is None
+
+
+async def test_attached_images_ride_the_message_as_the_chats_do(designs, runs):
+    """C6: the page stores images in uploads first; the message names them for the uploads middleware."""
+    design = await new_design(designs, runs)
+    context = action_context("alice", runs)
+    files = [{"filename": "sketch.png", "size": 1200}, {"filename": "photo (1).JPG", "size": 3_000_000}]
+    await designs.prompt({"design_id": design["id"], "text": "model this bracket", "files": files}, context)
+    message = runs.started[-1]["input"]["messages"][0]
+    assert message["additional_kwargs"] == {"files": files}
+    assert message["content"].startswith("model this bracket\n\n[Designs page: the user attached sketch.png, photo (1).JPG in /mnt/user-data/uploads/.")
+    assert "view_image" in message["content"]
+    await designs.prompt({"design_id": design["id"], "text": "plain", "files": []}, context)
+    assert runs.started[-1]["input"]["messages"][0] == {"role": "user", "content": "plain"}, "no attachment, no extra text"
+    started = len(runs.started)
+    for bad in (
+        "sketch.png",
+        [{"filename": "../sketch.png", "size": 1}],
+        [{"filename": "a/b.png", "size": 1}],
+        [{"filename": "notes.pdf", "size": 1}],
+        [{"filename": "sketch.png", "size": 0}],
+        [{"filename": " . ", "size": 1}],
+        [{"filename": "sketch.png", "size": 20 * 1024 * 1024 + 1}],
+        [{"filename": "sketch.png", "size": True}],
+        [{"filename": "sketch.png", "size": 1}, {"filename": "sketch.png", "size": 1}],
+        [{"filename": f"{n}.png", "size": 1} for n in range(5)],
+        [{"filename": "a\x00.png", "size": 1}],
+    ):
+        with pytest.raises(ValueError):
+            await designs.prompt({"design_id": design["id"], "text": "x", "files": bad}, context)
+    assert len(runs.started) == started, "a refused attachment starts no run"
+
+
+async def test_a_users_message_shows_its_words_and_the_names_it_carried(designs, runs):
+    design = await new_design(designs, runs)
+    await designs.prompt({"design_id": design["id"], "text": "model this", "files": [{"filename": "sketch.png", "size": 3}]}, action_context("alice", runs))
+    sent = runs.started[-1]["input"]["messages"][0]
+    shown = simplify_messages([{"type": "human", **{key: sent[key] for key in ("content", "additional_kwargs")}}, {"type": "human", "content": "plain [Designs page: the user attached x]"}])
+    assert (shown[0]["text"], shown[0]["files"]) == ("model this", ["sketch.png"]), "the model's note is not the user's words"
+    assert shown[1]["text"] == "plain [Designs page: the user attached x]" and "files" not in shown[1]
 
 
 async def test_run_status_releases_the_design_once_the_run_ends(designs, runs):

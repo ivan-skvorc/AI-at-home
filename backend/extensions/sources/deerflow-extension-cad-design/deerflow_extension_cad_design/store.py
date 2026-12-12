@@ -12,7 +12,8 @@ removes a purged design's old version rows. The schema is never altered or
 dropped, so a downgrade still opens the file. New data goes in new tables
 only: ``design_choices`` holds the model, mode and effort of each design's last
 prompt, ``design_runs`` the id and start time of the last run a prompt started,
-``design_languages`` the language a design was created in (none: OpenSCAD), and
+``design_languages`` the language a design was created in (none: OpenSCAD),
+``design_steps`` the step limit its owner chose (none: the page's default), and
 a downgrade's ``SELECT *`` on ``designs`` never sees any of them.
 
 The file is created on first use, not at install, so a Gateway that never opens
@@ -38,6 +39,9 @@ from .constants import CHOICE_KEYS, LANGUAGES, OPENSCAD
 #: Bounds that keep one owner's page loadable and the file small.
 MAX_DESIGNS_PER_OWNER = 200
 MAX_TITLE_CHARS = 120
+#: The step limits a design may store: the host's own bounds on a run's
+#: ``recursion_limit`` (API 0.2.18), which then clamps it to ``max_recursion_limit``.
+MIN_STEPS, MAX_STEPS = 1, 100_000
 DEFAULT_TITLE = "Untitled design"
 #: The one mode a new design never starts in (``create_design``).
 FLASH_MODE = "flash"
@@ -105,17 +109,26 @@ class Store:
             db.execute("CREATE TABLE IF NOT EXISTS design_runs (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, run_id TEXT NOT NULL, started_at TEXT NOT NULL)")
             # The language a design was created in; a design without a row is an OpenSCAD design.
             db.execute("CREATE TABLE IF NOT EXISTS design_languages (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, language TEXT NOT NULL)")
+            # The step limit the owner chose for the design's runs; no row means the page's default.
+            db.execute("CREATE TABLE IF NOT EXISTS design_steps (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, steps INTEGER NOT NULL)")
 
     # -- reading ---------------------------------------------------------------
 
     @staticmethod
     def _design(row: sqlite3.Row) -> dict[str, Any]:
-        """A design's fields and its language; a row read without the join, or an unknown value, reads as OpenSCAD."""
-        language = row["language"] if "language" in row.keys() else None
-        return {**{key: row[key] for key in FIELDS}, "language": language if language in LANGUAGES else OPENSCAD}
+        """A design's fields, its language and its step limit.
 
-    #: Every read of a design for a caller carries its language.
-    SELECT = "SELECT d.*, l.language FROM designs d LEFT JOIN design_languages l ON l.design_id=d.id"
+        A row read without the joins, or an unknown language, reads as OpenSCAD;
+        a missing or malformed step limit reads as None (the page's default).
+        """
+        keys = row.keys()
+        language = row["language"] if "language" in keys else None
+        steps = row["steps"] if "steps" in keys else None
+        valid_steps = type(steps) is int and MIN_STEPS <= steps <= MAX_STEPS
+        return {**{key: row[key] for key in FIELDS}, "language": language if language in LANGUAGES else OPENSCAD, "steps": steps if valid_steps else None}
+
+    #: Every read of a design for a caller carries its language and its step limit.
+    SELECT = "SELECT d.*, l.language, s.steps FROM designs d LEFT JOIN design_languages l ON l.design_id=d.id LEFT JOIN design_steps s ON s.design_id=d.id"
 
     def _owned(self, db: sqlite3.Connection, owner: str, design_id: str, *, deleted: bool | None = False) -> sqlite3.Row:
         row = db.execute(f"{self.SELECT} WHERE d.id=? AND d.owner=?", (design_id, owner)).fetchone()
@@ -193,8 +206,15 @@ class Store:
 
     # -- writing ---------------------------------------------------------------
 
-    def create_design(self, owner: str, design_id: str, title: str, thread_id: str, *, choice: Mapping[str, str] | None = None, language: str = OPENSCAD) -> dict[str, Any]:
+    @staticmethod
+    def _check_steps(steps: Any) -> None:
+        if steps is not None and (type(steps) is not int or not MIN_STEPS <= steps <= MAX_STEPS):
+            raise ValueError(f"steps must be a whole number from {MIN_STEPS} to {MAX_STEPS}")
+
+    def create_design(self, owner: str, design_id: str, title: str, thread_id: str, *, choice: Mapping[str, str] | None = None, language: str = OPENSCAD, steps: int | None = None) -> dict[str, Any]:
         """Create a design in ``language``. It starts from ``choice``, else from the owner's most recent one.
+
+        ``steps`` is the step limit of its runs; None leaves it to the page's default.
 
         Flash is never carried over: a new design keeps the model (and the
         subagent model) but opens in that model's default mode and effort.
@@ -204,6 +224,7 @@ class Store:
         """
         if language not in LANGUAGES:
             raise ValueError(f"language must be one of {', '.join(LANGUAGES)}")
+        self._check_steps(steps)
         stamp = now()
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -217,6 +238,8 @@ class Store:
                 (design_id, owner, title, thread_id, stamp, stamp),
             )
             db.execute("INSERT INTO design_languages (design_id, language) VALUES (?,?)", (design_id, language))
+            if steps is not None:
+                db.execute("INSERT INTO design_steps (design_id, steps) VALUES (?,?)", (design_id, steps))
             if start:
                 self._put_choice(db, design_id, start)
         return self.get_design(owner, design_id)
@@ -225,6 +248,20 @@ class Store:
         with closing(self.connect()) as db, db:
             self._owned(db, owner, design_id)
             db.execute("UPDATE designs SET title=?, updated_at=? WHERE id=?", (title, now(), design_id))
+        return self.get_design(owner, design_id)
+
+    def set_steps(self, owner: str, design_id: str, steps: int | None) -> dict[str, Any]:
+        """Set the design's step limit; None returns it to the page's default.
+
+        Leaves ``designs.updated_at`` alone: it orders the list by work done.
+        """
+        self._check_steps(steps)
+        with closing(self.connect()) as db, db:
+            self._owned(db, owner, design_id)
+            if steps is None:
+                db.execute("DELETE FROM design_steps WHERE design_id=?", (design_id,))
+            else:
+                db.execute("INSERT OR REPLACE INTO design_steps (design_id, steps) VALUES (?,?)", (design_id, steps))
         return self.get_design(owner, design_id)
 
     def delete(self, owner: str, design_id: str) -> dict[str, Any]:

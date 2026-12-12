@@ -109,8 +109,16 @@ original. A custom `image:` is never touched.
    takes about two seconds to build). The design keeps that language for all
    its versions, and its card, its Library row and the open design's bar carry
    the language's name on its colour, amber for OpenSCAD and blue for CadQuery.
-   Designs made before the choice are OpenSCAD. Describe the part
-   with its sizes in millimetres, what moves and what it must fit. Under the prompt are the chat's own
+   Designs made before the choice are OpenSCAD. Under the languages,
+   **Step limit** sets how many steps each of the design's runs may take:
+   1000 by default, about 60 model turns, from 20 up to the server's ceiling,
+   with the number of turns shown under it
+   ([below](#each-design-keeps-its-model)). Describe the part
+   with its sizes in millimetres, what moves and what it must fit. To show
+   it, **Attach image** under the prompt adds a sketch or a photo, up to four
+   a message; pasting or dropping an image into the box does the same, and
+   **×** on its chip takes it off. An image alone is a message too: the page
+   sends "Design from the attached image." Under the prompt are the chat's own
    controls: the model picker (search, sorting, prices, and which models read
    images: only a model marked *reads images* can look at its render), the
    mode (Flash, Reasoning, Pro, Ultra, and Plus and Double Plus Ultracode when
@@ -306,8 +314,13 @@ on the model you picked for another one.
 - **The Gateway still decides.** Model access, the mode rules and the subagent
   limits apply as in the chat, and a model that is no longer configured falls
   back as in the chat.
-- **The same steps as the chat.** The modes are the chat's, and so is the
-  number of steps a run may take: 1000. A step is one stage of the agent's
+- **Its own step limit.** The modes are the chat's, and by default so is the
+  number of steps a run may take: 1000. New design takes another number, and
+  **Step limit** in the design's bar changes it for its next runs; setting it
+  back to the default stores nothing, so the design follows the default. The
+  field offers 20, below which one turn cannot finish, up to the server's
+  `max_recursion_limit`, and shows the number as about steps / 16.5 model
+  turns. Each message's run gets the whole limit again. A step is one stage of the agent's
   graph, and one model turn with its tool calls passes through 16 or 17 of
   them, so 1000 steps buy at most about 61 turns in Flash, Reasoning and Pro
   and 58 in Ultra and Plus Ultracode (counted on the stock agent, 2026-12-08;
@@ -754,6 +767,14 @@ OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
 
 ## Limits
 
+- **Attached images.** At most four a message, stored in the design
+  conversation's uploads with the chat's own upload route and limits. A PNG,
+  JPEG, WebP or GIF of at most 4 MiB and 2048 px on its long side is sent as
+  it is; anything else, a phone's HEIC photo for instance, is redrawn in the
+  browser as a JPEG of at most 2048 px on a white background, so a
+  transparent sketch stays readable. Only a model marked *reads images* can
+  look at them; any other says it cannot and asks you to describe the image.
+  The conversation shows the image's name under your message.
 - **Every result is a check on the model.** Real strength, the fit to a real
   object and how your printer handles a bridge are not checked. Tell the
   assistant how a print came out; it changes the clearance or the feature.

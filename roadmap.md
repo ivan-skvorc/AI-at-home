@@ -287,9 +287,9 @@ and C2's catalogs, so that C1's flag and C2's keys land together; then the Grok 
 B3 (the CLI proxy) and F2 (api.x.ai). Then the image, once OpenSCAD has a stable release
 after 2021.01 (or the owner pins 2026.11's release candidate): a current OpenSCAD (E2), and
 G4's memory and CPU limits measured in it. A1's other windows come with the next model audit.
-The owner's decisions can come at any point: an attached sketch (C6, H3) reopens a line
-FORK.md §58 draws, and a larger step budget (G1) follows a count of `recursion_capped`
-design runs. The B-rep body (E1) was decided on 2026-12-11 and is item 80. Item 69's
+The owner decided the attached sketch (C6, H3) and the step budget (G1) on 2026-12-12:
+FORK.md §58's outputs-only line went, and each design takes its own step limit; both
+landed. The B-rep body (E1) was decided on 2026-12-11 and is item 80. Item 69's
 bench then measures the gain, and the owner's comparison closes the item.
 
 **69**'s shared skill pass landed (FORK.md §61). Next, in order: the model signal, the
@@ -2162,9 +2162,9 @@ checks; this item removes what stands between a frontier model and using them.
 (the model signal and the selector come before it). The fixes themselves wait on nothing
 unshipped here; E2 waits on OpenSCAD's next stable release, or the owner's pick of a 2026.11
 release candidate. The waiver order in FORK.md §61 applies to every cadkit change, and the rule
-that a CAD change states its cost per request applies to every prompt change. C6 needs
-the owner's decision first: it reopens FORK.md §58's "a page has no business with
-uploads". The owner decided E1 on 2026-12-11: CadQuery becomes a design language of its
+that a CAD change states its cost per request applies to every prompt change. The owner
+removed FORK.md §58's "a page has no business with uploads" on 2026-12-12, which C6
+needed. The owner decided E1 on 2026-12-11: CadQuery becomes a design language of its
 own, in item 80.
 
 **Scope** — one pull request per fix, or per few fixes that touch the same files, in the
@@ -2204,8 +2204,8 @@ source; `backend/extensions/sources/deerflow-extension-cad-design/` is its bundl
 
 **Status (2026-12-09)** — Most fixes landed, whole or in part, in #191 to #204;
 [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md) has a row for every entry and a
-section on what is left. Still open: C6 (with H3) and G1's larger step budget wait for
-the owner's decision, and E1 moved to item 80 on 2026-12-11; C1's flag, C2, A2's ChatGPT tag and the Grok halves of B3 and F2
+section on what is left. C6 (with H3) and G1 landed on 2026-12-12 after the owner's
+decision, and E1 moved to item 80 on 2026-12-11. Still open: C1's flag, C2, A2's ChatGPT tag and the Grok halves of B3 and F2
 wait for a live check of each endpoint; A1's other model windows wait for a model audit;
 and E2, with G4's image limits after it, waits for a stable OpenSCAD release after 2021.01
 (or the owner's pick of a 2026.11 release candidate) and a host with Docker that reaches

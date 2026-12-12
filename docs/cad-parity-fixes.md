@@ -96,7 +96,7 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
 | E6 | The skill shows how to round an edge | Skill text | Landed (#195) |
 | E2 | A current OpenSCAD with the Manifold backend | Image | Waits for a stable OpenSCAD after 2021.01 (or the owner's pick of a 2026.11 release candidate) and a host with Docker that reaches files.openscad.org |
-| G1 | The step budget counts turns | Config or runtime | Landed in part (#199: the docs); the budget waits for the owner's decision |
+| G1 | The step budget counts turns | Config or runtime | Landed (#199: the docs; 2026-12-12: each design's own step limit, chosen on New design and shown in turns) |
 | E1 | A B-rep body where OpenSCAD cannot make the shape | Owner's decision | Decided 2026-12-11: moved to item 80, CadQuery as a design language of its own |
 | A3 | More than ten messages kept | Config and a migration | Landed (#191) |
 | A4 | The summary is not cut in the middle | Middleware | Landed (#191) |
@@ -121,8 +121,8 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | F3 | Flash does not stick to new designs | Extension | Landed (#199) |
 | F4 | The recorded effort is the one sent | Extension and harness logs | Landed (#199: the extension half; #201: the harness half) |
 | F5 | "None" picked by hand is not turned into "medium" | Model factory | Landed (#201) |
-| C6 | A sketch or photo can be attached to a design | A host hook and the page | Waits for the owner's decision |
-| H3 | Attachments | See C6 | Waits with C6 |
+| C6 | A sketch or photo can be attached to a design | A host hook and the page | Landed (2026-12-12: `threadUploads`, after the owner removed FORK.md §58's outputs-only line) |
+| H3 | Attachments | See C6 | Landed with C6 (2026-12-12) |
 | A7 | History search for design runs | Config, then a hook | Moved to item 69 (2026-12-08) |
 | E3 | Threads, gears and hardware | cadkit modules | Landed: hardware and coupons in item 77, threads and gears in item 80's BOSL2 (2026-12-11) |
 
@@ -146,10 +146,10 @@ What has landed came in #191 to #204; #192 is the waiver preapproval that
 
 What is not fully landed, and what each part waits on:
 
-- **The owner's decision.** E1 was decided on 2026-12-11 and moved to roadmap item 80. C6,
-  and H3 with it, reopens FORK.md §58's line that a page
-  has no business with uploads, and needs a host hook of its own. G1's larger step budget
-  is a cost decision, made after a count of `recursion_capped` design runs.
+- **The owner's decision.** E1 was decided on 2026-12-11 and moved to roadmap item 80. On
+  2026-12-12 the owner removed FORK.md §58's outputs-only line, which landed C6 and H3,
+  and asked for a step limit chosen per design, which landed G1: the default stays 1000,
+  and a larger budget is now each design's owner's choice, up to the server's ceiling.
 - **A live check of an endpoint.** C1, C2 and B3 give the steps, for the owner on the host
   that holds the grant. C1's flag: whether ChatGPT's plan endpoint takes `input_image`
   parts, and which catalog key names image input. C2: which key the Grok proxy's, xAI's
@@ -594,6 +594,14 @@ page puts it into the design conversation's uploads, and FORK.md §58 keeps a pl
 to the outputs folder ("a page has no business with uploads or the workspace",
 FORK.md:7293-7294), so this fix reopens that line and needs a host hook of its own.
 
+**Status (2026-12-12):** landed. The owner removed that line. The page's Attach image button,
+paste or drop stores up to four images in the design conversation's uploads through the
+new write-only `threadUploads` hook (the chat composer's upload route), redrawing a photo
+that is too large or of a type view_image cannot read as a 2048 px JPEG. The message
+carries them as the chat's do (`additional_kwargs.files`), with one line asking the model
+to look at each with view_image (FORK.md §58, *A sketch or photo, and a step limit per
+design*).
+
 ## D. The picture the model looks at
 
 **D1. A depth buffer and edges.** *Checked.* Each view in `shaded.png` is one matplotlib
@@ -903,6 +911,13 @@ run gets 61 and an Ultra or Plus Ultracode one 58. `config.example.yaml` and the
 a step was an LLM call or a round of tool calls; both now give these figures. A larger
 budget stays the owner's cost decision, after E4 and a count of `recursion_capped` design
 runs.
+
+**Status (2026-12-12):** landed as a per-design choice. New design takes a step limit,
+from 20 to the server's `max_recursion_limit` (projected to plugins as
+`HostPolicySnapshot.max_recursion_limit`, extension API 0.2.19), shown as about steps / 16.5
+model turns; the design's bar changes it for its next runs. The default stays 1000. A
+budget counted in turns would need a counter the host does not have; the step limit is the
+one the host enforces.
 
 **G2. A bash edit counts as progress.** *Checked, with a replay of the detector.* Only
 `write_file` and `str_replace` re-arm the loop counters

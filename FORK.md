@@ -7443,6 +7443,45 @@ code runs **never in the Gateway, and only in the per-thread container**.
   the smoke when `docker/sandbox-cad/**`, `skills/public/cad-modeling/**`, the
   toggle or `scripts/sandbox_cad_image.sh` change. The operator's half is in
   `backend/docs/CONFIGURATION.md` (*The shipped example: the CAD image*).
+- **A sketch or photo, and a step limit per design (2026-12-12, roadmap item 79
+  C6, H3 and G1).** The owner removed the rule that a plugin page reads outputs
+  only ("a page has no business with uploads or the workspace") and asked for
+  attachments, then for a step limit chosen on New design. Uploads need a
+  browser hook: plugin action input is capped at 256 KiB
+  (`routers/plugins.py`), too small for a photo, and
+  `AgentRuns.import_artifact` (2 MiB) fits neither a phone photo nor the
+  chat's own path. `SurfaceContext.threadUploads.put(threadId, files)` is the
+  chat composer's `POST /api/threads/{id}/uploads` (owner check, the upload
+  limits, name handling) and is write-only: it returns the stored names and no
+  hook lists or reads uploads, so the read rule above holds for every other
+  page. The page redraws an image that is not PNG, JPEG, WebP or GIF, is over
+  4 MiB or is longer than 2048 px as a JPEG of at most 2048 px on a white
+  background (`ui/attach.js`): view_image reads those four types to 20 MiB, and
+  a full-size photo costs the model several times the tokens of a sketch it
+  can still read. `prompt` takes at most four `{filename, size}` (plain names
+  with an image suffix, 1 byte to 20 MiB) and sends them as the chat does,
+  in the message's `additional_kwargs.files`, where `UploadsMiddleware` checks
+  each name and lists the files; one line appended only to a message with
+  attachments asks the model to look at each with view_image or to say it
+  cannot, because a model without vision has no view_image and the
+  middleware does not show images by itself. A message without attachments
+  is sent byte for byte as before, and the brief is unchanged. The page shows
+  the user's words without that line and the names as chips. A step limit is
+  the run's `recursion_limit`, the only step budget the host enforces; a
+  per-turn limit would need a new host counter. It is stored in a new
+  `design_steps` table (no row: the default, `DESIGN_RUN_STEPS`), offered from
+  20, below which a single turn cannot finish, to the host's ceiling, which
+  the Gateway now projects as `HostPolicySnapshot.max_recursion_limit`
+  (extension API 0.2.18 → 0.2.19, additive, read at Gateway start; the run is
+  clamped at admission either way), shown as about steps / 16.5 model turns,
+  and changed later in the design's bar (`set_steps`; the default stores no
+  row, so a design follows the default). The package keeps its 0.2.18 floor:
+  on an older host the ceiling reads as the API's 100000. Pinned by the
+  extension's `test_actions.py` (step limits, the ceiling, attachments, the
+  shown words), `test_store.py`, `attach.test.mjs`, `choice.test.mjs`,
+  `test_extension_policy.py`, `test_extension_api_contracts.py`,
+  `surfaces.dom.test.ts`, `services.test.ts` and `cad-design.spec.ts` ("New
+  design takes a step limit…", "an attached sketch…").
 - **The CAD image sets itself up (2026-11-28).** The owner asked that it run
   automatically after an update or a fresh install, without
   `make sandbox-cad-image` and `IMAGE=cad` by hand:
@@ -7620,8 +7659,7 @@ what to run instead of failing.
 - **The page reads files through a generic host hook, not a route of its own.**
   The first release served finalized files through a contributed route; the host
   already has owner-checked file routes, and any plugin that shows a thread's
-  outputs needs the same access. Outputs only, because a page has no business
-  with uploads or the workspace.
+  outputs needs the same access.
 - **Container mode is a host fact in the extension contract.** The page cannot
   probe the sandbox itself, and an additive `HostPolicySnapshot` field reaches
   the backend without a new service. A host older than 0.2.15 reads as no
@@ -7703,8 +7741,9 @@ model (§44).
   record starts disabled, because an administrator can switch the plugin on at
   runtime.
 - **`threadFiles` checks the path before any request.** The routes confine paths
-  again, but the hook is what keeps a page from asking for uploads, the
-  workspace or another route at all.
+  again, but the hook is what keeps a page from reading uploads, the workspace
+  or another route at all; a page stores uploads only through `threadUploads`,
+  which cannot read them back.
 - **Every file in a version folder is model-written, untrusted input.** JSON is
   parsed with bounds and shown with `textContent`, never `innerHTML`; meshes are
   parsed only by cad-preview's capped parser in a Worker; model text in the
@@ -7840,10 +7879,12 @@ input),
 `deerflow/extensions/isolation.py` and `injection.py` (the `MODEL_LOGICAL`
 adjustment; an upstream rewrite that drops it silently takes the brief away
 again, which `test_cad_design_end_to_end.py` catches), `deerflow/extensions/policy.py`
-and `deerflow_extension_api/contracts.py` (`sandbox_container`),
+and `deerflow_extension_api/contracts.py` (`sandbox_container`; `max_recursion_limit`, 0.2.19),
 `deerflow_extension_api/agent_runs.py` and `API_VERSION` (`list_messages`, 0.2.16; `SURFACE_PRESENTED_PATHS_CONTEXT_KEY` and `AgentRun.error`, 0.2.17; `recursion_limit` on `start` and `resume`, 0.2.18),
 `backend/app/gateway/routers/thread_files.py` and `artifacts.py` (the routes
-under `threadFiles`), the extension docs `middleware.mdx` and `index.mdx` in both
+under `threadFiles`), `uploads.py` and `uploads_middleware.py` (the route
+under `threadUploads` and the `additional_kwargs.files` a design message
+carries), the extension docs `middleware.mdx` and `index.mdx` in both
 locales, `frontend/src/core/extensions/` (`services.ts`, `surfaces.ts`,
 `contracts.ts`, `registry.ts`, `catalog.ts`, `bundled-documentation.json`),
 `components/workspace/plugin-page.tsx`, `plugin-surfaces.tsx` (which also mounts the fork's `plugin-thread-usage.tsx` for `threadUsage`), `plugin-navigation.tsx` and `workspace-header.tsx` (the placement under New chat, §59) and `input-box.tsx` (whose controls now live in the fork's `composer-run-controls.tsx`, mounted on plugin pages by `plugin-composer-controls.tsx`; keep the two in step, which `model-selector-overflow.test.ts` and `plugin-composer-controls.dom.test.tsx` check),
@@ -7880,7 +7921,7 @@ gets: an upstream change to either moves `DESIGN_RUN_STEPS` with it
 `loop_detection_middleware.py::_WORKSPACE_EDIT_TOOLS` counts it (§42), and
 overrides `prompt.py`'s relative-path lines; a rename of either fails
 `test_bundled_cad_design_extension.py` or `test_cad_design_end_to_end.py`. If upstream
-brings its own 0.2.14, 0.2.15, 0.2.16, 0.2.17 or 0.2.18, move the fork's floor past it (the
+brings its own 0.2.14, 0.2.15, 0.2.16, 0.2.17, 0.2.18 or 0.2.19, move the fork's floor past it (the
 package's `@extension` marker and requirement in both copies, its
 `test_install.py`, the harness pin, `backend/uv.lock`,
 `docs/full-stack-plugins.md`, `backend/docs/extension-agent-runs.md`). An upstream change to the run stream's

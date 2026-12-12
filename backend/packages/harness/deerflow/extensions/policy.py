@@ -31,6 +31,12 @@ def _sandbox_container(app_config: Any) -> bool:
     return not getattr(sandbox, "base_url", None) and not getattr(sandbox, "provisioner_url", None)
 
 
+def _max_recursion_limit(app_config: Any) -> int | None:
+    """The run step ceiling the Gateway clamps to, or None when the config has none."""
+    value = getattr(app_config, "max_recursion_limit", None)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
 def project_host_policy(
     app_config: Any,
     *,
@@ -54,4 +60,5 @@ def project_host_policy(
         budget_hard_fraction=getattr(token_budget, "hard_stop_threshold", None) if token_budget_enabled else None,
         max_subagents_per_run=effective_max_subagents if isinstance(effective_max_subagents, int) else None,
         sandbox_container=_sandbox_container(app_config),
+        max_recursion_limit=_max_recursion_limit(app_config),
     )

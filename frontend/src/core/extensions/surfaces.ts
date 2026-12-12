@@ -5,6 +5,7 @@ import type {
   SurfaceComposerControlsOptions,
   SurfaceContext,
   SurfaceThreadFileEntry,
+  SurfaceThreadUpload,
   SurfaceThreadUsageHandle,
 } from "./contracts";
 
@@ -22,6 +23,15 @@ export type HostThreadFiles = {
     maxBytes?: number,
   ) => Promise<ArrayBuffer>;
   url: (threadId: string, virtualPath: string, download?: boolean) => string;
+};
+
+/** The host side of `threadUploads`: every upload takes the page-bound signal. */
+export type HostThreadUploads = {
+  put: (
+    threadId: string,
+    files: File[],
+    signal: AbortSignal,
+  ) => Promise<SurfaceThreadUpload[]>;
 };
 
 /** The host side of `composerControls`; the page wrapper owns lifetime and errors. */
@@ -62,6 +72,7 @@ export function mountSurface(
     | "openConversation"
     | "joinRunStream"
     | "threadFiles"
+    | "threadUploads"
     | "composerControls"
     | "threadUsage"
   > & {
@@ -72,6 +83,7 @@ export function mountSurface(
       signal: AbortSignal,
     ) => AsyncIterable<RunStreamEvent>;
     threadFiles?: HostThreadFiles;
+    threadUploads?: HostThreadUploads;
     composerControls?: HostComposerControls;
     threadUsage?: HostThreadUsage;
   },
@@ -81,6 +93,7 @@ export function mountSurface(
   const bound = (signal?: AbortSignal) =>
     signal ? AbortSignal.any([abort.signal, signal]) : abort.signal;
   const files = context.threadFiles;
+  const uploads = context.threadUploads;
   const controls = context.composerControls;
   const usage = context.threadUsage;
   // Every mounted set of composer controls ends with the page, disposed or not.
@@ -163,6 +176,28 @@ export function mountSurface(
             },
             url: (threadId, virtualPath, options) =>
               files.url(threadId, virtualPath, options?.download === true),
+          }
+        : undefined,
+      threadUploads: uploads
+        ? {
+            async put(threadId, list, options) {
+              abort.signal.throwIfAborted();
+              if (
+                !Array.isArray(list) ||
+                list.length === 0 ||
+                !list.every((file) => file instanceof File)
+              )
+                throw new TypeError(
+                  "threadUploads needs a non-empty File list",
+                );
+              const stored = await uploads.put(
+                threadId,
+                [...list],
+                bound(options?.signal),
+              );
+              abort.signal.throwIfAborted();
+              return stored;
+            },
           }
         : undefined,
       composerControls: controls

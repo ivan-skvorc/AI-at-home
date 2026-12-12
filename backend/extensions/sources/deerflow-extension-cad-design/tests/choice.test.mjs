@@ -7,6 +7,9 @@ import {
   designKey,
   initialOf,
   recordsNoReasoning,
+  stepBounds,
+  stepsFrom,
+  turnsFor,
 } from "../ui/choice.js";
 
 // composer-controls.ts STORAGE_KEY: the host refuses any other key.
@@ -98,4 +101,21 @@ test("Flash, or a model without thinking, records no reasoning", () => {
   );
   // No controls (an older host): nothing is known, so no hint.
   assert.equal(recordsNoReasoning(null), false);
+});
+
+test("a step limit is offered inside the server's range and read as a whole number", () => {
+  const bounds = stepBounds({ default_steps: 1000, min_steps: 20, max_steps: 1500 });
+  assert.deepEqual(bounds, { min: 20, max: 1500, default: 1000 });
+  assert.deepEqual(stepBounds(null), { min: 20, max: 100000, default: 1000 });
+  assert.deepEqual(stepBounds({ max_steps: 500, default_steps: 1000 }), { min: 20, max: 500, default: 500 });
+  assert.deepEqual(stepBounds({ max_steps: 10 }), { min: 10, max: 10, default: 10 });
+  assert.equal(stepsFrom(" 1200 ", bounds), 1200);
+  for (const bad of ["", "19", "1501", "12.5", "1e3", "-5", "abc", null])
+    assert.equal(stepsFrom(bad, bounds), null);
+});
+
+test("a step limit reads as about this many model turns", () => {
+  assert.equal(turnsFor(1000), 60);
+  assert.equal(turnsFor(20), 1);
+  assert.equal(turnsFor(4000), 242);
 });

@@ -22,6 +22,7 @@ import {
   readThreadOutput,
   requestExtensionRoute,
   threadOutputURL,
+  uploadThreadFiles,
 } from "@/core/extensions/services";
 import { mountSurface } from "@/core/extensions/surfaces";
 import { useI18n } from "@/core/i18n/hooks";
@@ -95,6 +96,7 @@ function Surface({
           read: readThreadOutput,
           url: threadOutputURL,
         },
+        threadUploads: { put: uploadThreadFiles },
         composerControls: {
           mount: (element, options) =>
             composerHost.current.mount(element, options),

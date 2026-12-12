@@ -305,6 +305,20 @@ optional caller signal) aborts pending reads. Everything in an outputs folder ma
 model-written: parse it as untrusted input and render text with `textContent`. Older
 hosts omit `threadFiles`.
 
+The optional `threadUploads` helper stores files the user picked in a thread's
+`/mnt/user-data/uploads/`, through the chat composer's
+`POST /api/threads/{threadId}/uploads` route: owner-checked, with the same file count,
+size and document-conversion rules. `put(threadId, files, { signal? })` sends a
+non-empty `File[]` in one request and resolves to `{ filename, size, virtual_path }`
+for each stored file; the host may rename a file whose name is taken, so use the
+returned `filename`. It is write-only: no helper lists or reads uploads. To show a
+stored file to the agent, send its `{ filename, size }` in the run input message's
+`additional_kwargs.files`, as the chat does; the uploads middleware checks each name
+and lists the files for the model, which looks at an image with `view_image`. Upload
+while the thread is idle, before starting the run. A failed upload rejects with the
+host's message; the page signal (and the optional caller signal) aborts it. Older
+hosts omit `threadUploads`.
+
 The optional `models` context value is the host's current model list,
 `{ list: [{ name, display_name? }], defaultName? }`, where `defaultName` is the
 user's current chat model when it is still available, otherwise the first model. It
@@ -371,6 +385,10 @@ Since extension API 0.2.15, `HostPolicySnapshot.sandbox_container` (on
 `ExtensionRuntimeDeps.policy` and `AgentBuildContext.policy`) is true when the host
 runs per-thread AIO containers, the only mode in which a run's shell writes into the
 thread's own host-backed outputs.
+Since extension API 0.2.19, `HostPolicySnapshot.max_recursion_limit` is the
+step ceiling the Gateway clamps every run's `recursion_limit` to, read when the
+snapshot is taken (`None` on older hosts), so a page can offer a step limit the host
+will honour.
 
 A thread whose metadata has `deerflow_listed: false` is left out of the chat lists
 in the sidebar and the chats page, like Side Chat threads, because an extension page

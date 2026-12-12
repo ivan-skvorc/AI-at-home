@@ -14,6 +14,7 @@ const ACTIONS = [
   "create_design",
   "get_design",
   "rename_design",
+  "set_steps",
   "delete_design",
   "restore_design",
   "purge_design",
@@ -146,6 +147,8 @@ export type Design = {
   updated_at: string;
   deleted_at: string | null;
   language: Language;
+  /** The step limit its owner chose; null for the default. */
+  steps: number | null;
   /** The mock's own: what get_design returns as `choice`, `detailed` and `log_full`. */
   choice?: Choice | null;
   detailed?: boolean;
@@ -177,6 +180,8 @@ export type Row = {
   tool_name?: string;
   tool_call_id?: string;
   model?: string;
+  /** A user message's attached images, by stored name. */
+  files?: string[];
 };
 
 /** A logged run as trace_runs lists it, and the record export_run returns. */
@@ -402,6 +407,11 @@ export class DesignBackend {
   private seq = 0;
   /** Whether the host runs sandbox containers (HostPolicySnapshot.sandbox_container). */
   container = true;
+  /** The host's step ceiling (HostPolicySnapshot.max_recursion_limit). */
+  maxSteps = 1000;
+  /** Files the page stored through threadUploads: thread, name, type and size. */
+  uploads: { thread: string; filename: string; type: string; size: number }[] =
+    [];
   /** False: the next prompt answers in text and makes no version. */
   render = true;
   /** True: the next prompt asks a question through ask_clarification and makes no version. */
@@ -430,6 +440,26 @@ export class DesignBackend {
     for (let i = 0; i < versions; i++)
       await this.writeVersion(design, { modified: anHourAgo() });
     return design;
+  }
+
+  /** What list_designs and get_design say about step limits (actions.py _step_bounds). */
+  private stepBounds() {
+    return {
+      default_steps: Math.min(1000, this.maxSteps),
+      min_steps: Math.min(20, this.maxSteps),
+      max_steps: this.maxSteps,
+    };
+  }
+
+  private checkedSteps(value: unknown) {
+    if (value === undefined || value === null) return null;
+    if (
+      !Number.isInteger(value) ||
+      (value as number) < 20 ||
+      (value as number) > this.maxSteps
+    )
+      throw new Error("steps out of range");
+    return value as number;
   }
 
   calledWith(action: string) {
@@ -508,6 +538,7 @@ export class DesignBackend {
       updated_at: now(),
       deleted_at: null,
       language,
+      steps: null,
     };
     this.designs.set(id, design);
     this.trees.set(design.thread_id, new Map());
@@ -631,12 +662,15 @@ export class DesignBackend {
               }),
             ),
           container: this.container,
+          ...this.stepBounds(),
         };
       case "create_design": {
         const language = payload.language ?? "openscad";
         if (language !== "openscad" && language !== "cadquery")
           throw new Error("language must be one of openscad, cadquery");
+        const steps = this.checkedSteps(payload.steps);
         const design = this.newDesign("Untitled design", language);
+        design.steps = steps;
         // The page's choice, else the most recent one any design recorded.
         const recent = [...this.designs.values()]
           .reverse()
@@ -654,7 +688,13 @@ export class DesignBackend {
           detailed: design.detailed === true,
           log_full: design.detailed === true && design.logFull === true,
           last_run: design.lastRun ?? null,
+          ...this.stepBounds(),
         };
+      }
+      case "set_steps": {
+        const design = this.design(payload);
+        design.steps = this.checkedSteps(payload.steps);
+        return { design };
       }
       case "prompt": {
         const design = this.design(payload);
@@ -671,6 +711,13 @@ export class DesignBackend {
           id: `human-${runId}`,
           role: "user",
           text: String(payload.text),
+          ...(Array.isArray(payload.files)
+            ? {
+                files: (payload.files as { filename: string }[]).map(
+                  (file) => file.filename,
+                ),
+              }
+            : {}),
         });
         if (this.ask) {
           // ClarificationMiddleware ends the run on the call; its result is the question.
@@ -1126,6 +1173,42 @@ export async function mockCadDesign(page: Page, backend: DesignBackend) {
       status: 200,
       contentType: "text/event-stream",
       body,
+    });
+  });
+  // The host's upload route, as threadUploads posts to it: a taken name gets a suffix.
+  await page.route(/\/api\/threads\/[^/]+\/uploads$/, async (route) => {
+    const thread = decodeURIComponent(
+      new URL(route.request().url()).pathname.split("/")[3]!,
+    );
+    const body = route.request().postDataBuffer() ?? Buffer.alloc(0);
+    const type = route.request().headers()["content-type"] ?? "";
+    const form = await new Response(Uint8Array.from(body), {
+      headers: { "content-type": type },
+    }).formData();
+    const files: Record<string, string | number>[] = [];
+    for (const entry of form.getAll("files")) {
+      if (typeof entry === "string") continue;
+      let filename = entry.name;
+      const taken = (name: string) =>
+        backend.uploads.some((u) => u.thread === thread && u.filename === name);
+      for (let n = 1; taken(filename); n++)
+        filename = entry.name.replace(/(\.[^.]+)$/, ` (${n})$1`);
+      backend.uploads.push({
+        thread,
+        filename,
+        type: entry.type,
+        size: entry.size,
+      });
+      files.push({
+        filename,
+        size: entry.size,
+        path: `/data/${filename}`,
+        virtual_path: `/mnt/user-data/uploads/${filename}`,
+        artifact_url: `/api/threads/${thread}/artifacts/mnt/user-data/uploads/${filename}`,
+      });
+    }
+    return route.fulfill({
+      json: { success: true, files, message: "", skipped_files: [] },
     });
   });
   await page.route(/\/api\/threads\/[^/]+\/files(?:\?|$)/, (route) => {

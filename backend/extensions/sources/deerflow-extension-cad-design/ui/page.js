@@ -18,11 +18,15 @@ import {
   versionNumbers,
   viewImages,
 } from "./files.js";
+import { MAX_ATTACHMENTS, addable, prepareImage } from "./attach.js";
 import {
   choiceOf,
   designKey,
   initialOf,
   recordsNoReasoning,
+  stepBounds,
+  stepsFrom,
+  turnsFor,
 } from "./choice.js";
 import {
   emptyHistory,
@@ -163,6 +167,9 @@ export function mountPage(root, context) {
   const text = strings(context.locale);
   const { signal } = context;
   const files = context.threadFiles ?? null;
+  // Stores attached images in a design's uploads; an older host has none, and
+  // the composer offers no attach button.
+  const uploads = context.threadUploads ?? null;
   const number = new Intl.NumberFormat(context.locale, {
     maximumFractionDigits: 2,
   });
@@ -206,6 +213,12 @@ export function mountPage(root, context) {
     // The run that just ended, shown until the history holds what it streamed.
     finished: null,
     detailed: false,
+    // The step range the server offers, from the last list or design it sent.
+    steps: stepBounds(null),
+    // Images for the next message: {file, url, stored} where stored is
+    // {filename, size} once uploaded, so a retry does not upload it again.
+    attachments: [],
+    uploading: false,
     // The open design's log is full: its calls are counted but no longer stored.
     logFull: false,
     // The Library's designs, and the trashed designs whose logs still take space.
@@ -298,9 +311,25 @@ export function mountPage(root, context) {
     );
     return choice;
   });
+  // The new design's step limit, shown as about how many model turns it buys.
+  const newSteps = element("input");
+  newSteps.type = "number";
+  newSteps.inputMode = "numeric";
+  newSteps.step = "1";
+  newSteps.id = "cad-new-steps";
+  const newStepsHint = element("span", "help");
+  const newStepsField = element("label", "steps");
+  newStepsField.htmlFor = newSteps.id;
+  newStepsField.append(
+    element("span", "", text.steps),
+    newSteps,
+    newStepsHint,
+  );
+  newSteps.addEventListener("input", () => renderNewSteps(false));
   languagePicker.append(
     element("span", "label muted", text.pickLanguage),
     ...languageChoices,
+    newStepsField,
     button(text.cancel, () => showLanguages(false)),
   );
   languagePicker.addEventListener("keydown", (event) => {
@@ -311,7 +340,23 @@ export function mountPage(root, context) {
   function showLanguages(open) {
     languagePicker.hidden = !open;
     newButton.setAttribute("aria-expanded", String(open));
-    if (open) languageChoices[0].focus();
+    if (open) {
+      renderNewSteps(true);
+      languageChoices[0].focus();
+    }
+  }
+  /** The new design's step field in the server's range; `reset` puts the default back. */
+  function renderNewSteps(reset) {
+    const bounds = S.steps;
+    newSteps.min = String(bounds.min);
+    newSteps.max = String(bounds.max);
+    if (reset) newSteps.value = String(bounds.default);
+    const steps = stepsFrom(newSteps.value, bounds);
+    newSteps.setAttribute("aria-invalid", String(steps === null));
+    newStepsHint.textContent =
+      steps === null
+        ? text.stepsInvalid(bounds.min, bounds.max)
+        : text.stepsHelp(turnsFor(steps));
   }
   listBar.append(
     listTitle,
@@ -423,6 +468,19 @@ export function mountPage(root, context) {
   const detailButton = button(text.detailed, () => toggleDetailed());
   detailButton.setAttribute("aria-pressed", "false");
   detailButton.title = text.detailedHelp;
+  // The open design's step limit for its next runs (set_steps).
+  const designSteps = element("input");
+  designSteps.type = "number";
+  designSteps.inputMode = "numeric";
+  designSteps.step = "1";
+  designSteps.id = "cad-design-steps";
+  const designStepsField = element("label", "steps");
+  designStepsField.htmlFor = designSteps.id;
+  designStepsField.append(element("span", "", text.steps), designSteps);
+  designSteps.addEventListener("change", () => saveSteps());
+  designSteps.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") designSteps.blur();
+  });
   const runStatus = element("span", "muted");
   runStatus.setAttribute("role", "status");
   // The chat header's token and cost indicator for this design's conversation,
@@ -441,6 +499,7 @@ export function mountPage(root, context) {
     designLanguage,
     renameButton,
     element("span", "grow"),
+    designStepsField,
     detailButton,
     runStatus,
     usageSlot,
@@ -519,14 +578,58 @@ export function mountPage(root, context) {
   stopButton.hidden = true;
   const sendButton = element("button", "primary", text.send);
   sendButton.type = "submit";
+  // A sketch or photo for the next message, stored in the design's uploads on send.
+  const attachInput = element("input");
+  attachInput.type = "file";
+  attachInput.accept = "image/*";
+  attachInput.multiple = true;
+  attachInput.hidden = true;
+  attachInput.addEventListener("change", () => {
+    const picked = [...(attachInput.files ?? [])];
+    attachInput.value = "";
+    attachFiles(picked);
+  });
+  const attachButton = button(text.attach, () => attachInput.click());
+  attachButton.title = text.attachHelp(MAX_ATTACHMENTS);
+  attachButton.hidden = !uploads;
+  const attachList = element("ul", "attachments");
+  attachList.setAttribute("aria-label", text.attachments);
+  attachList.hidden = true;
   const composerRow = element("div", "row");
   composerRow.append(
     runControls,
+    attachButton,
+    attachInput,
     element("span", "grow"),
     stopButton,
     sendButton,
   );
-  composer.append(viewingNote, detailHint, fullHint, promptBox, composerRow);
+  composer.append(
+    viewingNote,
+    detailHint,
+    fullHint,
+    attachList,
+    promptBox,
+    composerRow,
+  );
+  // A pasted or dropped image is attached as a picked one is.
+  promptBox.addEventListener("paste", (event) => {
+    const pasted = [...(event.clipboardData?.files ?? [])];
+    if (!uploads || !pasted.some((file) => file.type.startsWith("image/")))
+      return;
+    event.preventDefault();
+    attachFiles(pasted);
+  });
+  composer.addEventListener("dragover", (event) => {
+    if (uploads && event.dataTransfer?.types?.includes("Files"))
+      event.preventDefault();
+  });
+  composer.addEventListener("drop", (event) => {
+    const dropped = [...(event.dataTransfer?.files ?? [])];
+    if (!uploads || !dropped.length) return;
+    event.preventDefault();
+    attachFiles(dropped);
+  });
   chat.append(historyNotice, messages, composer);
 
   const divider = element("button", "divider");
@@ -835,6 +938,8 @@ export function mountPage(root, context) {
       return;
     }
     S.container = loaded?.container !== false;
+    S.steps = stepBounds(loaded);
+    if (!languagePicker.hidden) renderNewSteps(false);
     renderBanner();
     const designs = loaded?.designs;
     const trash = shown === "trash";
@@ -1424,13 +1529,21 @@ export function mountPage(root, context) {
   }
 
   async function createDesign(language) {
-    const controls = [newButton, ...languageChoices];
+    const steps = stepsFrom(newSteps.value, S.steps);
+    if (steps === null) {
+      renderNewSteps(false);
+      newSteps.focus();
+      return;
+    }
+    const controls = [newButton, ...languageChoices, newSteps];
     for (const node of controls) node.disabled = true;
     try {
       // The new design starts from the last choice; the server stores it as the design's.
+      // The default step limit is not stored, so the design follows the server's default.
       const { design } = await call("create_design", {
         ...(lastChoice ? { choice: lastChoice } : {}),
         language,
+        ...(steps === S.steps.default ? {} : { steps }),
       });
       showLanguages(false);
       if (design?.id) await openDesign(design.id);
@@ -1554,6 +1667,9 @@ export function mountPage(root, context) {
     view?.abort();
     view = new AbortController();
     S.design = loaded.design;
+    S.steps = stepBounds(loaded);
+    clearAttachments();
+    renderSteps();
     mountControls(S.design, loaded.choice);
     S.detailed = loaded.detailed === true;
     S.logFull = loaded.log_full === true;
@@ -1614,6 +1730,7 @@ export function mountPage(root, context) {
       remember(histories, S.design.id, S.history);
     }
     S.design = null;
+    clearAttachments();
     S.lastRun = null;
     S.resuming = false;
     clearOutcome();
@@ -2360,6 +2477,9 @@ export function mountPage(root, context) {
     const calls = (
       Array.isArray(message.tool_calls) ? message.tool_calls : []
     ).map((c) => callLabel(String(c?.name ?? ""), String(c?.summary ?? "")));
+    if (message.role === "user" && Array.isArray(message.files))
+      for (const name of message.files)
+        if (typeof name === "string" && name) calls.push(text.attached(name));
     if (!message.text && !calls.length) return null;
     return messageNode(message.role, String(message.text ?? ""), calls, {
       model:
@@ -2486,21 +2606,218 @@ export function mountPage(root, context) {
   });
 
   async function sendPrompt() {
-    const value = promptBox.value.trim();
-    if (!value || S.run || !S.design) return;
+    const typed = promptBox.value.trim();
+    const attached = S.attachments;
+    if ((!typed && !attached.length) || S.run || S.uploading || !S.design)
+      return;
+    // An image alone is a message too: it asks for a design from it.
+    const value = typed || text.attachedOnly;
+    const design = S.design;
     S.note = null;
+    const stored = await uploadAttachments(design, attached);
+    if (!stored || S.design !== design) return;
     // The version on screen rides along: the model is told when it is not the newest.
     const viewing =
       S.selected !== null ? { viewing: S.selected, newest: newest() } : {};
     const options = runOptions();
+    const names = stored.map((item) => item.filename);
     const started = await startRun(
-      { design_id: S.design.id, text: value, ...viewing, ...options },
-      value,
+      {
+        design_id: design.id,
+        text: value,
+        ...viewing,
+        ...options,
+        ...(stored.length ? { files: stored } : {}),
+      },
+      names.length
+        ? `${value}\n\n${names.map((name) => text.attached(name)).join("  ")}`
+        : value,
     );
     if (started) {
       promptBox.value = "";
+      clearAttachments();
       // The design ran with this choice: a new design starts from it.
       lastChoice = choiceOf(options.context) ?? lastChoice;
+    }
+  }
+
+  // -- attachments and the step limit -----------------------------------------------------------
+
+  /** Decode in the browser; a photo's orientation is applied before it is redrawn. */
+  const imageTools = {
+    decode: (file) => createImageBitmap(file, { imageOrientation: "from-image" }),
+    async encode(bitmap, width, height) {
+      const canvas =
+        typeof OffscreenCanvas === "function"
+          ? new OffscreenCanvas(width, height)
+          : Object.assign(document.createElement("canvas"), { width, height });
+      const draw = canvas.getContext("2d");
+      // JPEG has no transparency: a sketch on a clear background stays readable on white.
+      draw.fillStyle = "#fff";
+      draw.fillRect(0, 0, width, height);
+      draw.drawImage(bitmap, 0, 0, width, height);
+      if (canvas.convertToBlob)
+        return canvas.convertToBlob({ type: "image/jpeg", quality: 0.85 });
+      return new Promise((resolve, reject) =>
+        canvas.toBlob(
+          (blob) => (blob ? resolve(blob) : reject(new Error("encode"))),
+          "image/jpeg",
+          0.85,
+        ),
+      );
+    },
+  };
+
+  async function attachFiles(picked) {
+    if (!uploads || !S.design) return;
+    const design = S.design;
+    const { files: accepted, refused } = addable(
+      S.attachments.map((item) => item.source),
+      picked,
+    );
+    setNotice(
+      designNotice,
+      refused ? text.errors.attachRefused(MAX_ATTACHMENTS) : null,
+    );
+    for (const source of accepted) {
+      let file;
+      try {
+        file = await prepareImage(source, imageTools);
+      } catch {
+        if (S.design === design)
+          setNotice(designNotice, text.errors.unreadable(source.name));
+        continue;
+      }
+      if (signal.aborted || S.design !== design) return;
+      if (S.attachments.length >= MAX_ATTACHMENTS) break;
+      S.attachments.push({
+        source,
+        file,
+        url: URL.createObjectURL(file),
+        stored: null,
+      });
+    }
+    renderAttachments();
+  }
+
+  function removeAttachment(item) {
+    URL.revokeObjectURL(item.url);
+    S.attachments = S.attachments.filter((other) => other !== item);
+    renderAttachments();
+    promptBox.focus();
+  }
+
+  function clearAttachments() {
+    for (const item of S.attachments) URL.revokeObjectURL(item.url);
+    S.attachments = [];
+    renderAttachments();
+  }
+
+  function renderAttachments() {
+    attachList.replaceChildren(
+      ...S.attachments.map((item) => {
+        const row = element("li", "attachment");
+        const thumb = element("img");
+        thumb.src = item.url;
+        thumb.alt = "";
+        const remove = button("×", () => removeAttachment(item), "icon");
+        remove.setAttribute("aria-label", text.removeAttachment(item.file.name));
+        remove.disabled = S.uploading || !!S.run;
+        row.append(
+          thumb,
+          element("span", "name", item.file.name),
+          element("span", "muted", bytes(item.file.size)),
+          remove,
+        );
+        return row;
+      }),
+    );
+    attachList.hidden = !S.attachments.length;
+    attachButton.disabled =
+      S.uploading || !!S.run || S.attachments.length >= MAX_ATTACHMENTS;
+  }
+
+  /**
+   * Store the message's images in the design's uploads, those not stored yet,
+   * in one request; the names the host stored them under, or null on failure.
+   */
+  async function uploadAttachments(design, attached) {
+    const pending = attached.filter((item) => !item.stored);
+    if (pending.length) {
+      if (!uploads || !ID.test(design.thread_id ?? "")) {
+        setNotice(designNotice, text.errors.attach);
+        return null;
+      }
+      S.uploading = true;
+      renderRunState();
+      try {
+        const stored = await uploads.put(
+          design.thread_id,
+          pending.map((item) => item.file),
+        );
+        if (!Array.isArray(stored) || stored.length !== pending.length)
+          throw new Error("upload");
+        pending.forEach((item, i) => {
+          const { filename, size } = stored[i] ?? {};
+          if (typeof filename !== "string" || !Number.isInteger(size))
+            throw new Error("upload");
+          item.stored = { filename, size };
+        });
+      } catch {
+        if (!signal.aborted && S.design === design)
+          setNotice(designNotice, text.errors.attach);
+        return null;
+      } finally {
+        S.uploading = false;
+        renderRunState();
+      }
+    }
+    return attached.map((item) => item.stored);
+  }
+
+  /** The open design's step limit as the bar shows it: its own, else the default. */
+  function renderSteps() {
+    const bounds = S.steps;
+    const steps = Number.isInteger(S.design?.steps)
+      ? S.design.steps
+      : bounds.default;
+    designSteps.min = String(bounds.min);
+    designSteps.max = String(bounds.max);
+    designSteps.value = String(steps);
+    designSteps.removeAttribute("aria-invalid");
+    designStepsField.title = text.stepsHelp(turnsFor(steps));
+  }
+
+  async function saveSteps() {
+    const design = S.design;
+    if (!design) return;
+    const steps = stepsFrom(designSteps.value, S.steps);
+    if (steps === null) {
+      designSteps.setAttribute("aria-invalid", "true");
+      setNotice(designNotice, text.stepsInvalid(S.steps.min, S.steps.max));
+      return;
+    }
+    const current = Number.isInteger(design.steps)
+      ? design.steps
+      : S.steps.default;
+    if (steps === current) {
+      renderSteps();
+      return;
+    }
+    designSteps.disabled = true;
+    try {
+      const saved = await call("set_steps", {
+        design_id: design.id,
+        steps: steps === S.steps.default ? null : steps,
+      });
+      if (S.design !== design) return;
+      if (saved?.design) S.design = { ...design, steps: saved.design.steps };
+      setNotice(designNotice, null);
+    } catch (error) {
+      if (S.design === design) failNotice(designNotice, error);
+    } finally {
+      designSteps.disabled = false;
+      if (S.design === design) renderSteps();
     }
   }
 
@@ -2508,10 +2825,15 @@ export function mountPage(root, context) {
 
   function renderRunState() {
     const running = !!S.run;
-    sendButton.disabled = running || !S.design;
+    sendButton.disabled = running || S.uploading || !S.design;
     stopButton.hidden = !running;
-    promptBox.disabled = running;
-    runStatus.textContent = running ? text.working : "";
+    promptBox.disabled = running || S.uploading;
+    runStatus.textContent = S.uploading
+      ? text.uploading
+      : running
+        ? text.working
+        : "";
+    renderAttachments();
     renderUnreported();
   }
 
@@ -2990,6 +3312,8 @@ export function mountPage(root, context) {
     timers.clear();
     for (const url of downloads) URL.revokeObjectURL(url);
     downloads.clear();
+    for (const item of S.attachments) URL.revokeObjectURL(item.url);
+    S.attachments = [];
     if (messagesFrame) cancelAnimationFrame(messagesFrame);
     widthObserver.disconnect();
     viewer?.dispose();

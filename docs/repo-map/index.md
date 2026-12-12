@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-11, level 1, "Model audit 2026-12-11: GPT-6.3 Astra, MiniMax M4, GLM-5.4 and Gemini 4 Neon roll in; 29 more sourced context windows"
+Synced by change cycle: 2026-12-12, level 1, "CAD designs: attach a sketch or photo, and a step limit per design (extension API 0.2.19)"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

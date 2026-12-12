@@ -13,8 +13,12 @@ A design run names the design folder as one the page shows the user itself
 (``SURFACE_PRESENTED_PATHS_CONTEXT_KEY``, API 0.2.17), so the host does not
 fail a run that rendered a version without calling ``present_files``, and
 ``run_status`` passes on why a failed run failed (``AgentRun.error``). It asks
-for the chat's step budget (``DESIGN_RUN_STEPS``, API 0.2.18), which the host
-clamps as it clamps a chat run's.
+for the chat's step budget (``DESIGN_RUN_STEPS``, API 0.2.18), or the step
+limit its owner chose (``design_steps``), which the host clamps as it clamps a
+chat run's; the page offers limits up to that ceiling
+(``HostPolicySnapshot.max_recursion_limit``, API 0.2.19). A message may carry
+images the page stored in the thread's uploads (``threadUploads``): they ride
+the message as the chat's attachments do, ``additional_kwargs.files``.
 
 The conversation comes from the thread's durable message feed
 (``AgentRuns.list_messages``, API 0.2.16), page by page, never from the
@@ -39,8 +43,8 @@ from deerflow_extension_api import PLUGIN_OPTIONS_CONTEXT_KEY, SURFACE_PRESENTED
 
 from .constants import CHOICE_KEYS, FOLDER, ID, LANGUAGES, NAMESPACE, OPENSCAD, RUN_ID
 from .export import build_record, check_options, image_refs, needed_bodies
-from .notes import VIEWING_SUFFIX
-from .store import Conflict, NotFound, Store, clean_title, new_id, now
+from .notes import ATTACHED_SUFFIX, VIEWING_SUFFIX
+from .store import MAX_STEPS, Conflict, NotFound, Store, clean_title, new_id, now
 from .traces import Traces
 
 ACTIVE = frozenset({"pending", "running"})
@@ -50,6 +54,17 @@ STREAM_MODE = ["values", "messages-tuple"]
 #: in the chat (backend/tests/test_bundled_cad_design_extension.py ties the two).
 #: The host clamps it to its max_recursion_limit; Double Plus Ultracode has no limit.
 DESIGN_RUN_STEPS = 1000
+#: The smallest step limit a design may choose: one model turn with its tool calls
+#: passes through 16 or 17 steps, so fewer could not finish a single turn.
+MIN_DESIGN_STEPS = 20
+#: Images a message may carry, as the page stores them in the thread's uploads.
+MAX_ATTACHMENTS = 4
+#: view_image's own limit, so an attachment the model is told to look at can be seen.
+MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+#: The types view_image reads.
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+#: A plain file name as the host stores uploads: no folder, backslash or control character.
+ATTACHMENT_NAME = re.compile(r"[^/\\\x00-\x1f\x7f]{1,255}")
 MAX_PROMPT_CHARS = 8000
 #: The most messages one page of the conversation asks the host for (its own bound), and
 #: the default. The whole history is never capped: the page asks for older pages.
@@ -240,9 +255,14 @@ class HostSandbox:
 
     def __init__(self) -> None:
         self.container = False
+        #: The host's run step ceiling (``max_recursion_limit``), or None before API 0.2.19.
+        self.max_steps: int | None = None
 
     async def start(self, deps: Any) -> None:
-        self.container = getattr(getattr(deps, "policy", None), "sandbox_container", False) is True
+        policy = getattr(deps, "policy", None)
+        self.container = getattr(policy, "sandbox_container", False) is True
+        ceiling = getattr(policy, "max_recursion_limit", None)
+        self.max_steps = ceiling if type(ceiling) is int and ceiling > 0 else None
 
     async def stop(self) -> None:
         return None
@@ -278,6 +298,30 @@ def _optional_int(payload: Mapping[str, Any], key: str, low: int, high: int, def
     if type(value) is not int or not low <= value <= high:
         raise ValueError(f"{key} must be a whole number from {low} to {high}")
     return value
+
+
+def _attachments(value: Any) -> list[dict[str, Any]]:
+    """The images a message carries, ``[{filename, size}]``, as the host stored them in uploads.
+
+    Each name is the plain name the upload returned, with an image type view_image
+    reads; the uploads middleware checks again that the file exists.
+    """
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > MAX_ATTACHMENTS:
+        raise ValueError(f"files must be a list of at most {MAX_ATTACHMENTS} images")
+    files = []
+    for item in value:
+        name = item.get("filename") if isinstance(item, Mapping) else None
+        size = item.get("size") if isinstance(item, Mapping) else None
+        if not isinstance(name, str) or not ATTACHMENT_NAME.fullmatch(name) or name.strip(" .") == "" or not name.lower().endswith(IMAGE_SUFFIXES):
+            raise ValueError("each file needs the plain name of an uploaded png, jpg, webp or gif image")
+        if type(size) is not int or not 0 < size <= MAX_ATTACHMENT_BYTES:
+            raise ValueError(f"each file needs its size in bytes, at most {MAX_ATTACHMENT_BYTES}")
+        if any(seen["filename"] == name for seen in files):
+            raise ValueError("each file may be attached once")
+        files.append({"filename": name, "size": size})
+    return files
 
 
 def _cursor(value: Any) -> int | None:
@@ -324,6 +368,15 @@ def summarize_args(args: Any) -> str:
 _ROLES = {"human": "user", "user": "user", "ai": "assistant", "assistant": "assistant", "tool": "tool"}
 
 
+_ATTACHED_HEAD, _ATTACHED_TAIL = ATTACHED_SUFFIX.split("{names}")
+
+
+def _without_attached_note(text: str) -> str:
+    """The user's own words: the note ``prompt`` adds for attached images is the model's, and the page shows the names instead."""
+    at = text.rfind(_ATTACHED_HEAD)
+    return text[:at] if at >= 0 and text.endswith(_ATTACHED_TAIL) else text
+
+
 def _entry(message: Mapping[str, Any]) -> dict[str, Any] | None:
     """One message as the page shows it, or None when the chat hides it.
 
@@ -335,6 +388,8 @@ def _entry(message: Mapping[str, Any]) -> dict[str, Any] | None:
     if role is None or (isinstance(extra, Mapping) and extra.get("hide_from_ui")):
         return None
     text = _text(message.get("content"))
+    if role == "user":
+        text = _without_attached_note(text)
     limit = MAX_TOOL_CHARS if role == "tool" else MAX_MESSAGE_CHARS
     entry: dict[str, Any] = {"id": str(message.get("id") or ""), "seq": None, "run_id": None, "role": role, "text": _cut(text, limit), "truncated": len(text) > limit, "tool_calls": []}
     if role == "assistant" and isinstance(message.get("tool_calls"), list):
@@ -342,6 +397,10 @@ def _entry(message: Mapping[str, Any]) -> dict[str, Any] | None:
     if role == "tool":
         entry["tool_name"] = str(message.get("name") or "")
         entry["tool_call_id"] = str(message.get("tool_call_id") or "")
+    if role == "user" and isinstance(extra, Mapping) and isinstance(extra.get("files"), list):
+        names = [str(item["filename"])[:255] for item in extra["files"] if isinstance(item, Mapping) and isinstance(item.get("filename"), str)]
+        if names:
+            entry["files"] = names[: MAX_ATTACHMENTS * 4]
     return entry
 
 
@@ -414,12 +473,28 @@ class Designs:
             raise ValueError("trash must be boolean")
         designs = await self._call(self.store.list_designs, self._owner(context), trash=trash)
         # thread_id lets the page list each design's outputs for its thumbnail; language labels its card.
-        return {"designs": [{key: d[key] for key in ("id", "title", "thread_id", "updated_at", "deleted_at", "language")} for d in designs], "container": self.sandbox.container}
+        return {"designs": [{key: d[key] for key in ("id", "title", "thread_id", "updated_at", "deleted_at", "language")} for d in designs], "container": self.sandbox.container, **self._step_bounds()}
+
+    def _step_bounds(self) -> dict[str, int]:
+        """What the page offers for a step limit: the default, and the range the host honours."""
+        ceiling = self.sandbox.max_steps or MAX_STEPS
+        return {"default_steps": min(DESIGN_RUN_STEPS, ceiling), "min_steps": min(MIN_DESIGN_STEPS, ceiling), "max_steps": ceiling}
+
+    def _steps(self, value: Any) -> int | None:
+        """A step limit the owner chose, inside what the host honours; None keeps the default."""
+        if value is None:
+            return None
+        bounds = self._step_bounds()
+        if type(value) is not int or not bounds["min_steps"] <= value <= bounds["max_steps"]:
+            raise ValueError(f"steps must be a whole number from {bounds['min_steps']} to {bounds['max_steps']}")
+        return value
 
     async def create_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         """Create a design in ``language`` (default OpenSCAD), fixed for its life.
 
-        It starts from ``choice`` (the page's last pick), else the owner's most recent one.
+        It starts from ``choice`` (the page's last pick), else the owner's most
+        recent one. ``steps`` is the step limit of its runs, which ``set_steps``
+        changes later; None keeps the default.
         """
         owner = self._owner(context)
         title = clean_title(payload.get("title"))
@@ -427,12 +502,13 @@ class Designs:
         language = payload.get("language", OPENSCAD)
         if language not in LANGUAGES:
             raise ValueError(f"language must be one of {', '.join(LANGUAGES)}")
+        steps = self._steps(payload.get("steps"))
         runs = self._runs(context)
         design_id = new_id()
         # Hidden from the chat lists (deerflow_listed); still reachable by URL.
         thread_id = await runs.create_thread(metadata={"cad_design_id": design_id, "deerflow_listed": False})
         try:
-            design = await self._call(self.store.create_design, owner, design_id, title, thread_id, choice=choice, language=language)
+            design = await self._call(self.store.create_design, owner, design_id, title, thread_id, choice=choice, language=language, steps=steps)
         except BaseException:
             # A refused row (the per-owner cap) would orphan the thread: it is unlisted
             # and only purge_design, which needs the row, ever deletes it.
@@ -450,6 +526,8 @@ class Designs:
         what it was created with), for the page's controls; ``detailed`` is
         whether its detailed log is on, and ``log_full`` whether that log has
         reached its size limit, so new calls are no longer stored.
+        ``default_steps``, ``min_steps`` and ``max_steps`` bound the design's
+        step limit (``design.steps``, None for the default).
         ``last_run`` is the last run a prompt started, ``{id, started_at}``, or
         None: it outlives the run, so after a reload or a reopen the page can
         still tell whether that run left a version folder.
@@ -461,12 +539,20 @@ class Designs:
         last_run = await self._call(self.store.last_run, owner, design_id)
         detailed = await self._call(self.traces.detailed, design_id)
         full = await self._call(self.traces.full, design_id) if detailed else False
-        return {"design": design, "folder": FOLDER, "container": self.sandbox.container, "choice": choice, "last_run": last_run, "detailed": detailed, "log_full": bool(full)}
+        return {"design": design, "folder": FOLDER, "container": self.sandbox.container, "choice": choice, "last_run": last_run, "detailed": detailed, "log_full": bool(full), **self._step_bounds()}
 
     async def rename_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         if not isinstance(payload.get("title"), str):
             raise ValueError("title must be text")
         return {"design": await self._call(self.store.rename, self._owner(context), _id(payload, "design_id"), clean_title(payload["title"]))}
+
+    async def set_steps(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        """Change the design's step limit for its next runs; ``steps`` None returns it to the default."""
+        owner = self._owner(context)
+        design_id = _id(payload, "design_id")
+        if "steps" not in payload:
+            raise ValueError("steps is required (null for the default)")
+        return {"design": await self._call(self.store.set_steps, owner, design_id, self._steps(payload["steps"]))}
 
     async def delete_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         return {"design": await self._call(self.store.delete, self._owner(context), _id(payload, "design_id"))}
@@ -509,6 +595,10 @@ class Designs:
         host without composer controls) leaves the record alone, and a refused
         start records nothing. A design with its detailed log on gets
         ``detail`` in its run option; the store says so, never the page.
+        ``files`` names images the page stored in the thread's uploads first
+        (``_attachments``); the message carries them as the chat's does, and one
+        line asks the model to look at them. The run asks for the design's step
+        limit, else ``DESIGN_RUN_STEPS``.
         The run becomes the design's ``last_run``, started at a time read
         before the host admitted it, so it is never later than the run's first
         file.
@@ -518,23 +608,29 @@ class Designs:
         text = payload.get("text")
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_PROMPT_CHARS:
             raise ValueError(f"text must be 1 to {MAX_PROMPT_CHARS} characters")
+        files = _attachments(payload.get("files"))
         viewing, newest = _version(payload, "viewing"), _version(payload, "newest")
         if viewing is not None and newest is not None and viewing > newest:
             raise ValueError("viewing must not be newer than newest")
         if viewing is not None and (newest is None or viewing < newest):
             text += VIEWING_SUFFIX.format(seq=viewing, folder=FOLDER)
+        if files:
+            text += ATTACHED_SUFFIX.format(names=", ".join(item["filename"] for item in files))
         raw_context = payload.get("context")
         design_run_context(raw_context, design_id)  # a bad context is refused before any store read
         design = await self._call(self.store.get_design, owner, design_id)
         detailed = await self._call(self.traces.detailed, design_id)
         run_context = design_run_context(raw_context, design_id, detail=detailed)
+        message: dict[str, Any] = {"role": "user", "content": text}
+        if files:
+            message["additional_kwargs"] = {"files": files}
         started_at = now()
         run = await self._runs(context).start(
             thread_id=design["thread_id"],
-            input={"messages": [{"role": "user", "content": text}]},
+            input={"messages": [message]},
             context=run_context,
             stream_mode=list(STREAM_MODE),
-            recursion_limit=DESIGN_RUN_STEPS,
+            recursion_limit=design.get("steps") or DESIGN_RUN_STEPS,
         )
         choice = design_choice(run_context) if raw_context is not None else None
         await self._call(self.store.set_run, owner, design_id, run.run_id, choice=choice, started_at=started_at)
@@ -700,6 +796,7 @@ ACTIONS = (
     "create_design",
     "get_design",
     "rename_design",
+    "set_steps",
     "delete_design",
     "restore_design",
     "purge_design",

@@ -252,6 +252,61 @@ test("thread file reads carry the page signal and stop with the page", async () 
   expect(files.read).toHaveBeenCalledTimes(1);
 });
 
+test("thread uploads carry the page signal, copy the list and stop with the page", async () => {
+  const seen: { signal: AbortSignal; files: File[] }[] = [];
+  const uploads = {
+    put: rs.fn(async (_t: string, files: File[], signal: AbortSignal) => {
+      seen.push({ signal, files });
+      return files.map((file) => ({
+        filename: file.name,
+        size: file.size,
+        virtual_path: `/mnt/user-data/uploads/${file.name}`,
+      }));
+    }),
+  };
+  let later!: NonNullable<
+    Parameters<Parameters<typeof mountSurface>[1]["mount"]>[1]["threadUploads"]
+  >;
+  const cleanup = mountSurface(
+    document.createElement("div"),
+    {
+      id: "designs",
+      slot: "page",
+      title: "Designs",
+      mount(_root, context) {
+        later = context.threadUploads!;
+        return { dispose: rs.fn() };
+      },
+    },
+    {
+      namespace: "cad-design",
+      locale: "en",
+      settings: {},
+      callBackend: rs.fn(),
+      threadUploads: uploads,
+    },
+    rs.fn(),
+  );
+  const sketch = new File(["png"], "sketch.png", { type: "image/png" });
+  const list = [sketch];
+  expect(await later.put("t", list)).toEqual([
+    {
+      filename: "sketch.png",
+      size: 3,
+      virtual_path: "/mnt/user-data/uploads/sketch.png",
+    },
+  ]);
+  expect(seen[0]?.files).not.toBe(list);
+  await expect(later.put("t", [])).rejects.toThrow(TypeError);
+  await expect(
+    later.put("t", ["not a file"] as unknown as File[]),
+  ).rejects.toThrow(TypeError);
+  cleanup();
+  expect(seen[0]?.signal.aborted).toBe(true);
+  await expect(later.put("t", [sketch])).rejects.toThrow();
+  expect(uploads.put).toHaveBeenCalledTimes(1);
+});
+
 test("composer controls end with the page and contain the page's callback", () => {
   const disposed: string[] = [];
   const forwarded: unknown[] = [];

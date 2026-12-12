@@ -12,6 +12,7 @@ import {
   readThreadOutput,
   requestExtensionRoute,
   threadOutputURL,
+  uploadThreadFiles,
 } from "@/core/extensions/services";
 import type { AgentThread } from "@/core/threads/types";
 
@@ -415,6 +416,58 @@ test("thread files accept only paths under the outputs folder and a plain thread
     listThreadOutputs("thread", OUT, AbortSignal.abort()),
   ).rejects.toThrow();
   expect(request).not.toHaveBeenCalled();
+});
+
+test("thread uploads post to the owner-checked upload route and return only stored names", async () => {
+  const signal = new AbortController().signal;
+  request.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      success: true,
+      message: "",
+      skipped_files: [],
+      files: [
+        {
+          filename: "sketch (1).png",
+          size: 3,
+          path: "/host/uploads/sketch (1).png",
+          virtual_path: "/mnt/user-data/uploads/sketch (1).png",
+          artifact_url: "/api/threads/t-1/artifacts/x",
+        },
+      ],
+    }),
+  });
+  const sketch = new File(["png"], "sketch.png", { type: "image/png" });
+  expect(await uploadThreadFiles("t-1", [sketch], signal)).toEqual([
+    {
+      filename: "sketch (1).png",
+      size: 3,
+      virtual_path: "/mnt/user-data/uploads/sketch (1).png",
+    },
+  ]);
+  const [url, init] = request.mock.calls[0]!;
+  expect(url).toBe("/api/threads/t-1/uploads");
+  expect(init.method).toBe("POST");
+  expect(init.signal).toBe(signal);
+  expect((init.body as FormData).getAll("files")).toHaveLength(1);
+
+  request.mockResolvedValueOnce({
+    ok: false,
+    status: 413,
+    json: async () => ({ detail: "Too many files: maximum is 10" }),
+  });
+  await expect(uploadThreadFiles("t-1", [sketch], signal)).rejects.toThrow(
+    "Too many files",
+  );
+  await expect(uploadThreadFiles("../t", [sketch], signal)).rejects.toThrow(
+    "thread identifier",
+  );
+  const aborted = new AbortController();
+  aborted.abort();
+  await expect(
+    uploadThreadFiles("t-1", [sketch], aborted.signal),
+  ).rejects.toThrow();
+  expect(request).toHaveBeenCalledTimes(2);
 });
 
 test("thread file URLs encode each path segment for the artifact route", () => {

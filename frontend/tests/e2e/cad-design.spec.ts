@@ -238,6 +238,130 @@ test("a prompt streams the run and the preview shows the new version's bodies, v
   ).toBeVisible();
 });
 
+test("New design takes a step limit within the host's ceiling, and the design's bar changes it", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  backend.maxSteps = 5000;
+  await page.goto(pageURL);
+
+  await page.getByRole("button", { name: "New design" }).click();
+  const newSteps = picker(page).getByRole("spinbutton", { name: "Step limit" });
+  await expect(newSteps).toHaveValue("1000");
+  await expect(
+    picker(page).getByText(/^About 60 model turns per message\./),
+  ).toBeVisible();
+  await newSteps.fill("6000");
+  await expect(
+    picker(page).getByText("The step limit is a whole number from 20 to 5000."),
+  ).toBeVisible();
+  // An out-of-range limit creates nothing.
+  await picker(page)
+    .getByRole("button", { name: /^OpenSCAD / })
+    .click();
+  expect(backend.calledWith("create_design")).toHaveLength(0);
+  await newSteps.fill("4000");
+  await expect(picker(page).getByText(/^About 242 model turns/)).toBeVisible();
+  await picker(page)
+    .getByRole("button", { name: /^OpenSCAD / })
+    .click();
+  expect(backend.calledWith("create_design")[0]!.payload).toMatchObject({
+    language: "openscad",
+    steps: 4000,
+  });
+
+  // The design's bar shows its limit and saves a change for its next runs.
+  const barSteps = page
+    .locator("header.bar")
+    .getByRole("spinbutton", { name: "Step limit" });
+  await expect(barSteps).toHaveValue("4000");
+  await barSteps.fill("300");
+  await barSteps.press("Enter");
+  await expect
+    .poll(() => backend.calledWith("set_steps").map((c) => c.payload.steps))
+    .toEqual([300]);
+  // The default is not stored: the design follows the server's default again.
+  await barSteps.fill("1000");
+  await barSteps.press("Enter");
+  await expect
+    .poll(() => backend.calledWith("set_steps").map((c) => c.payload.steps))
+    .toEqual([300, null]);
+});
+
+/** A 1 × 1 PNG: decodable, small, and of a type view_image reads, so it is sent as it is. */
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+test("an attached sketch is stored in the design's uploads and named in its message", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  backend.render = false;
+  await page.goto(pageURL);
+  await newDesign(page);
+  const design = [...backend.designs.values()][0]!;
+
+  const fileInput = page.locator('form.composer input[type="file"]');
+  await expect(
+    page.getByRole("button", { name: "Attach image", exact: true }),
+  ).toBeVisible();
+  await fileInput.setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("x"),
+  });
+  await expect(
+    page.getByText("Only images can be attached, up to 4 per message."),
+  ).toBeVisible();
+  await fileInput.setInputFiles({
+    name: "sketch.png",
+    mimeType: "image/png",
+    buffer: PNG,
+  });
+  const attached = page.getByRole("list", { name: "Attached images" });
+  await expect(attached.getByText("sketch.png")).toBeVisible();
+  await expect(
+    attached.getByRole("button", { name: "Remove sketch.png" }),
+  ).toBeVisible();
+  expect(backend.uploads).toEqual([]);
+
+  await prompt(page).fill("Model this bracket");
+  await send(page);
+  await expect.poll(() => backend.calledWith("prompt").length).toBe(1);
+  expect(backend.uploads).toEqual([
+    {
+      thread: design.thread_id,
+      filename: "sketch.png",
+      type: "image/png",
+      size: PNG.length,
+    },
+  ]);
+  expect(backend.calledWith("prompt")[0]!.payload).toMatchObject({
+    text: "Model this bracket",
+    files: [{ filename: "sketch.png", size: PNG.length }],
+  });
+  await expect(attached).toBeHidden();
+  await expect(prompt(page)).toBeEnabled();
+  await expect(
+    page.locator(".msg.user .chip").getByText("📎 sketch.png"),
+  ).toBeVisible();
+
+  // An image alone is a message too; a taken name is stored under the host's new one.
+  await fileInput.setInputFiles({
+    name: "sketch.png",
+    mimeType: "image/png",
+    buffer: PNG,
+  });
+  await send(page);
+  await expect.poll(() => backend.calledWith("prompt").length).toBe(2);
+  expect(backend.calledWith("prompt")[1]!.payload).toMatchObject({
+    text: "Design from the attached image.",
+    files: [{ filename: "sketch (1).png", size: PNG.length }],
+  });
+});
+
 test("New design asks for the language, and each card, Library row and the design's bar label it in its own colour", async ({
   page,
 }) => {
