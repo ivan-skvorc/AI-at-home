@@ -155,7 +155,7 @@ External: none
 Tests: backend/tests/test_thread_files_router.py, backend/tests/test_folder_ledger_middleware.py, backend/tests/test_folder_ledger_router.py, frontend/tests/unit/components/workspace/thread-files/thread-shared-folders.dom.test.tsx, frontend/tests/e2e/thread-files.spec.ts, frontend/tests/e2e/folder-ledger.spec.ts
 
 ### Upload files
-What: attach files to a message; PDF, DOCX, PPTX and XLSX uploads are converted to Markdown (pymupdf4llm) so the agent can read them.
+What: attach files to a message; PDF, DOCX, PPTX and XLSX uploads are converted to Markdown (pymupdf4llm) so the agent can read them. A plugin page stores files through the same route (threadUploads, write-only), as the CAD design page does for a sketch or photo.
 Entry points: composer attachment button, POST /api/threads/{thread_id}/uploads
 Files: backend/app/gateway/routers/uploads.py, backend/app/gateway/upload_ingestion.py, backend/packages/harness/deerflow/uploads/**, backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py, backend/packages/harness/deerflow/utils/file_conversion.py, frontend/src/core/uploads/**, frontend/src/components/workspace/input-attachment.tsx
 Data: thread uploads directory
