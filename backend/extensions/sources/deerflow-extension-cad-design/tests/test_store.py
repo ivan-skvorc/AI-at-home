@@ -15,8 +15,8 @@ def test_the_file_is_created_on_first_use_only(tmp_path):
     with sqlite3.connect(store.path) as db:
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         # Versions are the run's folders: a new file has no table for them. A design's run
-        # choice and last run sit in tables of their own, never in columns on designs.
-        assert [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["designs", "design_choices", "design_runs", "design_languages"]
+        # choice, last run, language and step limit sit in tables of their own, never in columns on designs.
+        assert [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["designs", "design_choices", "design_runs", "design_languages", "design_steps"]
 
 
 def test_a_relative_path_is_refused():
@@ -35,7 +35,7 @@ def test_designs_are_owner_scoped(store):
 
 def test_a_design_records_its_run(store):
     design = store.create_design("alice", "a" * 32, "One", "thread-1")
-    assert set(design) == {"id", "title", "thread_id", "run_id", "created_at", "updated_at", "deleted_at", "language"}
+    assert set(design) == {"id", "title", "thread_id", "run_id", "created_at", "updated_at", "deleted_at", "language", "steps"}
     store.set_run("alice", "a" * 32, "run-1")
     assert store.get_design("alice", "a" * 32)["run_id"] == "run-1"
     store.set_run("alice", "a" * 32, None)
@@ -148,9 +148,11 @@ def test_a_file_from_the_first_release_keeps_working_unchanged(tmp_path):
         ("index", "sqlite_autoindex_design_choices_1"),
         ("index", "sqlite_autoindex_design_languages_1"),
         ("index", "sqlite_autoindex_design_runs_1"),
+        ("index", "sqlite_autoindex_design_steps_1"),
         ("table", "design_choices"),
         ("table", "design_languages"),
         ("table", "design_runs"),
+        ("table", "design_steps"),
     ]
     assert store.last_run("alice", "b" * 32) is None
 
@@ -277,3 +279,31 @@ def test_a_design_keeps_the_language_it_was_created_in(tmp_path):
         # A value no release writes reads as OpenSCAD rather than failing the list.
         db.execute("UPDATE design_languages SET language='lisp'")
     assert store.get_design("alice", "b" * 32)["language"] == "openscad"
+
+
+def test_a_design_keeps_the_step_limit_its_owner_chose(store):
+    """design_steps: chosen at creation, changed or cleared later, gone with the design; no row reads as None."""
+    plain = store.create_design("alice", "a" * 32, "Plain", "thread-1")
+    assert plain["steps"] is None
+    long = store.create_design("alice", "b" * 32, "Gearbox", "thread-2", steps=4000)
+    assert long["steps"] == 4000
+    assert [d["steps"] for d in store.list_designs("alice")] == [4000, None]
+    stamp = long["updated_at"]
+    assert store.set_steps("alice", "b" * 32, 300)["steps"] == 300
+    assert store.get_design("alice", "b" * 32)["updated_at"] == stamp, "a setting is not work: the list order stays"
+    assert store.set_steps("alice", "b" * 32, None)["steps"] is None
+    for bad in (0, 100_001, True, 2.5, "500"):
+        with pytest.raises(ValueError):
+            store.set_steps("alice", "a" * 32, bad)
+        with pytest.raises(ValueError):
+            store.create_design("alice", "c" * 32, "Bad", "thread-3", steps=bad)
+    with pytest.raises(NotFound):
+        store.set_steps("bob", "a" * 32, 500)
+    store.set_steps("alice", "a" * 32, 500)
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE design_steps SET steps='lots' WHERE design_id=?", ("a" * 32,))
+    assert store.get_design("alice", "a" * 32)["steps"] is None, "a malformed row reads as the default, never as an error"
+    store.delete("alice", "a" * 32)
+    store.purge("alice", "a" * 32)
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT count(*) FROM design_steps WHERE design_id=?", ("a" * 32,)).fetchone()[0] == 0

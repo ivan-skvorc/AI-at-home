@@ -51,3 +51,10 @@ def test_the_sandbox_flag_does_not_disturb_the_limits():
     assert (policy.token_budget_enabled, policy.max_input_tokens, policy.max_output_tokens, policy.max_total_tokens) == (True, 10, 20, 30)
     assert (policy.budget_warn_fraction, policy.budget_hard_fraction, policy.max_subagents_per_run) == (0.5, 0.9, 4)
     assert policy.sandbox_container is True
+
+
+def test_the_step_ceiling_is_projected_only_as_a_positive_int():
+    """API 0.2.19: a page offers step limits up to the ceiling the Gateway clamps every run to."""
+    assert project_host_policy(SimpleNamespace(max_recursion_limit=1000)).max_recursion_limit == 1000
+    for missing in (SimpleNamespace(), SimpleNamespace(max_recursion_limit=True), SimpleNamespace(max_recursion_limit=0), SimpleNamespace(max_recursion_limit="1000")):
+        assert project_host_policy(missing).max_recursion_limit is None

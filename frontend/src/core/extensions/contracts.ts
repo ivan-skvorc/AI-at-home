@@ -54,6 +54,26 @@ export type SurfaceThreadFiles = {
     options?: { download?: boolean },
   ) => string;
 };
+/** One file the host stored in a thread's uploads. */
+export type SurfaceThreadUpload = {
+  /** The stored name; the host renames a file whose name is taken. */
+  filename: string;
+  size: number;
+  /** `/mnt/user-data/uploads/` then `filename`, as the agent sees it. */
+  virtual_path: string;
+};
+/**
+ * Write-only access to a thread's `/mnt/user-data/uploads/` through the chat
+ * composer's owner-checked upload route, with the same limits and conversion.
+ */
+export type SurfaceThreadUploads = {
+  /** Store the files in one request; rejects with the host's message on failure. */
+  put: (
+    threadId: string,
+    files: File[],
+    options?: { signal?: AbortSignal },
+  ) => Promise<SurfaceThreadUpload[]>;
+};
 /** The modes the composer's dropdown offers; Democracy is launched from its own dialog. */
 export type SurfaceComposerMode =
   | "flash"
@@ -171,6 +191,8 @@ export type SurfaceContext = {
   ) => AsyncIterable<RunStreamEvent>;
   /** A thread's output files; only paths under /mnt/user-data/outputs/. Older hosts omit it. */
   threadFiles?: SurfaceThreadFiles;
+  /** Store files in a thread's uploads, as the chat composer does. Older hosts omit it. */
+  threadUploads?: SurfaceThreadUploads;
   /** The host's current model list, read live; empty while it is still loading. */
   models?: SurfaceModels;
   /** The chat composer's run controls for a plugin element. Older hosts omit it. */

@@ -48,6 +48,11 @@ a{color:var(--primary)}
 .picker .choice{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;max-width:340px;padding:8px 10px}
 .picker .choice .help{font-size:12px;color:var(--muted-foreground);white-space:normal}
 .picker .label{align-self:center}
+.steps{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted-foreground)}
+.steps input{width:7em}
+.picker .steps{flex-wrap:wrap;max-width:340px}
+.picker .steps .help{flex-basis:100%}
+.steps input[aria-invalid=true]{border-color:var(--destructive,#c00)}
 .card .actions{display:flex;gap:6px;flex-wrap:wrap}
 /* The list thumbnail shows the top-left quarter of the newest shaded render:
    cadkit.py _shaded draws iso, front, right and top on a 2x2 grid of a
@@ -99,6 +104,10 @@ a{color:var(--primary)}
 .composer textarea{width:100%;min-height:64px;max-height:40vh;resize:vertical}
 .composer .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .composer .run-controls{display:flex;align-items:center;min-width:0;flex:0 1 auto}
+.attachments{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0}
+.attachment{display:flex;align-items:center;gap:6px;max-width:100%;border:1px solid var(--border);border-radius:6px;padding:2px 4px;font-size:12px}
+.attachment img{width:32px;height:32px;object-fit:cover;border-radius:4px}
+.attachment .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:16em}
 .divider{cursor:col-resize;background:transparent;border:0;border-radius:0;padding:0;min-height:0}
 .divider:hover,.divider:focus-visible{background:var(--border)}
 .work{min-width:0;min-height:0;display:flex;flex-direction:column}

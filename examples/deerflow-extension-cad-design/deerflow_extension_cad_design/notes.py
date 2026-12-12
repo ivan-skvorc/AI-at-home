@@ -78,3 +78,8 @@ DETAIL_NOTE = (
 
 #: Appended to the user's message when the page shows an older version than the newest.
 VIEWING_SUFFIX = "\n\n[Designs page: the user is looking at v{seq} ({folder}/v{seq}), not the newest version.]"
+
+#: Appended to the user's message when it carries attached images; the uploads middleware lists
+#: them for the model, and only a model with vision has ``view_image``. Messages without
+#: attachments are sent as they were, so they cost nothing.
+ATTACHED_SUFFIX = "\n\n[Designs page: the user attached {names} in /mnt/user-data/uploads/. Look at each with view_image before you design from it; if you cannot view images, say so and ask the user to describe them.]"

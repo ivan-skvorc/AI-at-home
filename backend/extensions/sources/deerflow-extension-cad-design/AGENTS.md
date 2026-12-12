@@ -59,6 +59,8 @@ cd ../frontend && pnpm exec playwright test cad-design
 - **The page reads files only through `context.threadFiles`**, under
   `/mnt/user-data/outputs/`, and parses meshes only through cad-preview's capped
   parsers: every file in a version folder is model-written, untrusted input.
+  It writes only the user's attached images, through `context.threadUploads`,
+  which cannot read uploads back.
 - **The built bundle is committed.** After any edit under `ui/`, run
   `node build.mjs` and commit `static/dist/` with `ui_manifest.json`, then copy
   the package over `backend/extensions/sources/deerflow-extension-cad-design`

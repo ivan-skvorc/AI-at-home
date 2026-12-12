@@ -7,6 +7,7 @@ import { fetchThreadFiles } from "@/core/thread-files/api";
 import { formatThreadAsJSON } from "@/core/threads/export";
 import type { AgentThreadState } from "@/core/threads/types";
 import { pathOfThread } from "@/core/threads/utils";
+import { uploadFiles } from "@/core/uploads/api";
 
 import type {
   ConversationActionContext,
@@ -16,6 +17,7 @@ import type {
   RunStreamEvent,
   SurfaceModels,
   SurfaceThreadFileEntry,
+  SurfaceThreadUpload,
 } from "./contracts";
 
 /** Same Gateway and CSRF transport as host calls; never replay an HTTP mutation. */
@@ -168,8 +170,8 @@ export class ThreadFileError extends Error {
 /**
  * Refuse anything but a plain virtual path at or under the outputs root: no
  * `.`, `..` or empty segment, no backslash or control character. The routes
- * confine paths again; this keeps a page from asking for uploads, the
- * workspace or another route at all.
+ * confine paths again; this keeps a page from reading uploads, the workspace
+ * or another route at all. Pages store uploads only through `uploadThreadFiles`.
  */
 function checkThreadFile(threadId: string, virtualPath: string) {
   if (!RUN_REFERENCE.test(threadId))
@@ -284,6 +286,28 @@ export function threadOutputURL(
 ) {
   checkThreadFile(threadId, virtualPath);
   return urlOfArtifact({ filepath: virtualPath, threadId, download });
+}
+
+/**
+ * Store files in a thread's uploads through the chat composer's route, which
+ * checks ownership, the upload limits and each name. Write-only: a page gets
+ * back the stored names, never a way to read the folder.
+ */
+export async function uploadThreadFiles(
+  threadId: string,
+  files: File[],
+  signal: AbortSignal,
+): Promise<SurfaceThreadUpload[]> {
+  signal.throwIfAborted();
+  if (!RUN_REFERENCE.test(threadId))
+    throw new Error("Expected a thread identifier");
+  const result = await uploadFiles(threadId, files, signal);
+  signal.throwIfAborted();
+  return result.files.map(({ filename, size, virtual_path }) => ({
+    filename,
+    size,
+    virtual_path,
+  }));
 }
 
 async function* parseServerSentEvents(

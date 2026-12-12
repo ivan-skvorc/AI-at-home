@@ -69,3 +69,37 @@ export function recordsNoReasoning(runContext) {
   if (runContext === null || typeof runContext !== "object") return false;
   return runContext.mode === "flash" || runContext.thinking_enabled === false;
 }
+
+/**
+ * One model turn with its tool calls passes through 16 or 17 of the agent's
+ * steps (docs/guide/cad-design.md, counted on the stock agent), so a step
+ * limit is shown as about this many turns.
+ */
+export const STEPS_PER_TURN = 16.5;
+
+/**
+ * The step range the server offers (`default_steps`, `min_steps`,
+ * `max_steps` from list_designs or get_design), with the backend's own
+ * defaults when a field is missing or malformed.
+ */
+export function stepBounds(loaded) {
+  const whole = (value, fallback) =>
+    Number.isInteger(value) && value > 0 ? value : fallback;
+  const max = whole(loaded?.max_steps, 100000);
+  const min = Math.min(whole(loaded?.min_steps, 20), max);
+  const fallback = Math.min(Math.max(whole(loaded?.default_steps, 1000), min), max);
+  return { min, max, default: fallback };
+}
+
+/** A typed step limit inside `bounds`, or null when it is not a whole number in range. */
+export function stepsFrom(value, bounds) {
+  const raw = String(value ?? "").trim();
+  if (!/^\d{1,6}$/.test(raw)) return null;
+  const steps = Number(raw);
+  return steps >= bounds.min && steps <= bounds.max ? steps : null;
+}
+
+/** About how many model turns `steps` buys; at least 1. */
+export function turnsFor(steps) {
+  return Math.max(1, Math.floor(steps / STEPS_PER_TURN));
+}

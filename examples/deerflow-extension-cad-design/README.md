@@ -89,12 +89,23 @@ each version's bodies in 3D, its view images, its checks and its files.
   page's language, which says what the run rendered is kept only when it made
   a version (`ui/outcomes.js` `runEndedLines`). Reopening a design whose run
   already ended shows the banner, not this notice.
-- **The chat's step budget.** `prompt` asks for the 1000 steps the chat
-  asks for (`DESIGN_RUN_STEPS`, the frontend's `THREAD_RUN_RECURSION_LIMIT`;
-  extension API 0.2.18), not the host default of runs that ask for none
-  (`recursion_limit`, 250). The host clamps it to its `max_recursion_limit`
-  and lifts it for Double Plus Ultracode, as it does a chat run's, so a mode
-  gets as many steps here as in the chat.
+- **The chat's step budget, or the design's own.** `prompt` asks for the
+  1000 steps the chat asks for (`DESIGN_RUN_STEPS`, the frontend's
+  `THREAD_RUN_RECURSION_LIMIT`; extension API 0.2.18), not the host default of
+  runs that ask for none (`recursion_limit`, 250), unless the design has a
+  step limit of its own (`design_steps`), chosen on New design or with
+  `set_steps`, from 20 to the host's ceiling
+  (`HostPolicySnapshot.max_recursion_limit`, API 0.2.19; 100000 on an older
+  host). The host clamps it to its `max_recursion_limit` and lifts it for
+  Double Plus Ultracode, as it does a chat run's.
+- **Attached images.** The composer's Attach image, paste or drop stores up
+  to four images in the design thread's uploads (`context.threadUploads`, the
+  chat composer's upload route), redrawing one that is not PNG, JPEG, WebP or
+  GIF, over 4 MiB or longer than 2048 px as a JPEG (`ui/attach.js`). `prompt`
+  takes their stored `{filename, size}` as `files`, sends them in the
+  message's `additional_kwargs.files` as the chat does, and appends one line
+  asking the model to look at each with `view_image`; `messages` shows the
+  user's words without that line and the names as `files`.
 - **A render is delivered by the page.** Every design run names
   `/mnt/user-data/outputs/design` as a folder the page shows the user itself
   (extension API 0.2.17), so the host's delivery check, which fails a run that
@@ -213,15 +224,17 @@ each version's bodies in 3D, its view images, its checks and its files.
   because that thread is hidden from the chat lists.
 
 Backend actions: `list_designs` (each design's id, title, `thread_id` and
-times), `create_design` (optional `choice`), `get_design` (the design, the
+times, with the step range `default_steps`, `min_steps` and `max_steps`),
+`create_design` (optional `choice`, `language` and `steps`), `get_design` (the design, the
 fixed `folder`, the host's `container` flag, the design's `choice`, its
 `last_run` as `{id, started_at}` or null, kept after the run ends, and
 whether its log is `detailed`), `rename_design`, `delete_design`,
 `restore_design`, `purge_design` (the log too), `messages` (a page
 of the conversation, each tool call as its id, name and one bounded line of
 its arguments, with `has_more`, `next_before_seq` and `source`),
-`prompt` (a design run, which names the design folder as shown by the page
-and asks for the chat's step budget),
+`prompt` (a design run, which names the design folder as shown by the page,
+asks for the design's step budget and may carry attached images),
+`set_steps` (the design's step limit, null for the default),
 `run_status` (`status`, the host's `stop_reason` for a run it capped, the
 host's `error` for a failed run, cut at 2,000 characters, the run's
 `started_at` when it is the design's last run, and `log_full` once it

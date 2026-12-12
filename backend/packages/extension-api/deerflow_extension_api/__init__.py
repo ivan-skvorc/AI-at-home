@@ -116,7 +116,7 @@ from deerflow_extension_api.state import ExtensionData
 
 #: Contract version. Before 1.0, minors may break and patches are additive.
 #: From 1.0 on, bump the major for breaking changes.
-API_VERSION = "0.2.18"
+API_VERSION = "0.2.19"
 
 __all__ = [
     "AGENT_RUNS_CONTEXT_KEY",

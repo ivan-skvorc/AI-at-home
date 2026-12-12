@@ -135,6 +135,21 @@ const EN = {
   conversation: "Conversation",
   promptPlaceholder: "Describe the part, or the change you want…",
   send: "Send",
+  // The step limit of a design's runs, chosen on New design and changed in its bar.
+  steps: "Step limit",
+  stepsHelp: (turns) =>
+    `About ${turns} model turns per message. Double Plus Ultracode has no limit.`,
+  stepsInvalid: (min, max) =>
+    `The step limit is a whole number from ${min} to ${max}.`,
+  attach: "Attach image",
+  attachHelp: (most) =>
+    `Attach a sketch or photo, up to ${most} per message. You can also paste or drop one here.`,
+  attachments: "Attached images",
+  attached: (name) => `📎 ${name}`,
+  removeAttachment: (name) => `Remove ${name}`,
+  // Sent as the message when the user attaches an image and types nothing.
+  attachedOnly: "Design from the attached image.",
+  uploading: "Uploading…",
   stop: "Stop",
   you: "You",
   assistant: "Assistant",
@@ -246,6 +261,10 @@ const EN = {
   errors: {
     busy: "A run is active on this design. Wait for it or stop it.",
     action: "The request failed. Try again.",
+    attach: "The images could not be attached. Try again.",
+    attachRefused: (most) =>
+      `Only images can be attached, up to ${most} per message.`,
+    unreadable: (name) => `${name} could not be read as an image.`,
     webgl: "This browser could not start the 3D preview.",
     stream: "Lost the live stream; the result appears when the run ends.",
     history: "Some messages could not be loaded. Nothing shown was lost.",
@@ -360,6 +379,18 @@ const ZH = {
   conversation: "对话",
   promptPlaceholder: "描述零件，或你想做的修改…",
   send: "发送",
+  steps: "步数上限",
+  stepsHelp: (turns) =>
+    `每条消息约 ${turns} 轮模型调用。Double Plus Ultracode 没有上限。`,
+  stepsInvalid: (min, max) => `步数上限须为 ${min} 到 ${max} 之间的整数。`,
+  attach: "附加图片",
+  attachHelp: (most) =>
+    `附加草图或照片，每条消息最多 ${most} 张。也可以粘贴或拖放到这里。`,
+  attachments: "已附加的图片",
+  attached: (name) => `📎 ${name}`,
+  removeAttachment: (name) => `移除 ${name}`,
+  attachedOnly: "根据附加的图片设计。",
+  uploading: "上传中…",
   stop: "停止",
   you: "你",
   assistant: "助手",
@@ -454,6 +485,9 @@ const ZH = {
   errors: {
     busy: "此设计有正在进行的运行。请等待或停止它。",
     action: "请求失败，请重试。",
+    attach: "无法附加图片，请重试。",
+    attachRefused: (most) => `只能附加图片，每条消息最多 ${most} 张。`,
+    unreadable: (name) => `无法将 ${name} 读取为图片。`,
     webgl: "此浏览器无法启动 3D 预览。",
     stream: "实时流已断开；运行结束后会显示结果。",
     history: "部分消息无法加载。已显示的内容没有丢失。",
