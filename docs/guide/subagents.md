@@ -291,6 +291,26 @@ Native workers support per-subagent `thinking_enabled` and `reasoning_effort` th
 
 For example, independent read-only research can run concurrently when the wall-clock savings outweigh duplicated discovery and synthesis cost, while a repository refactor with shared files and sequential test feedback remains with the lead agent. When `max_concurrent_subagents` is `1`, parallel and multi-batch routing guidance is disabled; delegation remains available only for material specialist or context-isolation benefit.
 
+## How many run at once
+
+Two keys in `config.yaml` set the scale, and both are read when the Gateway
+starts:
+
+```yaml
+subagent_runtime:
+  max_running: 6         # helpers running at once, and the most `task` calls per response
+subagents:
+  max_total_per_run: 18  # delegations in one lead run (1-50)
+```
+
+The fork ships 6 and 18; upstream DeerFlow ships 3 and 6, which is also what an
+install without these keys gets, a Helm install included. An update raises only
+the stock values (3 and 6, or the key missing) and keeps the file's comments; a
+value you chose stays. On a local model the GPU gate still decides how many run
+together, and the spend caps still apply to each helper. The AIO sandbox needs
+`max_running + 1` shell sessions; its image has 10, and above 9 DeerFlow raises
+the container limit itself.
+
 ## Tool restrictions
 
 Subagent `tools` allowlists and `disallowed_tools` denylists apply to middleware-declared tools as well as inherited tools, even when global authorization is disabled. Denylists take precedence; an empty allowlist excludes all middleware declarations.

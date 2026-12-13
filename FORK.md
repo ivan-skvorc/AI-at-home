@@ -9250,3 +9250,53 @@ undoes the item 79 change named:
   reducer's `add_pages` item; `tool_error_handling_middleware.py` stamps the page
   and scrubs a returned one in both `stamp` closures. A sync that lists a page at
   its read breaks Claude's preserved thinking with no error.
+
+### 63. Ultra fan-out defaults: 6 helpers at once, 18 per run
+
+**What.** The shipped `config.example.yaml` sets `subagent_runtime.max_running: 6`
+(upstream 3) and `subagents.max_total_per_run: 18` (code default 6). The first is
+the process-wide slot count and also the most `task` calls the lead may start in
+one response; the second is the run's delegation total. A fresh install gets both
+from `make config`; an update gets them from config migration 83.
+
+**Why.** The owner asked (2026-12-13) for swarm-like parallelism when the agent
+programs in chat. Ultra already runs `task` calls in parallel, with the four kinds
+of §60; what stopped it was scale. Three slots and six delegations per run allow
+one batch of readers and one of coders, and nothing left for review. 18 is three
+full batches at 6: explore, build, review. Both stay inside the existing clamps (1
+to 64 at once, 1 to 50 per run), so no code changes, and the prompt still says to
+use the fewest subagents that do the job, so a simple turn costs the same.
+
+**Load-bearing:**
+
+- **The migration moves only stock values.** `raise_stock_subagent_fanout` in
+  `scripts/config_upgrade.py` raises `max_running` only from exactly 3 and the
+  per-run total only from exactly 6 or from absent. Any other value is the
+  user's and stays. It edits lines, not the parsed YAML, and on the stock layout
+  it uncomments the example's commented `# subagents:` chunk the way the new
+  example has it, so the upgrade adds no key and does not re-dump the file (which
+  would drop every comment). If its re-parse does not match the expected values,
+  it returns the file unchanged.
+- **The code constants stay upstream's.** `MAX_CONCURRENT_SUBAGENTS = 3` and
+  `DEFAULT_MAX_TOTAL_SUBAGENTS_PER_RUN = 6` are what an SDK
+  `create_deerflow_agent` caller and a Helm install get (the chart's config has
+  no subagent keys). Raising them would change upstream's tests and its SDK
+  contract for no gain on this install path.
+- **The AIO sandbox already has room.** It needs `max_running + 1` shell
+  sessions; its image ships 10, so 6 needs no change, and above 9 DeerFlow
+  raises the container limit itself (`backend/docs/CONFIGURATION.md`).
+- **A local model is not over-dispatched.** The GPU gate
+  (`local_model_capacity`, *Local Models Get the Parallelism the GPU Has* in the
+  README) still decides how many delegations to one Ollama model run together.
+  The spend caps (§10, §46) still apply to every child, so six at once spends
+  faster, not past the cap.
+
+**Not done.** Coders in git worktrees for Plus Ultracode (workspace copies are
+capped at 1,000 files and 64 MiB, so its children fail on a real repository) and
+a fan-out of design runs. Both need code, not defaults.
+
+**Pinned by** `TestRaiseStockSubagentFanout` in
+`backend/tests/test_config_upgrade_script.py`, inside the critical check *an
+existing install still starts*: the stock lines move and only they change, a
+chosen value stays, four other layouts get 18 without a re-dump, a CRLF file
+moves, and the shipped example holds 6 and 18 and is left alone by the migration.

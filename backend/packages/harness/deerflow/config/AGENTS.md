@@ -97,12 +97,15 @@ the key. CI runs `scripts/check_config_version.sh` on the chart.
 - **Run limits are read through their `effective_*` helpers**
   (`run_limit_overrides.py`, FORK.md §46). Settings → Run limits stores
   per-section replacements of `spend_budget`, `loop_detection`, `token_budget`,
-  `subagents.token_budget` and the `recursion_limit` default under `run_limits`
-  in `runtime_settings.json`, and a direct `app_config.<limit>` read silently
+  `subagents.token_budget`, `recursion_limit` and `max_recursion_limit`
+  under `run_limits` in `runtime_settings.json`, and a direct `app_config.<limit>` read silently
   ignores them. A saved section replaces every field the page edits, so YAML
   per-tool loop overrides and input/output token budgets drop; an invalid stored
   section falls back to YAML. The autouse conftest fixture keeps a developer's
   saved file out of the other tests.
+- **A new shipped value for an existing key needs a text migration** that
+  moves only the stock value, because the key merge adds missing keys only
+  (migration 83, FORK.md §63).
 - **`sandbox.devices` is an allowlist of exact paths** (`ALLOWED_SANDBOX_DEVICES`,
   only `/dev/kvm`). A device node is a direct line into the host kernel, so a new
   entry needs its own review, and Docker's `host:container:perm` form stays
