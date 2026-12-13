@@ -71,6 +71,12 @@ class TestEffectiveLimits:
         base = LoopDetectionConfig(tool_freq_warn=7, tool_freq_hard_limit=9)
         assert rlo.effective_loop_detection(base) is base
         assert rlo.effective_recursion_limit(250) == 250
+        assert rlo.effective_max_recursion_limit(1000) == 1000
+
+    @pytest.mark.parametrize("bad", [0, 100_001, True, 2.5])
+    def test_step_ceiling_override_rejects_typos_and_overflow(self, bad):
+        with pytest.raises(ValidationError):
+            rlo.RunLimitOverrides.model_validate({"max_recursion_limit": bad})
 
     def test_spend_override_replaces_switch_and_every_window(self):
         _save(spend_budget={"enabled": True, "weekly_limit": 20.0})
@@ -163,6 +169,23 @@ class TestRunsReadTheOverride:
         _save(recursion_limit=5000)
         assert services.build_run_config("t1", None, None)["recursion_limit"] == 1000
 
+    def test_the_step_ceiling_follows_the_override_at_every_clamp(self, monkeypatch):
+        """A raised ceiling lets a run ask for more than 1000 steps; a lowered one clamps the default too."""
+        from app.gateway import services
+        from deerflow.extensions.policy import project_host_policy
+
+        config = _config(recursion_limit=250, max_recursion_limit=1000)
+        monkeypatch.setattr(services, "get_app_config", lambda: config)
+        assert services.build_run_config("t1", {"recursion_limit": 4000}, None)["recursion_limit"] == 1000
+        _save(max_recursion_limit=5000)
+        assert services.build_run_config("t1", {"recursion_limit": 4000}, None)["recursion_limit"] == 4000
+        assert services._resolve_max_recursion_limit() == 5000  # the scheduler's clamp
+        # What a plugin page offers (the Designs page's step limit), read per action call.
+        assert project_host_policy(config).max_recursion_limit == 5000
+        _save(max_recursion_limit=200)
+        assert services.build_run_config("t1", None, None)["recursion_limit"] == 200
+        assert project_host_policy(config).max_recursion_limit == 200
+
 
 class TestSettingsRoute:
     @pytest.fixture(autouse=True)
@@ -178,9 +201,14 @@ class TestSettingsRoute:
         assert saved.effective.loop_detection.tool_freq_hard_limit == 500
         assert saved.effective.recursion_limit == min(700, saved.effective.max_recursion_limit)
 
+        raised = await update_run_limits_setting(rlo.RunLimitOverrides.model_validate({"recursion_limit": 2000, "max_recursion_limit": 5000}), ADMIN)
+        assert (raised.effective.recursion_limit, raised.effective.max_recursion_limit) == (2000, 5000)
+
         cleared = await update_run_limits_setting(rlo.RunLimitOverrides(), ADMIN)
         assert cleared.overrides == rlo.RunLimitOverrides()
-        assert (await get_run_limits_setting()).effective.loop_detection.tool_freq_hard_limit != 500
+        restored = (await get_run_limits_setting()).effective
+        assert restored.loop_detection.tool_freq_hard_limit != 500
+        assert restored.max_recursion_limit == _config().max_recursion_limit
 
     @pytest.mark.anyio
     async def test_non_admin_cannot_change_limits(self):

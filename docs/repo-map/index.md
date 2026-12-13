@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-12, level 1, "CAD designs: attach a sketch or photo, and a step limit per design (extension API 0.2.19)"
+Synced by change cycle: 2026-12-13, level 1, "Settings: a step ceiling above 1000, read live by the Designs page (extension API 0.2.20)"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

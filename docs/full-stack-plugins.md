@@ -388,7 +388,11 @@ thread's own host-backed outputs.
 Since extension API 0.2.19, `HostPolicySnapshot.max_recursion_limit` is the
 step ceiling the Gateway clamps every run's `recursion_limit` to, read when the
 snapshot is taken (`None` on older hosts), so a page can offer a step limit the host
-will honour.
+will honour. An administrator can change that ceiling in Settings → Run limits
+while the Gateway runs, so since API 0.2.20 every backend action also gets
+`ActionContext.policy`, the same snapshot taken for that call: read limits from it,
+and fall back to `ExtensionRuntimeDeps.policy` (taken at start) when it is `None`,
+as it is for model tool calls and on older hosts.
 
 A thread whose metadata has `deerflow_listed: false` is left out of the chat lists
 in the sidebar and the chats page, like Side Chat threads, because an extension page

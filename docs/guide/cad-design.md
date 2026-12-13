@@ -319,7 +319,7 @@ on the model you picked for another one.
   **Step limit** in the design's bar changes it for its next runs; setting it
   back to the default stores nothing, so the design follows the default. The
   field offers 20, below which one turn cannot finish, up to the server's
-  `max_recursion_limit`, and shows the number as about steps / 16.5 model
+  step ceiling, and shows the number as about steps / 16.5 model
   turns. Each message's run gets the whole limit again. A step is one stage of the agent's
   graph, and one model turn with its tool calls passes through 16 or 17 of
   them, so 1000 steps buy at most about 61 turns in Flash, Reasoning and Pro
@@ -328,10 +328,12 @@ on the model you picked for another one.
   with `cycle`, so one message buys about 14 fix cycles. Design runs used to
   get 250, the default for runs that do not ask for a number, so a complex
   design stopped at its step limit where the same mode in the chat went on.
-  The server's `max_recursion_limit` (1000 by default) caps it as it caps the
-  chat's; **Steps for background runs** in
-  Settings → Run limits sets the number for runs that ask for none, so it
-  changes neither chats nor designs. Double Plus Ultracode has no step limit
+  The server's step ceiling (`max_recursion_limit`, 1000 by default) caps it
+  as it caps the chat's. To go above 1000, an administrator raises
+  **Step ceiling** in Settings → Run limits (up to 100,000); the page offers
+  the new maximum the next time it loads a design or the list, with no
+  restart. **Steps for background runs** there sets the number for runs that
+  ask for none, so it changes neither chats nor designs. Double Plus Ultracode has no step limit
   here either and runs until it is done; only a spending cap stops it.
 
 ## The whole conversation

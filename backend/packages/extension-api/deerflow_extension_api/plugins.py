@@ -10,12 +10,16 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from deerflow_extension_api.agent_runs import AgentRuns
 from deerflow_extension_api.auth import ExtensionPrincipal
 from deerflow_extension_api.host_capabilities import HostCapabilityError
 from deerflow_extension_api.settings import FrontendBinding, SettingsContribution, SettingsField, SettingValue
+
+if TYPE_CHECKING:
+    # contracts imports this module, so the type is named only for checkers.
+    from deerflow_extension_api.contracts import HostPolicySnapshot
 
 #: Run-context key carrying per-run options a client addresses to plugins by
 #: namespace (API 0.2.10). The host keeps it run-only (never a checkpoint
@@ -50,6 +54,11 @@ class ActionContext:
     agent_runs: AgentRuns | None = field(default=None, kw_only=True)
     # Host-stamped browser session; model tools and other callers default closed.
     interaction: Literal["session", "other"] = field(default="other", kw_only=True)
+    #: The host's limits as they stand for this call (API 0.2.20), so a page
+    #: sees a limit an administrator changed in Settings without a Gateway
+    #: restart; ``ExtensionRuntimeDeps.policy`` is the snapshot taken at start.
+    #: ``None`` for model tool calls and on older hosts.
+    policy: HostPolicySnapshot | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True)

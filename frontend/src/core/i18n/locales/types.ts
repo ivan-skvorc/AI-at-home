@@ -2661,6 +2661,10 @@ export interface Translations {
       stepsDescription: string;
       steps: string;
       stepsHint: (max: number) => string;
+      ceilingTitle: string;
+      ceilingDescription: string;
+      ceiling: string;
+      ceilingHint: string;
       errors: {
         spendNeedsAmount: string;
         notPositiveNumber: string;

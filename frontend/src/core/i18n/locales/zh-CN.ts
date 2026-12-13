@@ -2941,9 +2941,14 @@ export const zhCN: Translations = {
       maxTokens: "令牌数",
       stepsTitle: "后台运行的步数",
       stepsDescription:
-        "运行未自行指定时可执行的步数：工作流智能体、渠道和 API 调用。网页应用中的对话始终使用最大值。",
+        "运行未自行指定时可执行的步数：工作流智能体、渠道和 API 调用。网页应用中的对话请求 1000 步，设计则使用它自己的步数限制。",
       steps: "步数",
       stepsHint: (max: number) => `整数；任何运行都不会超过 ${max}。`,
+      ceilingTitle: "步数上限",
+      ceilingDescription:
+        "任何运行最多可执行的步数，无论它请求多少：对话、设计（设计页面的步数限制最高可设到这里）或后台运行。上限越高，长任务能运行得越久，花费也可能越多。",
+      ceiling: "每次运行最多步数",
+      ceilingHint: "1 到 100,000 之间的整数。",
       errors: {
         spendNeedsAmount: "至少填写一个金额才能开启上限。",
         notPositiveNumber: "请输入大于 0 的数字。",

@@ -11,6 +11,8 @@ from typing import Any
 
 from deerflow_extension_api import HostPolicySnapshot
 
+from deerflow.config.run_limit_overrides import effective_max_recursion_limit
+
 _UNSET = object()
 _AIO_PROVIDER = "AioSandboxProvider"
 
@@ -32,9 +34,15 @@ def _sandbox_container(app_config: Any) -> bool:
 
 
 def _max_recursion_limit(app_config: Any) -> int | None:
-    """The run step ceiling the Gateway clamps to, or None when the config has none."""
+    """The run step ceiling the Gateway clamps to, or None when the config has none.
+
+    Settings → Run limits may replace the YAML value, so this is read through
+    the same override the Gateway's clamp uses (FORK.md §46).
+    """
     value = getattr(app_config, "max_recursion_limit", None)
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+        return None
+    return effective_max_recursion_limit(value)
 
 
 def project_host_policy(

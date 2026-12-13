@@ -22,8 +22,11 @@ is exactly what a run enforces:
   The separate input/output budgets and per-subagent YAML budgets are ignored
   while set, for the same reason.
 * ``recursion_limit``: the step limit for runs that do not send their own
-  (workflow agents, channels, API callers), still clamped to
-  ``max_recursion_limit``. The web composer always sends that ceiling.
+  (workflow agents, channels, API callers), still clamped to the ceiling.
+  The web composer always sends its own 1000.
+* ``max_recursion_limit``: the step ceiling every run's budget is clamped to,
+  the default included, and the most a plugin page may offer (the Designs
+  page's step limit). It may be set above or below the YAML value.
 
 The ``effective_*`` helpers are called wherever a run reads the limit (lead
 agent assembly, the subagent chain, spend admission and status, Gateway run
@@ -107,6 +110,7 @@ class RunLimitOverrides(_Override):
     token_budget: TokenBudgetOverride | None = None
     subagent_token_budget: TokenBudgetOverride | None = None
     recursion_limit: StrictInt | None = Field(default=None, ge=1, le=_MAX_STEPS)
+    max_recursion_limit: StrictInt | None = Field(default=None, ge=1, le=_MAX_STEPS)
 
 
 def get_run_limit_overrides() -> RunLimitOverrides:
@@ -196,4 +200,10 @@ def run_limits_suspended(context: object) -> bool:
 def effective_recursion_limit(base: int) -> int:
     """The step limit for runs that do not send one (callers clamp to the ceiling)."""
     override = get_run_limit_overrides().recursion_limit
+    return base if override is None else override
+
+
+def effective_max_recursion_limit(base: int) -> int:
+    """The step ceiling every run's budget is clamped to (Double Plus Ultracode excepted)."""
+    override = get_run_limit_overrides().max_recursion_limit
     return base if override is None else override
