@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-13, level 1, "Settings: a step ceiling above 1000, read live by the Designs page (extension API 0.2.20)"
+Synced by change cycle: 2026-12-13, level 1, "Ultra helpers: 6 at once and 18 per run on fresh installs and updates (config migration 83)"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

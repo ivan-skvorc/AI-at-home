@@ -1817,3 +1817,107 @@ class TestOllamaSyncBlockSurvivesUpgrade:
         sync = _load_sync_script()
         assert config_upgrade.OLLAMA_SYNC_BEGIN == sync.BEGIN_MARKER
         assert config_upgrade.OLLAMA_SYNC_END == sync.END_MARKER
+
+
+class TestRaiseStockSubagentFanout:
+    """Migration 83: Ultra's helper agents go from 3 at once and 6 per run to 6 and 18 (FORK.md §63)."""
+
+    OLD_TOTAL = "\n".join(config_upgrade._OLD_TOTAL_LINES) + "\n"
+    NEW_TOTAL = "\n".join(config_upgrade._NEW_TOTAL_LINES) + "\n"
+    STOCK = (
+        textwrap.dedent(
+            """\
+            config_version: 82
+            sandbox:
+              use: deerflow.sandbox.local:LocalSandboxProvider
+            models: []
+            new_section:
+              enabled: true
+            subagent_runtime:
+              max_running: 3
+              max_queued: 64
+              admission_policy: queue       # queue or reject when all slots are occupied
+
+            # subagents:
+            #   # Default timeout (seconds) for built-in subagents (default: 1800 = 30 min).
+            #   timeout_seconds: 1800
+            #
+            """
+        )
+        + "{total}"
+        + textwrap.dedent(
+            """\
+            #
+            #   agents:
+            #     general-purpose:
+            #       timeout_seconds: 2700
+
+            subagent_batches:
+              enabled: true
+            """
+        )
+    )
+
+    def _upgrade(self, tmp_path: Path, text: str) -> str:
+        example = _write_example(tmp_path, version=83)
+        # The example's shape, so the merge has nothing to add and the file is not re-dumped.
+        example.write_text(example.read_text(encoding="utf-8") + "subagent_runtime:\n  max_running: 6\nsubagents:\n  max_total_per_run: 18\n", encoding="utf-8")
+        config = tmp_path / "config.yaml"
+        config.write_bytes(text.encode("utf-8"))
+        assert config_upgrade.upgrade(config, example, REPO_ROOT) == 0
+        return config.read_bytes().decode("utf-8")
+
+    def test_the_stock_lines_move_and_only_they_change(self, tmp_path, capsys):
+        original = self.STOCK.format(total=self.OLD_TOTAL)
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert upgraded == (self.STOCK.format(total=self.NEW_TOTAL).replace("config_version: 82", "config_version: 83").replace("  max_running: 3\n", "  max_running: 6\n").replace("# subagents:\n", "subagents:\n"))
+        data = yaml.safe_load(upgraded)
+        assert (data["subagent_runtime"]["max_running"], data["subagents"]) == (6, {"max_total_per_run": 18})
+        out = capsys.readouterr().out
+        assert "subagent_runtime.max_running: 3 -> 6" in out
+        assert "subagents.max_total_per_run: 6 -> 18" in out
+        assert (tmp_path / "config.yaml.bak").read_text(encoding="utf-8") == original
+
+    def test_values_the_user_chose_stay(self, tmp_path):
+        original = self.STOCK.format(total="").replace("  max_running: 3\n", "  max_running: 4\n").replace("# subagents:\n", "subagents:\n  max_total_per_run: 10\n")
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert upgraded == original.replace("config_version: 82", "config_version: 83")
+
+    @pytest.mark.parametrize(
+        ("section", "expected"),
+        [
+            ("subagents:\n  timeout_seconds: 900\n  max_total_per_run: 6\n", {"timeout_seconds": 900, "max_total_per_run": 18}),
+            ("subagents:\n    timeout_seconds: 900\n", {"timeout_seconds": 900, "max_total_per_run": 18}),
+            ("subagents:\n# nothing set yet\n", {"max_total_per_run": 18}),
+            ("", {"max_total_per_run": 18}),
+        ],
+        ids=["uncommented-default", "key-missing", "empty-section", "no-section"],
+    )
+    def test_another_layout_gets_18_per_run_without_a_redump(self, tmp_path, section, expected):
+        original = self.STOCK.format(total="").replace("# subagents:\n", section)
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert yaml.safe_load(upgraded)["subagents"] == expected
+        # Only lines changed or added: the user's comments survive.
+        assert "# queue or reject when all slots are occupied" in upgraded
+        assert "#       timeout_seconds: 2700" in upgraded
+
+    def test_a_crlf_file_moves_too(self, tmp_path):
+        upgraded = self._upgrade(tmp_path, self.STOCK.format(total=self.OLD_TOTAL).replace("\n", "\r\n"))
+
+        data = yaml.safe_load(upgraded)
+        assert (data["subagent_runtime"]["max_running"], data["subagents"]) == (6, {"max_total_per_run": 18})
+
+    def test_the_shipped_example_holds_the_new_limits_and_is_left_alone(self):
+        """An upstream sync that brings back 3 and 6 fails here; the migration never rewrites a current example."""
+        text = (REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8")
+        data = yaml.safe_load(text)
+
+        assert (data["subagent_runtime"]["max_running"], data["subagents"]["max_total_per_run"]) == (6, 18)
+        assert config_upgrade.raise_stock_subagent_fanout(text) == (text, [])
+        assert 83 in config_upgrade.MIGRATIONS and data["config_version"] >= 83

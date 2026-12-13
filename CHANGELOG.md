@@ -145,6 +145,12 @@ This section accumulates work toward the **2.3.0** milestone
 
 ### Changed
 
+- **subagents:** Ultra may run 6 helpers at once and 18 per run (`subagent_runtime.max_running`
+  and `subagents.max_total_per_run`; upstream ships 3 and 6), so a batch each of readers, coders
+  and reviewers fits in one run. A fresh install gets them from `config.example.yaml`
+  (`config_version` 83); config migration 83 raises only the stock values on an update, keeps
+  the file's comments and leaves a value you set alone. The code defaults, and so the SDK and
+  the Helm chart, keep upstream's 3 and 6. See FORK.md §63.
 - **models:** four roster rolls from the 2026-12-11 model audit, all priced off the lab's
   own page. GPT-6.3 Astra (`gpt-6.3-astra` / `openai/gpt-6.3-astra`, $8/$40) replaces GPT-6.2
   Astra at home and in OpenAI's routed pair, and reasons always, like the other Astras.

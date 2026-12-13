@@ -41,7 +41,7 @@
 > - 🛠️ **A coding agent that checks its own work** — `str_replace` refuses an edit whose text matches more than one place, a write that leaves a Python, JSON, YAML or TOML file unparseable comes back with the line of the error, and before its final answer the agent is reminded once to run something when it edited code and ran nothing afterwards. On by default (`harness_guard.verify_before_finish`); at most one extra model call per run.
 > - 🎓 **Skills the agent learns, uses and retires** — with `skill_evolution.enabled: true`, a long run (8+ tool calls) ends with one reminder to save what it worked out as a skill, or to patch the custom skill it followed; every later load is counted, and agent-written skills nobody loaded for 90 days are switched off (Capability Center → Skills turns them back on, nothing is deleted). Off by default, because each skill write runs a security-scan model call.
 > - 📚 **Coding skills from day one** — test-driven development, systematic debugging, pre-commit code review, simplify-code, spikes and subagent-driven development (adapted from Hermes Agent, MIT), plus `git-pr-workflow`: a script that branches, checkpoints, commits (refusing secrets and the default branch), pushes with a read-back and opens a PR exactly once. Bundled in `skills/public/`: a fresh install has them and every update improves them.
-> - 🧭 **Subagent kinds and skills that do the work in a script** — besides `general-purpose` and `bash`, delegations can go to a read-only `reader` and `planner`, a `reviewer` that runs checks but cannot write files, and a `coder` for one bounded change; all follow the lead's model unless you set one, and an agent of yours with the same name keeps it. Four more skills ship enabled: `repo-map` (a script ranks a repository's classes and functions into one budgeted outline), `verification-before-completion` (a script finds the repo's own check commands and boils long logs down to the failures), `writing-plans` and `receiving-code-review`. Nothing to configure.
+> - 🧭 **Subagent kinds and skills that do the work in a script** — besides `general-purpose` and `bash`, delegations can go to a read-only `reader` and `planner`, a `reviewer` that runs checks but cannot write files, and a `coder` for one bounded change; all follow the lead's model unless you set one, and an agent of yours with the same name keeps it. Four more skills ship enabled: `repo-map` (a script ranks a repository's classes and functions into one budgeted outline), `verification-before-completion` (a script finds the repo's own check commands and boils long logs down to the failures), `writing-plans` and `receiving-code-review`. Ultra may run 6 helpers at once and 18 per run (upstream: 3 and 6), on a fresh install and after an update. Nothing to configure.
 > - 🗺️ **A repo map and a three-level change cycle** — `change_cycle.md` runs every change at level 1 (the tests of the features the changed files map to), 2 (the whole app) or 3 (plus a quality review), against [`docs/repo-map/`](docs/repo-map/index.md), a feature-by-feature map of this repository and its tests. The `repo-change-cycle` skill sets up any repository the agent creates the same way, from the bundled setup brief. Nothing to switch on.
 > - 🐳 **Full clone-and-debug sandbox runs** — one-command per-thread containers, host-reachable ports, native debuggers (`gdb` / `strace`), and a `repo-runner` skill that encodes clone → install → run → debug.
 > - 🖥️ **Hardware-accelerated virtual machines in the sandbox, opt-in** — set `sandbox.devices: [/dev/kvm]` and a QEMU guest the agent starts inside its per-conversation container runs on the host's KVM instead of slow software emulation; the `repo-runner` skill carries the recipe (headless QEMU, a cloud-init seed, SSH on a loopback port). What you would not expect: it is **off by default**, it needs a sandbox image that **already contains QEMU** (none is shipped, and the agent cannot `apt-get` one in), and **it has not been run end to end** — it was written without Docker or KVM at hand. Switching it on costs one config key and a larger attack surface: the host kernel's KVM interface is handed to everything the agent runs.
@@ -821,7 +821,7 @@ It is **on by default**, and needs no configuration beyond the `ollama:` block `
 
 ```yaml
 subagent_runtime:
-  max_running: 3                 # still the process-wide ceiling for every model
+  max_running: 6                 # still the process-wide ceiling for every model
   local_model_capacity:
     enabled: true                # on by default; false restores the old behavior
     queue_timeout_seconds: 1800  # how long a sub-agent waits for the GPU before failing
@@ -907,13 +907,13 @@ real cost shows up per panelist after the run.
 **Limits worth knowing.** A panel needs at least 2 and at most 12 models, and
 each seat must be a *different* model — the same model twice is one opinion at
 twice the price. Panelists actually run concurrently only up to
-`subagent_runtime.max_running` (default **3**); a larger panel still runs in full,
+`subagent_runtime.max_running` (the fork ships **6**); a larger panel still runs in full,
 it just queues. Raise that value in `config.yaml` and restart if you want the
 whole panel in flight at once:
 
 ```yaml
 subagent_runtime:
-  max_running: 5    # default 3 — concurrent panelists, restart required
+  max_running: 8    # shipped 6 — concurrent panelists, restart required
 ```
 
 There is nothing to switch on: Democracy needs no config keys and is available as

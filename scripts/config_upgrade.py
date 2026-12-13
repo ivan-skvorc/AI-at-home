@@ -729,6 +729,136 @@ def _reword_note(lines: list[str]) -> list[str]:
     return lines
 
 
+# Ultra's helper agents (FORK.md §63): the example shipped three at a time
+# (``subagent_runtime.max_running``) and, through a commented-out block, the
+# code's six per run (``subagents.max_total_per_run``). Only those exact
+# shipped values change, line by line, so the user's comments survive.
+_SUBAGENT_RUNTIME_KEY = re.compile(r"^subagent_runtime:[ \t]*(#.*)?$")
+_SUBAGENTS_KEY = re.compile(r"^subagents:[ \t]*(#.*)?$")
+_OLD_MAX_RUNNING, _NEW_MAX_RUNNING = 3, 6
+_OLD_MAX_TOTAL, _NEW_MAX_TOTAL = 6, 18
+_OLD_SUBAGENTS_HEADER = "# subagents:"
+_OLD_TOTAL_LINES = (
+    "#   # Total number of subagent delegations allowed in one lead-agent run.",
+    "#   # This is a deterministic backstop against repeated planning checkpoints",
+    "#   # launching legal-sized batches forever. The default 6 allows two full",
+    "#   # batches at the default concurrency of 3. Valid config range: 1-50.",
+    "#   # Per-request runtime context can temporarily override this with",
+    "#   # `max_total_subagents`, clamped to the same 1-50 range.",
+    "#   max_total_per_run: 6",
+)
+_NEW_TOTAL_LINES = (
+    "  # Total number of subagent delegations allowed in one lead-agent run.",
+    "  # This is a deterministic backstop against repeated planning checkpoints",
+    "  # launching legal-sized batches forever. The fork ships 18: three full",
+    "  # batches (explore, build, review) at max_running 6 (FORK.md §63); without",
+    "  # this key the code default is 6. Valid config range: 1-50.",
+    "  # Per-request runtime context can temporarily override this with",
+    "  # `max_total_subagents`, clamped to the same 1-50 range.",
+    "  max_total_per_run: 18",
+)
+
+
+def _section_span(lines: list[str], section: re.Pattern[str]) -> tuple[int, int] | None:
+    """``(header, end)`` of the one top-level block section *section* matches; None when absent or repeated."""
+    hits = [i for i, line in enumerate(lines) if section.match(line.rstrip("\r\n"))]
+    if len(hits) != 1:
+        return None
+    for i in range(hits[0] + 1, len(lines)):
+        body = lines[i].rstrip("\r\n")
+        if body and not body.startswith((" ", "\t", "#")):
+            return hits[0], i
+    return hits[0], len(lines)
+
+
+def _child_indent(lines: list[str], span: tuple[int, int]) -> str:
+    """The indent of the section's first live child, or two spaces when it has none."""
+    for i in range(span[0] + 1, span[1]):
+        body = lines[i].rstrip("\r\n")
+        stripped = body.lstrip(" \t")
+        if stripped and not stripped.startswith("#"):
+            return body[: len(body) - len(stripped)]
+    return "  "
+
+
+def _rewrite_child_value(lines: list[str], section: re.Pattern[str], key: str, old: int, new: int) -> bool:
+    """Rewrite ``key: old`` to ``key: new`` on the section's one direct child line; False if not exactly one."""
+    span = _section_span(lines, section)
+    if span is None:
+        return False
+    indent = _child_indent(lines, span)
+    pattern = re.compile(rf"^(?P<lead>{re.escape(indent)}{key}:[ \t]*){old}(?P<rest>[ \t]*(#.*)?)$")
+    return _rewrite_block_line(lines, span, pattern, str(new))
+
+
+def raise_stock_subagent_fanout(raw_text: str) -> tuple[str, list[str]]:
+    """Move the shipped helper-agent limits to the fork's: 6 at once, 18 per run.
+
+    ``subagent_runtime.max_running`` changes only from the shipped 3. For
+    ``subagents.max_total_per_run`` a config without the key gets 18: the
+    example's commented block, when it is still the shipped text, is
+    uncommented the way the example now is; another layout gets the key added
+    under its ``subagents:`` header, or a new section at the end. An explicit
+    6, the commented default uncommented by hand, moves to 18; any other value
+    is the user's and stays. A layout the lines cannot be found in, such as a
+    flow mapping, is left alone, and the merge then adds the key.
+    """
+    try:
+        data = yaml.safe_load(raw_text)
+    except yaml.YAMLError:
+        return raw_text, []
+    if not isinstance(data, dict):
+        return raw_text, []
+    newline = "\r\n" if "\r\n" in raw_text else "\n"
+    lines = raw_text.splitlines(keepends=True)
+    expected = copy.deepcopy(data)
+    changes: list[str] = []
+
+    runtime = data.get("subagent_runtime")
+    if isinstance(runtime, dict) and type(runtime.get("max_running")) is int and runtime["max_running"] == _OLD_MAX_RUNNING:
+        if _rewrite_child_value(lines, _SUBAGENT_RUNTIME_KEY, "max_running", _OLD_MAX_RUNNING, _NEW_MAX_RUNNING):
+            expected["subagent_runtime"]["max_running"] = _NEW_MAX_RUNNING
+            changes.append(f"subagent_runtime.max_running: {_OLD_MAX_RUNNING} -> {_NEW_MAX_RUNNING} (helper agents at once)")
+
+    subagents = data.get("subagents")
+    total_change = f"subagents.max_total_per_run: {_OLD_MAX_TOTAL} -> {_NEW_MAX_TOTAL} (helper agents per run)"
+    if "subagents" not in data:
+        plain = [line.rstrip("\r\n") for line in lines]
+        headers = [i for i, body in enumerate(plain) if body == _OLD_SUBAGENTS_HEADER]
+        starts = [i for i in range(len(plain) - len(_OLD_TOTAL_LINES) + 1) if tuple(plain[i : i + len(_OLD_TOTAL_LINES)]) == _OLD_TOTAL_LINES]
+        if len(headers) == 1 and len(starts) == 1 and headers[0] < starts[0]:
+            lines[headers[0]] = "subagents:" + newline
+            lines[starts[0] : starts[0] + len(_OLD_TOTAL_LINES)] = [line + newline for line in _NEW_TOTAL_LINES]
+        else:
+            if lines and not lines[-1].endswith(("\n", "\r")):
+                lines[-1] += newline
+            lines.extend([newline, "subagents:" + newline, f"  max_total_per_run: {_NEW_MAX_TOTAL}" + newline])
+        expected["subagents"] = {"max_total_per_run": _NEW_MAX_TOTAL}
+        changes.append(total_change)
+    elif subagents is None or (isinstance(subagents, dict) and "max_total_per_run" not in subagents):
+        span = _section_span(lines, _SUBAGENTS_KEY)
+        if span is not None:
+            lines.insert(span[0] + 1, f"{_child_indent(lines, span)}max_total_per_run: {_NEW_MAX_TOTAL}" + newline)
+            expected["subagents"] = {**(subagents or {}), "max_total_per_run": _NEW_MAX_TOTAL}
+            changes.append(total_change)
+    elif isinstance(subagents, dict) and type(subagents.get("max_total_per_run")) is int and subagents["max_total_per_run"] == _OLD_MAX_TOTAL:
+        if _rewrite_child_value(lines, _SUBAGENTS_KEY, "max_total_per_run", _OLD_MAX_TOTAL, _NEW_MAX_TOTAL):
+            expected["subagents"]["max_total_per_run"] = _NEW_MAX_TOTAL
+            changes.append(total_change)
+
+    if not changes:
+        return raw_text, []
+    migrated = "".join(lines)
+    try:
+        result = yaml.safe_load(migrated)
+    except yaml.YAMLError:
+        return raw_text, []
+    # Belt and braces: the rewrite must change exactly the values it names.
+    if result != expected:
+        return raw_text, []
+    return migrated, changes
+
+
 MIGRATIONS = {
     1: {
         "description": "Rename src.* module paths to deerflow.*",
@@ -821,6 +951,13 @@ MIGRATIONS = {
         # by inserted lines, so the user's comments survive.
         "description": "Give the stock Claude and direct GPT-6 blocks their effort contract and the Claude blocks 64,000 output tokens",
         "text_transform": add_stock_model_effort_contracts,
+    },
+    83: {
+        # Ultra ran three helper agents at once and six per run, too few for
+        # parallel readers, coders and reviewers (FORK.md §63). Only the exact
+        # shipped values change, line by line, so the user's comments survive.
+        "description": "Raise the shipped helper-agent limits to 6 at once and 18 per run",
+        "text_transform": raise_stock_subagent_fanout,
     },
     # Future migrations go here:
     # 60: {

@@ -153,6 +153,11 @@ or Settings → Subagents already defines a `reader`, `planner`, `reviewer` or
 admin can replace one of these four from Settings the same way;
 `general-purpose` and `bash` cannot be replaced.
 
+**How many at once.** The agent may start 6 helpers in one response and 18 in
+one run, enough for a batch each of readers, coders and reviewers. It is still
+told to use the fewest that do the job. See
+[how many run at once](subagents.md#how-many-run-at-once) to change either.
+
 ### Git and pull requests
 
 `git-pr-workflow` ships `scripts/gitflow.sh`, which the agent runs with
