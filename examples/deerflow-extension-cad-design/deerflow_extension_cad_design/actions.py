@@ -16,7 +16,9 @@ fail a run that rendered a version without calling ``present_files``, and
 for the chat's step budget (``DESIGN_RUN_STEPS``, API 0.2.18), or the step
 limit its owner chose (``design_steps``), which the host clamps as it clamps a
 chat run's; the page offers limits up to that ceiling
-(``HostPolicySnapshot.max_recursion_limit``, API 0.2.19). A message may carry
+(``HostPolicySnapshot.max_recursion_limit``, API 0.2.19), read per call
+(``ActionContext.policy``, API 0.2.20) so a ceiling raised in Settings → Run
+limits shows without a Gateway restart. A message may carry
 images the page stored in the thread's uploads (``threadUploads``): they ride
 the message as the chat's attachments do, ``additional_kwargs.files``.
 
@@ -255,7 +257,8 @@ class HostSandbox:
 
     def __init__(self) -> None:
         self.container = False
-        #: The host's run step ceiling (``max_recursion_limit``), or None before API 0.2.19.
+        #: The host's run step ceiling at start (``max_recursion_limit``), or None
+        #: before API 0.2.19. Actions prefer the per-call value (API 0.2.20).
         self.max_steps: int | None = None
 
     async def start(self, deps: Any) -> None:
@@ -473,18 +476,25 @@ class Designs:
             raise ValueError("trash must be boolean")
         designs = await self._call(self.store.list_designs, self._owner(context), trash=trash)
         # thread_id lets the page list each design's outputs for its thumbnail; language labels its card.
-        return {"designs": [{key: d[key] for key in ("id", "title", "thread_id", "updated_at", "deleted_at", "language")} for d in designs], "container": self.sandbox.container, **self._step_bounds()}
+        return {"designs": [{key: d[key] for key in ("id", "title", "thread_id", "updated_at", "deleted_at", "language")} for d in designs], "container": self.sandbox.container, **self._step_bounds(context)}
 
-    def _step_bounds(self) -> dict[str, int]:
-        """What the page offers for a step limit: the default, and the range the host honours."""
-        ceiling = self.sandbox.max_steps or MAX_STEPS
+    def _step_bounds(self, context: Any) -> dict[str, int]:
+        """What the page offers for a step limit: the default, and the range the host honours.
+
+        The ceiling is the host's as it stands for this call (``ActionContext.policy``,
+        API 0.2.20), so one raised in Settings shows without a restart; an older
+        host gives the one read at start, and one older still ``MAX_STEPS``.
+        """
+        ceiling = getattr(getattr(context, "policy", None), "max_recursion_limit", None)
+        if type(ceiling) is not int or ceiling <= 0:
+            ceiling = self.sandbox.max_steps or MAX_STEPS
         return {"default_steps": min(DESIGN_RUN_STEPS, ceiling), "min_steps": min(MIN_DESIGN_STEPS, ceiling), "max_steps": ceiling}
 
-    def _steps(self, value: Any) -> int | None:
+    def _steps(self, value: Any, context: Any) -> int | None:
         """A step limit the owner chose, inside what the host honours; None keeps the default."""
         if value is None:
             return None
-        bounds = self._step_bounds()
+        bounds = self._step_bounds(context)
         if type(value) is not int or not bounds["min_steps"] <= value <= bounds["max_steps"]:
             raise ValueError(f"steps must be a whole number from {bounds['min_steps']} to {bounds['max_steps']}")
         return value
@@ -502,7 +512,7 @@ class Designs:
         language = payload.get("language", OPENSCAD)
         if language not in LANGUAGES:
             raise ValueError(f"language must be one of {', '.join(LANGUAGES)}")
-        steps = self._steps(payload.get("steps"))
+        steps = self._steps(payload.get("steps"), context)
         runs = self._runs(context)
         design_id = new_id()
         # Hidden from the chat lists (deerflow_listed); still reachable by URL.
@@ -539,7 +549,7 @@ class Designs:
         last_run = await self._call(self.store.last_run, owner, design_id)
         detailed = await self._call(self.traces.detailed, design_id)
         full = await self._call(self.traces.full, design_id) if detailed else False
-        return {"design": design, "folder": FOLDER, "container": self.sandbox.container, "choice": choice, "last_run": last_run, "detailed": detailed, "log_full": bool(full), **self._step_bounds()}
+        return {"design": design, "folder": FOLDER, "container": self.sandbox.container, "choice": choice, "last_run": last_run, "detailed": detailed, "log_full": bool(full), **self._step_bounds(context)}
 
     async def rename_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         if not isinstance(payload.get("title"), str):
@@ -552,7 +562,7 @@ class Designs:
         design_id = _id(payload, "design_id")
         if "steps" not in payload:
             raise ValueError("steps is required (null for the default)")
-        return {"design": await self._call(self.store.set_steps, owner, design_id, self._steps(payload["steps"]))}
+        return {"design": await self._call(self.store.set_steps, owner, design_id, self._steps(payload["steps"], context))}
 
     async def delete_design(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
         return {"design": await self._call(self.store.delete, self._owner(context), _id(payload, "design_id"))}

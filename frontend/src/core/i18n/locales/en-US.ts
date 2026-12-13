@@ -3173,10 +3173,15 @@ export const enUS: Translations = {
       maxTokens: "Tokens",
       stepsTitle: "Steps for background runs",
       stepsDescription:
-        "How many steps a run may take when it does not choose its own: workflow agents, channels and API calls. Chats in the web app always get the maximum.",
+        "How many steps a run may take when it does not choose its own: workflow agents, channels and API calls. Chats in the web app ask for 1000, and a design for its own step limit.",
       steps: "Steps",
       stepsHint: (max: number) =>
         `A whole number; runs never get more than ${max}.`,
+      ceilingTitle: "Step ceiling",
+      ceilingDescription:
+        "The most steps any run may take, whatever it asks for: a chat, a design (the Designs page offers step limits up to this) or a background run. A higher ceiling lets long tasks run longer, and spend more.",
+      ceiling: "Most steps per run",
+      ceilingHint: "A whole number from 1 to 100,000.",
       errors: {
         spendNeedsAmount: "Enter at least one amount to turn the cap on.",
         notPositiveNumber: "Enter a number greater than 0.",

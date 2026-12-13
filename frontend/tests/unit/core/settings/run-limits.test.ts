@@ -46,6 +46,7 @@ describe("run limits draft", () => {
       monthly_limit: "",
     });
     expect(draft().recursion_limit).toBe("250");
+    expect(draft().max_recursion_limit).toBe("1000");
   });
 
   it("turns a section into the override the Gateway stores", () => {
@@ -120,6 +121,16 @@ describe("run limits draft", () => {
       "recursion_limit",
       (d: RunLimitsDraft) => (d.recursion_limit = "999999"),
       "tooLarge",
+    ],
+    [
+      "max_recursion_limit",
+      (d: RunLimitsDraft) => (d.max_recursion_limit = "100001"),
+      "tooLarge",
+    ],
+    [
+      "max_recursion_limit",
+      (d: RunLimitsDraft) => (d.max_recursion_limit = "0"),
+      "notWholeNumber",
     ],
   ] as const)("rejects an invalid %s", (section, edit, error) => {
     expect(sectionOverride(draft(edit), section)).toEqual({ error });

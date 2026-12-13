@@ -118,6 +118,20 @@ test("turning the tool-call limits off saves that section and keeps the rest", a
   });
 });
 
+test("raising the step ceiling above 1000 saves it beside the stored step limit", async () => {
+  renderPage();
+  const ceiling = await screen.findByLabelText(copy.ceiling);
+  expect((ceiling as HTMLInputElement).value).toBe("1000");
+  fireEvent.change(ceiling, { target: { value: "5000" } });
+  fireEvent.click(screen.getByRole("button", { name: copy.save }));
+
+  await waitFor(() => expect(saved()).toHaveLength(1));
+  expect(saved()[0]).toEqual({
+    recursion_limit: 600,
+    max_recursion_limit: 5000,
+  });
+});
+
 test("an invalid edit blocks Save and says why", async () => {
   renderPage();
   const steps = await screen.findByLabelText(copy.steps);

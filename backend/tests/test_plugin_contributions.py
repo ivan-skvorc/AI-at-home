@@ -164,3 +164,28 @@ def test_action_interaction_cannot_be_forged_in_payload(plugin_client, source):
     response = http.post("/api/plugins/community.check/actions/check", json={"text": "x", "interaction": "session"})
     assert response.status_code == 200
     assert calls[-1][1].interaction == "other"
+
+
+def test_an_action_reads_the_host_policy_as_it_stands(plugin_client, monkeypatch):
+    """API 0.2.20: a limit Settings changed reaches a page without a Gateway restart; no config gives None."""
+    import deerflow.config
+
+    http, role, calls, plugin = plugin_client
+    registry = ExtensionRegistry()
+    with registry.attributed_to("test:install"):
+        registry.plugin(replace(plugin, enabled=True))
+    http.app.state.extensions = registry.build()
+    ceiling = {"value": 1500}
+    monkeypatch.setattr(deerflow.config, "get_app_config", lambda: SimpleNamespace(max_recursion_limit=ceiling["value"]))
+    assert http.post("/api/plugins/community.check/actions/check", json={"text": "a"}).status_code == 200
+    assert calls[-1][1].policy.max_recursion_limit == 1500
+    ceiling["value"] = 4000
+    http.post("/api/plugins/community.check/actions/check", json={"text": "a"})
+    assert calls[-1][1].policy.max_recursion_limit == 4000
+
+    def unavailable():
+        raise RuntimeError("no config.yaml")
+
+    monkeypatch.setattr(deerflow.config, "get_app_config", unavailable)
+    assert http.post("/api/plugins/community.check/actions/check", json={"text": "a"}).status_code == 200
+    assert calls[-1][1].policy is None

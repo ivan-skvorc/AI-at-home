@@ -60,7 +60,7 @@ from deerflow.config.agents_config import load_agent_config
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.database_config import resolve_checkpoint_graph_cache_max
 from deerflow.config.deviation_monitor_config import DEVIATION_MONITOR_CONTEXT_KEY, parse_deviation_monitor_request
-from deerflow.config.run_limit_overrides import UNLIMITED_STEPS, effective_recursion_limit, run_limits_suspended
+from deerflow.config.run_limit_overrides import UNLIMITED_STEPS, effective_max_recursion_limit, effective_recursion_limit, run_limits_suspended
 from deerflow.config.title_config import AUTO_TITLE_ENABLED_CONTEXT_KEY, AUTO_TITLE_MODEL_CONTEXT_KEY
 from deerflow.config.user_ui_state import get_auto_title_preference
 from deerflow.constants import SURFACE_PRESENTED_PATHS_CONTEXT_KEY
@@ -1653,9 +1653,9 @@ def _resolve_gateway_recursion_limits(app_config: AppConfig | None = None) -> tu
     try:
         if app_config is None:
             app_config = get_app_config()
-        # Settings → Run limits may replace the YAML default (FORK.md §46).
+        # Settings → Run limits may replace the YAML default and ceiling (FORK.md §46).
         raw = effective_recursion_limit(app_config.recursion_limit)
-        max_limit = app_config.max_recursion_limit
+        max_limit = effective_max_recursion_limit(app_config.max_recursion_limit)
         if raw > max_limit:
             logger.warning(
                 "recursion_limit %d exceeds max_recursion_limit %d; clamped to %d for Gateway runs",
@@ -1676,12 +1676,13 @@ def _resolve_gateway_recursion_limits(app_config: AppConfig | None = None) -> tu
 def _resolve_max_recursion_limit() -> int:
     """Resolve the clamp ceiling from ``AppConfig.max_recursion_limit``.
 
-    Falls back to ``_DEFAULT_MAX_RECURSION_LIMIT`` when the app config cannot be
-    loaded (e.g. no ``config.yaml`` in a bare unit-test environment) so that the
-    clamp still applies rather than crashing the run-config assembly.
+    Settings → Run limits may replace it (FORK.md §46). Falls back to
+    ``_DEFAULT_MAX_RECURSION_LIMIT`` when the app config cannot be loaded (e.g.
+    no ``config.yaml`` in a bare unit-test environment) so that the clamp still
+    applies rather than crashing the run-config assembly.
     """
     try:
-        return get_app_config().max_recursion_limit
+        return effective_max_recursion_limit(get_app_config().max_recursion_limit)
     except Exception:
         return _DEFAULT_MAX_RECURSION_LIMIT
 

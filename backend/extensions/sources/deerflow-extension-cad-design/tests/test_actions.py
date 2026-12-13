@@ -370,6 +370,21 @@ async def test_the_step_range_follows_the_hosts_ceiling(designs, runs, sandbox):
     assert sandbox.max_steps is None
 
 
+async def test_a_ceiling_raised_in_settings_shows_without_a_restart(designs, runs, sandbox):
+    """API 0.2.20: each action reads the host's ceiling as it stands, over the one read at start."""
+    await sandbox.start(ExtensionRuntimeDeps(policy=HostPolicySnapshot(max_recursion_limit=1000)))
+    raised = SimpleNamespace(**vars(action_context("alice", runs)), policy=HostPolicySnapshot(max_recursion_limit=5000))
+    assert (await designs.list_designs({}, raised))["max_steps"] == 5000
+    created = (await designs.create_design({"steps": 4000}, raised))["design"]
+    await designs.prompt({"design_id": created["id"], "text": "go"}, raised)
+    assert runs.started[-1]["recursion_limit"] == 4000
+    # No per-call policy (an older host): the ceiling read at start still bounds the page.
+    older = action_context("alice", runs)
+    assert (await designs.get_design({"design_id": created["id"]}, older))["max_steps"] == 1000
+    with pytest.raises(ValueError):
+        await designs.set_steps({"design_id": created["id"], "steps": 4000}, older)
+
+
 async def test_attached_images_ride_the_message_as_the_chats_do(designs, runs):
     """C6: the page stores images in uploads first; the message names them for the uploads middleware."""
     design = await new_design(designs, runs)

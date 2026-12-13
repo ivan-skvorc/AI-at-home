@@ -161,6 +161,23 @@ async def plugin_asset(request: Request, namespace: str, revision: str, path: st
     raise HTTPException(404, "Plugin asset unavailable; reload the page.", headers={"Cache-Control": "private, no-store"})
 
 
+def _current_host_policy():
+    """The host's limits as they stand for this call (``ActionContext.policy``, API 0.2.20).
+
+    Read per call, so a page sees a limit Settings → Run limits changed without
+    a Gateway restart. A config that cannot load gives ``None``, what an older
+    host sends, instead of failing every plugin action.
+    """
+    from deerflow.config import get_app_config
+    from deerflow.extensions.policy import project_host_policy
+
+    try:
+        return project_host_policy(get_app_config())
+    except Exception as exc:
+        logger.warning("Plugin action: host policy unavailable (%s); the action gets none", type(exc).__name__)
+        return None
+
+
 @router.post("/{namespace}/actions/{action_name}")
 async def invoke_plugin_action(request: Request, namespace: str, action_name: str):
     """Invoke an installed action with the authenticated viewer and deployment settings."""
@@ -206,6 +223,7 @@ async def invoke_plugin_action(request: Request, namespace: str, action_name: st
             raise ValueError("Expected an object")
     except (ValueError, UnicodeDecodeError) as exc:
         raise HTTPException(422, "Plugin action requires a JSON object.") from exc
+    policy = await asyncio.to_thread(_current_host_policy)
     try:
         async with asyncio.timeout(30):
             runs = resolve_agent_runs(request)
@@ -216,6 +234,7 @@ async def invoke_plugin_action(request: Request, namespace: str, action_name: st
                     MappingProxyType(settings),
                     agent_runs=runs.for_plugin(namespace) if runs is not None else None,
                     interaction="session" if getattr(request.state, "auth_source", None) == "session" and not principal.is_internal else "other",
+                    policy=policy,
                 ),
             )
     except AgentRunError as exc:

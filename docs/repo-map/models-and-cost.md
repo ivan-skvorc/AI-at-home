@@ -141,7 +141,7 @@ External: none
 Tests: backend/tests/test_pricing.py, backend/tests/test_thread_token_usage.py, backend/tests/test_thread_step_costs.py, backend/tests/test_run_pricing_snapshot.py, backend/tests/test_thread_cost_robustness.py, backend/tests/test_model_price_fields.py, backend/tests/test_aux_usage.py, frontend/tests/unit/core/threads/token-usage.test.ts, frontend/tests/unit/components/workspace/cost-per-step-chart.dom.test.tsx
 
 ### Spend caps and run limits
-What: a daily, weekly or monthly spend cap in your currency (warn, then refuse), plus the tool-call loop limits, token budgets and background step limit, all editable under Settings: Run limits.
+What: a daily, weekly or monthly spend cap in your currency (warn, then refuse), plus the tool-call loop limits, token budgets, background step limit and the step ceiling every run is clamped to (which also bounds the Designs page's step limits), all editable under Settings: Run limits.
 Entry points: Settings: Run limits, spend_budget: in config.yaml, HTTP 402 at run admission
 Files: backend/packages/harness/deerflow/agents/middlewares/spend_budget_middleware.py, backend/packages/harness/deerflow/config/spend_budget_config.py, backend/packages/harness/deerflow/config/run_limit_overrides.py, backend/packages/harness/deerflow/runtime/spend_window.py, backend/app/gateway/spend_budget.py, backend/packages/harness/deerflow/agents/middlewares/loop_detection_middleware.py, backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py, frontend/src/components/workspace/settings/run-limits-settings-page.tsx, frontend/src/core/settings/run-limits.ts
 Data: runs table and auxiliary counters (window aggregation), run limit overrides file

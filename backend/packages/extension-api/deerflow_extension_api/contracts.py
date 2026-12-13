@@ -55,9 +55,11 @@ class HostPolicySnapshot:
     #: sandbox, and hosts older than API 0.2.15.
     sandbox_container: bool = False
     #: The ceiling the Gateway clamps every run's step budget to
-    #: (``max_recursion_limit``), so a page can offer a step limit the host
-    #: will honour. Read when the snapshot is taken; ``None`` on hosts older
-    #: than API 0.2.19. Double Plus Ultracode runs have no step limit at all.
+    #: (``max_recursion_limit``, or its Settings → Run limits replacement), so
+    #: a page can offer a step limit the host will honour. Read when the
+    #: snapshot is taken: ``ActionContext.policy`` (API 0.2.20) is read per
+    #: call. ``None`` on hosts older than API 0.2.19. Double Plus Ultracode
+    #: runs have no step limit at all.
     max_recursion_limit: int | None = None
 
 

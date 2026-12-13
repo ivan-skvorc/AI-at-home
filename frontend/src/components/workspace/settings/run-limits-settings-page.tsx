@@ -28,9 +28,9 @@ import { SettingsSection } from "./settings-section";
 
 /**
  * Settings → Run limits (fork feature, FORK.md §46): the spend cap, tool-call
- * limits, token budgets and background step limit, edited server-wide instead
- * of in config.yaml. Admin-only; the nav entry is hidden for everyone else and
- * the page guards again in case a deep link opens it.
+ * limits, token budgets, background step limit and step ceiling, edited
+ * server-wide instead of in config.yaml. Admin-only; the nav entry is hidden
+ * for everyone else and the page guards again in case a deep link opens it.
  */
 export function RunLimitsSettingsPage() {
   const { t } = useI18n();
@@ -301,6 +301,21 @@ function RunLimitsForm({ data }: { data: RunLimitsResponse }) {
             value={draft.recursion_limit}
             hint={copy.stepsHint(data.effective.max_recursion_limit)}
             onChange={(value) => update("recursion_limit", value)}
+          />
+        </div>
+      </LimitCard>
+
+      <LimitCard
+        header={header("max_recursion_limit", copy.ceilingTitle)}
+        description={copy.ceilingDescription}
+        error={errorOf("max_recursion_limit")}
+      >
+        <div className="grid gap-4 sm:grid-cols-2">
+          <NumberField
+            label={copy.ceiling}
+            value={draft.max_recursion_limit}
+            hint={copy.ceilingHint}
+            onChange={(value) => update("max_recursion_limit", value)}
           />
         </div>
       </LimitCard>

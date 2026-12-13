@@ -349,7 +349,7 @@ These come first, before the gates below and before any feature row, and they ga
 - [ ] **Critical — local models fit their window** (§30, §45, §47): `cd backend && uv run pytest tests/test_context_fit_critical.py tests/test_context_overflow_guard.py tests/test_sync_ollama_models.py -q`. A fresh request in every composer mode fits a synced 32K Ollama entry with room for the conversation, the refusal names the real limit, compaction fires before the guard refuses, and the sync writes a `num_ctx` the agent can run in, never drops the `ollama:` sizing settings, and reads the GPU memory saved in Settings → Models. The same file pins the CAD design page (§58): `test_the_cad_design_page_adds_nothing_outside_a_design_run` (0 tokens in every mode, forged flag included), `test_a_cad_design_run_fits_in_every_mode` (the brief with its no-container line) and `test_a_detailed_cad_design_run_fits_in_every_mode` (the log's note in container mode with `bash`, never beside the Ultracode brief; Ultracode fits).
 - [ ] **Critical — nothing listens beyond loopback by default** (*Reaching the stack over Tailscale*): `cd backend && uv run pytest tests/test_compose_default_bind_host.py tests/test_deploy_loopback_cobind.py tests/test_docker_dev_tailnet.py -q`. A published port without an explicit bind address puts the whole stack on the LAN.
 - [ ] **Critical — an existing install still starts**: `scripts/check_config_version.sh` and `cd backend && uv run pytest tests/test_config_upgrade_script.py tests/test_config_version.py tests/test_migration_merge_points.py -q`. Example and chart versions agree, the upgrade delivers new keys without breaking the file, and Alembic has one head.
-- [ ] **Critical — a run cannot spend past its caps** (§10, §46): `cd backend && uv run pytest tests/test_spend_budget.py tests/test_spend_budget_config.py tests/test_spend_budget_middleware.py tests/test_run_limit_overrides.py tests/test_todo_middleware.py -q`. The money cap refuses at admission and stops a run in flight, no to-do reminder resumes a run it stopped (`spend_capped`), and Settings → Run limits reach every place a run reads a limit.
+- [ ] **Critical — a run cannot spend past its caps** (§10, §46): `cd backend && uv run pytest tests/test_spend_budget.py tests/test_spend_budget_config.py tests/test_spend_budget_middleware.py tests/test_run_limit_overrides.py tests/test_todo_middleware.py -q`. The money cap refuses at admission and stops a run in flight, no to-do reminder resumes a run it stopped (`spend_capped`), and Settings → Run limits reach every place a run reads a limit, the step ceiling's clamps included.
 
 First, the mechanical gates:
 
@@ -5338,8 +5338,8 @@ over the YAML value at every place a run reads the limit: lead assembly
 (`lead_agent/agent.py`), the subagent chain
 (`build_subagent_runtime_middlewares`), spend status and admission
 (`app/gateway/spend_budget.py`, offloaded with `to_thread`), and the Gateway's
-step default (`_resolve_gateway_recursion_limits`, still clamped to
-`max_recursion_limit`). Settings → Run limits (`run-limits-settings-page.tsx`,
+step default and ceiling (`_resolve_gateway_recursion_limits`; the ceiling also
+in the scheduler and the plugin projection). Settings → Run limits (`run-limits-settings-page.tsx`,
 admin-only nav entry) reads `GET /api/settings/run-limits` (any signed-in user)
 and writes `PUT` (admin, the whole override set; a null section means
 config.yaml).
@@ -5361,8 +5361,26 @@ config.yaml).
   reader, because `backend/.deer-flow/runtime_settings.json` is the same file a
   local `make dev` writes.
 - **The web composer still pins `recursion_limit: 1000`.** The step override is
-  for runs that send none; raising `max_recursion_limit` stays an operator edit.
-  Double Plus Ultracode runs ignore both (§44, *No automatic limits*).
+  for runs that send none. Double Plus Ultracode runs ignore it and the ceiling
+  (§44, *No automatic limits*).
+- **The step ceiling is a section too (2026-12-13).** The owner asked for a
+  design step limit above 1000, which needed `max_recursion_limit` raised, an
+  operator edit until then. `max_recursion_limit` (1 to 100,000, above or below
+  the YAML value) goes through `effective_max_recursion_limit` at every clamp:
+  the Gateway's request clamp and default (`_resolve_gateway_recursion_limits`),
+  the scheduler's (`_resolve_max_recursion_limit`), the page's own response, and
+  `project_host_policy`, so a plugin page offers what the Gateway will honour.
+  That projection was read once at Gateway start (`ExtensionRuntimeDeps.policy`),
+  so every plugin action now also gets `ActionContext.policy`, projected for
+  that call (`routers/plugins.py::_current_host_policy`, off the event loop;
+  extension API 0.2.19 → 0.2.20, additive; `None` when the config cannot load,
+  as on an older host, never a failed action). The Designs page reads it on
+  each list and get, so a raised ceiling shows on its next load with no
+  restart. The chat keeps asking for 1000: a higher ceiling is permission, not
+  a new default. Pinned by
+  `test_run_limit_overrides.py::TestRunsReadTheOverride::test_the_step_ceiling_follows_the_override_at_every_clamp`,
+  `test_plugin_contributions.py::test_an_action_reads_the_host_policy_as_it_stands`
+  and the extension's `test_a_ceiling_raised_in_settings_shows_without_a_restart`.
 
 **Workflows.** The brief now tells the lead to catch each `agent()` (a settle
 wrapper) because `parallel()` is `Promise.all` and a rejection ends the workflow;
@@ -7476,7 +7494,10 @@ code runs **never in the Gateway, and only in the per-thread container**.
   clamped at admission either way), shown as about steps / 16.5 model turns,
   and changed later in the design's bar (`set_steps`; the default stores no
   row, so a design follows the default). The package keeps its 0.2.18 floor:
-  on an older host the ceiling reads as the API's 100000. Pinned by the
+  on an older host the ceiling reads as the API's 100000. Since 2026-12-13
+  the ceiling is read on every action call (`ActionContext.policy`, API
+  0.2.20), so one raised in Settings → Run limits (§46) shows without a
+  restart. Pinned by the
   extension's `test_actions.py` (step limits, the ceiling, attachments, the
   shown words), `test_store.py`, `attach.test.mjs`, `choice.test.mjs`,
   `test_extension_policy.py`, `test_extension_api_contracts.py`,
@@ -7879,7 +7900,7 @@ input),
 `deerflow/extensions/isolation.py` and `injection.py` (the `MODEL_LOGICAL`
 adjustment; an upstream rewrite that drops it silently takes the brief away
 again, which `test_cad_design_end_to_end.py` catches), `deerflow/extensions/policy.py`
-and `deerflow_extension_api/contracts.py` (`sandbox_container`; `max_recursion_limit`, 0.2.19),
+and `deerflow_extension_api/contracts.py` (`sandbox_container`; `max_recursion_limit`, 0.2.19, read per action call from `ActionContext.policy`, 0.2.20, which `routers/plugins.py` fills),
 `deerflow_extension_api/agent_runs.py` and `API_VERSION` (`list_messages`, 0.2.16; `SURFACE_PRESENTED_PATHS_CONTEXT_KEY` and `AgentRun.error`, 0.2.17; `recursion_limit` on `start` and `resume`, 0.2.18),
 `backend/app/gateway/routers/thread_files.py` and `artifacts.py` (the routes
 under `threadFiles`), `uploads.py` and `uploads_middleware.py` (the route

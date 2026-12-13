@@ -39,6 +39,7 @@ from deerflow.config.ollama_config import MAX_VRAM_GB, effective_vram_gb, get_sa
 from deerflow.config.run_limit_overrides import (
     RunLimitOverrides,
     effective_loop_detection,
+    effective_max_recursion_limit,
     effective_recursion_limit,
     effective_spend_budget,
     effective_subagent_token_budget,
@@ -297,7 +298,7 @@ def _run_limits_snapshot() -> RunLimitsResponse:
     # The general-purpose subagent stands for every subagent without its own
     # YAML budget; the page's override, when set, applies to all of them.
     subagent_tokens = effective_subagent_token_budget(app_config.subagents.get_token_budget_for("general-purpose", summarization_enabled=app_config.summarization.enabled))
-    max_steps = app_config.max_recursion_limit
+    max_steps = effective_max_recursion_limit(app_config.max_recursion_limit)
     return RunLimitsResponse(
         overrides=get_run_limit_overrides(),
         effective=EffectiveRunLimits(

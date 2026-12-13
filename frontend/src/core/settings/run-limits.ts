@@ -1,8 +1,9 @@
 /**
  * Settings → Run limits (fork feature, FORK.md §46): the limits that can end a
- * run early — spend cap, tool-call loop limits, token budgets and the step
- * limit of background runs — edited server-wide from the UI instead of
- * config.yaml. Admin-only writes; any signed-in user can read what runs enforce.
+ * run early — spend cap, tool-call loop limits, token budgets, the step
+ * limit of background runs and the step ceiling of every run — edited
+ * server-wide from the UI instead of config.yaml. Admin-only writes; any
+ * signed-in user can read what runs enforce.
  *
  * The server keeps one override per section. A section the page never saved
  * shows config.yaml's value; saving it stores the whole section, and
@@ -52,6 +53,7 @@ export interface RunLimitOverrides {
   token_budget?: TokenBudgetOverride | null;
   subagent_token_budget?: TokenBudgetOverride | null;
   recursion_limit?: number | null;
+  max_recursion_limit?: number | null;
 }
 
 export interface EffectiveRunLimits {
@@ -76,6 +78,7 @@ export const RUN_LIMIT_SECTIONS = [
   "token_budget",
   "subagent_token_budget",
   "recursion_limit",
+  "max_recursion_limit",
 ] as const;
 export type RunLimitSection = (typeof RUN_LIMIT_SECTIONS)[number];
 
@@ -96,6 +99,7 @@ export interface RunLimitsDraft {
   token_budget: { enabled: boolean; max_tokens: string };
   subagent_token_budget: { enabled: boolean; max_tokens: string };
   recursion_limit: string;
+  max_recursion_limit: string;
 }
 
 /** Why a section cannot be saved; the page maps each code to a message. */
@@ -138,6 +142,7 @@ export function draftFromLimits(limits: EffectiveRunLimits): RunLimitsDraft {
       max_tokens: text(limits.subagent_token_budget.max_tokens),
     },
     recursion_limit: text(limits.recursion_limit),
+    max_recursion_limit: text(limits.max_recursion_limit),
   };
 }
 
@@ -283,6 +288,12 @@ export function sectionOverride(
       return tokenBudget(draft.subagent_token_budget);
     case "recursion_limit":
       return wholeNumber(draft.recursion_limit, 1, RUN_LIMIT_BOUNDS.maxSteps);
+    case "max_recursion_limit":
+      return wholeNumber(
+        draft.max_recursion_limit,
+        1,
+        RUN_LIMIT_BOUNDS.maxSteps,
+      );
   }
 }
 

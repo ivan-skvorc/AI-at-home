@@ -96,8 +96,10 @@ each version's bodies in 3D, its view images, its checks and its files.
   step limit of its own (`design_steps`), chosen on New design or with
   `set_steps`, from 20 to the host's ceiling
   (`HostPolicySnapshot.max_recursion_limit`, API 0.2.19; 100000 on an older
-  host). The host clamps it to its `max_recursion_limit` and lifts it for
-  Double Plus Ultracode, as it does a chat run's.
+  host), read on every call from `ActionContext.policy` (API 0.2.20) so a
+  ceiling raised in Settings → Run limits shows without a Gateway restart.
+  The host clamps it to that ceiling and lifts it for Double Plus Ultracode,
+  as it does a chat run's.
 - **Attached images.** The composer's Attach image, paste or drop stores up
   to four images in the design thread's uploads (`context.threadUploads`, the
   chat composer's upload route), redrawing one that is not PNG, JPEG, WebP or

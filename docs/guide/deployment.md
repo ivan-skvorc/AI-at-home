@@ -46,7 +46,9 @@ Backend processes automatically pick up `config.yaml` changes on the next config
 
 Gateway runs use the top-level `recursion_limit` in `config.yaml` when an API
 request does not provide one. The default is `100`; valid per-request values
-take precedence, and `max_recursion_limit` (default `1000`) caps both. Changes
+take precedence, and `max_recursion_limit` (default `1000`) caps both.
+Settings → Run limits can replace either value without editing `config.yaml`
+(**Steps for background runs** and **Step ceiling**). Changes
 apply to the next run without restarting the Gateway. This top-level setting
 applies to Gateway API and IM channel runs. A `recursion_limit` in an IM
 channel's `session.config` takes precedence, and GitHub channel runs keep
