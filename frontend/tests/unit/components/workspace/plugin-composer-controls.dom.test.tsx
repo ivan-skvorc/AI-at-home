@@ -16,6 +16,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useEffect, type ReactNode } from "react";
 
 import { PluginSurfaces } from "@/components/workspace/plugin-surfaces";
 import type {
@@ -27,10 +28,15 @@ import type {
 import type { LoadedContribution } from "@/core/extensions/registry";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
+import { effortForSelection, getResolvedMode } from "@/core/models/reasoning";
+import type { Model } from "@/core/models/types";
+import { useThreadSettings } from "@/core/settings/hooks";
 import { THREAD_CONTEXT_KEY_PREFIX } from "@/core/settings/local";
 import {
+  getBaseSettingsSnapshot,
   getThreadContextSnapshot,
   holdThreadContext,
+  resolveThreadContext,
 } from "@/core/settings/store";
 import { threadTokenUsageQueryKey } from "@/core/threads/token-usage";
 
@@ -144,12 +150,15 @@ function renderPage(
   client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   }),
+  // What else the workspace keeps mounted beside the page, in the same root.
+  behind: ReactNode = null,
 ) {
   return render(
     <QueryClientProvider client={client}>
       <I18nContext.Provider
         value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
       >
+        {behind}
         <PluginSurfaces
           slot="page"
           namespace="cad-design"
@@ -551,6 +560,118 @@ describe("a selection per key, and the page's initial selection", () => {
       }),
     ).toThrow(TypeError);
     expect(slot.childElementCount).toBe(0);
+  });
+});
+
+describe("the page's repairs and the chats this tab keeps mounted", () => {
+  // The shapes `/api/models` gives a Claude model and an OpenRouter one.
+  const EFFORT = {
+    ...SMART,
+    name: "effort",
+    display_name: "Effort Model",
+    reasoning: {
+      effort: {
+        values: ["low", "medium", "high", "xhigh", "max"],
+        default: null,
+        aliases: {},
+      },
+      thinking: "optional",
+      source: "contract",
+    },
+  };
+  const NO_EFFORT = {
+    ...SMART,
+    name: "no-effort",
+    display_name: "No Effort Model",
+    reasoning: { effort: null, thinking: "optional", source: "legacy" },
+  };
+
+  /**
+   * The chat shown last, which the workspace keeps mounted, hidden, while a
+   * plugin page is open: InputBox's automatic resolution, sent where
+   * ChatInstance sends it (`resolveThreadContext`).
+   */
+  function ChatBehind({ threadId }: { threadId: string }) {
+    const [settings] = useThreadSettings(threadId);
+    const context = settings.context;
+    useEffect(() => {
+      const models = state.models as Model[];
+      const model =
+        models.find((item) => item.name === context.model_name) ?? models[0]!;
+      const mode = getResolvedMode(context.mode, model);
+      const effort = effortForSelection(model, mode, context.reasoning_effort);
+      if (
+        context.model_name === model.name &&
+        context.mode === mode &&
+        context.reasoning_effort === effort
+      ) {
+        return;
+      }
+      resolveThreadContext(threadId, {
+        ...context,
+        model_name: model.name,
+        mode,
+        reasoning_effort: effort,
+      });
+    }, [context, threadId]);
+    return null;
+  }
+
+  test("a design on a model without an effort setting opens beside a chat whose model has one", async () => {
+    state.models = [EFFORT, NO_EFFORT];
+    // Neither stores an effort: the chat pinned only its model, and a model
+    // without an effort setting stores none. Both read it from the default.
+    window.localStorage.setItem(
+      `${THREAD_CONTEXT_KEY_PREFIX}chat-behind`,
+      JSON.stringify({ model_name: "effort" }),
+    );
+    const stored = { model_name: "no-effort", mode: "ultra" };
+    window.localStorage.setItem(
+      `${THREAD_CONTEXT_KEY_PREFIX}plugin:alice:cad-design/designs/beside.a`,
+      JSON.stringify(stored),
+    );
+    install();
+    renderPage(undefined, <ChatBehind threadId="chat-behind" />);
+    await waitFor(() => expect(mounts).toHaveLength(1));
+    const errors: string[] = [];
+    const spy = rs
+      .spyOn(console, "error")
+      .mockImplementation((...args: unknown[]) => {
+        errors.push(String(args[0]));
+      });
+    try {
+      // Before the fix each repaired the default the other way, and React
+      // stopped the page: "Maximum update depth exceeded" (error #185).
+      const design = mountControls({ storageKey: "beside.a" });
+      await waitFor(() =>
+        expect(
+          within(controlsIn(design.slot)).getByText("No Effort Model"),
+        ).toBeTruthy(),
+      );
+      await act(async () => undefined);
+      expect(errors.filter((line) => line.includes("Maximum update"))).toEqual(
+        [],
+      );
+      expect(design.handle.runContext()).toMatchObject({
+        model_name: "no-effort",
+        mode: "ultra",
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    // The page holds "no effort" in its own scope, for this tab, and stores
+    // it nowhere; the chat keeps its effort in the default.
+    const held = getThreadContextSnapshot(
+      "plugin:alice:cad-design/designs/beside.a",
+    );
+    expect(Object.hasOwn(held, "reasoning_effort")).toBe(true);
+    expect(held.reasoning_effort).toBeUndefined();
+    expect(JSON.parse(storedSelection("beside.a")!)).toEqual(stored);
+    const shared = getBaseSettingsSnapshot().context;
+    expect(shared.reasoning_effort).toBeDefined();
+    expect(shared.reasoning_effort).toBe(
+      effortForSelection(EFFORT as Model, shared.mode!, undefined),
+    );
   });
 });
 
