@@ -160,6 +160,13 @@ def test_without_the_cad_container_the_skill_says_how_to_get_one_and_stops():
     assert re.search(r"^sandbox-enable:", makefile, flags=re.MULTILINE)
 
 
+def test_the_prerequisite_help_formats_for_cadkit_and_every_command():
+    # The prerequisite runs `cadkit.py --help`; a bare % in any help string makes argparse raise there.
+    assert "robust" in PARSER.format_help()
+    for name, command in COMMANDS.items():
+        assert command.format_help(), name
+
+
 def _section(heading: str) -> str:
     """A `## ` section of SKILL.md, its whitespace flattened."""
     found = re.search(rf"^## {re.escape(heading)}\n(.*?)^## ", _read(SKILL / "SKILL.md"), flags=re.MULTILINE | re.DOTALL)

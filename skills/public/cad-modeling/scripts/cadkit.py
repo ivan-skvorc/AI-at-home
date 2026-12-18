@@ -5546,7 +5546,7 @@ def _parser() -> argparse.ArgumentParser:
     coupon.add_argument("--depth", type=float, default=5.0, help="an insert hole's depth: the insert's length + 1, mm")
     coupon.set_defaults(run=cmd_coupon)
 
-    robust = sub.add_parser("robust", help="render each top-level size 10% either side and name the ones that break a render, a shell count or a pose")
+    robust = sub.add_parser("robust", help="render each top-level size 10%% either side and name the ones that break a render, a shell count or a pose")
     robust.add_argument("model", help="model.scad, or a CadQuery model.py")
     robust.add_argument("--design", required=True, help="the design folder; the trials go into studies/robust")
     robust.add_argument("--params", help="comma-separated sizes to try (default: every top-level number, up to 12)")

@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-14, level 1, "Opening a design no longer crashes beside a hidden chat on another model (React #185)"
+Synced by change cycle: 2026-12-18, level 1, "CAD designs start again: cadkit's --help no longer crashes on robust's percent sign"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
