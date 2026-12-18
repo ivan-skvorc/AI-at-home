@@ -120,18 +120,21 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
         "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
         "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
     ]
-    assert all(not waiver.preapproved_file_sha256s for waiver in cad[4:])
+    # The robust help string's escaped percent sign moves no call, so every waiver preapproves that file.
+    assert all(waiver.preapproved_file_sha256s == ("sha256:91dac17e0d9e8851cb94163b6128b75985f043e38549a404b517858afe41a7cd",) for waiver in cad[4:])
     # Roadmap items 76 to 78 keep every call on its line, so all four waivers preapprove those files.
     assert cad[3].preapproved_file_sha256s == (
         "sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028",
         "sha256:6aca7d3bf3eef9d6e625a0f2c0a7e049aed499c7294f9ebd0c47d5a0cdeb9b19",
         "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
+        "sha256:91dac17e0d9e8851cb94163b6128b75985f043e38549a404b517858afe41a7cd",
     )
     cad = cad[:3]
     # Each cadkit pass (FORK.md §61) is preapproved here, before the pull request that changes the file:
     # the shared skill pass, then holes, gaps and reference bodies, then roadmap item 79's
     # depth-buffered views and `cycle` command, then roadmap item 80's CadQuery designs, then item 76's checks,
-    # then item 77's generated parts, then item 78's print and strength tools.
+    # then item 77's generated parts, then item 78's print and strength tools, then the
+    # robust help string's escaped percent sign.
     assert all(
         waiver.preapproved_file_sha256s
         == (
@@ -142,6 +145,7 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
             "sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028",
             "sha256:6aca7d3bf3eef9d6e625a0f2c0a7e049aed499c7294f9ebd0c47d5a0cdeb9b19",
             "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
+            "sha256:91dac17e0d9e8851cb94163b6128b75985f043e38549a404b517858afe41a7cd",
         )
         for waiver in cad
     )
