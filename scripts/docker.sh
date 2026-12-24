@@ -565,6 +565,8 @@ start() {
     # .venv is harmless to a later host `uv sync`, which builds into it.
     mkdir -p "$PROJECT_ROOT/logs" "$PROJECT_ROOT/backend/.venv"
 
+    export_mounted_config_ids "$DOCKER_DIR"
+
     echo "Building and starting containers..."
     cd "$DOCKER_DIR" && $COMPOSE_CMD up --build -d --remove-orphans $services
 

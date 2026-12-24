@@ -13,6 +13,10 @@ cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
 - **Publish a port with an explicit bind address.** A bare `"${PORT}:2026"`
   binds `0.0.0.0`. Both Compose files default the host to `127.0.0.1`. Only the
   published nginx port is external.
+- **A changed mounted file reaches a running container only through its label.**
+  Compose does not look at the content, so `export_mounted_config_ids`
+  (`scripts/docker_launch_lib.sh`) puts a checksum in the service's labels. A
+  fresh install works without it, an updated one silently keeps the old file.
 - **Keep the SolidCraft editor in its sandbox** (FORK.md §64). `/solidcraft/` is
   another project's app at the origin that holds the login; `allow-same-origin`,
   or a lost sandbox header, lets its script act as the user and changes nothing

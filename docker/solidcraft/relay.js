@@ -30,15 +30,35 @@
     addEventListener("unhandledrejection", (event) => stop(event.reason));
   });
 
-  async function editor() {
+  // A touch screen gets SolidCraft's own switches for one, before the first
+  // answer: a finger turns the view, two zoom it. On a phone the Browser panel
+  // goes too: it takes two thirds of the width, and pushes a sketch's panel off
+  // the screen. Not "Ribbon Tabs Only": a tap closes the tools it has opened.
+  // The sandboxed page can keep no preference, so each start sets them anew;
+  // they change the window, never the design.
+  async function fit(solidcraft) {
+    if (!matchMedia("(pointer: coarse)").matches) return;
+    const phone = matchMedia("(max-width: 600px), (max-height: 480px)").matches;
+    try {
+      await solidcraft.request("ui.prefs", { touchscreen_navigation: true, ...(phone && { ribbon_labels: false }) });
+      if (phone) await solidcraft.execute("view.browser", { visible: false });
+    } catch (error) {
+      console.warn("The editor keeps its desktop layout:", error);
+    }
+  }
+
+  async function start() {
     const until = Date.now() + START_TIMEOUT_MS;
     while (!window.solidcraft) {
       if (failed) throw new Error(failed);
       if (Date.now() > until) throw new Error("the editor did not start");
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    await fit(window.solidcraft);
     return window.solidcraft;
   }
+  let started = null;
+  const editor = () => (started ??= start());
 
   addEventListener("message", async (event) => {
     if (event.source !== window.parent || window.parent === window) return;

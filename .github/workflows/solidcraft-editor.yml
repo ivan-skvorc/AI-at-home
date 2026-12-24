@@ -3,8 +3,9 @@ name: SolidCraft Editor
 # Starts the CAD editor behind the Designs page's Edit tab (FORK.md §64) from
 # its pinned image, with the same script `make dev` uses, and checks what
 # docker/solidcraft/default.conf adds to it: the sandbox header, the relay and
-# the stylesheet fix (docker/solidcraft/smoke.sh). Runs when one of those, the
-# script or a Compose file that pins the image changes.
+# the stylesheet fix (docker/solidcraft/smoke.sh). Then it replays an update: an
+# nginx from before the editor has to find it after the next start. Runs when one
+# of those, the scripts, nginx.conf or a Compose file that pins the image changes.
 
 on:
   workflow_dispatch:
@@ -14,7 +15,9 @@ on:
       - 'docker/solidcraft/**'
       - 'docker/docker-compose.yaml'
       - 'docker/docker-compose.solidcraft.yaml'
+      - 'docker/nginx/nginx.conf'
       - 'scripts/solidcraft.sh'
+      - 'scripts/docker_launch_lib.sh'
       - '.github/workflows/solidcraft-editor.yml'
   push:
     branches: [main]
@@ -22,7 +25,9 @@ on:
       - 'docker/solidcraft/**'
       - 'docker/docker-compose.yaml'
       - 'docker/docker-compose.solidcraft.yaml'
+      - 'docker/nginx/nginx.conf'
       - 'scripts/solidcraft.sh'
+      - 'scripts/docker_launch_lib.sh'
       - '.github/workflows/solidcraft-editor.yml'
 
 concurrency:

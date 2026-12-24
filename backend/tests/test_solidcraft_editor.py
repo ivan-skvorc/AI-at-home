@@ -110,11 +110,23 @@ def test_every_launcher_starts_the_editor_only_for_cad_sandboxes_and_survives_it
 
 @pytest.mark.skipif(BASH is None, reason="bash is required")
 @pytest.mark.parametrize(("command", "call"), [("up", "up -d solidcraft"), ("stop", "stop solidcraft")])
-def test_the_script_touches_only_the_editor(tmp_path: Path, command: str, call: str) -> None:
+@pytest.mark.parametrize(
+    ("running", "files"),
+    [
+        ("", "-p deer-flow -f {}/docker-compose.yaml -f {}/docker-compose.solidcraft.yaml"),
+        ("deer-flow", "-p deer-flow -f {}/docker-compose.yaml -f {}/docker-compose.solidcraft.yaml"),
+        # Its nginx looks for the editor on that stack's own network.
+        ("deer-flow-dev", "-p deer-flow-dev -f {}/docker-compose-dev.yaml"),
+    ],
+)
+def test_the_script_touches_only_the_editor(tmp_path: Path, running: str, files: str, command: str, call: str) -> None:
     log = tmp_path / "docker.log"
     docker = tmp_path / "bin" / "docker"
     docker.parent.mkdir()
-    docker.write_text(f'#!/usr/bin/env bash\necho "$*" >> "{log}"\n', encoding="utf-8")
+    docker.write_text(
+        f'#!/usr/bin/env bash\nif [ "$1" = inspect ]; then [ -n "{running}" ] && echo "{running}"; exit; fi\necho "id=$DEER_FLOW_SOLIDCRAFT_CONFIG_ID $*" >> "{log}"\n',
+        encoding="utf-8",
+    )
     docker.chmod(0o755)
     env = {**os.environ, "PATH": f"{docker.parent}{os.pathsep}{os.environ['PATH']}"}
 
@@ -122,47 +134,82 @@ def test_the_script_touches_only_the_editor(tmp_path: Path, command: str, call: 
 
     assert result.returncode == 0, result.stderr
     compose = REPO_ROOT / "docker"
-    assert log.read_text(encoding="utf-8").splitlines() == [f"compose -p deer-flow -f {compose}/docker-compose.yaml -f {compose}/docker-compose.solidcraft.yaml {call}"]
+    [line] = log.read_text(encoding="utf-8").splitlines()
+    config_id, ran = line.split(" ", 1)
+    assert ran == f"compose {files.replace('{}', str(compose))} {call}"
+    # The id `make up` gives it too, or the two would keep recreating it.
+    assert re.fullmatch(r"id=\d+-\d+", config_id)
 
 
-# The relay with a stand-in browser: which messages reach the editor, and what goes back,
-# last from a page whose editor never starts.
+# The relay with a stand-in browser. `page` runs it in a page whose screen
+# matches these media queries, and in one whose editor never starts.
 RELAY_HARNESS = """
 const fs = require("node:fs"), vm = require("node:vm");
-const sent = [], asked = [];
-const parent = { postMessage: (message) => sent.push(message) };
-const on = {};
-const window = {
-  parent,
-  solidcraft: { request: async (method, params) => { asked.push([method, params]); if (params.fail) throw new Error("no such file"); return { ok: method }; } },
-};
-vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), { window, addEventListener: (type, handler) => { on[type] = handler; }, setTimeout, Date, Set, Error, String, Promise });
-const T = "deerflow-solidcraft", listen = (event) => on.message(event);
+const source = fs.readFileSync(process.argv[1], "utf8"), T = "deerflow-solidcraft";
+function page(media = [], runs = true, refuses = false) {
+  const sent = [], asked = [], on = {};
+  const parent = { postMessage: (message) => sent.push(message) };
+  const solidcraft = {
+    request: async (method, params) => {
+      asked.push([method, params]);
+      if (params.fail || (refuses && method === "ui.prefs")) throw new Error("no such file");
+      return { ok: method };
+    },
+    execute: async (command, params) => { asked.push([command, params]); },
+  };
+  const window = runs ? { parent, solidcraft } : { parent };
+  const matchMedia = (query) => ({ matches: media.includes(query) });
+  vm.runInNewContext(source, { window, matchMedia, console: { warn() {} }, addEventListener: (type, handler) => { on[type] = handler; }, setTimeout, Date, Set, Error, String, Promise });
+  return { sent, asked, on, ask: (data, from = parent) => on.message({ source: from, data }) };
+}
+const TOUCH = "(pointer: coarse)", PHONE = "(max-width: 600px), (max-height: 480px)";
 (async () => {
-  await listen({ source: parent, data: { type: T, id: 1, method: "document.export" } });
-  await listen({ source: parent, data: { type: T, id: 2, method: "document.import", params: { fail: true } } });
-  await listen({ source: parent, data: { type: T, id: 3, method: "engine.execute", params: {} } });
-  await listen({ source: {}, data: { type: T, id: 4, method: "document.export" } });
-  await listen({ source: parent, data: { type: "something-else", id: 5, method: "document.export" } });
-  await listen({ source: parent, data: null });
-  delete window.solidcraft;
-  on.DOMContentLoaded();
-  on.error({ error: new TypeError("Failed to fetch") });
-  await listen({ source: parent, data: { type: T, id: 6, method: "document.revision" } });
-  process.stdout.write(JSON.stringify({ sent, asked }));
+  const mouse = page([PHONE]);
+  await mouse.ask({ type: T, id: 1, method: "document.export" });
+  await mouse.ask({ type: T, id: 2, method: "document.import", params: { fail: true } });
+  await mouse.ask({ type: T, id: 3, method: "engine.execute", params: {} });
+  await mouse.ask({ type: T, id: 4, method: "document.export" }, {});
+  await mouse.ask({ type: "something-else", id: 5, method: "document.export" });
+  await mouse.ask(null);
+  const broken = page([], false);
+  broken.on.DOMContentLoaded();
+  broken.on.error({ error: new TypeError("Failed to fetch") });
+  await broken.ask({ type: T, id: 6, method: "document.revision" });
+  const screens = {};
+  for (const [name, media, refuses] of [["phone", [TOUCH, PHONE]], ["tablet", [TOUCH]], ["refusing", [TOUCH, PHONE], true]]) {
+    const touch = page(media, true, refuses);
+    await Promise.all([touch.ask({ type: T, id: 7, method: "document.revision" }), touch.ask({ type: T, id: 8, method: "document.export" })]);
+    screens[name] = { asked: touch.asked, sent: touch.sent };
+  }
+  process.stdout.write(JSON.stringify({ sent: mouse.sent, asked: mouse.asked, broken: broken.sent, screens }));
 })();
 """
 
 
-@pytest.mark.skipif(NODE is None, reason="node is required")
-def test_the_relay_answers_only_the_page_around_it_and_only_document_methods() -> None:
+@pytest.fixture(scope="module")
+def relayed() -> dict:
+    if NODE is None:
+        pytest.skip("node is required")
     result = subprocess.run([NODE, "-e", RELAY_HARNESS, str(REPO_ROOT / "docker" / "solidcraft" / "relay.js")], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
-    out = json.loads(result.stdout)
-    assert out["asked"] == [["document.export", {}], ["document.import", {"fail": True}]]
-    assert out["sent"] == [
+    return json.loads(result.stdout)
+
+
+def test_the_relay_answers_only_the_page_around_it_and_only_document_methods(relayed: dict) -> None:
+    assert relayed["asked"] == [["document.export", {}], ["document.import", {"fail": True}]]
+    assert relayed["sent"] == [
         {"type": "deerflow-solidcraft", "id": 1, "result": {"ok": "document.export"}},
         {"type": "deerflow-solidcraft", "id": 2, "error": "no such file"},
         {"type": "deerflow-solidcraft", "id": 3, "error": "the editor takes no engine.execute"},
-        {"type": "deerflow-solidcraft", "id": 6, "error": "Failed to fetch"},
     ]
+    assert relayed["broken"] == [{"type": "deerflow-solidcraft", "id": 6, "error": "Failed to fetch"}]
+
+
+def test_a_touch_screen_gets_its_layout_once_before_the_first_answer(relayed: dict) -> None:
+    answers = [["document.revision", {}], ["document.export", {}]]
+    phone, tablet, refusing = (relayed["screens"][name] for name in ("phone", "tablet", "refusing"))
+    assert phone["asked"] == [["ui.prefs", {"touchscreen_navigation": True, "ribbon_labels": False}], ["view.browser", {"visible": False}], *answers]
+    assert tablet["asked"] == [["ui.prefs", {"touchscreen_navigation": True}], *answers]
+    # A later editor that knows no such setting still opens and answers.
+    assert refusing["sent"] == phone["sent"]
+    assert [reply["id"] for reply in phone["sent"]] == [7, 8]

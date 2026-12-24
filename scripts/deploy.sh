@@ -615,6 +615,8 @@ report_startup_failure() {
     "${COMPOSE_CMD[@]}" logs --no-color --tail 100 gateway >&2 || true
 }
 
+export_mounted_config_ids "$DOCKER_DIR"
+
 if [ "$CMD" = "start" ]; then
     echo "Starting containers (no rebuild)..."
     echo ""

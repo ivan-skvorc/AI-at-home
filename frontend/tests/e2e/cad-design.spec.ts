@@ -447,6 +447,16 @@ const draw = (page: Page) =>
   editor(page).getByRole("button", { name: "Draw a hole" }).click();
 const saveEdits = (page: Page) =>
   page.getByRole("button", { name: "Save as next version" });
+const fullWindow = (page: Page) =>
+  page.getByRole("button", { name: "Full window", exact: true });
+const exitFullWindow = (page: Page) =>
+  page.getByRole("button", { name: "Exit full window" });
+/** The Edit tab beside the conversation, as a user who left the full window keeps it. */
+const keepSplit = (page: Page) =>
+  page.addInitScript(() => {
+    if (window === window.top)
+      window.localStorage.setItem("cad-design:editor-size", "split");
+  });
 
 test("a SolidCraft design is drawn in the Edit tab, saved as the next version, and unsaved changes go with a message", async ({
   page,
@@ -469,15 +479,54 @@ test("a SolidCraft design is drawn in the Edit tab, saved as the next version, a
     "allow-scripts allow-downloads",
   );
   await expect(saveEdits(page)).toBeDisabled();
+  // Over everything else, the app's own sidebar and header included.
+  const covers = async () => {
+    const { width, height } = page.viewportSize()!;
+    expect(await page.locator(".panel.edit").boundingBox()).toEqual({
+      x: 0,
+      y: 0,
+      width,
+      height,
+    });
+    for (const [x, y] of [
+      [2, 2],
+      [width - 2, 2],
+      [2, height - 2],
+      [width - 2, height - 2],
+    ] as const)
+      expect(
+        await page.locator(".panel.edit").evaluate(
+          (panel, at) => {
+            const root = panel.getRootNode() as ShadowRoot;
+            return (
+              document.elementFromPoint(at.x, at.y) === root.host &&
+              panel.contains(root.elementFromPoint(at.x, at.y))
+            );
+          },
+          { x, y },
+        ),
+        `at ${x},${y}`,
+      ).toBe(true);
+  };
+  await covers();
+  await expect(page.locator(".chat")).toHaveAttribute("inert", "");
   await draw(page);
   await expect(editorStatus(page)).toHaveText("Your drawing is not saved");
+  // Out of the full window and back: the same frame, so nothing loads again.
   const note = page.getByText(
     "Your changes in the Edit tab go with your next message.",
   );
+  await exitFullWindow(page).click();
   await expect(note).toBeVisible();
+  await expect(page.locator(".chat")).not.toHaveAttribute("inert");
+  await fullWindow(page).click();
+  await covers();
+  expect(server.loads).toBe(1);
 
-  // Save stores the drawing and starts a run that makes it the next version.
+  // Save goes back to the conversation, which shows what comes of it. It stores the drawing and starts a run that makes it the next version.
   await saveEdits(page).click();
+  await expect(prompt(page)).toBeVisible();
+  await expect(fullWindow(page)).toBeVisible();
   await expect(editorStatus(page)).toHaveText("v1");
   await expect(note).toBeHidden();
   const drawn = solidcraft("hole");
@@ -502,8 +551,10 @@ test("a SolidCraft design is drawn in the Edit tab, saved as the next version, a
 
   // Changes not saved go with a message, from whichever tab it is sent.
   await tab(page, "Edit").click();
+  await covers();
   await draw(page);
   await expect(editorStatus(page)).toHaveText("v1 with unsaved changes");
+  await exitFullWindow(page).click();
   await tab(page, "Preview").click();
   await prompt(page).fill("Round the corners");
   await send(page);
@@ -512,7 +563,9 @@ test("a SolidCraft design is drawn in the Edit tab, saved as the next version, a
     text: "Round the corners",
     edited: { filename: "edited-v1.json", version: 1 },
   });
+  // The user left the full window, so the tab opens beside the conversation now.
   await tab(page, "Edit").click();
+  await expect(fullWindow(page)).toBeVisible();
   await expect(editorStatus(page)).toHaveText("v2");
 
   // A message without a change carries none, and its version opens in the same frame.
@@ -530,6 +583,7 @@ test("unsaved changes in the Edit tab outlast a newer version, a failed run and 
   page,
 }) => {
   const backend = await setup(page, 1440);
+  await keepSplit(page);
   await mockEditor(page);
   const design = await backend.seed("Box", 1, "solidcraft");
   await page.goto(pageURL);
@@ -610,6 +664,17 @@ test("without the editor the Edit tab gives the command that starts it, and a ph
     page.getByText("The SolidCraft editor is not running."),
   ).toBeVisible();
   await expect(page.locator(".panel.edit pre")).toHaveText("make solidcraft");
+  // An update's nginx that was not restarted: starting the editor would not help.
+  server.stale = true;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(
+    page.getByText(
+      "DeerFlow was updated, but its web server was not restarted.",
+    ),
+  ).toBeVisible();
+  await expect(page.locator(".panel.edit pre")).toHaveText("make up");
+  await expect(tab(page, "Prompt")).toBeVisible();
+  server.stale = false;
   expect(server.loads).toBe(0);
 
   // Its download breaks off: the tab says why at once, and Retry loads it again.
@@ -625,6 +690,11 @@ test("without the editor the Edit tab gives the command that starts it, and a ph
   expect(server.loads).toBe(2);
   await draw(page);
   await expect(editorStatus(page)).toHaveText("v1 with unsaved changes");
+  // One row of controls, and the rest of the phone is the editor's.
+  const frame = await page.locator(".panel.edit iframe").boundingBox();
+  expect(frame!.width).toBe(390);
+  expect(frame!.height).toBeGreaterThan(page.viewportSize()!.height - 60);
+  await exitFullWindow(page).click();
   // The Prompt pane covers the whole phone: the editor behind it still answers.
   await tab(page, "Prompt").click();
   // Drawn but not seen: no key and no screen reader reaches it.
