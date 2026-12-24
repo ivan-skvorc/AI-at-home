@@ -120,25 +120,33 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
         "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
         "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
     ]
-    # The robust help string's escaped percent sign moves no call, so every waiver preapproves that file.
-    assert all(waiver.preapproved_file_sha256s == ("sha256:91dac17e0d9e8851cb94163b6128b75985f043e38549a404b517858afe41a7cd",) for waiver in cad[4:])
+    # The robust help string's escaped percent sign and SolidCraft designs (FORK.md §64) move no call, so every waiver
+    # preapproves those files.
+    assert all(
+        waiver.preapproved_file_sha256s
+        == (
+            "sha256:91dac17e0d9e8851cb94163b6128b75985f043e38549a404b517858afe41a7cd",
+            "sha256:c7bc72c52a5faf25f6211988d44c39a0448ae9b6291627e1e42fb75639c32645",
+        )
+        for waiver in cad[4:]
+    )
     # Roadmap items 76 to 78 keep every call on its line, so all four waivers preapprove those files.
     assert cad[3].preapproved_file_sha256s == (
         "sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028",
         "sha256:6aca7d3bf3eef9d6e625a0f2c0a7e049aed499c7294f9ebd0c47d5a0cdeb9b19",
         "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
         "sha256:91dac17e0d9e8851cb94163b6128b75985f043e38549a404b517858afe41a7cd",
+        "sha256:c7bc72c52a5faf25f6211988d44c39a0448ae9b6291627e1e42fb75639c32645",
     )
     cad = cad[:3]
     # Each cadkit pass (FORK.md §61) is preapproved here, before the pull request that changes the file:
-    # the shared skill pass, then holes, gaps and reference bodies, then roadmap item 79's
+    # holes, gaps and reference bodies (the shared skill pass before them left the list, which holds eight), then roadmap item 79's
     # depth-buffered views and `cycle` command, then roadmap item 80's CadQuery designs, then item 76's checks,
     # then item 77's generated parts, then item 78's print and strength tools, then the
-    # robust help string's escaped percent sign.
+    # robust help string's escaped percent sign, then SolidCraft designs (FORK.md §64).
     assert all(
         waiver.preapproved_file_sha256s
         == (
-            "sha256:ed13846cc516e4131b28e86c141c8aa079bf41aa8f9492046e7445cc9d6215d4",
             "sha256:4b9614a7afe8d8141da7a63b69c55fa59fb1c127261b7ab7c14b2593ad0368dd",
             "sha256:8764212122254b904f68bb98993e1ea4d702bc7554aa355573362302334576d5",
             "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772",
@@ -146,6 +154,7 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
             "sha256:6aca7d3bf3eef9d6e625a0f2c0a7e049aed499c7294f9ebd0c47d5a0cdeb9b19",
             "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
             "sha256:91dac17e0d9e8851cb94163b6128b75985f043e38549a404b517858afe41a7cd",
+            "sha256:c7bc72c52a5faf25f6211988d44c39a0448ae9b6291627e1e42fb75639c32645",
         )
         for waiver in cad
     )
