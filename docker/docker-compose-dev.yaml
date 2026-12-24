@@ -141,6 +141,10 @@ services:
       - "${BIND_HOST:-127.0.0.1}:${PORT:-2026}:2026"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf.template:ro
+    # Recreates the container when the file above changed (export_mounted_config_ids
+    # in scripts/docker_launch_lib.sh): Compose itself does not notice.
+    labels:
+      deer-flow.config-id: "${DEER_FLOW_NGINX_CONFIG_ID:-}"
     command:
       - sh
       - -c
@@ -342,6 +346,9 @@ services:
     volumes:
       - ./solidcraft/default.conf:/etc/nginx/conf.d/default.conf:ro
       - ./solidcraft/relay.js:/etc/nginx/solidcraft/relay.js:ro
+    # As on nginx: recreates the container when one of these two files changed.
+    labels:
+      deer-flow.config-id: "${DEER_FLOW_SOLIDCRAFT_CONFIG_ID:-}"
     # The image runs as its own user (101) and writes only under /tmp.
     read_only: true
     tmpfs:

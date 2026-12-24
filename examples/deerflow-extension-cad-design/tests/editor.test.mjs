@@ -7,7 +7,7 @@ import {
   createRelay,
   designOf,
   editedName,
-  editorServed,
+  findEditor,
 } from "../ui/editor.js";
 
 const TYPE = "deerflow-solidcraft";
@@ -54,23 +54,29 @@ test("the frame never shares DeerFlow's origin", () => {
   ]);
 });
 
-test("the editor is served only when its build file answers", async () => {
-  const answers = (body, ok = true) =>
-    editorServed(async (url, options) => {
+test("the editor is served only when its build file answers, and the tab knows what is in the way", async () => {
+  const answers = (body, status = 200) =>
+    findEditor(async (url, options) => {
       assert.equal(url, "/solidcraft/build.json");
       assert.equal(options.credentials, "omit");
-      return { ok, json: async () => JSON.parse(body) };
+      return {
+        ok: status === 200,
+        status,
+        json: async () => JSON.parse(body),
+      };
     });
-  assert.equal(await answers('{"version":"0.70.0"}'), true);
-  assert.equal(await answers('{"version":"0.70.0"}', false), false);
-  // A host without the route answers with a page of its own.
-  assert.equal(await answers("<!doctype html>"), false);
-  assert.equal(await answers("null"), false);
+  assert.equal(await answers('{"version":"0.70.0"}'), "served");
+  // nginx knows the path, and no editor container answers behind it.
+  assert.equal(await answers("<html>502</html>", 502), "absent");
+  // An nginx from before the editor sends the path to the app, which has no such page.
+  assert.equal(await answers("<!doctype html>", 404), "stale");
+  assert.equal(await answers("<!doctype html>"), "stale");
+  assert.equal(await answers("null"), "stale");
   assert.equal(
-    await editorServed(async () => {
+    await findEditor(async () => {
       throw new TypeError("network");
     }),
-    false,
+    "absent",
   );
 });
 

@@ -178,6 +178,10 @@ sketches, a history of features and named sizes, on the version you are looking
 at. A new design opens empty there, so you can also draw it yourself and let the
 assistant go on from that.
 
+- **It fills the window.** Only a row with the status and the buttons stays above
+  the editor. **Exit full window** puts it back beside the conversation, and the
+  tab opens that way from then on; **Full window** goes back. Save returns to the
+  conversation, where the checks are reported.
 - **Save as next version** hands your change to the design's container, which
   renders and checks it like any other version. It is a short run of the
   assistant, on the model the design uses: it costs a few model turns.
@@ -192,11 +196,19 @@ assistant go on from that.
 - **It loads when you open the tab, about 110 MB each time**, because browsers
   keep no copy of a page that is held apart from the login. On this machine or
   the home network that is seconds. On a phone the tab says so and waits for a
-  tap; the editor runs there, but is made for a mouse and a keyboard.
+  tap.
+- **On a touch screen** one finger turns the view, two zoom and move it, and a
+  tapped number field brings up a number pad. On a phone the editor starts
+  without its Browser panel (the list of bodies and sketches; **View → Browser
+  Tree** shows it) and without the names under its tools. Looking at a
+  design and changing a size work well there; drawing is easier on a larger
+  screen.
 - **The editor starts with DeerFlow** when `config.yaml` runs the CAD container.
   When it is not running, the tab gives the command, `make solidcraft`; the
-  assistant can work on the design without it. When its download breaks off, the
-  tab says why and **Retry** loads it again.
+  assistant can work on the design without it. When DeerFlow was updated and its
+  web server still runs the old settings, the tab says that instead: start
+  DeerFlow again (`make up`). When the editor's download breaks off, the tab says
+  why and **Retry** loads it again.
 
 SolidCraft is another project's program. It runs in your browser in a frame that
 can read neither your DeerFlow login nor any page of DeerFlow

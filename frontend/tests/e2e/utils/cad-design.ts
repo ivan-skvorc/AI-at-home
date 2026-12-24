@@ -1264,8 +1264,16 @@ export async function mockCadDesign(page: Page, backend: DesignBackend) {
   });
 }
 
-/** How often the stand-in editor loaded, whether it is served, and whether its download breaks off. */
-export type EditorServer = { loads: number; served: boolean; breaks: boolean };
+/**
+ * How often the stand-in editor loaded, and what is wrong with it: not `served`,
+ * an nginx from before it (`stale`), or a download that breaks off.
+ */
+export type EditorServer = {
+  loads: number;
+  served: boolean;
+  stale: boolean;
+  breaks: boolean;
+};
 
 /**
  * A stand-in for the SolidCraft editor at /solidcraft/ (docker/solidcraft): the
@@ -1273,7 +1281,7 @@ export type EditorServer = { loads: number; served: boolean; breaks: boolean };
  * adds a feature. Like the editor, it answers only while the browser draws it.
  */
 export async function mockEditor(page: Page): Promise<EditorServer> {
-  const server = { loads: 0, served: true, breaks: false };
+  const server = { loads: 0, served: true, stale: false, breaks: false };
   const relay = await readFile(
     path.resolve("../docker/solidcraft/relay.js"),
     "utf8",
@@ -1284,6 +1292,7 @@ let text = ${JSON.stringify(solidcraft())}, revision = 1;
 const show = () => { document.querySelector("#design").textContent = text; };
 const at = () => ({ document_id: "d", revision });
 const answers = {
+  "ui.prefs": () => ({}),
   "document.revision": at,
   "document.saved": at,
   "document.export": () => ({ ...at(), text }),
@@ -1298,10 +1307,16 @@ show();
 window.solidcraft = { request: async (method, params) => {
   await new Promise(requestAnimationFrame);
   return answers[method](params);
-} };
+}, execute: async () => ({}) };
 </script></body></html>`;
   await page.route(/\/solidcraft\//, (route) => {
     const file = new URL(route.request().url()).pathname.slice(12);
+    if (server.stale)
+      return route.fulfill({
+        status: 404,
+        contentType: "text/html",
+        body: "<!doctype html><title>404</title>",
+      });
     if (!server.served) return route.fulfill({ status: 502, body: "" });
     if (file === "build.json")
       return route.fulfill({ json: { version: "0.70.0-test" } });

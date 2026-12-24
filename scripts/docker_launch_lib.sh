@@ -68,6 +68,20 @@ should_cobind_loopback() {
     esac
 }
 
+# Export the ids of the configuration files that nginx and the SolidCraft editor
+# mount, which both compose files put in a label of the service. Compose
+# recreates a container whose definition changed, but does not look at the
+# content of a mounted file; and `git pull` replaces the file, so a running
+# container keeps the old one. Without the label, `make up` after an update
+# left nginx without the update's new routes. A plain checksum is enough: the
+# id has to change with the content, not to resist anyone.
+# $1 is the docker/ directory.
+export_mounted_config_ids() {
+    DEER_FLOW_NGINX_CONFIG_ID="$(cat "$1/nginx/nginx.conf" | cksum | tr -s ' ' -)"
+    DEER_FLOW_SOLIDCRAFT_CONFIG_ID="$(cat "$1/solidcraft/default.conf" "$1/solidcraft/relay.js" | cksum | tr -s ' ' -)"
+    export DEER_FLOW_NGINX_CONFIG_ID DEER_FLOW_SOLIDCRAFT_CONFIG_ID
+}
+
 # Print the first of python3 or python that runs Python 3.6 or newer, for the
 # host-side detectors and generators; fail when neither does.
 pick_detector_python() {

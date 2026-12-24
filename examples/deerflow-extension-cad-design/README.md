@@ -66,7 +66,9 @@ each version's bodies in 3D, its view images, its checks and its files.
   run made no version of are unsaved again. The editor loads (about 110 MB) when
   the tab is opened and stays while the design is open; one that does not start
   says why, and Retry loads it again; without it the tab gives
-  `make solidcraft`.
+  `make solidcraft`, or `make up` when nginx does not know the path yet. It
+  fills the window by default (`Exit full window` is remembered in the browser,
+  as `cad-design:editor-size`), and Save returns to the conversation.
 - **A run that made no version says so in the preview pane.** Once a run has
   ended (one the page started, one it followed again after a reload, or the
   design's `last_run` when it is opened), the page checks whether the newest

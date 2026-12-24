@@ -827,6 +827,7 @@ export function mountPage(root, context) {
     if (key === "preview") viewer?.resize();
     if (key === "code") renderCode();
     if (key === "edit") editor?.show(S.narrow);
+    renderEdits();
   }
   function setPhone(key) {
     S.phone = key;
@@ -1793,8 +1794,13 @@ export function mountPage(root, context) {
         text,
         signal: viewSignal(),
         read: readDesign,
-        onSave: () => saveEdits(),
+        onSave: () => {
+          if (S.narrow) setPhone("prompt");
+          return saveEdits();
+        },
         onChange: renderEdits,
+        full: storage.get("editor-size") !== "split",
+        onFull: (full) => storage.set("editor-size", full ? "full" : "split"),
       });
     renderEdits();
   }
@@ -1818,6 +1824,19 @@ export function mountPage(root, context) {
       : edits.behind
         ? text.editor.staysBehind(edits.from)
         : text.editor.goesAlong;
+    // No key or screen reader goes to what a full-window editor covers.
+    const covered = S.tab === "edit" && !!edits?.full;
+    for (const node of [
+      designBar,
+      designBanner,
+      designNotice,
+      phoneTabs,
+      chat,
+      divider,
+      head,
+      outcomeBox,
+    ])
+      node.inert = covered;
   }
 
   /**

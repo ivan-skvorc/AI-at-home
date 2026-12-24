@@ -68,7 +68,8 @@ cd ../frontend && pnpm exec playwright test cad-design
   `allow-same-origin`, and ask it only through the relay. It answers only while
   the browser draws it, so another tab hides it with `opacity` and `inert`,
   never `display` or `visibility`: a message would then wait forever for the
-  user's changes.
+  user's changes. It fills the window by style alone, because a frame that moves
+  in the page loads its 110 MB again and loses what was drawn.
 - **The built bundle is committed.** After any edit under `ui/`, run
   `node build.mjs` and commit `static/dist/` with `ui_manifest.json`, then copy
   the package over `backend/extensions/sources/deerflow-extension-cad-design`

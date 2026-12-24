@@ -124,6 +124,8 @@ a{color:var(--primary)}
 .panel.edit{overflow:hidden}
 .panel.edit .status{overflow-wrap:anywhere;min-width:0}
 .panel.edit .editor{flex:1;min-height:0;display:flex;flex-direction:column;overflow:auto}
+/* The whole window, over the app's own bars and sidebar. */
+.work[data-tab=edit] .panel.edit.full{position:fixed;inset:0;z-index:50;background:var(--background);padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 .panel.edit iframe{flex:1;width:100%;min-height:0;border:0}
 .panel.edit .note{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .panel.edit .note p{margin:0}
@@ -169,5 +171,11 @@ a{color:var(--primary)}
 .app.narrow .bodies{width:auto;max-height:30%;border-left:0;border-top:1px solid var(--border)}
 .app.narrow button{min-height:40px}
 .app.narrow .tick{min-height:40px}
+/* One row above the editor: the status gives way to the buttons, and the way back shows as a cross. */
+.app.narrow .panel.edit .toolbar{padding:4px 6px}
+.app.narrow .panel.edit .status{flex:1 1 0;min-width:5rem;font-size:12px}
+.app.narrow .panel.edit .grow{display:none}
+.app.narrow .panel.edit .leave{flex:none;width:40px;padding:0;font-size:0}
+.app.narrow .panel.edit .leave::before{content:"✕";font-size:16px}
 @media (pointer:coarse){button{min-height:44px}}
 `;

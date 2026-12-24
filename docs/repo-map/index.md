@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-24, level 1, "SolidCraft is a third choice on the Designs page, with an Edit tab that changes a design by hand (3/3)"
+Synced by change cycle: 2026-12-24, level 1, "The SolidCraft editor survives an update, fills the window and fits a phone"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

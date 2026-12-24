@@ -29,18 +29,30 @@ const POLL_MS = 1500;
 const isRecord = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** Whether this DeerFlow serves the editor; without it nginx answers an error, or another page. */
-export async function editorServed(get, signal) {
+/**
+ * Whether this DeerFlow serves the editor: "served", or what is in the way.
+ * "absent": nginx knows the path and finds no editor behind it. "stale": the
+ * path leads to another page, so nginx runs the settings of a version from
+ * before the editor, and starting the editor would not help.
+ */
+export async function findEditor(get, signal) {
+  let answer;
   try {
-    const answer = await get(`${EDITOR}build.json`, {
+    answer = await get(`${EDITOR}build.json`, {
       signal,
       credentials: "omit",
       cache: "no-store",
     });
-    if (!answer.ok) return false;
-    return typeof (await answer.json())?.version === "string";
   } catch {
-    return false;
+    return "absent";
+  }
+  if (answer.status >= 500) return "absent";
+  if (!answer.ok) return "stale";
+  try {
+    const { version } = await answer.json();
+    return typeof version === "string" ? "served" : "stale";
+  } catch {
+    return "stale";
   }
 }
 
@@ -303,11 +315,21 @@ const button = (label, onClick, className) => {
 /**
  * Draw the Edit tab into `panel` for one open design. `text` is the page's
  * strings, `read(n)` a version's design text, `onSave` the page's save and
- * `onChange` is called whenever `state` may read differently.
+ * `onChange` is called whenever `state` may read differently. `full` is whether
+ * the editor takes the whole window, and `onFull` hears the user's choice.
  */
 export function mountEditor(
   panel,
-  { text, read, onSave, onChange, signal, get = (...args) => fetch(...args) },
+  {
+    text,
+    read,
+    onSave,
+    onChange,
+    full = true,
+    onFull = () => {},
+    signal,
+    get = (...args) => fetch(...args),
+  },
 ) {
   const t = text.editor;
   // idle → loading → ready, or missing (not served here) or stopped (it did not start).
@@ -318,6 +340,8 @@ export function mountEditor(
   let shown = null;
   let running = false;
   let timer = 0;
+  // Now, while `full` is what the user wants of the tab each time it is chosen.
+  let filling = full;
 
   const bar = element("div", "toolbar");
   const status = element("span", "status");
@@ -330,13 +354,33 @@ export function mountEditor(
     if (window.confirm(t.confirmDrop(design.state.from)))
       design.open({ drop: true });
   });
-  const save = button(t.save, () => onSave(), "primary");
+  const save = button(
+    t.save,
+    () => {
+      // What comes of it shows in the conversation.
+      filling = false;
+      render();
+      onSave();
+    },
+    "primary",
+  );
   save.title = t.saveHelp;
-  bar.append(status, element("span", "grow"), again, drop, save);
+  const size = button("", () => {
+    full = filling = !filling;
+    onFull(full);
+    render();
+  });
+  bar.append(status, element("span", "grow"), again, drop, save, size);
   const box = element("div", "editor");
   panel.replaceChildren(bar, box);
 
-  const state = () => design?.state ?? { ready: false, edited: false };
+  // Only a frame fills the window: a line of help does not need one. It grows by
+  // style alone (style.js): a frame that moves in the page loads again.
+  const isFull = () => filling && box.firstChild?.tagName === "IFRAME";
+  const state = () => ({
+    ...(design?.state ?? { ready: false, edited: false }),
+    full: isFull(),
+  });
 
   function render() {
     if (signal.aborted) return;
@@ -364,6 +408,11 @@ export function mountEditor(
     again.hidden = !(phase === "stopped" || (ready && now.failed));
     drop.hidden = !(ready && now.behind && now.shown !== null);
     if (!drop.hidden) drop.textContent = t.drop(now.shown);
+    panel.classList.toggle("full", now.full);
+    size.hidden = box.firstChild?.tagName !== "IFRAME";
+    size.className = now.full ? "leave" : "";
+    size.textContent = now.full ? t.leaveFull : t.full;
+    size.title = size.textContent;
     save.hidden = !ready;
     save.disabled = running || !now.edited || now.opening !== null;
     onChange();
@@ -380,14 +429,15 @@ export function mountEditor(
     if (phase === "loading" || phase === "ready") return;
     phase = "loading";
     render();
-    const served = await editorServed(get, signal);
+    const found = await findEditor(get, signal);
     if (signal.aborted) return;
-    if (!served) {
+    if (found !== "served") {
       phase = "missing";
+      const { title, help, command } = t.notServed[found];
       say(
-        element("strong", "", t.missing),
-        element("p", "", t.missingHelp),
-        element("pre", "", t.missingCommand),
+        element("strong", "", title),
+        element("p", "", help),
+        element("pre", "", command),
         button(text.retry, () => open()),
       );
       render();
@@ -404,6 +454,7 @@ export function mountEditor(
       frame.addEventListener("load", resolve, { once: true }),
     );
     box.replaceChildren(frame);
+    render();
     await loaded;
     if (signal.aborted) return;
     relay = createRelay(frame);
@@ -431,6 +482,7 @@ export function mountEditor(
     () => {
       clearInterval(timer);
       relay?.dispose();
+      panel.classList.remove("full");
       panel.replaceChildren();
     },
     { once: true },
@@ -443,7 +495,11 @@ export function mountEditor(
     },
     /** The tab was chosen: load the editor, on a phone only once its size was read. */
     show(narrow) {
-      if (phase !== "idle") return;
+      filling = full;
+      if (phase !== "idle") {
+        render();
+        return;
+      }
       if (narrow)
         say(
           element("p", "", t.size),

@@ -237,14 +237,25 @@ const EN = {
   editor: {
     title: "SolidCraft editor",
     orDraw: "Or draw it yourself in the Edit tab.",
-    size: "The editor downloads about 110 MB each time it opens, and is made for a mouse and a keyboard.",
+    size: "The editor downloads about 110 MB each time it opens. One finger turns the view and two zoom it; drawing is easier on a larger screen.",
     load: "Open the editor",
+    full: "Full window",
+    leaveFull: "Exit full window",
     starting: "Starting the editor: it downloads about 110 MB…",
     stopped: (reason) => `The editor did not start: ${reason}.`,
-    missing: "The SolidCraft editor is not running.",
-    missingHelp:
-      "The assistant can still work on this design. To change it by hand, run this on the host, then try again:",
-    missingCommand: "make solidcraft",
+    // Shown in the editor's place, by what is in its way (editor.js findEditor).
+    notServed: {
+      absent: {
+        title: "The SolidCraft editor is not running.",
+        help: "The assistant can still work on this design. To change it by hand, run this on the host, then try again:",
+        command: "make solidcraft",
+      },
+      stale: {
+        title: "DeerFlow was updated, but its web server was not restarted.",
+        help: "It does not know the editor yet. Start DeerFlow again on the host the way you usually do, for example with this, then try again:",
+        command: "make up",
+      },
+    },
     opening: (n) => `Opening v${n}…`,
     notOpened: (n, reason) => `v${n} could not be opened here: ${reason}`,
     clean: (n) => (n === null ? "An empty design" : `v${n}`),
@@ -504,14 +515,24 @@ const ZH = {
   editor: {
     title: "SolidCraft 编辑器",
     orDraw: "也可以在“编辑”标签中自己绘制。",
-    size: "编辑器每次打开都会下载约 110 MB，适合使用鼠标和键盘操作。",
+    size: "编辑器每次打开都会下载约 110 MB。单指旋转视图，双指缩放；在较大的屏幕上绘制更方便。",
     load: "打开编辑器",
+    full: "铺满窗口",
+    leaveFull: "退出铺满窗口",
     starting: "正在启动编辑器：需要下载约 110 MB……",
     stopped: (reason) => `编辑器未能启动：${reason}。`,
-    missing: "SolidCraft 编辑器没有运行。",
-    missingHelp:
-      "助手仍可处理此设计。若要手动修改，请在主机上运行以下命令，然后重试：",
-    missingCommand: "make solidcraft",
+    notServed: {
+      absent: {
+        title: "SolidCraft 编辑器没有运行。",
+        help: "助手仍可处理此设计。若要手动修改，请在主机上运行以下命令，然后重试：",
+        command: "make solidcraft",
+      },
+      stale: {
+        title: "DeerFlow 已更新，但其 Web 服务器尚未重启。",
+        help: "它还不认识编辑器。请在主机上按平时的方式重新启动 DeerFlow，例如运行以下命令，然后重试：",
+        command: "make up",
+      },
+    },
     opening: (n) => `正在打开 v${n}……`,
     notOpened: (n, reason) => `无法在此打开 v${n}：${reason}`,
     clean: (n) => (n === null ? "空白设计" : `v${n}`),
