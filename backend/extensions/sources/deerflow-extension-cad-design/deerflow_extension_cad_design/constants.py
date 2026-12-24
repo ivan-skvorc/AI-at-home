@@ -16,9 +16,10 @@ WORKING_FILE = "/mnt/user-data/workspace/design/model.scad"
 #: has no language row and is an OpenSCAD design.
 OPENSCAD = "openscad"
 CADQUERY = "cadquery"
-LANGUAGES = (OPENSCAD, CADQUERY)
+SOLIDCRAFT = "solidcraft"
+LANGUAGES = (OPENSCAD, CADQUERY, SOLIDCRAFT)
 #: Each language's working file; cadkit copies it into every version under its own name.
-WORKING_FILES = {OPENSCAD: WORKING_FILE, CADQUERY: "/mnt/user-data/workspace/design/model.py"}
+WORKING_FILES = {OPENSCAD: WORKING_FILE, CADQUERY: "/mnt/user-data/workspace/design/model.py", SOLIDCRAFT: "/mnt/user-data/workspace/design/model.json"}
 #: The numbered requirements the skill writes beside the working file; cadkit's ``cycle``
 #: checks each version against it (``spec``), and the brief names it so the model re-reads
 #: them once compaction has summarised the message that stated them.

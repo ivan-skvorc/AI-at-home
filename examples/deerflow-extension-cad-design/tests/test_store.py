@@ -269,7 +269,7 @@ def test_a_design_keeps_the_language_it_was_created_in(tmp_path):
     store.delete("alice", "a" * 32)
     assert store.list_designs("alice", trash=True)[0]["language"] == "cadquery"
     assert store.restore("alice", "a" * 32)["language"] == "cadquery"
-    with pytest.raises(ValueError, match="language must be one of openscad, cadquery"):
+    with pytest.raises(ValueError, match="language must be one of openscad, cadquery, solidcraft"):
         store.create_design("alice", "c" * 32, "Other", "thread-3", language="build123d")
     # The purge takes the language row with its design.
     store.delete("alice", "a" * 32)

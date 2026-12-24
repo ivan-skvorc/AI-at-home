@@ -96,8 +96,8 @@ export function runEndedLines(
 
 /**
  * Whether the run that started at `startedAt` made a version: "made" when the
- * newest version folder's working file (model.scad, or a CadQuery design's
- * model.py; else its report.json) was written since,
+ * newest version folder's working file (model.scad, a CadQuery design's
+ * model.py or a SolidCraft design's model.json; else its report.json) was written since,
  * "none" when it was not or there is no version, null while a run is active or
  * when a time is unknown. `newestEntries` is that folder's listing, null when
  * the design has no version.
@@ -117,7 +117,10 @@ export function lastRunOutcome({
   if (start === null) return null;
   const files = filesByName(newestEntries ?? []);
   const marker =
-    files.get("model.scad") ?? files.get("model.py") ?? files.get("report.json");
+    files.get("model.scad") ??
+    files.get("model.py") ??
+    files.get("model.json") ??
+    files.get("report.json");
   if (!marker) return "none";
   const written = timeOf(marker.modified_at);
   if (written === null) return null;

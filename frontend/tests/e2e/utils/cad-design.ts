@@ -61,8 +61,13 @@ def build(name):
     return cq.Workplane().box(10, 10, 20).translate((0, 0, 13))
 `;
 
+/** A SolidCraft design's model.json, whose features are these names. */
+export const solidcraft = (...features: string[]) =>
+  JSON.stringify({ format: "solidcraft/99", name: "design", features });
+
 /** A design's language (store.py LANGUAGES): picked on New design, fixed for its life. */
-export type Language = "openscad" | "cadquery";
+const LANGUAGES = ["openscad", "cadquery", "solidcraft"] as const;
+export type Language = (typeof LANGUAGES)[number];
 
 /** A 1x1 PNG: the stand-in for cadkit's shaded and section views. */
 const PNG = Buffer.from(
@@ -412,6 +417,8 @@ export class DesignBackend {
   /** Files the page stored through threadUploads: thread, name, type and size. */
   uploads: { thread: string; filename: string; type: string; size: number }[] =
     [];
+  /** The text of each stored .json file, by thread and name: a design changed in the Edit tab. */
+  edits = new Map<string, string>();
   /** False: the next prompt answers in text and makes no version. */
   render = true;
   /** True: the next prompt asks a question through ask_clarification and makes no version. */
@@ -548,6 +555,7 @@ export class DesignBackend {
   /**
    * The next v<N> folder of `folder`, as cadkit render, check, views and print
    * leave it; `partial` leaves only the model.scad (or model.py) render copies first.
+   * `source` is a SolidCraft design's own text.
    */
   async writeVersion(
     design: Design,
@@ -555,7 +563,13 @@ export class DesignBackend {
       folder = FOLDER,
       partial = false,
       modified = now(),
-    }: { folder?: string; partial?: boolean; modified?: string } = {},
+      source,
+    }: {
+      folder?: string;
+      partial?: boolean;
+      modified?: string;
+      source?: string;
+    } = {},
   ) {
     const tree = this.trees.get(design.thread_id)!;
     const numbers = [...tree.keys()]
@@ -573,6 +587,8 @@ export class DesignBackend {
       });
     const json = (value: unknown) => JSON.stringify(value, null, 2);
     if (design.language === "cadquery") put("model.py", CQ);
+    else if (design.language === "solidcraft")
+      put("model.json", source ?? solidcraft(`by-the-model-${n}`));
     else put("model.scad", SCAD);
     if (partial) return n;
     put("plate.stl", plate);
@@ -665,9 +681,11 @@ export class DesignBackend {
           ...this.stepBounds(),
         };
       case "create_design": {
-        const language = payload.language ?? "openscad";
-        if (language !== "openscad" && language !== "cadquery")
-          throw new Error("language must be one of openscad, cadquery");
+        const language = LANGUAGES.find(
+          (name) => name === (payload.language ?? "openscad"),
+        );
+        if (!language)
+          throw new Error(`language must be one of ${LANGUAGES.join(", ")}`);
         const steps = this.checkedSteps(payload.steps);
         const design = this.newDesign("Untitled design", language);
         design.steps = steps;
@@ -755,9 +773,12 @@ export class DesignBackend {
         }
         // The model's part: render the next version in the container.
         const folder = this.renderInto;
+        const edited = payload.edited as { filename: string } | undefined;
         const n = await this.writeVersion(design, {
           folder,
           partial: this.partial,
+          source:
+            edited && this.edits.get(`${design.thread_id}/${edited.filename}`),
         });
         this.writeExtra(design);
         const result = this.partial
@@ -1192,7 +1213,9 @@ export async function mockCadDesign(page: Page, backend: DesignBackend) {
       const taken = (name: string) =>
         backend.uploads.some((u) => u.thread === thread && u.filename === name);
       for (let n = 1; taken(filename); n++)
-        filename = entry.name.replace(/(\.[^.]+)$/, ` (${n})$1`);
+        filename = entry.name.replace(/(\.[^.]+)$/, `_${n}$1`);
+      if (filename.endsWith(".json"))
+        backend.edits.set(`${thread}/${filename}`, await entry.text());
       backend.uploads.push({
         thread,
         filename,
@@ -1239,4 +1262,68 @@ export async function mockCadDesign(page: Page, backend: DesignBackend) {
       body: found.body,
     });
   });
+}
+
+/** How often the stand-in editor loaded, whether it is served, and whether its download breaks off. */
+export type EditorServer = { loads: number; served: boolean; breaks: boolean };
+
+/**
+ * A stand-in for the SolidCraft editor at /solidcraft/ (docker/solidcraft): the
+ * real relay and the real sandbox header around a page with one button, which
+ * adds a feature. Like the editor, it answers only while the browser draws it.
+ */
+export async function mockEditor(page: Page): Promise<EditorServer> {
+  const server = { loads: 0, served: true, breaks: false };
+  const relay = await readFile(
+    path.resolve("../docker/solidcraft/relay.js"),
+    "utf8",
+  );
+  const document = `<!doctype html><html><head><script src="./relay.js"></script></head><body>
+<p id="design"></p><button id="draw">Draw a hole</button><script>
+let text = ${JSON.stringify(solidcraft())}, revision = 1;
+const show = () => { document.querySelector("#design").textContent = text; };
+const at = () => ({ document_id: "d", revision });
+const answers = {
+  "document.revision": at,
+  "document.saved": at,
+  "document.export": () => ({ ...at(), text }),
+  "document.import": (params) => { text = params.text; revision += 1; show(); return { errors: 0 }; },
+};
+document.querySelector("#draw").onclick = () => {
+  const design = JSON.parse(text);
+  design.features.push("hole");
+  text = JSON.stringify(design); revision += 1; show();
+};
+show();
+window.solidcraft = { request: async (method, params) => {
+  await new Promise(requestAnimationFrame);
+  return answers[method](params);
+} };
+</script></body></html>`;
+  await page.route(/\/solidcraft\//, (route) => {
+    const file = new URL(route.request().url()).pathname.slice(12);
+    if (!server.served) return route.fulfill({ status: 502, body: "" });
+    if (file === "build.json")
+      return route.fulfill({ json: { version: "0.70.0-test" } });
+    if (file === "relay.js")
+      return route.fulfill({
+        contentType: "application/javascript",
+        body: relay,
+      });
+    server.loads += 1;
+    return route.fulfill({
+      contentType: "text/html",
+      headers: {
+        "content-security-policy":
+          "sandbox allow-scripts allow-downloads; frame-ancestors 'self'",
+      },
+      body: server.breaks
+        ? document.replace(
+            "window.solidcraft = ",
+            'setTimeout(() => { throw new Error("Failed to fetch"); }, 50); window.unused = ',
+          )
+        : document,
+    });
+  });
+  return server;
 }

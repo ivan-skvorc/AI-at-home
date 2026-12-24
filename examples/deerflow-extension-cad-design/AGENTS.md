@@ -51,16 +51,24 @@ cd ../frontend && pnpm exec playwright test cad-design
   computed from the filtered rows. The Library's files are built in the
   browser from `export_run` records; the backend serves no file.
 - **Whether a run made a version is read from the files** (`ui/outcomes.js`):
-  the newest `v<N>/model.scad` (or `model.py`) written at or after `last_run.started_at`, never
-  the folder's own time, which check, views, print and export move on older
-  versions. The banner comes from `get_design.last_run` and `run_status`, not
+  the newest `v<N>/model.scad` (`model.py`, `model.json`) written at or after
+  `last_run.started_at`, never the folder's own time, which check, views, print
+  and export move on older versions. The banner comes from `get_design.last_run` and `run_status`, not
   page memory, so a reload or a reopen shows it; keep it for failed runs, and
   keep every path in the brief absolute (`tests/test_middleware.py`).
 - **The page reads files only through `context.threadFiles`**, under
   `/mnt/user-data/outputs/`, and parses meshes only through cad-preview's capped
   parsers: every file in a version folder is model-written, untrusted input.
-  It writes only the user's attached images, through `context.threadUploads`,
-  which cannot read uploads back.
+  It writes only the user's attached images and the design changed in the Edit
+  tab, through `context.threadUploads`, which cannot read uploads back. The
+  uploaded name goes into a command the model runs, so `actions.py` keeps it to
+  `EDITED_NAME`.
+- **The SolidCraft editor is another project's program in a frame with an
+  origin of its own** (`ui/editor.js`, FORK.md §64): never add
+  `allow-same-origin`, and ask it only through the relay. It answers only while
+  the browser draws it, so another tab hides it with `opacity` and `inert`,
+  never `display` or `visibility`: a message would then wait forever for the
+  user's changes.
 - **The built bundle is committed.** After any edit under `ui/`, run
   `node build.mjs` and commit `static/dist/` with `ui_manifest.json`, then copy
   the package over `backend/extensions/sources/deerflow-extension-cad-design`

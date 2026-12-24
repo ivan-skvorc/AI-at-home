@@ -152,7 +152,8 @@ attempt ledger and waivers for judgement calls — **78** — render's own parse
 per body with supports, loads across the layers, a drawing per body and an optional FEA —
 and **80** — designs in OpenSCAD with BOSL2
 or in CadQuery, picked on New design and labelled by colour — landed: see
-[FORK.md §61 and §58](./FORK.md). Their numbers stay retired like 12–15.
+[FORK.md §61 and §58](./FORK.md). SolidCraft joined the two languages on 2026-12-24, with an
+Edit tab to change a design by hand ([§64](./FORK.md)). Their numbers stay retired like 12–15.
 
 ---
 

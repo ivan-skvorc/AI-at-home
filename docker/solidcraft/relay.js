@@ -11,11 +11,29 @@
 (() => {
   const TYPE = "deerflow-solidcraft";
   const METHODS = new Set(["document.import", "document.export", "document.saved", "document.revision"]);
-  const START_TIMEOUT_MS = 180_000;
+  // Long enough for its 110 MB over a slow link; a failure is told apart below.
+  const START_TIMEOUT_MS = 600_000;
+
+  // What stopped the editor from starting: a download that broke off, or a
+  // browser that cannot run it. An error before the page is parsed is not one:
+  // the page asks for a service worker, which the sandbox refuses.
+  let failed = null;
+  const stop = (error) => {
+    failed ??= String(error?.message ?? error);
+  };
+  const missing = (event) => {
+    if (event.target?.tagName === "SCRIPT") stop("a script did not load");
+  };
+  addEventListener("error", missing, true);
+  addEventListener("DOMContentLoaded", () => {
+    addEventListener("error", (event) => stop(event.error ?? event.message));
+    addEventListener("unhandledrejection", (event) => stop(event.reason));
+  });
 
   async function editor() {
     const until = Date.now() + START_TIMEOUT_MS;
     while (!window.solidcraft) {
+      if (failed) throw new Error(failed);
       if (Date.now() > until) throw new Error("the editor did not start");
       await new Promise((resolve) => setTimeout(resolve, 100));
     }

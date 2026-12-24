@@ -125,18 +125,19 @@ def test_the_script_touches_only_the_editor(tmp_path: Path, command: str, call: 
     assert log.read_text(encoding="utf-8").splitlines() == [f"compose -p deer-flow -f {compose}/docker-compose.yaml -f {compose}/docker-compose.solidcraft.yaml {call}"]
 
 
-# The relay with a stand-in browser: which messages reach the editor, and what goes back.
+# The relay with a stand-in browser: which messages reach the editor, and what goes back,
+# last from a page whose editor never starts.
 RELAY_HARNESS = """
 const fs = require("node:fs"), vm = require("node:vm");
 const sent = [], asked = [];
 const parent = { postMessage: (message) => sent.push(message) };
-let listen;
+const on = {};
 const window = {
   parent,
   solidcraft: { request: async (method, params) => { asked.push([method, params]); if (params.fail) throw new Error("no such file"); return { ok: method }; } },
 };
-vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), { window, addEventListener: (_, handler) => { listen = handler; }, setTimeout, Date, Set, Error, String, Promise });
-const T = "deerflow-solidcraft";
+vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), { window, addEventListener: (type, handler) => { on[type] = handler; }, setTimeout, Date, Set, Error, String, Promise });
+const T = "deerflow-solidcraft", listen = (event) => on.message(event);
 (async () => {
   await listen({ source: parent, data: { type: T, id: 1, method: "document.export" } });
   await listen({ source: parent, data: { type: T, id: 2, method: "document.import", params: { fail: true } } });
@@ -144,6 +145,10 @@ const T = "deerflow-solidcraft";
   await listen({ source: {}, data: { type: T, id: 4, method: "document.export" } });
   await listen({ source: parent, data: { type: "something-else", id: 5, method: "document.export" } });
   await listen({ source: parent, data: null });
+  delete window.solidcraft;
+  on.DOMContentLoaded();
+  on.error({ error: new TypeError("Failed to fetch") });
+  await listen({ source: parent, data: { type: T, id: 6, method: "document.revision" } });
   process.stdout.write(JSON.stringify({ sent, asked }));
 })();
 """
@@ -159,4 +164,5 @@ def test_the_relay_answers_only_the_page_around_it_and_only_document_methods() -
         {"type": "deerflow-solidcraft", "id": 1, "result": {"ok": "document.export"}},
         {"type": "deerflow-solidcraft", "id": 2, "error": "no such file"},
         {"type": "deerflow-solidcraft", "id": 3, "error": "the editor takes no engine.execute"},
+        {"type": "deerflow-solidcraft", "id": 6, "error": "Failed to fetch"},
     ]

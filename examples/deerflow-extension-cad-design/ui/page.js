@@ -20,6 +20,12 @@ import {
 } from "./files.js";
 import { MAX_ATTACHMENTS, addable, prepareImage } from "./attach.js";
 import {
+  DESIGN_FILE,
+  MAX_DESIGN_BYTES,
+  editedName,
+  mountEditor,
+} from "./editor.js";
+import {
   choiceOf,
   designKey,
   initialOf,
@@ -95,7 +101,7 @@ const NARROW_PX = 768;
 const CACHE_ENTRIES = 48;
 const ACTIVE = new Set(["pending", "running"]);
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
-const TABS = ["preview", "views", "checks", "code", "files"];
+const TABS = ["preview", "edit", "views", "checks", "code", "files"];
 /**
  * List thumbnails fetched at once: each is one to four listings and an image,
  * and the page's other requests share the browser's six connections per host.
@@ -131,14 +137,17 @@ const button = (label, onClick, className) => {
   node.addEventListener("click", onClick);
   return node;
 };
-/** The languages New design offers; each design keeps the one it was made in. */
-const LANGUAGES = ["openscad", "cadquery"];
-/** A design's language: a design from before the choice has none and is OpenSCAD. */
+/** The languages New design offers, each with the working file cadkit copies into every version. */
+const WORKING_FILES = {
+  openscad: "model.scad",
+  cadquery: "model.py",
+  solidcraft: DESIGN_FILE,
+};
+const LANGUAGES = Object.keys(WORKING_FILES);
+/** A design's language, kept for life: a design from before the choice has none and is OpenSCAD. */
 const languageOf = (design) =>
-  design?.language === "cadquery" ? "cadquery" : "openscad";
-/** The working file each version of the design holds, as cadkit copies it. */
-const workingFileOf = (design) =>
-  languageOf(design) === "cadquery" ? "model.py" : "model.scad";
+  LANGUAGES.includes(design?.language) ? design.language : "openscad";
+const workingFileOf = (design) => WORKING_FILES[languageOf(design)];
 const storage = {
   get(key) {
     try {
@@ -236,6 +245,8 @@ export function mountPage(root, context) {
   };
   // Created with the first design view; released when it closes.
   let viewer = null;
+  // The Edit tab of an open SolidCraft design (editor.js); the other languages have none.
+  let editor = null;
   // Set when the 3D view could not start (no WebGL); the lists and checks still show.
   let viewerFailed = false;
   // Aborted when the design view closes: listings, reads and parses stop with it.
@@ -320,11 +331,7 @@ export function mountPage(root, context) {
   const newStepsHint = element("span", "help");
   const newStepsField = element("label", "steps");
   newStepsField.htmlFor = newSteps.id;
-  newStepsField.append(
-    element("span", "", text.steps),
-    newSteps,
-    newStepsHint,
-  );
+  newStepsField.append(element("span", "", text.steps), newSteps, newStepsHint);
   newSteps.addEventListener("input", () => renderNewSteps(false));
   languagePicker.append(
     element("span", "label muted", text.pickLanguage),
@@ -460,7 +467,17 @@ export function mountPage(root, context) {
   const designView = element("div", "design");
   designView.hidden = true;
   const designBar = element("header", "bar");
-  const back = button(`← ${text.backToDesigns}`, () => closeDesign());
+  const back = button(`← ${text.backToDesigns}`, () => {
+    if (!editor?.state.edited || window.confirm(text.editor.confirmLeave))
+      closeDesign();
+  });
+  window.addEventListener(
+    "beforeunload",
+    (event) => {
+      if (editor?.state.edited) event.preventDefault();
+    },
+    { signal },
+  );
   const title = element("h1");
   const designLanguage = element("span", "lang");
   const renameButton = button(text.rename, () => renameDesign(S.design, title));
@@ -559,6 +576,9 @@ export function mountPage(root, context) {
   viewingNote.hidden = true;
   const detailHint = element("div", "muted viewing");
   detailHint.hidden = true;
+  // Whether what the user changed in the Edit tab goes with the next message.
+  const editsNote = element("div", "muted viewing");
+  editsNote.hidden = true;
   // Said while the design's log is on and full, so a run is not taken as recorded.
   const fullHint = element("div", "viewing error");
   fullHint.hidden = true;
@@ -606,6 +626,7 @@ export function mountPage(root, context) {
   );
   composer.append(
     viewingNote,
+    editsNote,
     detailHint,
     fullHint,
     attachList,
@@ -697,6 +718,7 @@ export function mountPage(root, context) {
   const info = element("div", "info");
   previewPanel.append(toolbar, stage, info);
 
+  const editPanel = element("div", "panel edit");
   const viewsPanel = element("div", "panel views");
   const checksPanel = element("div", "panel checks");
   const codePanel = element("div", "panel code");
@@ -710,6 +732,7 @@ export function mountPage(root, context) {
     head,
     outcomeBox,
     previewPanel,
+    editPanel,
     viewsPanel,
     checksPanel,
     codePanel,
@@ -799,14 +822,18 @@ export function mountPage(root, context) {
     work.dataset.tab = key;
     for (const [name, node] of Object.entries(tabButtons))
       node.setAttribute("aria-selected", String(name === key));
+    // Behind another tab the editor is drawn but not seen (style.js): no key or screen reader goes there.
+    editPanel.inert = key !== "edit";
     if (key === "preview") viewer?.resize();
     if (key === "code") renderCode();
+    if (key === "edit") editor?.show(S.narrow);
   }
   function setPhone(key) {
     S.phone = key;
     app.dataset.phone = key;
     for (const [name, node] of Object.entries(phoneButtons))
       node.setAttribute("aria-selected", String(name === key));
+    work.inert = key === "prompt";
     if (key === "preview") {
       phoneDot.hidden = true;
       if (S.tab === "preview") viewer?.resize();
@@ -1704,6 +1731,7 @@ export function mountPage(root, context) {
       ID.test(S.design.thread_id ?? "") ? S.design.thread_id : null,
     );
     viewer?.reset();
+    openEditor(S.design);
     setOverlay(null);
     renderBanner();
     renderPicker();
@@ -1730,6 +1758,7 @@ export function mountPage(root, context) {
       remember(histories, S.design.id, S.history);
     }
     S.design = null;
+    editor = null;
     clearAttachments();
     S.lastRun = null;
     S.resuming = false;
@@ -1748,6 +1777,102 @@ export function mountPage(root, context) {
     viewerFailed = false;
     setOverlay(null);
     loadList();
+  }
+
+  // -- the Edit tab ---------------------------------------------------------------------
+
+  /** A SolidCraft design gets the Edit tab; its editor loads once the tab is chosen. */
+  function openEditor(design) {
+    editor = null;
+    const editable = languageOf(design) === "solidcraft" && files && uploads;
+    tabButtons.edit.hidden = !editable;
+    work.classList.toggle("editing", !!editable);
+    if (S.tab === "edit") setTab("preview");
+    if (editable)
+      editor = mountEditor(editPanel, {
+        text,
+        signal: viewSignal(),
+        read: readDesign,
+        onSave: () => saveEdits(),
+        onChange: renderEdits,
+      });
+    renderEdits();
+  }
+
+  /** The design file of the version on screen, as text. */
+  async function readDesign(n) {
+    const entry = S.loaded?.n === n ? S.loaded.top.get(DESIGN_FILE) : null;
+    if (!entry) throw new Error(text.noCode(DESIGN_FILE));
+    const data = await files.read(S.design.thread_id, entry.path, {
+      signal: viewSignal(),
+      maxBytes: MAX_DESIGN_BYTES,
+    });
+    return new TextDecoder().decode(data);
+  }
+
+  function renderEdits() {
+    const edits = editor?.state;
+    editsNote.hidden = !edits?.edited;
+    editsNote.textContent = !edits?.edited
+      ? ""
+      : edits.behind
+        ? text.editor.staysBehind(edits.from)
+        : text.editor.goesAlong;
+  }
+
+  /**
+   * The design as the user changed it, stored in its uploads for a message to
+   * name; null when the message has no change to carry. A failure throws: a
+   * message sent without the change would build on the version before it.
+   */
+  async function storeEdits(design, options) {
+    if (!editor?.state.ready) return null;
+    S.uploading = true;
+    renderRunState();
+    try {
+      const taken = await editor.take(options);
+      if (!taken) return null;
+      const [stored] = await uploads.put(design.thread_id, [
+        new File([taken.text], editedName(taken.from), {
+          type: "application/json",
+        }),
+      ]);
+      const { filename, size } = stored ?? {};
+      if (typeof filename !== "string" || !Number.isInteger(size))
+        throw new Error("upload");
+      const version = taken.from === null ? {} : { version: taken.from };
+      return { taken, edited: { filename, size, ...version } };
+    } finally {
+      S.uploading = false;
+      renderRunState();
+    }
+  }
+
+  /** Make what the user drew the next version: the container copies, renders and checks it. */
+  async function saveEdits() {
+    const design = S.design;
+    if (S.run || S.uploading || !design) return;
+    S.note = null;
+    const over = newest();
+    let edits;
+    try {
+      edits = await storeEdits(design, { behind: true });
+    } catch {
+      if (S.design === design) setNotice(designNotice, text.errors.edits);
+      return;
+    }
+    if (!edits || S.design !== design) return;
+    const message = text.editor.saveMessage;
+    const started = await startRun(
+      {
+        design_id: design.id,
+        text: message,
+        edited: edits.edited,
+        ...runOptions(),
+      },
+      message,
+    );
+    if (started) editor?.keep(edits.taken, over);
   }
 
   // -- version folders ------------------------------------------------------------------
@@ -2020,6 +2145,7 @@ export function mountPage(root, context) {
     renderChecks();
     renderFiles();
     if (S.tab === "code") renderCode();
+    editor?.version(S.loaded?.n ?? null);
     renderPlaceholder();
     if (!S.loaded) setOverlay(null);
   }
@@ -2566,7 +2692,10 @@ export function mountPage(root, context) {
         element(
           "p",
           "muted",
-          text.noMessages(text.languages[languageOf(S.design)]),
+          [
+            text.noMessages(text.languages[languageOf(S.design)]),
+            editor ? text.editor.orDraw : "",
+          ].join(" "),
         ),
       );
     liveBox.replaceChildren(...live);
@@ -2621,6 +2750,15 @@ export function mountPage(root, context) {
       S.selected !== null ? { viewing: S.selected, newest: newest() } : {};
     const options = runOptions();
     const names = stored.map((item) => item.filename);
+    const over = newest();
+    let edits;
+    try {
+      edits = await storeEdits(design);
+    } catch {
+      if (S.design === design) setNotice(designNotice, text.errors.edits);
+      return;
+    }
+    if (S.design !== design) return;
     const started = await startRun(
       {
         design_id: design.id,
@@ -2628,12 +2766,14 @@ export function mountPage(root, context) {
         ...viewing,
         ...options,
         ...(stored.length ? { files: stored } : {}),
+        ...(edits ? { edited: edits.edited } : {}),
       },
       names.length
         ? `${value}\n\n${names.map((name) => text.attached(name)).join("  ")}`
         : value,
     );
     if (started) {
+      if (edits) editor?.keep(edits.taken, over);
       promptBox.value = "";
       clearAttachments();
       // The design ran with this choice: a new design starts from it.
@@ -2645,7 +2785,8 @@ export function mountPage(root, context) {
 
   /** Decode in the browser; a photo's orientation is applied before it is redrawn. */
   const imageTools = {
-    decode: (file) => createImageBitmap(file, { imageOrientation: "from-image" }),
+    decode: (file) =>
+      createImageBitmap(file, { imageOrientation: "from-image" }),
     async encode(bitmap, width, height) {
       const canvas =
         typeof OffscreenCanvas === "function"
@@ -2721,7 +2862,10 @@ export function mountPage(root, context) {
         thumb.src = item.url;
         thumb.alt = "";
         const remove = button("×", () => removeAttachment(item), "icon");
-        remove.setAttribute("aria-label", text.removeAttachment(item.file.name));
+        remove.setAttribute(
+          "aria-label",
+          text.removeAttachment(item.file.name),
+        );
         remove.disabled = S.uploading || !!S.run;
         row.append(
           thumb,
@@ -2833,6 +2977,7 @@ export function mountPage(root, context) {
       : running
         ? text.working
         : "";
+    editor?.setRunning(running || S.uploading);
     renderAttachments();
     renderUnreported();
   }
@@ -3093,6 +3238,8 @@ export function mountPage(root, context) {
     } finally {
       settling = null;
     }
+    // A version made from the user's changes is open by now; without one they are unsaved again.
+    if (S.design?.id === run.designId) editor?.ended();
     if (S.design?.id !== run.designId) {
       await history;
       return;

@@ -13,9 +13,11 @@ import {
   DesignBackend,
   FOLDER,
   mockCadDesign,
+  mockEditor,
   mockModels,
   mockNow,
   RENDER_COMMAND,
+  solidcraft,
   STAND,
   TEXT_ANSWER,
 } from "./utils/cad-design";
@@ -358,7 +360,7 @@ test("an attached sketch is stored in the design's uploads and named in its mess
   await expect.poll(() => backend.calledWith("prompt").length).toBe(2);
   expect(backend.calledWith("prompt")[1]!.payload).toMatchObject({
     text: "Design from the attached image.",
-    files: [{ filename: "sketch (1).png", size: PNG.length }],
+    files: [{ filename: "sketch_1.png", size: PNG.length }],
   });
 });
 
@@ -380,6 +382,9 @@ test("New design asks for the language, and each card, Library row and the desig
   await expect(
     picker(page).getByRole("button", { name: /^CadQuery / }),
   ).toContainText("an editable STEP");
+  await expect(
+    picker(page).getByRole("button", { name: /^SolidCraft / }),
+  ).toContainText("change the design by hand");
   await page.keyboard.press("Escape");
   await expect(picker(page)).toBeHidden();
   await expect(newButton).toHaveAttribute("aria-expanded", "false");
@@ -394,6 +399,8 @@ test("New design asks for the language, and each card, Library row and the desig
   const barLabel = page.locator(".design .bar .lang");
   await expect(barLabel).toHaveText("CadQuery");
   await expect(barLabel).toHaveAttribute("title", "Written in CadQuery");
+  // Only a SolidCraft design is changed by hand.
+  await expect(tab(page, "Edit")).toBeHidden();
   await expect(
     page.getByText(
       /^Describe a part to start\. The model writes it in CadQuery,/,
@@ -431,6 +438,203 @@ test("New design asks for the language, and each card, Library row and the desig
   await expect(
     page.getByRole("checkbox", { name: "Bracket", exact: true }),
   ).toBeVisible();
+});
+
+/** The Edit tab's own words: the bar's status, and the framed stand-in editor. */
+const editorStatus = (page: Page) => page.locator(".panel.edit .status");
+const editor = (page: Page) => page.frameLocator(".panel.edit iframe");
+const draw = (page: Page) =>
+  editor(page).getByRole("button", { name: "Draw a hole" }).click();
+const saveEdits = (page: Page) =>
+  page.getByRole("button", { name: "Save as next version" });
+
+test("a SolidCraft design is drawn in the Edit tab, saved as the next version, and unsaved changes go with a message", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  const server = await mockEditor(page);
+  await page.goto(pageURL);
+  await newDesign(page, "SolidCraft");
+  const design = [...backend.designs.values()][0]!;
+  await expect(
+    page.getByText("Or draw it yourself in the Edit tab."),
+  ).toBeVisible();
+  // The editor loads when the tab is chosen, not with the design.
+  expect(server.loads).toBe(0);
+
+  await tab(page, "Edit").click();
+  await expect(editorStatus(page)).toHaveText("An empty design");
+  await expect(page.locator(".panel.edit iframe")).toHaveAttribute(
+    "sandbox",
+    "allow-scripts allow-downloads",
+  );
+  await expect(saveEdits(page)).toBeDisabled();
+  await draw(page);
+  await expect(editorStatus(page)).toHaveText("Your drawing is not saved");
+  const note = page.getByText(
+    "Your changes in the Edit tab go with your next message.",
+  );
+  await expect(note).toBeVisible();
+
+  // Save stores the drawing and starts a run that makes it the next version.
+  await saveEdits(page).click();
+  await expect(editorStatus(page)).toHaveText("v1");
+  await expect(note).toBeHidden();
+  const drawn = solidcraft("hole");
+  expect(backend.uploads).toEqual([
+    {
+      thread: design.thread_id,
+      filename: "edited.json",
+      type: "application/json",
+      size: drawn.length,
+    },
+  ]);
+  const [saved] = backend.calledWith("prompt");
+  expect(saved!.payload.edited).toEqual({
+    filename: "edited.json",
+    size: drawn.length,
+  });
+  expect(String(saved!.payload.text)).toMatch(
+    /^I changed the design by hand in the Edit tab\./,
+  );
+  await tab(page, "Code").click();
+  await expect(page.getByLabel("Code", { exact: true })).toHaveText(drawn);
+
+  // Changes not saved go with a message, from whichever tab it is sent.
+  await tab(page, "Edit").click();
+  await draw(page);
+  await expect(editorStatus(page)).toHaveText("v1 with unsaved changes");
+  await tab(page, "Preview").click();
+  await prompt(page).fill("Round the corners");
+  await send(page);
+  await expect.poll(() => backend.calledWith("prompt").length).toBe(2);
+  expect(backend.calledWith("prompt")[1]!.payload).toMatchObject({
+    text: "Round the corners",
+    edited: { filename: "edited-v1.json", version: 1 },
+  });
+  await tab(page, "Edit").click();
+  await expect(editorStatus(page)).toHaveText("v2");
+
+  // A message without a change carries none, and its version opens in the same frame.
+  await prompt(page).fill("Make it taller");
+  await send(page);
+  await expect(editorStatus(page)).toHaveText("v3");
+  expect(backend.calledWith("prompt")[2]!.payload).not.toHaveProperty("edited");
+  await expect(editor(page).locator("#design")).toHaveText(
+    solidcraft("by-the-model-3"),
+  );
+  expect(server.loads).toBe(1);
+});
+
+test("unsaved changes in the Edit tab outlast a newer version, a failed run and a leave, until the user drops them", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  await mockEditor(page);
+  const design = await backend.seed("Box", 1, "solidcraft");
+  await page.goto(pageURL);
+  await card(page, "Box").getByRole("button").first().click();
+  await tab(page, "Edit").click();
+  await expect(editorStatus(page)).toHaveText("v1");
+
+  // Drawn on while a run works: its version leaves the changes in the editor.
+  backend.render = false;
+  backend.holdRun = true;
+  await prompt(page).fill("Make it taller");
+  await send(page);
+  await draw(page);
+  await expect(editorStatus(page)).toHaveText("v1 with unsaved changes");
+  await expect(saveEdits(page)).toBeDisabled();
+  await backend.writeVersion(design);
+  backend.holdRun = false;
+  await expect(editorStatus(page)).toHaveText(
+    "v1 with unsaved changes; the other tabs show v2",
+  );
+  await expect(
+    page.getByText(
+      "The Edit tab holds unsaved changes to v1, which your next message does not carry.",
+    ),
+  ).toBeVisible();
+  await prompt(page).fill("And the height?");
+  await send(page);
+  await expect.poll(() => backend.calledWith("prompt").length).toBe(2);
+  expect(backend.calledWith("prompt")[1]!.payload).not.toHaveProperty("edited");
+  await expect(prompt(page)).toBeEnabled();
+
+  // Leaving asks first; so does opening the newer version over them.
+  const asked: string[] = [];
+  let answer = false;
+  page.on("dialog", (dialog) => {
+    asked.push(dialog.message());
+    return answer ? dialog.accept() : dialog.dismiss();
+  });
+  await page.getByRole("button", { name: "← Designs" }).click();
+  await expect(tab(page, "Edit")).toBeVisible();
+  const instead = page.getByRole("button", { name: "Open v2 instead" });
+  await instead.click();
+  await expect(instead).toBeVisible();
+  answer = true;
+  await instead.click();
+  await expect(editorStatus(page)).toHaveText("v2");
+  await expect(editor(page).locator("#design")).toHaveText(
+    solidcraft("by-the-model-2"),
+  );
+  expect(asked).toEqual([
+    "Leave without saving your changes in the Edit tab?",
+    "Drop your unsaved changes to v1 for good?",
+    "Drop your unsaved changes to v1 for good?",
+  ]);
+
+  // A run that made no version of what was sent leaves it unsaved again.
+  await draw(page);
+  await saveEdits(page).click();
+  await expect.poll(() => backend.calledWith("prompt").length).toBe(3);
+  await expect(prompt(page)).toBeEnabled();
+  await expect(outcome(page)).toBeVisible();
+  await expect(editorStatus(page)).toHaveText("v2 with unsaved changes");
+});
+
+test("without the editor the Edit tab gives the command that starts it, and a phone says how large it is first", async ({
+  page,
+}) => {
+  const backend = await setup(page, 390);
+  const server = await mockEditor(page);
+  server.served = false;
+  await backend.seed("Box", 1, "solidcraft");
+  await page.goto(pageURL);
+  await card(page, "Box").getByRole("button").first().click();
+  await tab(page, "Edit").click();
+  await expect(page.getByText(/downloads about 110 MB/)).toBeVisible();
+  await page.getByRole("button", { name: "Open the editor" }).click();
+  await expect(
+    page.getByText("The SolidCraft editor is not running."),
+  ).toBeVisible();
+  await expect(page.locator(".panel.edit pre")).toHaveText("make solidcraft");
+  expect(server.loads).toBe(0);
+
+  // Its download breaks off: the tab says why at once, and Retry loads it again.
+  server.served = true;
+  server.breaks = true;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(editorStatus(page)).toHaveText(
+    "The editor did not start: Failed to fetch.",
+  );
+  server.breaks = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(editorStatus(page)).toHaveText("v1");
+  expect(server.loads).toBe(2);
+  await draw(page);
+  await expect(editorStatus(page)).toHaveText("v1 with unsaved changes");
+  // The Prompt pane covers the whole phone: the editor behind it still answers.
+  await tab(page, "Prompt").click();
+  // Drawn but not seen: no key and no screen reader reaches it.
+  await expect(page.locator(".work")).toHaveAttribute("inert", "");
+  await prompt(page).fill("Round the corners");
+  await send(page);
+  await expect.poll(() => backend.calledWith("prompt").length).toBe(1);
+  expect(backend.calledWith("prompt")[0]!.payload).toMatchObject({
+    edited: { filename: "edited-v1.json", version: 1 },
+  });
 });
 
 test("each card shows its design's newest render, an older version's when the newest has none, or says there is none", async ({
