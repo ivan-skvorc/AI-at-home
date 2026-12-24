@@ -11,6 +11,103 @@ Newest first. Append a pass; never rewrite one. A dated line is what tells the
 next person whether the roster was checked last week or last year, and _which_
 providers that pass could actually reach.
 
+- **2026-12-24 (branch `claude/confident-hopper-gfnkn2`) — tier 1 for every price except
+  xAI's home block, which was left as shipped because its docs could not be reached. No
+  bundled list price changed. Roster: Claude Opus 5.6 and Sonnet 5.6 (released 12-21) roll in
+  and Opus 5 and Sonnet 5 out, Opus 5.6 takes the routed slot from Opus 5.5, Muse Ember 1.1
+  replaces Llama 4 Maverick, and the routed DeepSeek V4.1 Flash moves to snapshot 1214. Two
+  routed context windows shrink. No `config_version` bump.** The repository owner asked for
+  this pass in words, with a change-cycle level 1 run.
+
+  **Machine half.** `python3 scripts/audit_models.py` reached OpenRouter and reported five
+  price findings and 11 `new_candidate` rows; no retired slug, no promo change, no price in a
+  display name, and the two synced sources agree. Four price findings are catalog-headline
+  artifacts, and the lab's own endpoint on `/endpoints` matches the bundle at discount 0: Kimi
+  K3.1 Pro `$2/$10` (the headline is KT's mxfp4 host), DeepSeek V4 Pro 0813 `$0.66/$1.98`
+  off-peak and V4.1 Flash `$0.15/$0.60` off-peak, both with the doubled weekday peak the bundle
+  carries, and Nemotron 3 Ultra, which has no NVIDIA host (Fireworks spot `$0.30/$1.20`; the
+  bundled `$0.50/$2.20` is still DeepInfra's). The fifth is Qwen4 Max's shipped 5% discount,
+  still on both Alibaba endpoints. Fable 5.2, GPT-6.3 Astra, GPT-6.2 Sol, Grok 4.7, Gemini 4
+  Neon, MiniMax M4, GLM-5.4 and Mistral Large 4 match on their labs' hosts.
+
+  **What the network reached.**
+  - `openrouter.ai`, 200: the catalog, `/endpoints` for all routed slugs and the candidates,
+    `/activity` for each model weighed below, `/rankings` ("Usage data through Dec 23, 2026").
+  - `platform.claude.com`, 200: pricing, models overview, deprecations, release notes, both 5.6
+    migration guides, effort, preserved thinking. Fable 5.2 `$8/$40` (cache `$0.20`), Opus 5.6
+    and 5.5 `$4/$20` (`$0.20`), Sonnet 5.6 and 5.5 `$2/$10` (`$0.10`), Haiku 5.5 `$0.10/$0.50`
+    (≤100K). The overview's current four are Fable 5.2, Opus 5.6, Sonnet 5.6 and Haiku 5.5;
+    all bundled ids are active.
+  - `developers.openai.com`, 200: GPT-6.3 Astra `$8/$40`, 6.2 Sol `$2/$10`, 6.1 Terra `$1/$5`,
+    6 Luna `$0.10/$0.50`, unchanged.
+  - `cloud.google.com` (model-garden pricing), 200: Neon `$3/$15`, 3.8 Flash's intro
+    `$0.75/$3.75` still through 2026-12-31, 3.5 Flash-Lite `$0.30/$2.50`,
+    Hydrogen and Helium `$1.50/$7.50`.
+  - `api-docs.deepseek.com`, 200: prices unchanged; the change log's 12-14 entry says
+    `deepseek-flash` now serves V4.1-Flash-1214.
+  - `docs.mistral.ai`, 200: Large 4 `$0.70/$2.10`, Small 4 `$0.15/$0.60`, both GA.
+  - `www.alibabacloud.com`, 200: Qwen4 Max `$1.50/$4.50` International. Qwen3.7 Plus
+    `$0.40/$1.60`, still with a "limited-time 20% discount" that states no end, so the list
+    price stays bundled as before.
+  - `platform.minimax.io` and `docs.z.ai`, 200: M4 `$0.80/$3.10`, M3.1 Flash `$0.15/$0.60`,
+    GLM-5.4 and 5.3 `$1.40/$4.40`, 5.3 Flash `$0.15/$0.50`, unchanged.
+  - `platform.kimi.ai`, 200: Kimi K3 `$3/$15` (cache `$0.30`). The tables are now filled in by
+    script, so read the figures in the page's source. K3.1 Pro was read off Moonshot's own
+    OpenRouter host.
+  - Refused by the proxy: `docs.grok.com` (where `docs.x.ai` redirects), `aistudio.google.com`,
+    Meta's `dev.meta.ai`, `llama.developer.meta.com` and `ai.meta.com`, and Tencent's
+    `www.tencentcloud.com`, `cloud.tencent.com` and `hunyuan.tencent.com`.
+
+  **Roster** (OpenRouter `/activity`, prompt plus completion tokens a day; the page now holds
+  two rows a day, and these are the larger one, whose weekly sum is the rankings' figure).
+  - **Opus 5.6 and Sonnet 5.6** are the mechanical generation roll: 292–337B and 127–174B a
+    day since 12-22, the day after release, against 5.5's 595–1,044B and 238–400B. The
+    5.5 pair stays as the previous generation. Settings are 5.5's: adaptive thinking that
+    cannot be turned off, no forced tool choice, no sampling parameters, five effort levels.
+    Two differences: Sonnet 5.6's API default effort is `medium` where 5.5's is `high`, which
+    only a caller that names no effort sees; and Opus 5.6 needs 30-day data retention unless
+    the organization qualifies for zero retention, noted beside its entry.
+  - **Preserved thinking.** The 5.6 models answer a changed prefix with a 400 where 5.5 only
+    might. `models/preserved_thinking.py` already matched both ids by family, and its retry
+    still uses the current beta header and error text; both ids are now pinned by its test.
+  - **DeepSeek V4.1 Flash 1214** replaces 1017 as the routed snapshot, because DeepSeek's own id
+    now serves it. It is #1 this week (124T tokens).
+  - **Muse Ember 1.1 replaces Llama 4 Maverick**, the Meta change owed since 2026-11-13. It is
+    #8 on the weekly board (6.14T, new there) and #6 today, at 780–972B a day since 12-17;
+    Maverick does about 1B. Every
+    host, Meta's own included, charges `$0.07/$0.35` at discount 0. Meta's frontier Muse Wonder
+    (`$4/$20`, 9–25B a day) and Spark 1.3 (4–10B) are on no board. OpenRouter's catalog says it
+    always reasons, at `max` unless told otherwise, so the entry declares its effort values with
+    `medium` as the default. No home block: Meta's own docs were out of reach.
+  - **Declined, with the condition to look again:**
+    - Mistral 5 Flash (`$0.21/$0.60`) and 5 Nano (`$0.105/$0.30`), 12-17: well used (210–455B
+      and 158–347B a day, at a 50% launch discount) against Small 4's 2B, but Mistral labels both
+      Public Preview. Large 4 waited for general availability too; then 5 Flash replaces Small 4
+      at home and is weighed against Large 4 for the routed slot.
+    - Gemini Helium (12-18, "successor to Hydrogen"): 108B a day and rising, still under 3.8
+      Flash's 167–259B at half its price. Both cost `$1.50/$7.50` from 2027-01-01; re-judge then.
+      This replaces the open question about Hydrogen, now at 53–76B.
+    - Tencent Hy4.1 flash: released today, and Tencent's own pages are out of reach.
+    - Not chat models or not for general use: Nano Banana 3, Lyria 4, GPT-6.2 Cyber (`$40/$200`).
+    - No new evidence: Pixtral Large 2502, Qwen4 35B A3B. Nemotron 3.5 Super VL is #10 this week
+      only as its free variant; the paid one does 7–12B a day, like the bundled 3 Ultra's 5–8B.
+  - GLM-5.3 keeps its previous-generation slot (253–443B a day since 12-19 against 5.4's 143–251B).
+
+  **Context windows**, by the 12-11 rule (the smallest among a slug's hosts): Kimi K3.1 Pro
+  770,000 → 262,144 (Featherless), GLM-5.4 1,048,576 → 262,144 (Wafer), DeepSeek V4.1 Flash
+  262,144 → 524,288 (Inworld), Muse Ember 1.1 1,048,576. The other routed windows still hold.
+
+  **Settings that need a live key to confirm:** Muse Ember's `reasoning_effort` values (from
+  OpenRouter's catalog), and the ones the 12-11 pass listed.
+
+  **Also corrected:** FORK.md's discount paragraph still named the routed Gemini 3.8 Flash,
+  which left on 12-11.
+
+  **Step 8.** `python3 scripts/sync-api-key-models.py --dry-run` exits 0, the step 8 suites and
+  the preset, upgrade and preserved-thinking tests pass, and `scripts/check_config_version.sh`
+  is OK at 83. A second `audit_models.py` run reports nothing for the four rolled slugs beyond
+  the V4.1 Flash headline artifact.
+
 - **2026-12-11 (branch `claude/model-audit-1797014535`) — tier 1 for every price except
   xAI's home block, which was left as shipped because its docs could not be reached. No
   bundled list price changed. Four roster rolls, the ones the 2026-12-05 pass left owed plus

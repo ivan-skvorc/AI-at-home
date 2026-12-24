@@ -201,7 +201,17 @@ def test_a_model_without_preserved_thinking_is_left_alone():
 
 @pytest.mark.parametrize(
     ("model", "expected"),
-    [("claude-fable-5-2", True), ("claude-fable-5-1", True), ("claude-opus-5-5", True), ("claude-haiku-5-5-20261007", True), ("claude-opus-5", False), ("claude-sonnet-5", False), ("claude-fable-5", False)],
+    [
+        ("claude-fable-5-2", True),
+        ("claude-fable-5-1", True),
+        ("claude-opus-5-6", True),
+        ("claude-opus-5-5", True),
+        ("claude-sonnet-5-6", True),
+        ("claude-haiku-5-5-20261007", True),
+        ("claude-opus-5", False),
+        ("claude-sonnet-5", False),
+        ("claude-fable-5", False),
+    ],
 )
 def test_which_models_are_guarded(model, expected):
     assert has_preserved_thinking(model) is expected

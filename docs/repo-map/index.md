@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-24, level 1, "The SolidCraft editor survives an update, fills the window and fits a phone"
+Synced by change cycle: 2026-12-24, level 1, "2026-12-24 model audit: Claude Opus 5.6 and Sonnet 5.6, Muse Ember 1.1"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

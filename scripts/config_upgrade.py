@@ -453,7 +453,7 @@ def raise_stock_compaction(raw_text: str) -> tuple[str, list[str]]:
 _ANTHROPIC_CHAT = "langchain_anthropic:ChatAnthropic"
 _OPENAI_CHAT = "langchain_openai:ChatOpenAI"
 _OPENAI_BASE_URL = "https://api.openai.com/v1"
-_ALWAYS_ON_CLAUDE = frozenset({"claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"})
+_ALWAYS_ON_CLAUDE = frozenset({"claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5"})
 _STOCK_CLAUDE = _ALWAYS_ON_CLAUDE | {"claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5"}
 _CEILING_CLAUDE = frozenset({"claude-opus-5", "claude-haiku-5-5"})
 _ALWAYS_REASONING_GPT6 = frozenset({"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol"})
@@ -510,14 +510,14 @@ _CLAUDE_OLD_NOTE = """\
 _CLAUDE_NEW_NOTE = """\
   # Effort: each block's `reasoning:` contract sends the mode's effort as
   # `output_config.effort` (Flash low, Reasoning medium, Pro high, Ultra xhigh;
-  # `max` only when picked by hand). Opus 5 / Haiku 5.5 accept
+  # `max` only when picked by hand). Haiku 5.5, like Opus 5, accepts
   # `thinking: {type: disabled}` only at effort `high` or below (400 at
-  # `xhigh`/`max`), so their `max_without_thinking: high` lowers a higher request
+  # `xhigh`/`max`), so its `max_without_thinking: high` lowers a higher request
   # while thinking is off. A caller that chooses no effort (titles, summaries,
-  # memory, IM channels) sends none, and the API default applies (`medium` on
-  # Opus 5.5 and Haiku 5.5, `high` on the others). `max_tokens: 64000` is the
-  # room Anthropic asks for at `xhigh` and `max`, where thinking and the answer
-  # share one limit.
+  # memory, IM channels) sends none, and the API default applies (`high` on Fable
+  # 5.2, Opus 5, Sonnet 5 and Sonnet 5.5, `medium` on the others). `max_tokens: 64000`
+  # is the room Anthropic asks for at `xhigh` and `max`, where thinking and the
+  # answer share one limit.
 """
 _KEY_SYNC_REGIONS = ("anthropic", "openai")
 _MODELS_SECTION = re.compile(r"^models:[ \t]*(#.*)?$")
