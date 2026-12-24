@@ -568,6 +568,13 @@ start() {
     echo "Building and starting containers..."
     cd "$DOCKER_DIR" && $COMPOSE_CMD up --build -d --remove-orphans $services
 
+    # SolidCraft editor (the Designs page's Edit tab, FORK.md §64): only where
+    # designs are built, and after the stack, which must not fail with it.
+    if bash "$SCRIPT_DIR/sandbox_cad_image.sh" configured "$PROJECT_ROOT/config.yaml"; then
+        $COMPOSE_CMD up -d solidcraft \
+            || echo -e "${YELLOW}⚠ Could not start the SolidCraft editor — the Designs page works without its Edit tab. The next start tries again.${NC}" >&2
+    fi
+
     if [ "$comfyui_start" = true ]; then
         if bash "$PROJECT_ROOT/scripts/comfyui.sh" up; then
             bash "$PROJECT_ROOT/scripts/comfyui.sh" attach deer-flow-dev_deer-flow-dev || true

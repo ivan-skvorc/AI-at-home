@@ -33,6 +33,7 @@ RENAMED = {
 # Routes only one side declares.
 ONLY_IN_REFERENCE = {
     LOCAL: {"/api/sandboxes"},  # the provisioner runs only in the Docker and Kubernetes stacks
+    HELM: {"/solidcraft/"},  # the CAD sandbox image is a local Docker tag, so a cluster has no designs for the editor
 }
 ONLY_IN_CONFIG = {
     HELM: {"= /nginx-health"},  # static Kubernetes liveness probe, independent of the Gateway

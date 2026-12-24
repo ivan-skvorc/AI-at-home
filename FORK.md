@@ -558,6 +558,7 @@ Then confirm each fork feature end-to-end:
 | **CAD design page** (§58) | `cd examples/deerflow-extension-cad-design && node --test && ../../backend/.venv/bin/python -m pytest tests -q`, `cd backend && uv run pytest tests/test_bundled_cad_design_extension.py tests/test_cad_design_end_to_end.py tests/test_sandbox_cad_image.py tests/test_extension_agent_runs.py -q`, `cd frontend && pnpm test composer-controls plugin-composer-controls plugin-thread-usage model-selector-overflow surfaces && pnpm test:e2e cad-design`; tokens in the first critical check. Silent when broken: the brief lost in the host's isolation wrapper and the version folders unread through the host routes (`test_cad_design_end_to_end.py`), the image's `FROM` off the pin, snapshot drift, a page-wide `composerControls.mount` or a shared `storageKey` (`cad-design.spec.ts` "each design keeps its own model…"), `initial` not forwarded by `surfaces.ts`, a merging hold, a repair that stores a held selection or one that writes the shared default, which loops with the chat kept mounted behind the page (`surfaces.dom.test.ts`, `plugin-composer-controls.dom.test.tsx`), `messages` back on the checkpoint, a cursor computed from the filtered rows or a page that clears its history (`test_actions.py` `test_messages_survive_compaction` and `test_the_cursor_comes_from_the_host_page`, `history.test.mjs`), the log's flag taken from the page or reaching a non-design run, or a recorder that changes the request (`test_traces.py`, `test_actions.py::test_the_detailed_switch_is_the_stores_never_the_pages`, `test_a_logged_design_run_records_what_the_model_received`), an export that trains on a request's rewritten copy of an answer or on an earlier run's turns again (`test_traces.py::test_a_trainable_turn_is_the_answer_as_recorded_not_a_rewritten_copy`, `library.test.mjs` "ShareGPT makes each answer a target once"), a ShareGPT line that drops a `view_image` call or flattens a run into text, or an OpenAI line with a trained turn before its last user message (`library.test.mjs` "ShareGPT keeps a view_image call…" and "…one structured line…", `test_traces.py::test_a_message_the_host_adds_for_one_request_ends_a_segment_and_the_next_one_continues`), a run split by the host's durable-context message (`test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation`), an export a `datasets` loader refuses past its first block (`library.test.mjs` "every line has the types of the first…"), a capped or partly logged run kept by Only finished runs (`test_traces.py::test_a_run_the_host_capped_carries_its_stop_reason`, `library.test.mjs` "…pick the teacher's finished runs"), a compaction read as a continuation (`test_traces.py::test_a_compaction_that_keeps_only_the_prompt_and_the_last_answer_does_not_continue`), the narration note coming and going within a run near a cap, or "Log full" only on the design that ran last at the owner cap (`test_near_a_cap_the_narration_note_holds_for_the_whole_run`, `test_at_the_owner_cap_every_logged_design_reads_full_before_it_runs`), `threadUsage` dropped from `plugin-surfaces.tsx` (`plugin-composer-controls.dom.test.tsx`), no banner after a run that made no version, nor after a reload, a reopen or a failed run (`cad-design.spec.ts` "reopening a design after its run ended…"), a design run that no longer names its shown folder, failing every render not presented (`test_a_design_run_that_renders_without_present_files_ends_as_a_success`), a client's own `deerflow_surface_presented_paths` surviving admission, so a browser relaxes its delivery check (`test_extension_agent_runs.py::test_surface_claim_reaches_the_run_only_through_start_and_a_failed_run_says_why`), a failed run's notice without the host's reason or the step limit's way on, a step-limit stop headlined as a failure, its way on or the host's sentence said twice, or "kept" for what it never made (`cad-design.spec.ts` "a run the step limit stopped…", `outcomes.test.mjs`, `test_the_notice_folds_the_workers_step_limit_sentence_into_its_own_line`), a design run back on 250 steps or in plan mode (`test_a_design_run_gets_the_chats_step_budget`, `test_a_design_run_asks_for_the_chats_step_budget`, `test_a_design_run_never_runs_in_plan_mode`), a brief or `SKILL.md` path outside `outputs/design` (`test_middleware.py`, `tests/skills/test_cad_modeling.py`), and a question shown as a closed tool result (`cad-design.spec.ts` "a run that asks a question…"). A sync must not restore `cad_build` or the browser renderer (§51). |
 | **CAD image smoke** (§58) | `make sandbox-cad-image && bash docker/sandbox-cad/smoke.sh` (Docker; CI `sandbox-cad-image.yml`): the cadkit loop inside the image as uid 1000 (render through `export --zip`, `cycle`, `guide`, `study`, `testpiece`, `compare`), which no offline test runs. |
 | **CAD image sets itself up** (§58) | `cd backend && uv run pytest tests/test_sandbox_cad_image_script.py tests/test_sandbox_toggle.py tests/test_setup_wizard.py -q && uv run pytest tests/test_config_upgrade_script.py -q -k SandboxCadImageMigration`. Silent when broken: a launcher that stops calling `sandbox_cad_image.sh ensure` (a sync rewriting `serve.sh`, `sandbox-preflight.sh`, `deploy.sh`, `docker.sh` or `setup-sandbox.sh`; the two Docker launchers pass `--docker`) leaves a config on the local-only tag with no image after the next update, and every sandbox fails to start; an upstream move of the AIO pin moves the image's base, so the pin in `sandbox_toggle.py`, `config_upgrade.py`, `sandbox_cad_image.sh`, the Makefile and the Dockerfile moves together, and migration 80 matches only the old pin. |
+| **SolidCraft editor stays apart from the login** (§64) | `cd backend && uv run pytest tests/test_solidcraft_editor.py tests/test_nginx_route_parity.py -q`; with Docker `bash docker/solidcraft/smoke.sh` (CI `solidcraft-editor.yml`). Silent when broken, the editor looks the same: `allow-same-origin`, or the sandbox header gone from an nginx config a sync rewrote (another project's script then reads the CSRF cookie and calls the Gateway as the user); a `sub_filter` that no longer matches the release's `index.html` (the editor never answers the page, or draws into a small corner); the editor and `solidcraft-cli` on two versions (a hand edit does not render). |
 | **A request's front stays put** (§62) | `cd backend && uv run pytest tests/test_preserved_thinking.py tests/test_lead_agent_model_resolution.py tests/test_durable_context_middleware.py -q`. Silent: a render or a look drops Claude's thinking (`test_a_render_that_prints_its_path_keeps_the_earlier_thinking`, `test_a_look_keeps_its_picture_and_the_thinking_after_it`), a bare `ViewImageMiddleware()` in the lead chain keeps a look's pictures for one call (`test_a_vision_model_keeps_viewed_images_unless_its_window_is_small`), or compaction forgets the skill pages read (`TestSkillPagesAreListedOnceOutOfView`). |
 
 **Integration points that tend to need a hand** (where upstream refactors collide with fork additions — check these first when tests fail): the AIO sandbox provider (upstream's cross-instance ownership store adds instance attributes that minimal test fixtures built via `__new__` must seed), the skills tool-policy path (upstream's dynamic `SkillToolPolicyMiddleware` vs. any fork static filtering — reconcile onto the middleware and drop dead build-time filters), `scripts/check.py`'s Docker diagnostics (any upstream test that mocks `run_command` with a strict dict must tolerate the extra `docker` calls), and the `task_tool.py` / `input-box.tsx` model-override plumbing.
@@ -9309,3 +9310,83 @@ a fan-out of design runs. Both need code, not defaults.
 existing install still starts*: the stock lines move and only they change, a
 chosen value stays, four other layouts get 18 without a re-dump, a CRLF file
 moves, and the shipped example holds 6 and 18 and is left alone by the migration.
+
+### 64. SolidCraft designs, and its editor in the browser
+
+**Why.** The owner asked for "my own Onshape-like browser CAD": a design the
+assistant builds and a person then changes by hand, with a sketch, a history and
+named sizes, not only by asking. [SolidCraft](https://github.com/tangency-labs/solidcraft)
+(MIT or Apache-2.0) is one program in two shapes: `solidcraft-cli`, which builds
+a design from commands, and a web app that opens the same file. So it is offered
+beside OpenSCAD and CadQuery (§58), as a choice: OpenSCAD stays the default,
+because it is what small models write best and what every worked example uses.
+
+**The file.** A SolidCraft design is `model.json`, plain JSON that the program
+writes and no one edits as text. The assistant writes a short command file and
+runs `solidcraft-cli run change.json --in model.json --save model.json`; the
+editor saves the same format. `references/solidcraft.md` in the `cad-modeling`
+skill is the page a model reads for it (capped at 9 KiB by
+`tests/skills/test_cad_modeling.py`).
+
+**Load-bearing:**
+
+- **cadkit reads it like the other two.** `render`, `cycle`, `study`, `robust`,
+  `testpiece`, `orient`, `export` and `guide` take `model.json` where they take
+  `model.scad`. A body is built by `solidcraft-cli` from an export script cadkit
+  writes, with its exact STEP; a size changed with `-D` is a named parameter of
+  the design, given as `name=value` with its unit. A body's way down is a face
+  the design marks as its print face; without one, it is printed as it stands
+  and `render` says so. The report prints the sizes and features by name, and
+  `in the design: …` says what a hand edit changed since the version before,
+  because the assistant did not make that change and has to be told.
+- **No new subprocess call.** The two calls that run `solidcraft-cli` are the
+  ones that run a CadQuery body and OpenSCAD's parse pass, so §61's waivers keep
+  their lines and only the file's hash moved.
+- **The image and the editor hold one version.** `SOLIDCRAFT_VERSION` in
+  `docker/sandbox-cad/Dockerfile` and the image in both Compose files move
+  together: a design saved by a newer SolidCraft does not open in an older one.
+  The program is a release archive held to its sha256, the editor's image to its
+  digest. The program adds 466 MB to the CAD image, the editor's image is a
+  download of about 145 MB (2026-12-24, 0.70.0).
+- **The editor is served under DeerFlow's address and kept apart from it.** It is
+  another project's code at the origin that holds the login, and DeerFlow's
+  `csrf_token` cookie is readable by script, so neither a path nor a second port
+  would separate them (cookies ignore ports). `/solidcraft/` answers with
+  `Content-Security-Policy: sandbox allow-scripts allow-downloads`, which gives
+  the page an origin of its own: no cookie, no storage, no reach into DeerFlow's
+  pages or API. nginx sends it no cookie or `Authorization` and drops any cookie
+  it sets. Adding `allow-same-origin` anywhere undoes all of it, and the editor
+  looks no different.
+- **A relay carries the design across.** With an origin of its own, the editor's
+  `window.solidcraft` is out of the page's reach, so `docker/solidcraft/relay.js`,
+  injected by the editor's own server, answers `postMessage` from the page that
+  frames it, for `document.import`, `document.export`, `document.saved` and
+  `document.revision` only.
+- **It is optional at every launch.** The launchers start it when `config.yaml`
+  runs the CAD sandbox image, after the stack and outside its service list, so
+  DeerFlow neither waits for its download nor fails with it. nginx resolves it
+  per request and answers 502 without it. `make dev` publishes it on
+  `127.0.0.1:8090` for the host's nginx; the Docker stack publishes nothing.
+- **The container is locked down**: read-only, no capabilities, its own user, no
+  volume of DeerFlow's data.
+
+**Rejected.** *A port or a host name of its own:* a port shares the cookies, and
+a second name does not exist on a home network or a tailnet address.
+*Rebuilding the editor from source to add the origin split:* the header does it
+to the release as it is. *Letting the model's code drive the editor:* the
+`cad-modeling` loop checks a file in the container, where nothing of the login
+is. *Helm:* the chart carries no editor route, because the CAD image is a local
+Docker tag that a cluster cannot pull.
+
+**Costs.** Nothing on any other run: the page is read only for a SolidCraft
+design. Browsers keep no cache for a sandboxed page, so opening the editor
+downloads about 110 MB each time; on this machine that takes a moment, over a
+phone's connection it does not.
+
+**Pinned by** `backend/tests/test_solidcraft_editor.py` (the header, the cookie,
+the relay, the pins, the launchers), `test_nginx_route_parity.py`,
+`test_sandbox_cad_image.py::test_solidcraft_is_one_checked_release_and_the_version_the_skill_names`,
+`tests/skills/test_cadkit.py`, `test_cad_modeling.py` and
+`test_cad_worked_example.py` (end to end where `solidcraft-cli` is installed),
+and two CI jobs on the real images: `docker/sandbox-cad/smoke.sh` and
+`docker/solidcraft/smoke.sh`.

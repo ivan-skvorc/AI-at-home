@@ -54,3 +54,14 @@ backend). `make doctor` stays on uv — it imports `deerflow`.
 The dev gateway runs as the invoking user (`DEER_FLOW_UID`/`DEER_FLOW_GID`,
 `setpriv`); never add a compose `user:` to it or a default for those variables
 (FORK.md, *Dev stack file ownership*).
+
+## SolidCraft editor
+
+`serve.sh`, `deploy.sh` and `docker.sh` start the editor behind the Designs
+page's Edit tab when `sandbox_cad_image.sh configured` says the config runs the
+CAD sandbox (FORK.md §64). The Docker launchers start it with a second `up -d
+solidcraft` after the stack, never in the stack's service list: `up --wait`
+fails, and a first download holds the launch, for every service it is given,
+and the editor is optional. `solidcraft.sh` is the host-run half, which adds the
+loopback port `docker/nginx/nginx.local.conf` proxies to.
+`backend/tests/test_solidcraft_editor.py` pins all three.

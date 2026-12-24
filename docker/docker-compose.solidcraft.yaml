@@ -1,0 +1,11 @@
+# SolidCraft port overlay (fork, FORK.md §64).
+#
+# Appended by scripts/solidcraft.sh for host-run `make dev` / `make start`: there
+# nginx runs on the host, outside the compose network, and reaches the editor
+# through this port (docker/nginx/nginx.local.conf). The Docker stack does not
+# use it. Loopback only; the editor's own headers keep it apart from DeerFlow's
+# login on this port too, since cookies are not scoped by port.
+services:
+  solidcraft:
+    ports:
+      - "127.0.0.1:8090:8080"

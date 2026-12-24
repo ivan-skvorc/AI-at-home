@@ -41,10 +41,10 @@ cadkit's answers means. `cycle` runs `render`, `spec`, `check`, `views` and
 - Write a pivot, a translation or a sweep range as the model's own top-level
   name, or plain arithmetic on names (`+ - * / %`, `min`, `max`, `abs`):
   `"about": ["hinge_x", 0, "base_h + 2"]`. cadkit reads it from the version's
-  `model.scad` or `model.py`, with its `-D` values, so a size change moves the
-  pose with it. A name set by a function call, like `gear_dist(...)`, `is not
-  plain arithmetic`: write the number and compare it with the echo lines in
-  `report.json` after each change.
+  `model.scad`, `model.py` or `model.json`, with its `-D` values, so a size
+  change moves the pose with it. A name set by a function call, like
+  `gear_dist(...)`, `is not plain arithmetic`: write the number and compare it
+  with the echo lines in `report.json` after each change.
 - `free` lists bodies a hand or a part not drawn holds, `["lid"]`: `check`
   calls no body in it `FLOATING`.
 - A sweep with `motions` moves several bodies from one value, each by its own

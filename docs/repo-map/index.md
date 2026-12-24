@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-18, level 1, "CAD designs start again: cadkit's --help no longer crashes on robust's percent sign"
+Synced by change cycle: 2026-12-24, level 1, "A CAD design can be written in SolidCraft: cadkit renders and checks it, and its editor runs beside the stack (2/3)"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -723,12 +723,14 @@ flowchart LR
 | `frontend/src/version.ts` | ALL |
 | `docker/**` | Run the stack |
 | `docker/sandbox-cad/**` | CAD design page |
+| `docker/solidcraft/**` | CAD design page |
 | `docker/docker-compose.cli-auth.yaml` | Model providers |
 | `docker/docker-compose.comfyui.yml` | Local image and video generation |
 | `docker/docker-compose.dood.yaml` | Sandbox and file tools |
 | `docker/docker-compose.loopback.yaml` | Run the stack, Passwordless on your own network |
 | `docker/docker-compose.openviking.yaml` | Long-term memory |
 | `docker/docker-compose.sandbox.yml` | Sandbox and file tools |
+| `docker/docker-compose.solidcraft.yaml` | CAD design page |
 | `docker/docker-compose.tailscale.yaml` | Passwordless on your own network |
 | `docker/lark-cli-*/**` | Lark integration |
 | `docker/provisioner/**` | Sandbox and file tools |
@@ -774,6 +776,7 @@ flowchart LR
 | `scripts/sandbox-mode.sh` | Sandbox and file tools, Run the stack |
 | `scripts/sandbox_toggle.py` | Sandbox and file tools, CAD design page |
 | `scripts/sandbox_cad_image.sh` | CAD design page, Sandbox and file tools |
+| `scripts/solidcraft.sh` | CAD design page |
 | `scripts/setup-sandbox.sh` | Sandbox and file tools |
 | `scripts/setup_wizard.py` | Install and configure |
 | `scripts/wizard/**` | Install and configure |

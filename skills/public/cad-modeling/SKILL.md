@@ -62,11 +62,12 @@ what decides the shape, after the draft; never ask for printer facts.
 
 ## Step 2: Write the model
 
-Write OpenSCAD unless the brief names CadQuery or, with no brief, the user
-does. A design keeps its language; for the other, the user starts a new one. For
-CadQuery, read `references/cadquery.md` instead of `openscad.md` and
-`example.md`, and use `model.py` wherever this page says `model.scad`; the loop
-is the same. Read `references/openscad.md` and `references/example.md` before
+Write OpenSCAD unless the brief names CadQuery or SolidCraft or, with no brief,
+the user does. A design keeps its language; for another, the user starts a new
+one. The loop is the same: for CadQuery read `references/cadquery.md`, for
+SolidCraft `references/solidcraft.md`, instead of `openscad.md` and
+`example.md`, and use `model.py` or `model.json` wherever this page says
+`model.scad`. Read `references/openscad.md` and `references/example.md` before
 the first file; `references/fdm.md` for a part to print, `references/elements.md` for
 bearings, magnets, threads, gears, hinges and slides, `references/bosl2.md` to
 draw gears, threads and rounded edges. In short:
@@ -187,7 +188,7 @@ python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py export /mnt/user-data/
 ```
 
 `export` reads every file back; a `FAIL` line is a file that does not match its
-body, so fix it first. A CadQuery design's STEP is exact already. For an
+body, so fix it first. A CadQuery or SolidCraft STEP is exact already. For an
 OpenSCAD body the user will edit, rebuild it in CadQuery
 (`references/cadquery.md`), save it as `v<N>/<body>-cq.step`, and prove it
 with `cadkit.py compare /mnt/user-data/outputs/<design>/v<N>/<body>.stl

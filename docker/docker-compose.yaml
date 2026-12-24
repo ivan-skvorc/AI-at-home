@@ -12,6 +12,7 @@
 #   - frontend:    Next.js production server
 #   - gateway:     FastAPI Gateway API + agent runtime
 #   - searxng:     Self-hosted metasearch backing the web_search tool
+#   - solidcraft:  (optional) CAD editor behind the Designs page's Edit tab, at /solidcraft/
 #   - redis:       Redis Streams backend for cross-worker SSE stream bridge
 #   - provisioner: (optional) Sandbox provisioner for Kubernetes mode
 #
@@ -261,6 +262,37 @@ services:
       # in-network and on loopback, so a static default is acceptable here;
       # set SEARXNG_SECRET in .env before publishing it any wider.
       - SEARXNG_SECRET=${SEARXNG_SECRET:-deer-flow-local-searxng-secret}
+    networks:
+      - deer-flow
+    restart: unless-stopped
+
+  # ── SolidCraft: the CAD editor behind the Designs page's Edit tab ───────────
+  # A static web app (FORK.md §64): no login, no user data, and nothing it calls.
+  # nginx serves it at /solidcraft/ and no port is published; host-run `make dev`
+  # adds a loopback one (docker-compose.solidcraft.yaml). The launch scripts name
+  # this service only when the CAD sandbox is configured and the image is there.
+  # Same version as solidcraft-cli in sandbox-cad/Dockerfile: a design saved by a
+  # newer SolidCraft does not open in an older one.
+  solidcraft:
+    image: ghcr.io/tangency-labs/solidcraft-web:0.70.0@sha256:5e6e3d3fe52da486d1bdeffb77092f69ec60a968d67cc983594fb02eecd9f4a8
+    container_name: deer-flow-solidcraft
+    volumes:
+      - ./solidcraft/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./solidcraft/relay.js:/etc/nginx/solidcraft/relay.js:ro
+    # The image runs as its own user (101) and writes only under /tmp.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # The image's own check runs every 30 s, and `up --wait` would sit it out.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/ || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
     networks:
       - deer-flow
     restart: unless-stopped

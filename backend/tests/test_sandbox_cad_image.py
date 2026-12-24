@@ -40,6 +40,9 @@ TRIMESH_EXTRAS = {"rtree", "scipy", "networkx", "shapely", "manifold3d", "lxml"}
 # Modules that ship inside another distribution.
 SHIPPED_WITH = {"mpl_toolkits": "matplotlib"}
 
+# Programs the Dockerfile downloads as a release archive instead of an Ubuntu package.
+DOWNLOADED_PROGRAMS = {"solidcraft-cli"}
+
 # Programs whose Ubuntu package has another name.
 PROGRAM_PACKAGE = {"ccx": "calculix-ccx"}
 
@@ -155,6 +158,8 @@ def test_the_binaries_cadkit_and_the_skill_run_are_installed():
     lookups = [names for names in lookups if names]
     assert lookups, "cadkit.py no longer looks up any program; update this test"
     for names in lookups:
+        if set(names) & DOWNLOADED_PROGRAMS:
+            continue
         assert any(PROGRAM_PACKAGE.get(name, name).lower() in packages for name in names), f"cadkit.py runs {names}, which the image does not install"
     # references/openscad.md promises text() with these two font families.
     assert {"fonts-dejavu-core", "fonts-liberation2"} <= packages
@@ -243,3 +248,21 @@ def test_bosl2_is_held_to_one_commit_and_is_the_version_the_skill_names():
     # The build renders an include, so a library the image's OpenSCAD cannot read fails the build.
     check = next(rest for keyword, rest in _instructions() if keyword == "RUN" and "openscad --version" in rest)
     assert "include <BOSL2/std.scad>" in check
+
+
+def test_solidcraft_is_one_checked_release_and_the_version_the_skill_names():
+    """solidcraft-cli reads the design files the Designs page's editor saves, so both stay on one release.
+
+    The archive is held to its SHA-256, the image keeps its licences, and the build
+    runs the program, so a download that is not the tested one fails the build.
+    """
+    args = {name: value for keyword, rest in _instructions() if keyword == "ARG" for name, _, value in [rest.partition("=")]}
+    version = args["SOLIDCRAFT_VERSION"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version) and re.fullmatch(r"[0-9a-f]{64}", args["SOLIDCRAFT_SHA256"])
+    run = next(rest for keyword, rest in _instructions() if keyword == "RUN" and "tangency-labs/solidcraft" in rest)
+    assert run.index('"${SOLIDCRAFT_SHA256}') < run.index("sha256sum -c") < run.index("tar -xzf"), "the archive is unpacked before it is checked"
+    assert "/usr/local/bin/solidcraft-cli" in run
+    assert any("solidcraft-cli --version" in rest for keyword, rest in _instructions() if keyword == "RUN")
+    page = (REPO_ROOT / "skills" / "public" / "cad-modeling" / "references" / "solidcraft.md").read_text(encoding="utf-8")
+    assert f"A design made in SolidCraft {version.rsplit('.', 1)[0]} keeps" in page
+    assert DOWNLOADED_PROGRAMS == {"solidcraft-cli"} and 'shutil.which("solidcraft-cli")' in CADKIT.read_text(encoding="utf-8")

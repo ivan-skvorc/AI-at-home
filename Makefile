@@ -1,6 +1,6 @@
 # DeerFlow - Unified Development Environment
 
-.PHONY: help drift-eval config config-upgrade test-config-version check check-agent-guidance install extension-install extension-upgrade extension-list extension-enable extension-disable extension-remove setup doctor support-bundle detect-thread-boundaries detect-blocking-io backup restore dev dev-daemon dev-multi dev-multi-check dev-multi-down start start-daemon nginx stop up up-start down clean docker-init docker-start docker-stop docker-logs docker-logs-frontend docker-logs-gateway docker-logs-redis searxng searxng-stop comfy-up comfy-down comfy-logs comfy-models comfy-model-add sandbox-up sandbox-down sandbox-logs sandbox-enable sandbox-disable sandbox-cad-image setup-sandbox prod-logs fetch-browser auto-update auto-update-install auto-update-uninstall
+.PHONY: help drift-eval config config-upgrade test-config-version check check-agent-guidance install extension-install extension-upgrade extension-list extension-enable extension-disable extension-remove setup doctor support-bundle detect-thread-boundaries detect-blocking-io backup restore dev dev-daemon dev-multi dev-multi-check dev-multi-down start start-daemon nginx stop up up-start down clean docker-init docker-start docker-stop docker-logs docker-logs-frontend docker-logs-gateway docker-logs-redis searxng searxng-stop solidcraft solidcraft-stop comfy-up comfy-down comfy-logs comfy-models comfy-model-add sandbox-up sandbox-down sandbox-logs sandbox-enable sandbox-disable sandbox-cad-image setup-sandbox prod-logs fetch-browser auto-update auto-update-install auto-update-uninstall
 
 # docker compose shim: prefer the v2 plugin, fall back to legacy docker-compose.
 DOCKER_COMPOSE ?= docker compose
@@ -64,6 +64,8 @@ help:
 	@echo "  make dev             - Start all services in development mode (with hot-reloading)"
 	@echo "  make searxng         - Start only the SearXNG search container (launch paths auto-start it when needed)"
 	@echo "  make searxng-stop    - Stop the standalone SearXNG search container"
+	@echo "  make solidcraft      - Start only the CAD editor behind the Designs page's Edit tab (launch paths start it when needed)"
+	@echo "  make solidcraft-stop - Stop that CAD editor container"
 	@echo "  make comfy-up        - Start the ComfyUI service backing local image/video generation (localhost:8188)"
 	@echo "  make comfy-down      - Stop and remove the ComfyUI container"
 	@echo "  make comfy-logs      - Follow the ComfyUI container logs"
@@ -381,6 +383,15 @@ searxng:
 
 searxng-stop:
 	@$(RUN_SHELL_SCRIPT) ./scripts/searxng.sh stop
+
+# Start only the SolidCraft editor behind the Designs page's Edit tab (FORK.md §64),
+# for a host-run stack: publishes 127.0.0.1:8090 for docker/nginx/nginx.local.conf.
+# Every launch path starts it already when config.yaml runs the CAD sandbox image.
+solidcraft:
+	@$(RUN_SHELL_SCRIPT) ./scripts/solidcraft.sh up
+
+solidcraft-stop:
+	@$(RUN_SHELL_SCRIPT) ./scripts/solidcraft.sh stop
 
 # ComfyUI service backing the local image/video tools (docker/docker-compose.comfyui.yml).
 # A LONG-LIVED service, not a sandbox tenant: it keeps model weights on the GPU

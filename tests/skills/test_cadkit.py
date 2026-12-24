@@ -1946,7 +1946,8 @@ def test_the_waived_calls_stay_on_their_lines():
             owner, name = node.func.value.id, node.func.attr
             if owner == "subprocess" or (owner == "os" and (name in ("system", "popen") or name.startswith(("exec", "spawn")))):
                 calls.append((node.lineno, f"{owner}.{name}"))
-    # 3649 runs a CadQuery model.py in a child python3 -I (_render_set_cq); 4824 is render's parse pass and 5278 runs
+    # 3649 builds one body of a CadQuery model.py (python3 -I) or a SolidCraft model.json (solidcraft-cli); 4824 is the
+    # parse pass before a render, for OpenSCAD and SolidCraft (FORK.md §64); 5278 runs
     # CalculiX for fea (roadmap item 78).
     assert sorted(calls) == [(427, "subprocess.run"), (509, "subprocess.run"), (977, "subprocess.run"), (3649, "subprocess.run"), (4824, "subprocess.run"), (5278, "subprocess.run")]
     imports = [alias for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names]
@@ -2450,3 +2451,235 @@ def test_orient_prints_a_cadquery_line_for_a_cadquery_design(tmp_path, capsys):
     assert code == 0, out + err
     code, out, _ = run(capsys, "orient", design, "--body", "block", "--top", "1")
     assert code == 0 and 'if name == "block": return body' in out and "children();" not in out
+
+
+# ---------------------------------------------------------------- SolidCraft designs (model.json)
+
+
+def _sc_design(params=(), features=(), marked=()):
+    """The parts of a SolidCraft file cadkit reads: format, params, features and print_faces."""
+    return json.dumps(
+        {
+            "format": "solidcraft/99",
+            "params": [{"name": name, "expr": expr, "unit": "mm", "model": model} for name, expr, model in params],
+            "features": [{"id": index, "name": name, **fields} for index, name, fields in features],
+            "print_faces": {name: {} for name in marked},
+        }
+    )
+
+
+@pytest.fixture
+def fake_solidcraft(tmp_path, monkeypatch):
+    """A solidcraft-cli on PATH that answers eval with a prepared report, or refuses with prepared lines."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    answer = folder / "answer.json"
+    calls = folder / "calls.txt"
+    program = folder / "solidcraft-cli"
+    program.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        f"answer = json.load(open({str(answer)!r}))\n"
+        f"open({str(calls)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "if answer.get('stderr'):\n"
+        "    sys.exit(answer['stderr'])\n"
+        "json.dump(answer, open(sys.argv[sys.argv.index('--json-out') + 1], 'w'))\n"
+    )
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(cadkit, "_SC_SEEN", {})
+
+    def prepare(bodies=(), timeline=(), stderr=""):
+        answer.write_text(json.dumps({"bodies": [{"name": name} for name in bodies], "timeline": list(timeline), "stderr": stderr}))
+        cadkit._SC_SEEN.clear()
+        return lambda: [json.loads(line) for line in calls.read_text().splitlines()]
+
+    return prepare
+
+
+def test_a_solidcraft_design_s_bodies_come_from_the_program_with_file_safe_names(fake_solidcraft):
+    calls = fake_solidcraft(bodies=["box", "Side (2)", "ref_phone"])
+    source = _sc_design()
+    assert cadkit._bodies_of(source, None) == ["box", "Side-2", "ref_phone"]
+    assert cadkit._solidcraft_bodies(source)["Side-2"] == "Side (2)"
+    # One evaluation serves every reader of the same text.
+    assert len(calls()) == 1 and calls()[0][0] == "eval"
+    assert cadkit._bodies_of(source, "box") == ["box"]
+
+    fake_solidcraft(bodies=["Side (2)", "Side 2"])
+    with pytest.raises(cadkit.Unusable, match="would both be saved as Side-2.stl"):
+        cadkit._bodies_of(source, None)
+    fake_solidcraft()
+    with pytest.raises(cadkit.Unusable, match="holds no body yet"):
+        cadkit._bodies_of(source, None)
+
+
+def test_a_solidcraft_design_with_a_failing_feature_makes_no_version(fake_solidcraft):
+    fake_solidcraft(bodies=["box"], timeline=[{"name": "Hollow", "error": "the wall is too thick", "warning": None}, {"name": "Block", "error": None, "warning": None}])
+    with pytest.raises(cadkit.Unusable, match=r"1 feature\(s\) of model.json fail, so no version was made: Hollow: the wall is too thick"):
+        cadkit._bodies_of(_sc_design(), None)
+
+
+def test_a_solidcraft_define_the_design_does_not_have_stops_before_a_version(fake_solidcraft, tmp_path):
+    model = tmp_path / "model.json"
+    model.write_text(_sc_design())
+    calls = fake_solidcraft(bodies=["box"])
+    exe = cadkit._engine(model, ["wall=3"])
+    assert Path(exe).name == "solidcraft-cli" and cadkit._engine_flags(exe) == []
+    assert calls()[-1][-2:] == ["--param", "wall=3"] and calls()[-2][-1] == "--quiet"
+    fake_solidcraft(stderr="error: eval: --param nope: no parameter `nope` in the design")
+    with pytest.raises(cadkit.Unusable, match="model.json does not parse, so no version was made: --param nope: no parameter `nope` in the design"):
+        cadkit._parsed(exe, model, ["nope=1"])
+    with pytest.raises(cadkit.Unusable, match="write name=value"):
+        cadkit._parsed(exe, model, ["nope"])
+
+
+def test_a_command_file_is_not_taken_for_a_solidcraft_design(tmp_path, monkeypatch):
+    script = tmp_path / "change-1.json"
+    script.write_text('{"commands": []}')
+    with pytest.raises(cadkit.Unusable, match="change-1.json is not a SolidCraft design"):
+        cadkit._engine(script, [])
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(cadkit.Unusable, match="solidcraft-cli is not installed here"):
+        cadkit._solidcraft()
+
+
+def test_a_solidcraft_body_is_exported_by_a_script_beside_the_render(fake_solidcraft, tmp_path):
+    fake_solidcraft(bodies=["Side (2)"])
+    model, source = tmp_path / "model.json", _sc_design()
+    out, step = tmp_path / "Side-2.stl", tmp_path / "Side-2.step"
+    script, command = cadkit._child("solidcraft-cli", tmp_path, model, source, "Side-2", ["wall=3"], out, step)
+    assert command[:6] == ["solidcraft-cli", "run", str(script), "--in", str(model), "--quiet"] and command[-2:] == ["--param", "wall=3"]
+    exports = [item["params"] for item in json.loads(script.read_text())["commands"]]
+    assert [(item["path"], item["bodies"]) for item in exports] == [(str(out), ["Side (2)"]), (str(step), ["Side (2)"])]
+    assert exports[0]["lay_on_print_faces"] is False
+    # The print layout is a mesh of the same body on its marked face, and layout names no parameter of the design.
+    script, command = cadkit._child("solidcraft-cli", tmp_path, model, source, "Side-2", ['layout="print"'], out, step)
+    exports = [item["params"] for item in json.loads(script.read_text())["commands"]]
+    assert [item["path"] for item in exports] == [str(out)] and exports[0]["lay_on_print_faces"] is True and "--param" not in command
+
+
+def test_a_solidcraft_cut_that_misses_is_a_defect(fake_solidcraft, tmp_path):
+    fake_solidcraft(bodies=["box"], timeline=[{"name": "Vent", "error": None, "warning": "the cut removes no material; check that the box overlaps a body"}])
+    source = _sc_design()
+    cadkit._bodies_of(source, None)
+    warned = cadkit._child_warnings("", tmp_path / "export.json", tmp_path / "model.json", source, [])
+    assert warned == ["WARNING: Vent: the cut removes no material; check that the box overlaps a body"]
+    assert cadkit._defect_lines([f"box: {warned[0]}", f"lid: {warned[0]}"]) == [f"box: {warned[0]}"]
+    for miss in ("the join adds no material: what it builds lies inside `box` already", "the hole removes no material", "2 cut copies remove no material"):
+        assert cadkit._defect_lines([f"box: WARNING: X: {miss}"]), miss
+    # In the print layout, an export that lists no print face says the body prints as it stands.
+    (tmp_path / cadkit.SC_RESULTS).write_text('[{"path": "a.stl", "warnings": ["`lid` was exported as it lies"]}]')
+    calls = [cadkit._child_warnings("", tmp_path / "export.json", tmp_path / "model.json", source, defines) for defines in ([], ['layout="print"'])]
+    assert [line for lines in calls for line in lines if line == f"WARNING: {cadkit.SC_NOT_LAID}"] == [f"WARNING: {cadkit.SC_NOT_LAID}"]
+    assert all("WARNING: `lid` was exported as it lies" in lines for lines in calls)
+    assert "SolidCraft warning(s)" in cadkit._defect_kind(Path("model.json")) and "OpenSCAD warning(s)" in cadkit._defect_kind(Path("model.scad"))
+
+
+def test_a_solidcraft_error_loses_the_program_s_advice_on_its_own_flags():
+    said = "error: 2 timeline feature(s) failed, so nothing was written (--allow-errors writes anyway):\n  BoxIn: invalid value\n"
+    assert cadkit._solidcraft_said(said) == ["2 timeline feature(s) failed", "BoxIn: invalid value"]
+    many = cadkit._solidcraft_said("\n".join(f"  F{index}: failed" for index in range(9)))
+    assert len(many) == cadkit.SC_MAX_ERRORS + 1 and many[-1] == "and 3 more"
+
+
+def test_solidcraft_sizes_read_as_plain_numbers_in_poses_and_robust(tmp_path):
+    model = tmp_path / "model.json"
+    model.write_text(_sc_design(params=[("box_h", "3 cm", False), ("seat", ".2 mm", False), ("turn", "30 deg", False), ("lid_z", "box_h + seat + 1 in", False), ("d1", "9 mm", True)]))
+    assert cadkit._numeric_params(model) == {"box_h": "30", "turn": "30"} | {"seat": "0.2"}
+    names = cadkit._model_names((model, ["seat=1 mm"]), "poses[0]")
+    assert "d1" not in names and cadkit._arith("lid_z + 1", names, "poses[0]") == pytest.approx(30 + 1 + 25.4 + 1)
+
+
+def test_what_changed_inside_a_solidcraft_design_is_named(tmp_path):
+    before, now = tmp_path / "v1.json", tmp_path / "v2.json"
+    before.write_text(_sc_design([("wall", "2 mm", False), ("old", "1 mm", False), ("d1", "5 mm", True)], [(1, "Block", {"height": "wall", "face_names": ["a"]}), (2, "Vent", {}), (3, "Rib", {})]))
+    now.write_text(_sc_design([("wall", "3 mm", False), ("d1", "6 mm", True)], [(1, "Block", {"height": "wall", "face_names": ["b"]}), (3, "Rib", {"width": 2}), (4, "Hole", {})]))
+    assert cadkit._design_changes(before, now) == {"design": ["wall 2 mm -> 3 mm", "old 1 mm -> gone", "new Hole", "gone Vent", "changed Rib"]}
+    assert cadkit._design_changes(before, before) == {"design": []}
+    assert cadkit._design_changes(tmp_path / "missing.json", now) == {} == cadkit._design_changes(Path("model.scad"), Path("model.scad"))
+
+
+def test_a_version_s_working_file_is_found_whatever_its_language(tmp_path):
+    for name in ("model.json", "model.py", "model.scad"):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / name).write_text("")
+        assert cadkit._working_file(folder).name == name == cadkit._working_name(Path(f"x/{name}"))
+    assert cadkit._working_file(tmp_path).name == "model.scad"
+
+
+SC_MISSING = [name for name in ("trimesh", "manifold3d") if importlib.util.find_spec(name) is None] + ([] if shutil.which("solidcraft-cli") else ["solidcraft-cli"])
+needs_sc = pytest.mark.skipif(bool(SC_MISSING), reason=f"SolidCraft end to end needs {', '.join(SC_MISSING)} (the CAD sandbox image has them)")
+
+# A 20 mm cube and a wedge-topped cap standing on its narrow end, whose wide face is marked for the bed.
+SC_TWO = [
+    {"command": "parameters.add", "params": {"name": "size", "expression": "20 mm"}},
+    {"command": "solid.box", "params": {"name": "Block", "body_name": "block", "length": "size", "width": "size", "height": "size", "corner": [0, 0, 0]}},
+    {"command": "solid.box", "params": {"name": "Cap", "body_name": "cap", "operation": "new", "length": 10, "width": 10, "height": 30, "corner": ["size + 5 mm", 0, 0]}},
+    {"command": "body.print_face", "params": {"body": "cap", "point": [25, 5, 15]}},
+]
+
+
+def _sc_render(capsys, tmp_path, commands, *extra):
+    work = tmp_path / "workspace"
+    work.mkdir(exist_ok=True)
+    script, model = work / "build.json", work / "model.json"
+    script.write_text(json.dumps({"commands": commands}))
+    known = ["--in", str(model)] if model.is_file() else []
+    subprocess.run(["solidcraft-cli", "run", str(script), *known, "--save", str(model), "--param-check", "strict", "--quiet"], check=True, timeout=60)
+    design = tmp_path / "outputs" / "design"
+    code, out, err = run(capsys, "render", model, "--design", design, *extra)
+    return design, code, out, err
+
+
+@needs_sc
+def test_a_solidcraft_design_renders_each_body_and_lays_it_on_its_marked_face(tmp_path, capsys):
+    design, code, out, err = _sc_render(capsys, tmp_path, SC_TWO, "--print-layout")
+    assert code == 0 and out.startswith("v1: 2/2 bodies rendered"), out + err
+    v1 = design / "v1"
+    for name in ("block.stl", "block.step", "cap.stl", "cap.step", "model.json", "print/cap.stl"):
+        assert (v1 / name).is_file(), name
+    assert not (v1 / "print" / "cap.step").exists() and not (v1 / "model.scad").exists()
+    report, layout = (json.loads((v1 / name).read_text()) for name in ("report.json", "print/report.json"))
+    assert report["bodies"]["block"]["volume_mm3"] == pytest.approx(8000) and report["bodies"]["cap"]["size_mm"] == [10, 10, 30]
+    # Laid on the marked side, the 30 mm runs along the bed; the block, unmarked, stands as drawn and is named.
+    assert layout["bodies"]["cap"]["size_mm"][2] == 10 and layout["unmarked"] == ["block"]
+    assert f"{cadkit.SC_NOT_LAID}: block" in out and "sizes: size = 20 mm" in out and "features: Block, Cap" in out
+    # Side by side with a gap, on the bed.
+    assert layout["bodies"]["cap"]["min_mm"][0] == layout["bodies"]["block"]["max_mm"][0] + cadkit.SC_APART_MM
+    assert {body["min_mm"][2] for body in layout["bodies"].values()} == {0}
+
+    design, code, out, err = _sc_render(capsys, tmp_path, [{"command": "timeline.edit", "params": {"feature": "Cap", "set": {"height": 40}}}], "-D", "size=30")
+    assert code == 0 and "block: 30 x 30 x 30 mm" in out and "cap: 10 x 10 x 40 mm" in out, out + err
+    assert "in the design: changed Cap" in out
+
+
+@needs_sc
+def test_a_value_solidcraft_cannot_build_fails_the_render_and_names_the_feature(tmp_path, capsys):
+    design, code, out, err = _sc_render(capsys, tmp_path, SC_TWO, "-D", "size=0")
+    assert code == 2 and "block: ERROR" in out and "Block: " in out, out + err
+
+
+@needs_sc
+def test_orient_prints_the_command_that_marks_a_solidcraft_print_face_and_it_works(tmp_path, capsys):
+    design, code, out, err = _sc_render(capsys, tmp_path, SC_TWO[:3], "--print-layout")
+    assert code == 0, out + err
+    code, out, _ = run(capsys, "orient", design, "--body", "cap", "--top", "1")
+    command = json.loads(re.search(r'^\s+(\{"command": "body.print_face".*\})$', out, flags=re.MULTILINE).group(1))
+    assert code == 0 and command["params"]["body"] == "cap" and "children();" not in out
+    design, code, out, err = _sc_render(capsys, tmp_path, [command], "--print-layout")
+    layout = json.loads((design / "v2" / "print" / "report.json").read_text())
+    assert code == 0 and layout["unmarked"] == ["block"], out + err
+
+
+@needs_sc
+def test_export_keeps_a_solidcraft_design_s_exact_step(tmp_path, capsys):
+    pytest.importorskip("cadquery")
+    design, code, out, err = _sc_render(capsys, tmp_path, SC_TWO, "--print-layout")
+    before = (design / "v1" / "block.step").read_bytes()
+    code, out, err = run(capsys, "export", design, "--step", "--zip")
+    assert code == 0 and "kept the exact STEP SolidCraft wrote at render: block.step, cap.step" in out, out + err
+    assert "STEP files are SolidCraft's exact solids" in out and (design / "v1" / "block.step").read_bytes() == before
+    with zipfile.ZipFile(design / "v1" / "design-v1.zip") as archive:
+        assert {"model.json", "block.step", "cap.step"} <= set(archive.namelist())

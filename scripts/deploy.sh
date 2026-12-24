@@ -634,6 +634,16 @@ else
     fi
 fi
 
+# ── SolidCraft editor (the Designs page's Edit tab, FORK.md §64) ─────────────
+# Only where designs are built: a config that runs the CAD sandbox image. After
+# the stack and outside its service list, so DeerFlow neither waits for the
+# editor's first download nor fails with it.
+if bash "$REPO_ROOT/scripts/sandbox_cad_image.sh" configured "$DEER_FLOW_CONFIG_PATH"; then
+    echo "Starting the SolidCraft editor (the Designs page's Edit tab)..."
+    "${COMPOSE_CMD[@]}" up -d solidcraft \
+        || echo -e "${YELLOW}⚠ Could not start the SolidCraft editor — the Designs page works without its Edit tab. The next start tries again.${NC}" >&2
+fi
+
 # ── ComfyUI: start and attach once the stack network exists ──────────────────
 if [ "$comfyui_start" = true ]; then
     if bash "$REPO_ROOT/scripts/comfyui.sh" up; then

@@ -36,6 +36,7 @@ PAGES = [
     "references/example.md",
     "references/fdm.md",
     "references/openscad.md",
+    "references/solidcraft.md",
     "references/strength.md",
 ]
 
@@ -132,14 +133,18 @@ def test_the_skill_links_every_reference_and_stays_small():
 
 
 def test_a_designs_page_design_keeps_the_language_its_brief_names():
-    """The page's brief names CadQuery only on a CadQuery design; a user's ask never switches one.
+    """The page's brief names CadQuery or SolidCraft only on such a design; a user's ask never switches one.
 
     Each design's versions come from one working file, and the page labels the
     design with the language it was created in (roadmap item 80).
     """
     skill = _read(SKILL / "SKILL.md")
-    assert "Write OpenSCAD unless the brief names CadQuery or, with no brief, the user\ndoes." in skill
-    assert "A design keeps its language; for the other, the user starts a new one." in skill
+    flat = " ".join(skill.split())
+    assert "Write OpenSCAD unless the brief names CadQuery or SolidCraft or, with no brief, the user does." in flat
+    assert "A design keeps its language; for another, the user starts a new one." in flat
+    # Each language's page and working file, the names cadkit reads and the Designs page shows.
+    assert "for CadQuery read `references/cadquery.md`, for SolidCraft `references/solidcraft.md`" in flat
+    assert cadkit.WORKING == {".py": "model.py", ".json": "model.json"} and "use `model.py` or `model.json` wherever this page says `model.scad`" in flat
 
 
 def test_without_the_cad_container_the_skill_says_how_to_get_one_and_stops():
@@ -429,6 +434,9 @@ QUOTED = [
     "the edit did not land",
     "DEFECT: ",
     "OpenSCAD warning(s)",
+    "in the design:",
+    "feature(s) of model.json fail",
+    "no print face marked, or its face is gone",
     "SPEC OK",
     "SPEC FAIL",
     "TIPS at [",

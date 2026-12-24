@@ -82,7 +82,8 @@ original. A custom `image:` is never touched.
 - **The cost is Docker and a large image.** The image is the pinned AIO sandbox
   (`ghcr.io/agent-infra/sandbox:1.11.0`, over 13 GB unpacked) plus OpenSCAD
   2021.01 with the BOSL2 library, PrusaSlicer 2.4, the DejaVu and Liberation fonts, and trimesh,
-  manifold3d, shapely, rtree and CadQuery 2.7.0 in the image's own Python. A
+  manifold3d, shapely, rtree and CadQuery 2.7.0 in the image's own Python, and
+  the SolidCraft 0.70.0 program (466 MB of it). A
   rebuild leaves the replaced image behind; `docker image prune` removes it.
   The image details are in
   [the CAD image](../../backend/docs/CONFIGURATION.md#the-shipped-example-the-cad-image).
@@ -808,6 +809,11 @@ OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
   design has no gear or thread library, so the assistant draws those from
   formulas. A design keeps one language for all its versions: asking an
   OpenSCAD design for CadQuery gets a pointer to a new design, not a switch.
+- **SolidCraft designs.** A design can be written in SolidCraft 0.70.0 as
+  `model.json`, a file with sketches, a feature history and named sizes. It gets
+  the same checks, and its STEP is exact. Each new version names what changed in
+  the design's sizes and features since the one before. `solidcraft-cli` runs on
+  x86-64 only, as CadQuery does here.
 - **Designs made before this version** keep their conversation, but their
   browser-rendered drafts are no longer shown; ask the assistant to render the
   design again in the container.
