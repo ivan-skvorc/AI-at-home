@@ -13,6 +13,12 @@ redirect `make dev`'s port wait. Nginx's IPv4+IPv6 `default_server` and Gateway'
 Require explicit bind addresses for new published ports;
 `backend/tests/test_compose_default_bind_host.py` pins every service in both files.
 
+The SolidCraft editor (FORK.md §64) is optional and answers at `/solidcraft/` on
+nginx, which resolves it per request and returns 502 without it. The Docker stack
+publishes no port for it; host-run `make dev` adds `127.0.0.1:8090`
+(`docker/docker-compose.solidcraft.yaml`). Its page is sandboxed by a response
+header in both nginx configs and in its own server; Helm carries no route.
+
 Provisioner PVC mode declares `USERDATA_PVC_NAME` once as `user-data`; extra and
 Lark broker credential mounts reuse it with their existing subPaths and read-only
 flags. Keep credential mounts broker-only and keep distinct volumes in hostPath mode.

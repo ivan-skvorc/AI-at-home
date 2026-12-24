@@ -1453,7 +1453,7 @@ Then restart (`make dev`, `make start`, `make up` or `make docker-start`).
 
 **The CAD image sets itself up.** Container mode runs on
 `deerflow-sandbox-cad:local`, a local build on the pinned AIO sandbox image
-(over 13 GB) with OpenSCAD, PrusaSlicer, CadQuery and the mesh libraries
+(over 13 GB) with OpenSCAD, PrusaSlicer, CadQuery, SolidCraft and the mesh libraries
 added. Each start checks it: when it is missing, or an update changed its
 Dockerfile, its requirements or the pinned base, the start goes on at once and
 the image builds in the background (`logs/sandbox-cad-build.log`); until it is

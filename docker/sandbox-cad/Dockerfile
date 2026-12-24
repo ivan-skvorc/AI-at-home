@@ -1,5 +1,5 @@
-# The CAD sandbox image: the pinned AIO sandbox plus OpenSCAD, a slicer, fonts
-# and the Python mesh and CAD libraries that the cad-modeling skill's cadkit.py
+# The CAD sandbox image: the pinned AIO sandbox plus OpenSCAD, SolidCraft, a slicer,
+# fonts and the Python mesh and CAD libraries that the cad-modeling skill's cadkit.py
 # drives (FORK.md §58). Per-thread container mode uses it by default, and every
 # launch builds it with scripts/sandbox_cad_image.sh when this file,
 # requirements.txt or the base pin changes (`make sandbox-cad-image` builds now).
@@ -19,7 +19,7 @@ USER root
 # GL and X libraries after ccx even with no display (roadmap item 78).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      openscad prusa-slicer calculix-ccx libglu1-mesa libxcursor1 libxft2 libxinerama1 libgomp1 \
+      curl openscad prusa-slicer calculix-ccx libglu1-mesa libxcursor1 libxft2 libxinerama1 libgomp1 \
       fonts-dejavu-core fonts-liberation2 git ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
@@ -37,6 +37,21 @@ RUN git clone --quiet --depth 1 --branch "${BOSL2_VERSION}" https://github.com/B
  && chmod -R a+rX /usr/share/openscad/libraries \
  && rm -rf /tmp/bosl2
 
+# SolidCraft's command-line program (MIT or Apache-2.0), which builds a design made
+# in SolidCraft (references/solidcraft.md, FORK.md §64). The version is the one of
+# the editor the Designs page opens (docker-compose.yaml's solidcraft service): a
+# newer editor could save a design this program cannot read. Held to its SHA-256;
+# x86_64, as cadquery-ocp and gmsh are.
+ARG SOLIDCRAFT_VERSION=0.70.0
+ARG SOLIDCRAFT_SHA256=673912e367351a49bf4f58559508be53e22372fbb785bbdb9a438c5c567003ff
+RUN curl -fsSL --retry 3 -o /tmp/solidcraft.tgz "https://github.com/tangency-labs/solidcraft/releases/download/v${SOLIDCRAFT_VERSION}/solidcraft-cli-${SOLIDCRAFT_VERSION}-linux-x86_64.tar.gz" \
+ && echo "${SOLIDCRAFT_SHA256}  /tmp/solidcraft.tgz" | sha256sum -c - \
+ && mkdir -p /opt/solidcraft \
+ && tar -xzf /tmp/solidcraft.tgz -C /opt/solidcraft --strip-components=1 --no-same-owner \
+ && chmod -R a+rX /opt/solidcraft \
+ && ln -s /opt/solidcraft/solidcraft-cli /usr/local/bin/solidcraft-cli \
+ && rm /tmp/solidcraft.tgz
+
 # Into the image's own Python, so the agent's `python3` has them. Every package
 # the image already ships is held at its version by a constraints file, so the
 # CAD libraries never move numpy or matplotlib under the image's Jupyter.
@@ -52,4 +67,5 @@ RUN openscad --version \
  && rm /tmp/bosl2-check.scad /tmp/bosl2-check.stl \
  && prusa-slicer --help > /dev/null \
  && command -v ccx > /dev/null \
+ && solidcraft-cli --version \
  && python3 -c "import trimesh, manifold3d, shapely, rtree, scipy, networkx, matplotlib, lxml, cadquery, gmsh; print('cad libraries ok')"

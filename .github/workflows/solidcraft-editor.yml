@@ -1,0 +1,44 @@
+name: SolidCraft Editor
+
+# Starts the CAD editor behind the Designs page's Edit tab (FORK.md §64) from
+# its pinned image, with the same script `make dev` uses, and checks what
+# docker/solidcraft/default.conf adds to it: the sandbox header, the relay and
+# the stylesheet fix (docker/solidcraft/smoke.sh). Runs when one of those, the
+# script or a Compose file that pins the image changes.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'docker/solidcraft/**'
+      - 'docker/docker-compose.yaml'
+      - 'docker/docker-compose.solidcraft.yaml'
+      - 'scripts/solidcraft.sh'
+      - '.github/workflows/solidcraft-editor.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docker/solidcraft/**'
+      - 'docker/docker-compose.yaml'
+      - 'docker/docker-compose.solidcraft.yaml'
+      - 'scripts/solidcraft.sh'
+      - '.github/workflows/solidcraft-editor.yml'
+
+concurrency:
+  group: solidcraft-editor-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Start the editor and check it
+        run: bash docker/solidcraft/smoke.sh

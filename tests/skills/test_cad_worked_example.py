@@ -1,4 +1,4 @@
-"""The cad-modeling worked example and the CadQuery page run as written.
+"""The cad-modeling worked example, the CadQuery page and the SolidCraft page run as written.
 
 references/example.md quotes a model, its poses, the cadkit commands and the
 lines cadkit prints, then a round part (a knob) with its spec.json and the
@@ -37,6 +37,7 @@ SKILL = REPO_ROOT / "skills" / "public" / "cad-modeling"
 CADKIT = SKILL / "scripts" / "cadkit.py"
 EXAMPLE = SKILL / "references" / "example.md"
 CADQUERY = SKILL / "references" / "cadquery.md"
+SOLIDCRAFT = SKILL / "references" / "solidcraft.md"
 WORKSPACE = "/mnt/user-data/workspace/box"
 DESIGN = "/mnt/user-data/outputs/box"
 
@@ -175,7 +176,7 @@ def test_the_tray_rounds_its_corners_in_2d_and_insets_the_same_outline():
     assert "rounds an outline's outer corners" in card
 
 
-@pytest.mark.parametrize("page", [EXAMPLE, CADQUERY], ids=lambda path: path.name)
+@pytest.mark.parametrize("page", [EXAMPLE, CADQUERY, SOLIDCRAFT], ids=lambda path: path.name)
 def test_every_line_a_page_quotes_as_cadkit_output_has_words_cadkit_prints(page):
     fragments = _source_fragments()
     lines = _quoted_lines(page)
@@ -201,6 +202,32 @@ def test_the_cadquery_design_follows_the_contract_cadkit_reads():
     assert {"part", "layout", "wall", "slip", "seat"} <= set(sizes)
     cadkit._cq_source(model, ['part="lid"', 'layout="print"', *(f"{name}=1" for name in sizes if name not in ("part", "layout"))], "model.py")
     assert "def build(name):" in model and 'layout == "print"' in model and "export" not in model and "show_object" not in model
+
+
+def _solidcraft_commands() -> list[list[dict]]:
+    """solidcraft.md's three command files: the box and lid, the change, and the shapes."""
+    return [json.loads(block)["commands"] for block in _blocks(SOLIDCRAFT, "json")]
+
+
+def test_the_solidcraft_page_s_command_files_follow_the_convention_it_teaches():
+    # It stands in for openscad.md and example.md on a SolidCraft design, so it stays under either.
+    assert SOLIDCRAFT.stat().st_size <= 9 * 1024
+    files = _solidcraft_commands()
+    assert len(files) == 3
+    for commands in files:
+        for item in commands:
+            assert set(item) == {"command", "params"}, item
+            # Every feature is named, so a later change can find it; sketch steps draw into the sketch named above them.
+            if item["command"].startswith("solid.") or item["command"] == "sketch.create":
+                assert re.fullmatch(r"[A-Za-z]\w*", item["params"]["name"]), item
+    build = files[0]
+    sizes = [item["params"]["name"] for item in build if item["command"] == "parameters.add"]
+    assert [item["command"] for item in build[: len(sizes)]] == ["parameters.add"] * len(sizes)
+    assert [item["params"]["body"] for item in build if item["command"] == "body.print_face"] == ["box", "lid"]
+    # Both commands of the page stop on a misspelled key, and the second changes the design in place.
+    runs = [line for line in "\n".join(_blocks(SOLIDCRAFT, "bash")).splitlines() if line.startswith("solidcraft-cli run ")]
+    assert len(runs) == 2 and all("--param-check strict" in line and f"--save {WORKSPACE}/model.json" in line for line in runs)
+    assert f"--in {WORKSPACE}/model.json" in runs[1]
 
 
 # ---------------------------------------------------------------- end to end
@@ -350,3 +377,38 @@ def test_the_cadquery_design_cycles_and_exports_as_the_page_says(tmp_path, capsy
         assert line in out, line
     code, out = _run(capsys, "export", tmp_path / "outputs" / "box", "--step")
     assert code == 0 and "kept the exact STEP CadQuery wrote at render: box.step, lid.step" in out, out
+
+
+@pytest.mark.skipif(bool([name for name in E2E_MISSING if name != "openscad"]) or not shutil.which("solidcraft-cli"), reason="end to end needs trimesh, manifold3d and solidcraft-cli (the CAD sandbox image has them)")
+def test_the_solidcraft_page_builds_changes_and_draws_its_shapes(tmp_path, capsys):
+    work, design = tmp_path / "workspace" / "box", tmp_path / "outputs" / "box"
+    work.mkdir(parents=True)
+    (work / "poses.json").write_text(_blocks(EXAMPLE, "json")[0])
+    build, change, shapes = _solidcraft_commands()
+    first, second = [line for line in "\n".join(_blocks(SOLIDCRAFT, "bash")).splitlines() if line.startswith("solidcraft-cli run ")]
+
+    def apply(line, name, commands):
+        (work / name).write_text(json.dumps({"commands": commands}))
+        ran = subprocess.run(shlex.split(line.replace(WORKSPACE, str(work))), capture_output=True, text=True, timeout=60)
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, "", ""), ran.stderr
+
+    apply(first, "build.json", build)
+    code, out = _run(capsys, "cycle", work / "model.json", "--design", design, "--clearance", "0.2")
+    assert code == 0, out
+    for line in _quoted_lines(SOLIDCRAFT):
+        assert line in _normal(out, tmp_path), line
+    # The change keeps the fit, and the next version says what it was.
+    apply(second, "change-1.json", change)
+    code, out = _run(capsys, "cycle", work / "model.json", "--design", design, "--clearance", "0.2")
+    assert code == 0 and "in the design: wall 2 mm -> 2.4 mm; new Cable; changed PlateCorners" in out, out
+    apply(second, "change-1.json", [json.loads(re.search(r"`(\{\"command\": \"timeline.delete\".*\})`", _read(SOLIDCRAFT)).group(1))])
+    code, out = _run(capsys, "render", work / "model.json", "--design", design)
+    assert code == 0 and "in the design: gone Cable" in out, out
+
+    apply(first, "build.json", shapes)
+    code, out = _run(capsys, "render", work / "model.json", "--design", tmp_path / "outputs" / "shapes")
+    report = json.loads((tmp_path / "outputs" / "shapes" / "v1" / "report.json").read_text())
+    # The ribs are drawn inside the plate, so the render ends on their clashes; every body is one closed solid.
+    assert code == 1 and list(report["bodies"]) == ["base", "rib", "rib_b", "knob"] and report["defect_warnings"] == [], out
+    assert all(body["watertight"] and body["shells"] == 1 for body in report["bodies"].values())
+    assert report["bodies"]["rib_b"]["min_mm"] == [-10, 17, 0] and report["bodies"]["knob"]["size_mm"] == [16, 16, 10]

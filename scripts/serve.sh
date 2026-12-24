@@ -627,6 +627,15 @@ if [ -n "$DETECT_PYTHON" ]; then
     esac
 fi
 
+# ── SolidCraft editor (the Designs page's Edit tab, FORK.md §64) ─────────────
+# Only where designs are built: a config that runs the CAD sandbox image. The
+# first start downloads the editor; nothing else needs it, so a failure warns.
+if bash "$REPO_ROOT/scripts/sandbox_cad_image.sh" configured "$_resolved_config"; then
+    echo "Starting the SolidCraft editor container (the Designs page's Edit tab)..."
+    bash "$REPO_ROOT/scripts/solidcraft.sh" up \
+        || echo "⚠ Could not start the SolidCraft editor — the Designs page works without its Edit tab (try 'make solidcraft')." >&2
+fi
+
 # ── Daily Camoufox + SearXNG auto-update (throttled) ─────────────────────────
 # Neither the Camoufox browser binaries nor the bundled SearXNG :latest image
 # self-update after their first install. Refresh them at most once a day, in the

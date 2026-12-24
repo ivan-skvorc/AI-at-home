@@ -44,7 +44,7 @@ write OpenSCAD and run Python scripts. That code is untrusted input, and the
 boundary is where it runs:
 
 - **Only in the per-thread sandbox container.** The skill's `cadkit.py`, OpenSCAD,
-  the slicer and CadQuery run inside the conversation's own AIO container
+  the slicer, CadQuery and SolidCraft run inside the conversation's own AIO container
   (`make sandbox-enable MODE=container`, on the CAD image each launch builds
   locally from the pinned base and exact-pinned packages), under the container's usual
   hardening: all capabilities dropped but the image's startup set,
@@ -59,6 +59,12 @@ boundary is where it runs:
   Gateway-side render, check or interpreter route would break this boundary; the
   CAD module that interpreted an allow-list of CadQuery operations in the Gateway
   was removed (FORK.md §51).
+- **The SolidCraft editor is another project's web app, and runs apart from the
+  login.** nginx serves it at `/solidcraft/` with a `sandbox` Content-Security-Policy,
+  so its page has an origin of its own and can read neither DeerFlow's cookies nor
+  its API; no cookie or `Authorization` header is forwarded to it, and a small relay
+  passes it one design at a time. Its container is read-only, without capabilities
+  and without DeerFlow's data (FORK.md §64). `allow-same-origin` would undo this.
 - **Mesh files reach the browser only through cad-preview's capped parsers.** The
   page lists and reads the version folders through the host's owner-checked
   thread file routes, outputs only, and parses each body's STL in a Worker with

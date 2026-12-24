@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cadkit: render, check, look at and export a multi-body OpenSCAD or CadQuery model.
+"""cadkit: render, check, look at and export a multi-body OpenSCAD, CadQuery or SolidCraft model.
 
 Runs inside the conversation's sandbox container (the CAD image), never in the Gateway. Every command reads and
 writes one version folder, so a design keeps its history: ``render`` makes ``<design>/v<N>/`` and the other
@@ -23,7 +23,7 @@ commands take that folder, or the design folder for its newest version.
 ``study`` renders into ``<design>/studies/<name>/<value>/``, outside the versions; ``testpiece`` writes
 ``v<N>/test/``. Both of those folders, like ``v<N>/print/``, hold a report.json, so ``views`` and ``print`` take them too.
 
-Units are millimetres, Z up. A model of several bodies declares them in one top-level list (model.py: cadquery.md):
+Units are millimetres, Z up. A model of several bodies declares them in one top-level list (model.py: cadquery.md; model.json: solidcraft.md):
 
     part = "all";                       // cadkit sets this per body
     BODIES = ["base", "strut"];
@@ -138,8 +138,8 @@ def _bodies_of(source: str, given: str | None, python: bool = False) -> list[str
     if given:
         names = [n.strip() for n in given.split(",") if n.strip()]
     else:
-        match = None if python else BODIES_LINE.search(_strip_comments(source))
-        names = _python_bodies(source) if python else (QUOTED.findall(match.group(1)) if match else [])
+        # model.scad and model.py list their bodies in BODIES; SolidCraft names the ones a model.json builds.
+        names = _listed_bodies(source, python)
     for name in names:
         if not NAME.match(name):
             raise Unusable(f"body name {name!r}: use letters, digits, '-' or '_' (at most 40).")
@@ -564,12 +564,12 @@ def cmd_render(args) -> int:
         folder = version / "print"
         folder.mkdir()
         layout = {"version": f"{version.name}/print", **_render_bodies(exe, flags, source_path, folder, _made_names(bodies), [*args.define, 'layout="print"'], args.timeout, args.jobs)}
-        _write_json(folder / "report.json", layout)
+        _write_json(folder / "report.json", _laid_out(source_path, folder, layout))
     _write_json(version / "report.json", report)
 
     count = len(bodies or ["part"])
     print(f"{version.name}: {len(meshes)}/{count} bodies rendered in {report['seconds']} s -> {version}")
-    _print_bodies(report)
+    _print_rendered(report, _working_file(version))
     for clash in report.get("assembled", {}).get("clashes", []):
         print(f"  CLASH as modelled: {clash['pair'][0]} / {clash['pair'][1]} overlap {clash['overlap_mm3']} mm3 at {clash['where']}")
     for line in report["warnings"][:10]:
@@ -578,7 +578,7 @@ def cmd_render(args) -> int:
         print(f"  echo: {len(report['echo'])} lines in report.json")
     if layout is not None:
         print(f'  print layout (layout="print") -> {version / "print"}')
-        _print_bodies(layout)
+        _print_layout(layout)
     print(f"  files: {', '.join(sorted(p.name for p in version.iterdir()))}")
     failed = any("error" in i for r in (report, layout or {"bodies": {}}) for i in r["bodies"].values())
     unsound = [n for n, m in meshes.items() if not m.is_volume]
@@ -1454,8 +1454,8 @@ def _write_zip(version: Path, verified: list[dict]) -> dict:
 
 
 def _exact_steps(version: Path, meshes: dict) -> list[str]:
-    """The <body>.step files a CadQuery render wrote with this version's STLs, for each body that has one."""
-    if not (version / "model.py").is_file():
+    """The <body>.step files a CadQuery or SolidCraft render wrote with this version's STLs, for each body that has one."""
+    if _working_file(version).suffix not in WORKING:
         return []
     bodies = _load_report(version).get("bodies", {})
     return [f"{n}.step" for n in meshes if isinstance(bodies.get(n), dict) and bodies[n].get("step") == f"{n}.step" and (version / f"{n}.step").is_file()]
@@ -1469,7 +1469,7 @@ def cmd_export(args) -> int:
     every = _load_meshes(version)
     meshes = _made(every, version)
     written = []
-    # A CadQuery design's render wrote each body's exact STEP beside its STL: export keeps it, and meshes no other.
+    # A CadQuery or SolidCraft render wrote each body's exact STEP beside its STL: export keeps it, and meshes no other.
     exact = _exact_steps(version, meshes) if args.step else []
     if args.step:
         for name, mesh in meshes.items():
@@ -1516,7 +1516,7 @@ def cmd_export(args) -> int:
 
     print(f"{version.name}: wrote {', '.join(written) or 'nothing'} in {version}")
     if exact:
-        print(f"  kept the exact STEP CadQuery wrote at render: {', '.join(exact)}")
+        print(f"  kept the exact STEP {_exact_maker(version)} wrote at render: {', '.join(exact)}")
     if len(every) > len(meshes):
         print(f"  references, not exported: {', '.join(n for n in every if n not in meshes)}")
     good = [v["file"] for v in verified if v["ok"]] + ([zipped["file"]] if zipped and zipped["ok"] else [])
@@ -1533,7 +1533,7 @@ def cmd_export(args) -> int:
     if args.step and len(exact) < len(meshes):
         print("  STEP files are faceted: each triangle of the mesh is a face. Good for fit-checking in a CAD program, not for editing features.")
     elif args.step:
-        print("  STEP files are CadQuery's exact solids: faces, holes and fillets open as features in a CAD program.")
+        print(f"  STEP files are {_exact_maker(version)}'s exact solids: faces, holes and fillets open as features in a CAD program.")
     print("  PASS: every file reads back as the body it came from" if not failed else f"  FAIL: {len(failed)} {'file does' if len(failed) == 1 else 'files do'} not read back as written")
     return 1 if failed else 0
 
@@ -1967,7 +1967,7 @@ def cmd_study(args) -> int:
     _write_json(root / "study.json", out)
 
     print(f"study {name}: {len(values)} values rendered in {out['seconds']} s -> {root}")
-    if not re.search(rf"^\s*{name}\s*=", _strip_comments(source), flags=re.MULTILINE):
+    if not _is_solidcraft(source) and not re.search(rf"^\s*{name}\s*=", _strip_comments(source), flags=re.MULTILINE):
         print(f"  note: {source_path.name} assigns no {name} at the top level, so every value may render the same model.")
     checked = [row["states"] for row in rows if row["states"]]
     if checked:
@@ -2177,6 +2177,7 @@ def cmd_compare(args) -> int:
 
 # OpenSCAD 2021.01 exits 0 on these, yet each means the model is not what the file says: a name it skipped, a 2D
 # shape dropped from a 3D body, an expression it could not evaluate, a variable set twice so the first value is lost.
+# SolidCraft builds on after a cut or a join that changes nothing, which means the feature is not where it was meant.
 DEFECT_WARNING = re.compile(
     r"Ignoring unknown (?:module|variable|function)"
     r"|Mixing 2D and 3D"
@@ -2185,6 +2186,7 @@ DEFECT_WARNING = re.compile(
     r"|was assigned on line \d+ but was overwritten"
     r"|not specified as parameter"
     r"|Too many unnamed arguments"
+    r"|\b(?:removes?|adds?|cuts?) no material"
 )
 
 
@@ -2241,11 +2243,11 @@ def _render_changes(version: Path, report: dict, previous: Path | None) -> dict:
     # The edit did not land only when the file, the -D values and every body are as before: a change in an
     # included file, or a render of more bodies than last time, changes the bodies with the same model.scad.
     same = bool(same_file and same_defines and set(before) == set(now) and all(v in ("unchanged", "failed in both") for v in bodies.values()))
-    return {"previous": previous.name, "same_source": same, "bodies": bodies}
+    return {"previous": previous.name, "same_source": same, "bodies": bodies, **_design_changes(previous / source.name, source)}
 
 
 def _defect_lines(lines: list[str], prefix: str = "", seen: set | None = None) -> list[str]:
-    """The warnings that mean OpenSCAD built something other than the file, once each (every body repeats a file-level one)."""
+    """The warnings that mean the model is not what the file says, once each (every body repeats a file-level one)."""
     found, seen = [], set() if seen is None else seen
     for line in lines:
         if DEFECT_WARNING.search(line):
@@ -2257,7 +2259,7 @@ def _defect_lines(lines: list[str], prefix: str = "", seen: set | None = None) -
 
 
 def cmd_render_checked(args) -> int:
-    """render, then say what changed since the previous version and which OpenSCAD warnings are defects."""
+    """render, then say what changed since the previous version and which warnings are defects."""
     design = Path(args.design).resolve()
     before = {p.name for p in _numbered_versions(design)}
     code = cmd_render(args)
@@ -2281,7 +2283,8 @@ def cmd_render_checked(args) -> int:
         else:
             _print_since(changes)
     if defects:
-        print(f"  DEFECT: {len(defects)} OpenSCAD warning(s) mean the model is not what the file says (an unknown name, a 2D shape in a 3D body, a value set twice); fix each:")
+        # What the count means differs by language: OpenSCAD skips what it cannot read, SolidCraft builds on after a miss.
+        print(f"  DEFECT: {len(defects)} {_defect_kind(_working_file(version))}; fix each:")
         for line in defects:
             print(f"    {line}")
         return code if code == 2 else 1
@@ -2862,14 +2865,11 @@ def cmd_orient(args) -> int:
     print(f"{version.name} {args.body}: {len(rows)} resting faces tried, best {min(args.top, len(rows))} first (overhang {args.overhang:g} deg, bridges up to {args.max_bridge:g} mm)")
     for index, row in enumerate(rows[: args.top], start=1):
         print(f"  {index}. rotate([{fmt(row['rotate'])}]): bed contact {row['contact_mm2']:g} mm2, unsupported {row['unsupported_mm2']:g} mm2, height {row['height_mm']:g} mm")
-        if (version / "model.py").is_file():
-            turns = "".join(f".rotate((0, 0, 0), {axis}, {a:g})" for a, axis in zip(row["rotate"], ("(1, 0, 0)", "(0, 1, 0)", "(0, 0, 1)")) if a)
-            print(f'     if name == "{args.body}": return body{turns}.translate(({fmt(row["translate"])}))')
-        else:
-            print(f'     else if (name == "{args.body}") translate([{fmt(row["translate"])}]) rotate([{fmt(row["rotate"])}]) children();')
+        # The line that lays the body down this way, as the design's own language writes it.
+        print("     " + _way_down(_working_file(version), args.body, mesh, row))
     if now:
         print(f"  now (print/{args.body}): bed contact {now['contact_mm2']:g} mm2, unsupported {now['unsupported_mm2']:g} mm2, height {now['height_mm']:g} mm")
-    print("  The translate puts the body's corner at the bed origin: move x and y so each body stays 5 mm from the others, keep z, then render --print-layout and run print.")
+    print("  " + _way_down_note(_working_file(version)))
     return 0
 
 
@@ -3519,14 +3519,13 @@ _cadkit_export(*_cadkit_sys.argv[1:3])
 
 
 def _working_name(source_path: Path) -> str:
-    """The name a version keeps its working file under: model.py for a CadQuery design, else model.scad."""
-    return "model.py" if source_path.suffix == ".py" else "model.scad"
+    """The name a version keeps its working file under: model.py (CadQuery), model.json (SolidCraft), else model.scad."""
+    return WORKING.get(source_path.suffix, "model.scad")
 
 
 def _working_file(version: Path) -> Path:
-    """The working file a version was rendered from (model.py or model.scad); model.scad when it holds neither."""
-    python = version / "model.py"
-    return python if python.is_file() else version / "model.scad"
+    """The working file a version was rendered from (see _working_name); model.scad when it holds none."""
+    return next((version / name for name in WORKING.values() if (version / name).is_file()), version / "model.scad")
 
 
 def _python_tree(source: str, where: str):
@@ -3606,10 +3605,12 @@ def _cq_source(source: str, defines: list[str], where: str) -> str:
 
 
 def _engine(source_path: Path, defines: list[str]) -> str:
-    """The program that renders *source_path*: openscad for a .scad, and for a CadQuery model.py this python3.
+    """The program that renders *source_path*: openscad, solidcraft-cli for a model.json, this python3 for a model.py.
 
     A model.py is checked first: it parses, sets part and layout once at the top level, and takes every -D.
     """
+    if source_path.suffix == ".json":
+        return _solidcraft_engine(source_path, defines)
     if source_path.suffix != ".py":
         return _parsed(_openscad(), source_path, defines)
     import importlib.util
@@ -3621,7 +3622,7 @@ def _engine(source_path: Path, defines: list[str]) -> str:
 
 
 def _engine_flags(exe: str) -> list[str]:
-    return [] if exe == sys.executable else _openscad_flags(exe)
+    return [] if exe == sys.executable or Path(exe).name == SC_CLI else _openscad_flags(exe)
 
 
 def _python_error(stderr: str, script: Path, source: str) -> str:
@@ -3633,7 +3634,7 @@ def _python_error(stderr: str, script: Path, source: str) -> str:
 
 
 def _render_set_cq(exe: str, flags: list[str], source_path: Path, folder: Path, bodies: list[str], defines: list[str], timeout: int) -> dict:
-    """_render_set for a CadQuery model.py: each body built in its own child python3 -I, as its STL and exact STEP."""
+    """_render_set for a CadQuery or SolidCraft model: each body built in its own child (_child), as its STL and exact STEP."""
     import tempfile
 
     np, trimesh = _lazy_imports()
@@ -3643,25 +3644,24 @@ def _render_set_cq(exe: str, flags: list[str], source_path: Path, folder: Path, 
     for name in bodies or ["part"]:
         out, step = folder / f"{name}.stl", folder / f"{name}.step"
         with tempfile.TemporaryDirectory(prefix="cadkit-") as scratch:
-            script = Path(scratch) / source_path.name
-            script.write_text(_cq_source(source, [f'part="{name}"', *defines], source_path.name) + CQ_FOOTER)
+            script, command = _child(exe, Path(scratch), source_path, source, name, defines, out, step)
             try:
-                run = subprocess.run([exe, "-I", str(script), str(out), str(step)], capture_output=True, text=True, timeout=timeout, cwd=source_path.parent, shell=False)
+                run = subprocess.run(command, capture_output=True, text=True, timeout=timeout, cwd=source_path.parent, shell=False)
             except subprocess.TimeoutExpired:
                 report["bodies"][name] = {"error": f"build took longer than {timeout} s; render again with a higher --timeout, and fillet fewer edges at once."}
                 continue
-            failed = _python_error(run.stderr, script, source) if run.returncode != 0 else ""
-        warned = [line.replace(str(script), source_path.name) for line in run.stderr.splitlines() if line.startswith("WARNING") or re.search(r"\w+Warning: ", line)]
+            failed = _child_error(run.stderr, script, source) if run.returncode != 0 else ""
+            warned = _child_warnings(run.stderr, script, source_path, source, defines)
         report["warnings"] += [f"{name}: {line}" for line in warned]
         report["echo"] += [f"{name}: {line}" for line in run.stdout.splitlines()][:50]
         if run.returncode != 0 or not out.is_file():
-            report["bodies"][name] = {"error": failed or f"python3 exited {run.returncode}", "file": out.name}
+            report["bodies"][name] = {"error": failed or f"{Path(exe).name} exited {run.returncode}", "file": out.name}
             continue
         mesh = trimesh.load(out, force="mesh", process=True)
         if len(mesh.faces) == 0:
             report["bodies"][name] = {"error": "the body is empty: build drew nothing for this part value", "file": out.name}
             continue
-        report["bodies"][name] = {"file": out.name, "step": step.name, **_measure(mesh)}
+        report["bodies"][name] = {"file": out.name, **({"step": step.name} if step.is_file() else {}), **_measure(mesh)}
     report["seconds"] = _r(time.monotonic() - started, 1)
     return report
 
@@ -3678,7 +3678,7 @@ def _render_bodies(exe: str, flags: list[str], source_path: Path, folder: Path, 
     kernel killed (exit -9: two CGAL renders can run out of the container's memory together) renders again alone
     afterwards; killed again, its error says so. Seconds are the wall time of the whole set.
     """
-    render = _render_set_cq if source_path.suffix == ".py" else _render_set
+    render = _render_set_cq if source_path.suffix in WORKING else _render_set
     jobs = _cpu_budget(flags) if jobs is None else jobs
     if jobs <= 1 or len(bodies) < 2:
         return render(exe, flags, source_path, folder, bodies, defines, timeout)
@@ -3787,9 +3787,6 @@ def cmd_cycle(args) -> int:
     return worst
 
 
-# ---------------------------------------------------------------- main
-
-
 # ---------------------------------------------------------------- geometry checks: names, motions, floating, fits, stops, bores, belts
 
 # The pose keys whose strings are names of bodies or poses, never sizes.
@@ -3807,6 +3804,9 @@ def _model_lines(text: str, python: bool, where: str) -> dict:
     import ast
 
     found = {}
+    # A SolidCraft design keeps its sizes as named parameters.
+    if _is_solidcraft(text):
+        return _solidcraft_sizes(text)
     if python:
         for node in _python_tree(text, where).body:
             target = node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else (node.target if isinstance(node, ast.AnnAssign) else None)
@@ -3879,7 +3879,7 @@ def _model_names(model, where: str) -> dict:
     names = _model_lines(source.read_text(errors="replace"), source.suffix == ".py", source.name)
     for define in defines:
         name, _, text = str(define).partition("=")
-        names[name.strip()] = text
+        names[name.strip()] = _solidcraft_plain(text) if source.suffix == ".json" else text
     return names
 
 
@@ -4117,9 +4117,9 @@ def _located(changes: dict, version: Path) -> dict:
 
 def _print_since(changes: dict) -> None:
     print(f"  since {changes['previous']}: " + "; ".join(f"{name} {what}" for name, what in changes["bodies"].items()))
+    _print_design_changes(changes)
     for name, parts in changes.get("where", {}).items():
-        texts = [f"+{p['mm3']:g} mm3 at {p['where']}" for p in parts["added"]] + [f"-{p['mm3']:g} mm3 at {p['where']}" for p in parts["removed"]]
-        print(f"    {name} changed at: " + "; ".join(texts))
+        print(f"    {name} changed at: " + "; ".join(f"{sign}{p['mm3']:g} mm3 at {p['where']}" for sign, side in (("+", "added"), ("-", "removed")) for p in parts[side]))
 
 
 def cmd_diff(args) -> int:
@@ -4805,28 +4805,28 @@ REGION_TERM = re.compile(r"([xyz])\s*([<>])\s*(-?\d+(?:\.\d+)?)")
 
 
 def _parsed(exe: str, source_path: Path, defines: list[str]) -> str:
-    """OpenSCAD's parse pass before a render: the file evaluated to CSG as written, and laid out for print when it has a
-    layout. A parser error or an ERROR line (a failed assert) stops here, before a version folder exists; warnings are
-    left to the render, which names each. Returns *exe*."""
+    """The parse pass before a render: OpenSCAD evaluates the file to CSG, as written and laid out for print when it has
+    a layout; SolidCraft rebuilds its design. A parser error, a failed assert or a -D that is no name stops here, before a
+    version folder exists; warnings are left to the render, which names each. Returns *exe*."""
     import tempfile
 
     for define in defines:
         if not DEFINE.match(define):
             raise Unusable(f"-D {define!r}: write name=value, like -D wall=2 or -D 'label=\"A\"'.")
-    layouts = [[], ['layout="print"']] if re.search(r"\blayout\b", source_path.read_text(errors="replace")) else [[]]
+    layouts = [[], ['layout="print"']] if source_path.suffix != ".json" and re.search(r"\blayout\b", source_path.read_text(errors="replace")) else [[]]
     with tempfile.TemporaryDirectory(prefix="cadkit-parse-") as scratch:
         for extra in layouts:
-            command = [exe, "-o", str(Path(scratch) / "parse.csg")]
-            for define in [*defines, *extra]:
-                command += ["-D", define]
-            command.append(str(source_path))
+            if source_path.suffix == ".json":
+                command = [exe, "eval", str(source_path), "--json-out", str(Path(scratch) / "eval.json"), "--allow-errors", "--quiet", *_solidcraft_params(defines)]
+            else:
+                command = [exe, "-o", str(Path(scratch) / "parse.csg"), *(part for define in [*defines, *extra] for part in ("-D", define)), str(source_path)]
             try:
                 run = subprocess.run(command, capture_output=True, text=True, timeout=PARSE_TIMEOUT_S, cwd=source_path.parent, shell=False)
             except subprocess.TimeoutExpired:
                 # A file this slow to evaluate is left to the render and its own --timeout.
                 return exe
             log = [line.strip() for line in (run.stdout + run.stderr).splitlines()]
-            errors = [line.removeprefix("ERROR: ") for line in log if line.startswith("ERROR")] or ([f"openscad exited {run.returncode}"] if run.returncode != 0 else [])
+            errors = _solidcraft_read(run, source_path, defines, Path(scratch) / "eval.json") if source_path.suffix == ".json" else _openscad_errors(log, run.returncode)
             if errors:
                 where = ' with layout="print"' if extra else ""
                 raise Unusable(f"{source_path.name} does not parse{where}, so no version was made: {'; '.join(errors[:3])}. Fix it, then render again.")
@@ -5347,16 +5347,286 @@ def cmd_fea(args) -> int:
     return 0 if passed else 1
 
 
+# ---------------------------------------------------------------- SolidCraft (model.json) and what the languages share
+
+#: The working files that build in a child of their own (_child), by suffix; any other is an OpenSCAD model.scad.
+WORKING = {".py": "model.py", ".json": "model.json"}
+SC_CLI = "solidcraft-cli"
+#: A body's STL: this close to a curved face, and each flat face from its outline alone.
+SC_MESH = {"chord": 0.02, "flat_faces": "compact", "curved_faces": "chord"}
+#: The print layout sets the bodies side by side in rows this wide, this far apart: print's default bed is 250 mm.
+SC_ROW_MM = 240
+SC_APART_MM = 5
+SC_UNITS = {"mm": 1, "cm": 10, "m": 1000, "in": 25.4, "deg": 1}
+SC_QUANTITY = re.compile(r"((?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)\s*(mm|cm|m|in|deg)\b")
+SC_RESULTS = "results.json"
+SC_NOT_LAID = "no print face marked, or its face is gone"
+SC_MAX_ERRORS = 6
+SC_MAX_LISTED = 40
+#: What solidcraft-cli reported for a design's text with its -D values, so one command evaluates each once.
+_SC_SEEN: dict[tuple, dict] = {}
+
+
+def _openscad_errors(log: list[str], code: int) -> list[str]:
+    return [line.removeprefix("ERROR: ") for line in log if line.startswith("ERROR")] or ([f"openscad exited {code}"] if code != 0 else [])
+
+
+def _listed_bodies(source: str, python: bool) -> list[str]:
+    """The bodies the working file names: its BODIES list, or every body a SolidCraft design builds."""
+    if python:
+        return _python_bodies(source)
+    if _is_solidcraft(source):
+        return list(_solidcraft_bodies(source))
+    match = BODIES_LINE.search(_strip_comments(source))
+    return QUOTED.findall(match.group(1)) if match else []
+
+
+def _is_solidcraft(text: str) -> bool:
+    """Whether a working file's text is a SolidCraft design: JSON whose format is solidcraft/<number>."""
+    return text.lstrip()[:1] == "{" and '"solidcraft/' in text[:4000]
+
+
+def _solidcraft() -> str:
+    exe = shutil.which("solidcraft-cli")
+    if not exe:
+        raise Unusable(f"{SC_CLI} is not installed here. It is in the CAD sandbox image, which rebuilds itself when the server restarts; a container started before that keeps the old one.")
+    return exe
+
+
+def _solidcraft_design(text: str, where: str) -> dict:
+    try:
+        design = json.loads(text)
+    except ValueError as exc:
+        raise Unusable(f"{where} is not a SolidCraft design: {exc}. Never edit it as text: change it with solidcraft-cli run <commands>.json --in {where} --save {where}.") from exc
+    return design if isinstance(design, dict) else {}
+
+
+def _solidcraft_sizes(text: str) -> dict[str, str]:
+    """A design's own parameters, name -> plain arithmetic in mm and degrees; the ones SolidCraft numbers (d1, d2) are left out."""
+    sizes = {}
+    for item in _solidcraft_design(text, "model.json").get("params") or []:
+        if isinstance(item, dict) and not item.get("model") and isinstance(item.get("name"), str) and isinstance(item.get("expr"), str):
+            sizes[item["name"]] = _solidcraft_plain(item["expr"])
+    return sizes
+
+
+def _solidcraft_plain(expression: str) -> str:
+    """An expression with its units worked out: "2 cm + wall" is "20 + wall"."""
+    return SC_QUANTITY.sub(lambda match: f"{float(match.group(1)) * SC_UNITS[match.group(2)]:.10g}", expression)
+
+
+def _solidcraft_params(defines: list[str]) -> list[str]:
+    """-D name=value as solidcraft-cli takes it; layout is cadkit's own and names no parameter."""
+    return [part for define in defines if define != 'layout="print"' for part in ("--param", define)]
+
+
+def _solidcraft_key(text: str, defines) -> tuple:
+    return (hashlib.sha256(text.encode()).hexdigest(), *_solidcraft_params(list(defines)))
+
+
+def _solidcraft_said(stderr: str) -> list[str]:
+    """solidcraft-cli's own error lines, its advice about its flags left out."""
+    lines = [re.sub(r"^error: (?:eval: )?|, so nothing was written.*$|, so eval exits.*$", "", line.strip()) for line in stderr.splitlines() if line.strip()]
+    return lines[:SC_MAX_ERRORS] + ([f"and {len(lines) - SC_MAX_ERRORS} more"] if len(lines) > SC_MAX_ERRORS else [])
+
+
+def _solidcraft_read(run, source_path: Path, defines: list[str], report: Path) -> list[str]:
+    """Keep what the parse pass (_parsed) reported, or return why solidcraft-cli could not open the design."""
+    if run.returncode != 0 or not report.is_file():
+        return _solidcraft_said(run.stderr) or [f"{SC_CLI} exited {run.returncode}"]
+    _SC_SEEN[_solidcraft_key(source_path.read_text(errors="replace"), defines)] = json.loads(report.read_text())
+    return []
+
+
+def _solidcraft_facts(text: str) -> dict:
+    """The bodies, sizes and timeline of a design as it stands; Unusable when one of its features fails."""
+    import tempfile
+
+    key = _solidcraft_key(text, [])
+    if key not in _SC_SEEN:
+        with tempfile.TemporaryDirectory(prefix="cadkit-solidcraft-") as scratch:
+            model = Path(scratch) / "model.json"
+            model.write_text(text)
+            _parsed(_solidcraft(), model, [])
+    facts = _SC_SEEN.get(key)
+    if facts is None:
+        raise Unusable(f"{SC_CLI} took longer than {PARSE_TIMEOUT_S} s to rebuild the design; remove detail (threads, cell grids) and try again.")
+    failed = [f"{item.get('name')}: {item['error']}" for item in facts.get("timeline", []) if item.get("error")]
+    if failed:
+        more = f"; and {len(failed) - 4} more" if len(failed) > 4 else ""
+        raise Unusable(f"{len(failed)} feature(s) of model.json fail, so no version was made: {'; '.join(failed[:4])}{more}. Fix the first; the others often follow from it.")
+    return facts
+
+
+def _solidcraft_bodies(text: str) -> dict[str, str]:
+    """Each body of a design, by the name its files get: SolidCraft names a mirrored copy `Side (2)`, and files take Side-2."""
+    named: dict[str, str] = {}
+    for item in _solidcraft_facts(text).get("bodies", []):
+        body = str(item.get("name", ""))
+        name = re.sub(r"[^A-Za-z0-9_-]+", "-", body).strip("-")[:40].rstrip("-") or "body"
+        if name in named:
+            raise Unusable(f"the bodies {named[name]!r} and {body!r} would both be saved as {name}.stl; rename one with body.rename.")
+        named[name] = body
+    if not named:
+        raise Unusable("the design holds no body yet.")
+    return named
+
+
+def _solidcraft_engine(source_path: Path, defines: list[str]) -> str:
+    """solidcraft-cli, once the design rebuilds as it stands and takes every -D; a -D that breaks a feature is the render's to report."""
+    text = source_path.read_text(errors="replace")
+    if not _is_solidcraft(text):
+        raise Unusable(f"{source_path.name} is not a SolidCraft design. Write the commands to a file of their own and build it: solidcraft-cli run <commands>.json --save {source_path}")
+    _solidcraft_facts(text)
+    return _parsed(_solidcraft(), source_path, defines)
+
+
+def _child(exe: str, scratch: Path, source_path: Path, source: str, name: str, defines: list[str], out: Path, step: Path) -> tuple[Path, list[str]]:
+    """The script that builds one body, written into *scratch*, and the command that runs it."""
+    if source_path.suffix == ".py":
+        script = scratch / source_path.name
+        script.write_text(_cq_source(source, [f'part="{name}"', *defines], source_path.name) + CQ_FOOTER)
+        return script, [exe, "-I", str(script), str(out), str(step)]
+    body = _solidcraft_bodies(source).get(name, name)
+    laid = 'layout="print"' in defines
+    # The print layout is a mesh: SolidCraft turns a body onto the face body.print_face marked in an STL only.
+    exports = [{"path": str(out), "bodies": [body], **SC_MESH, "lay_on_print_faces": laid}, *([] if laid else [{"path": str(step), "bodies": [body]}])]
+    script = scratch / "export.json"
+    script.write_text(json.dumps({"commands": [{"command": "file.export", "params": params} for params in exports]}))
+    return script, [exe, "run", str(script), "--in", str(source_path), "--quiet", "--results", "--json-out", str(scratch / SC_RESULTS), *_solidcraft_params(defines)]
+
+
+def _child_error(stderr: str, script: Path, source: str) -> str:
+    return _python_error(stderr, script, source) if script.suffix == ".py" else "; ".join(_solidcraft_said(stderr))
+
+
+def _child_warnings(stderr: str, script: Path, source_path: Path, source: str, defines: list[str]) -> list[str]:
+    if script.suffix == ".py":
+        return [line.replace(str(script), source_path.name) for line in stderr.splitlines() if line.startswith("WARNING") or re.search(r"\w+Warning: ", line)]
+    timeline = _SC_SEEN.get(_solidcraft_key(source, defines), {}).get("timeline", [])
+    warned = [f"{item.get('name')}: {item['warning']}" for item in timeline if item.get("warning")]
+    results = script.with_name(SC_RESULTS)
+    exports = json.loads(results.read_text()) if results.is_file() else []
+    # A run that failed writes an object with its error instead, which _child_error reads from stderr.
+    for exported in exports if isinstance(exports, list) else []:
+        warned += exported.get("warnings") or []
+        # A body without a mark, and one whose marked face a later change removed, comes out as it stands in the design.
+        warned += [SC_NOT_LAID] if 'layout="print"' in defines and not exported.get("print_faces") else []
+    return [f"WARNING: {line}" for line in warned]
+
+
+def _exact_maker(version: Path) -> str:
+    return "SolidCraft" if _working_file(version).suffix == ".json" else "CadQuery"
+
+
+def _defect_kind(working: Path) -> str:
+    if working.suffix == ".json":
+        return "SolidCraft warning(s) mean a feature changed nothing"
+    return "OpenSCAD warning(s) mean the model is not what the file says (an unknown name, a 2D shape in a 3D body, a value set twice)"
+
+
+def _laid_out(source_path: Path, folder: Path, layout: dict) -> dict:
+    """A SolidCraft print layout with its bodies set apart on the bed; the other languages' files place their own."""
+    if source_path.suffix != ".json":
+        return layout
+    _, trimesh = _lazy_imports()
+    layout["unmarked"] = [name for name in layout["bodies"] if f"{name}: WARNING: {SC_NOT_LAID}" in layout["warnings"]]
+    x = y = depth = 0.0
+    for info in layout["bodies"].values():
+        if "error" in info:
+            continue
+        mesh = trimesh.load(folder / info["file"], force="mesh", process=True)
+        low, size = mesh.bounds[0], mesh.extents
+        if x and x + size[0] > SC_ROW_MM:
+            x, y, depth = 0.0, y + depth + SC_APART_MM, 0.0
+        mesh.apply_translation([x - low[0], y - low[1], -low[2]])
+        mesh.export(folder / info["file"])
+        info.update(_measure(mesh))
+        x, depth = x + float(size[0]) + SC_APART_MM, max(depth, float(size[1]))
+    return layout
+
+
+def _print_rendered(report: dict, working: Path) -> None:
+    """The bodies, and what a SolidCraft design is made of: its file is too long to read and may have been edited by hand."""
+    _print_bodies(report)
+    if working.suffix != ".json":
+        return
+    design = _solidcraft_design(working.read_text(errors="replace"), working.name)
+    names = [str(item.get("name")) for item in design.get("features") or []]
+    sizes = [f"{name} = {value}" for name, value in _solidcraft_written(design).items()]
+    for label, items in (("sizes", sizes), ("features", names)):
+        print(f"  {label}: {', '.join(items[:SC_MAX_LISTED]) or 'none'}" + (f" and {len(items) - SC_MAX_LISTED} more" if len(items) > SC_MAX_LISTED else ""))
+
+
+def _solidcraft_written(design: dict) -> dict[str, str]:
+    """A design's own parameters, name -> the expression as written, units included."""
+    return {str(item.get("name")): str(item.get("expr")) for item in design.get("params") or [] if isinstance(item, dict) and not item.get("model")}
+
+
+def _design_changes(before: Path, now: Path) -> dict:
+    """What changed inside a SolidCraft design: a hand edit in the editor says nothing else about itself."""
+    if now.suffix != ".json" or not before.is_file():
+        return {}
+    old, new = (_solidcraft_design(path.read_text(errors="replace"), path.name) for path in (before, now))
+    sizes, was = _solidcraft_written(new), _solidcraft_written(old)
+    lines = [f"{name} {was.get(name, 'new')} -> {sizes.get(name, 'gone')}" for name in dict.fromkeys([*was, *sizes]) if was.get(name) != sizes.get(name)]
+    # Ids stay with a feature when it is renamed. The *_names and *_refs fields only track faces the kernel renumbers.
+    kept = lambda item: {key: value for key, value in item.items() if not key.endswith(("_names", "_refs"))}  # noqa: E731
+    olds, news = ({item.get("id"): item for item in design.get("features") or []} for design in (old, new))
+    lines += [f"new {item.get('name')}" for key, item in news.items() if key not in olds]
+    lines += [f"gone {item.get('name')}" for key, item in olds.items() if key not in news]
+    lines += [f"changed {item.get('name')}" for key, item in news.items() if key in olds and kept(item) != kept(olds[key])]
+    return {"design": lines}
+
+
+def _print_design_changes(changes: dict) -> None:
+    if changes.get("design"):
+        lines = changes["design"]
+        print(f"    in the design: {'; '.join(lines[:SC_MAX_LISTED])}" + (f"; and {len(lines) - SC_MAX_LISTED} more" if len(lines) > SC_MAX_LISTED else ""))
+
+
+def _print_layout(layout: dict) -> None:
+    _print_bodies(layout)
+    if layout.get("unmarked"):
+        print(f"  {SC_NOT_LAID}: {', '.join(layout['unmarked'])}: printed as it stands in the design; cadkit.py orient --body ranks the ways down and prints the command that marks one")
+
+
+def _way_down(working: Path, body: str, mesh, row: dict) -> str:
+    """The line that lays *body* on the bed as orient's *row* does, in the design's own language."""
+    np, _ = _lazy_imports()
+    fmt = lambda v: ", ".join(f"{x:g}" for x in v)  # noqa: E731
+    if working.suffix == ".py":
+        turns = "".join(f".rotate((0, 0, 0), {axis}, {a:g})" for a, axis in zip(row["rotate"], ("(1, 0, 0)", "(0, 1, 0)", "(0, 0, 1)")) if a)
+        return f'if name == "{body}": return body{turns}.translate(({fmt(row["translate"])}))'
+    if working.suffix != ".json":
+        return f'else if (name == "{body}") translate([{fmt(row["translate"])}]) rotate([{fmt(row["rotate"])}]) children();'
+    # The face that ends up on the bed: the body's own triangles that face down once turned, at the lowest height.
+    down = _step_matrix({"rotate": row["rotate"]}, "orient")[:3, :3].T @ np.array([0.0, 0.0, -1.0])
+    reach = mesh.triangles_center @ down
+    flat = np.flatnonzero((mesh.face_normals @ down > 0.9999) & (reach > float((mesh.vertices @ down).max()) - 0.01))
+    if not len(flat):
+        return "no flat face of the body lies there, so there is none to mark: give it one, or take another way down"
+    point = mesh.triangles_center[flat[int(np.argmax(mesh.area_faces[flat]))]]
+    named = _solidcraft_bodies(working.read_text(errors="replace")).get(body, body)
+    return json.dumps({"command": "body.print_face", "params": {"body": named, "point": [_r(v, 3) + 0.0 for v in point]}})
+
+
+def _way_down_note(working: Path) -> str:
+    if working.suffix == ".json":
+        return "Run the command you pick on model.json with solidcraft-cli, then cycle: cadkit sets the bodies apart on the bed itself."
+    return "The translate puts the body's corner at the bed origin: move x and y so each body stays 5 mm from the others, keep z, then render --print-layout and run print."
+
+
 def _parser() -> argparse.ArgumentParser:
     """cadkit's command line: main parses with it, and cycle builds each stage's arguments with it, defaults and all."""
     parser = argparse.ArgumentParser(prog="cadkit.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
 
     render = sub.add_parser("render", help="render each body to STL in a new version folder")
-    render.add_argument("model", help="model.scad, or a CadQuery model.py")
+    render.add_argument("model", help="model.scad, a CadQuery model.py or a SolidCraft model.json")
     render.add_argument("--design", required=True, help="the design folder; the render goes into its next v<N>")
-    render.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file)")
-    render.add_argument("-D", dest="define", action="append", default=[], help="name=value passed to openscad, repeatable")
+    render.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file, or every body of a SolidCraft design)")
+    render.add_argument("-D", dest="define", action="append", default=[], help="name=value set for this render, repeatable")
     render.add_argument("--timeout", type=int, default=600, help="seconds per body")
     render.add_argument("--clearance", type=float, default=0.3, help="report gaps below this, mm")
     render.add_argument("--print-layout", action="store_true", help='also render each body with layout="print" into <version>/print')
@@ -5364,10 +5634,10 @@ def _parser() -> argparse.ArgumentParser:
     render.set_defaults(run=cmd_render_checked)
 
     cycle = sub.add_parser("cycle", help="render the next version, then spec, check --stability, views and print on it, in one report")
-    cycle.add_argument("model", help="model.scad, or a CadQuery model.py")
+    cycle.add_argument("model", help="model.scad, a CadQuery model.py or a SolidCraft model.json")
     cycle.add_argument("--design", required=True, help="the design folder; the render goes into its next v<N>")
-    cycle.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file)")
-    cycle.add_argument("-D", dest="define", action="append", default=[], help="name=value passed to openscad, repeatable")
+    cycle.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file, or every body of a SolidCraft design)")
+    cycle.add_argument("-D", dest="define", action="append", default=[], help="name=value set for this render, repeatable")
     cycle.add_argument("--timeout", type=int, default=600, help="seconds per body")
     cycle.add_argument("--clearance", type=float, default=0.3, help="report and flag gaps below this, mm")
     cycle.add_argument("--jobs", type=_jobs, help=f"bodies rendered at once (default: the container's CPUs, at most {MAX_RENDER_JOBS})")
@@ -5423,10 +5693,10 @@ def _parser() -> argparse.ArgumentParser:
     guide.set_defaults(run=cmd_guide)
 
     study = sub.add_parser("study", help="render and check the model once per value of one parameter, outside the versions")
-    study.add_argument("model", help="model.scad, or a CadQuery model.py")
+    study.add_argument("model", help="model.scad, a CadQuery model.py or a SolidCraft model.json")
     study.add_argument("--design", required=True, help="the design folder; the study goes into its studies/<name>/<value>/")
     study.add_argument("--param", required=True, help=f"name=v1,v2,... (at most {MAX_STUDY_VALUES} values)")
-    study.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file)")
+    study.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file, or every body of a SolidCraft design)")
     study.add_argument("-D", dest="define", action="append", default=[], help="name=value held for every value, repeatable")
     study.add_argument("--poses", help="poses JSON checked for every value; without it, the bodies as modelled")
     study.add_argument("--clearance", type=float, default=0.3, help="flag gaps below this, mm")
@@ -5547,13 +5817,13 @@ def _parser() -> argparse.ArgumentParser:
     coupon.set_defaults(run=cmd_coupon)
 
     robust = sub.add_parser("robust", help="render each top-level size 10%% either side and name the ones that break a render, a shell count or a pose")
-    robust.add_argument("model", help="model.scad, or a CadQuery model.py")
+    robust.add_argument("model", help="model.scad, a CadQuery model.py or a SolidCraft model.json")
     robust.add_argument("--design", required=True, help="the design folder; the trials go into studies/robust")
     robust.add_argument("--params", help="comma-separated sizes to try (default: every top-level number, up to 12)")
     robust.add_argument("--percent", type=float, default=10.0)
     robust.add_argument("--poses", help="poses JSON, checked at every value")
     robust.add_argument("--clearance", type=float, default=0.3)
-    robust.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file)")
+    robust.add_argument("--bodies", help="comma-separated body names (default: the BODIES list in the file, or every body of a SolidCraft design)")
     robust.add_argument("-D", dest="define", action="append", default=[], help="name=value held for every trial, repeatable")
     robust.add_argument("--timeout", type=int, default=600, help="seconds per body")
     robust.set_defaults(run=cmd_robust)

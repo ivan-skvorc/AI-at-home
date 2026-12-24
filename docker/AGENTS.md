@@ -13,6 +13,10 @@ cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
 - **Publish a port with an explicit bind address.** A bare `"${PORT}:2026"`
   binds `0.0.0.0`. Both Compose files default the host to `127.0.0.1`. Only the
   published nginx port is external.
+- **Keep the SolidCraft editor in its sandbox** (FORK.md §64). `/solidcraft/` is
+  another project's app at the origin that holds the login; `allow-same-origin`,
+  or a lost sandbox header, lets its script act as the user and changes nothing
+  you can see. Its image and `solidcraft-cli` in `sandbox-cad/` are one version.
 - **The root `PORT` controls Docker ingress only.** Local Next.js stays on
   `3000`, so a value in `.env` cannot redirect the wait for the dev port.
 - **Production starts the Gateway with the image's Python and `exec`**, and
