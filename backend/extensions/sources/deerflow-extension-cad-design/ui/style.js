@@ -43,6 +43,7 @@ a{color:var(--primary)}
 .lang{--lang:#3B82C4;align-self:flex-start;font-size:11px;font-weight:600;line-height:18px;padding:0 7px;border-radius:999px;border:1px solid var(--lang);background:color-mix(in oklch,var(--lang) 22%,var(--background));color:var(--foreground);white-space:nowrap}
 .lang.openscad{--lang:#D9A400}
 .lang.cadquery{--lang:#3B82C4}
+.lang.solidcraft{--lang:#2E9E6B}
 .bar .lang{align-self:center}
 .picker{display:flex;align-items:stretch;gap:8px;padding:8px 12px;border-bottom:1px solid var(--border);flex-wrap:wrap}
 .picker .choice{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;max-width:340px;padding:8px 10px}
@@ -110,14 +111,23 @@ a{color:var(--primary)}
 .attachment .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:16em}
 .divider{cursor:col-resize;background:transparent;border:0;border-radius:0;padding:0;min-height:0}
 .divider:hover,.divider:focus-visible{background:var(--border)}
-.work{min-width:0;min-height:0;display:flex;flex-direction:column}
+.work{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column}
 .tabs{display:flex;gap:8px;padding:6px 8px;border-bottom:1px solid var(--border);flex-wrap:wrap;align-items:center}
 .tablist{display:flex;gap:4px;flex-wrap:wrap}
 .version{display:flex;gap:6px;align-items:center}
 .phone-tabs button{position:relative}
 .dot{position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:var(--primary)}
 .panel{flex:1;min-height:0;display:none;flex-direction:column;overflow:auto}
-.work[data-tab=preview] .panel.preview,.work[data-tab=views] .panel.views,.work[data-tab=checks] .panel.checks,.work[data-tab=code] .panel.code,.work[data-tab=files] .panel.files{display:flex}
+.work[data-tab=preview] .panel.preview,.work[data-tab=views] .panel.views,.work[data-tab=checks] .panel.checks,.work[data-tab=code] .panel.code,.work[data-tab=files] .panel.files,.work[data-tab=edit] .panel.edit{display:flex}
+/* The editor answers only while the browser draws it, so it is hidden by opacity (and inert, page.js), never by display or visibility. */
+.work.editing:not([data-tab=edit]) .panel.edit{display:flex;position:absolute;inset:0;opacity:0;pointer-events:none}
+.panel.edit{overflow:hidden}
+.panel.edit .status{overflow-wrap:anywhere;min-width:0}
+.panel.edit .editor{flex:1;min-height:0;display:flex;flex-direction:column;overflow:auto}
+.panel.edit iframe{flex:1;width:100%;min-height:0;border:0}
+.panel.edit .note{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.panel.edit .note p{margin:0}
+.panel.edit .note pre{margin:0;max-width:100%;padding:6px 8px;border:1px solid var(--border);border-radius:6px;overflow-x:auto;font:12px/1.5 ui-monospace,monospace}
 .panel.preview{overflow:hidden}
 .toolbar{display:flex;gap:6px;padding:6px 8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--border)}
 .stage{flex:1;min-height:0;display:flex}
@@ -153,6 +163,8 @@ a{color:var(--primary)}
 .app.narrow .chat{border-right:0;flex:1}
 .app.narrow .work{flex:1}
 .app.narrow[data-phone=prompt] .work,.app.narrow:not([data-phone=prompt]) .chat{display:none}
+.app.narrow .split{position:relative}
+.app.narrow[data-phone=prompt] .work.editing{display:flex;position:absolute;inset:0;opacity:0;pointer-events:none}
 .app.narrow .stage{flex-direction:column}
 .app.narrow .bodies{width:auto;max-height:30%;border-left:0;border-top:1px solid var(--border)}
 .app.narrow button{min-height:40px}

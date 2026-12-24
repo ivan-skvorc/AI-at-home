@@ -106,10 +106,12 @@ original. A custom `image:` is never touched.
    says "No render yet" when none of the design's last three versions has a
    render. Coming back from a design shows its latest render. New design first
    asks which language to write it in: **OpenSCAD** (with BOSL2: fast renders
-   and meshes) or **CadQuery** (true fillets and an editable STEP; each body
-   takes about two seconds to build). The design keeps that language for all
-   its versions, and its card, its Library row and the open design's bar carry
-   the language's name on its colour, amber for OpenSCAD and blue for CadQuery.
+   and meshes), **CadQuery** (true fillets and an editable STEP; each body
+   takes about two seconds to build) or **SolidCraft** (exact solids and STEP,
+   and you can [change the design by hand](#change-a-design-by-hand)). The
+   design keeps that language for all its versions, and its card, its Library
+   row and the open design's bar carry the language's name on its colour, amber
+   for OpenSCAD, blue for CadQuery and green for SolidCraft.
    Designs made before the choice are OpenSCAD. Under the languages,
    **Step limit** sets how many steps each of the design's runs may take:
    1000 by default, about 60 model turns, from 20 up to the server's ceiling,
@@ -146,10 +148,12 @@ original. A custom `image:` is never touched.
    - **Preview**: every body of the version in 3D, each in its own colour and
      with its own show and hide switch, with Fit, Top, Front and Iso views and
      the size in millimetres.
+   - **Edit**: the version in SolidCraft's editor, in a SolidCraft design
+     ([below](#change-a-design-by-hand)).
    - **Views**: the shaded render and the cross-sections the assistant drew.
    - **Checks**: short summaries of the render, the clash check and the print
      check (below).
-   - **Code**: the version's `model.scad`, read-only.
+   - **Code**: the version's `model.scad` (`model.py` or `model.json`), read-only.
    - **Files**: every file of the version, as download links.
 4. **Talk about an older version.** Pick it in the version list and write; your
    message tells the assistant which version you are looking at. The next render
@@ -166,6 +170,38 @@ original. A custom `image:` is never touched.
 
 At 768 px and narrower the page becomes tabs, with the conversation as one of
 them.
+
+## Change a design by hand
+
+A SolidCraft design has an **Edit** tab: a CAD program in the browser, with
+sketches, a history of features and named sizes, on the version you are looking
+at. A new design opens empty there, so you can also draw it yourself and let the
+assistant go on from that.
+
+- **Save as next version** hands your change to the design's container, which
+  renders and checks it like any other version. It is a short run of the
+  assistant, on the model the design uses: it costs a few model turns.
+- **A message takes your unsaved changes along**, from whichever tab you send
+  it, so "now add a lid" builds on what you drew. A line above the prompt says
+  so.
+- **A newer version never replaces unsaved changes.** The Edit tab then says
+  which version yours start from and offers to open the newer one instead. Your
+  next message does not carry them; Save still does.
+- **Unsaved changes live in the open page only.** Leaving the design or closing
+  the browser tab asks first; moving to another DeerFlow page does not.
+- **It loads when you open the tab, about 110 MB each time**, because browsers
+  keep no copy of a page that is held apart from the login. On this machine or
+  the home network that is seconds. On a phone the tab says so and waits for a
+  tap; the editor runs there, but is made for a mouse and a keyboard.
+- **The editor starts with DeerFlow** when `config.yaml` runs the CAD container.
+  When it is not running, the tab gives the command, `make solidcraft`; the
+  assistant can work on the design without it. When its download breaks off, the
+  tab says why and **Retry** loads it again.
+
+SolidCraft is another project's program. It runs in your browser in a frame that
+can read neither your DeerFlow login nor any page of DeerFlow
+([SECURITY.md](../../SECURITY.md)); the page passes it a design and takes one
+back.
 
 ## When a run makes no version
 
@@ -809,8 +845,9 @@ OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
   design has no gear or thread library, so the assistant draws those from
   formulas. A design keeps one language for all its versions: asking an
   OpenSCAD design for CadQuery gets a pointer to a new design, not a switch.
-- **SolidCraft designs.** A design can be written in SolidCraft 0.70.0 as
-  `model.json`, a file with sketches, a feature history and named sizes. It gets
+- **SolidCraft designs.** Pick SolidCraft on New design and the assistant writes
+  the design in SolidCraft 0.70.0 as `model.json`, a file with sketches, a
+  feature history and named sizes. It gets
   the same checks, and its STEP is exact. Each new version names what changed in
   the design's sizes and features since the one before. `solidcraft-cli` runs on
   x86-64 only, as CadQuery does here.

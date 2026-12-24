@@ -50,10 +50,16 @@ const EN = {
   newDesign: "New design",
   // A design's language, picked on New design and fixed for its life.
   pickLanguage: "Write the new design in",
-  languages: { openscad: "OpenSCAD", cadquery: "CadQuery" },
+  languages: {
+    openscad: "OpenSCAD",
+    cadquery: "CadQuery",
+    solidcraft: "SolidCraft",
+  },
   languageHelp: {
     openscad: "OpenSCAD with BOSL2: renders fast and makes meshes.",
     cadquery: "CadQuery: true fillets and an editable STEP; renders slower.",
+    solidcraft:
+      "SolidCraft: exact solids and STEP, and you can change the design by hand in the browser.",
   },
   languageOf: (name) => `Written in ${name}`,
   untitled: "Untitled design",
@@ -163,6 +169,7 @@ const EN = {
   tabs: {
     prompt: "Prompt",
     preview: "Preview",
+    edit: "Edit",
     views: "Views",
     checks: "Checks",
     code: "Code",
@@ -226,6 +233,40 @@ const EN = {
     sliced: (grams, time, settings) =>
       `${grams ?? "?"} g, ${time ?? "?"}${settings ? ` (${settings})` : ""}`,
   },
+  // The Edit tab of a SolidCraft design (editor.js).
+  editor: {
+    title: "SolidCraft editor",
+    orDraw: "Or draw it yourself in the Edit tab.",
+    size: "The editor downloads about 110 MB each time it opens, and is made for a mouse and a keyboard.",
+    load: "Open the editor",
+    starting: "Starting the editor: it downloads about 110 MB…",
+    stopped: (reason) => `The editor did not start: ${reason}.`,
+    missing: "The SolidCraft editor is not running.",
+    missingHelp:
+      "The assistant can still work on this design. To change it by hand, run this on the host, then try again:",
+    missingCommand: "make solidcraft",
+    opening: (n) => `Opening v${n}…`,
+    notOpened: (n, reason) => `v${n} could not be opened here: ${reason}`,
+    clean: (n) => (n === null ? "An empty design" : `v${n}`),
+    edited: (n) =>
+      n === null ? "Your drawing is not saved" : `v${n} with unsaved changes`,
+    sent: "On its way to being the next version",
+    behind: (from, shown) =>
+      `${from === null ? "Your drawing is not saved" : `v${from} with unsaved changes`}; the other tabs show ${shown === null ? "no version" : `v${shown}`}`,
+    drop: (n) => `Open v${n} instead`,
+    confirmDrop: (from) =>
+      `Drop your unsaved ${from === null ? "drawing" : `changes to v${from}`} for good?`,
+    save: "Save as next version",
+    saveHelp:
+      "The design's container renders and checks your changes as the next version. Changes you do not save go with your next message.",
+    // Sent as the message, so the model reads it.
+    saveMessage:
+      "I changed the design by hand in the Edit tab. Make it the next version as it is and tell me what the checks say; change nothing else.",
+    goesAlong: "Your changes in the Edit tab go with your next message.",
+    staysBehind: (n) =>
+      `The Edit tab holds ${n === null ? "an unsaved drawing" : `unsaved changes to v${n}`}, which your next message does not carry.`,
+    confirmLeave: "Leave without saving your changes in the Edit tab?",
+  },
   noCode: (file) => `This version has no ${file}.`,
   codeTooLarge: (file) =>
     `${file} is too large to show here; download it from Files.`,
@@ -262,6 +303,8 @@ const EN = {
     busy: "A run is active on this design. Wait for it or stop it.",
     action: "The request failed. Try again.",
     attach: "The images could not be attached. Try again.",
+    edits:
+      "Your changes in the Edit tab could not be sent, so nothing was. Try again.",
     attachRefused: (most) =>
       `Only images can be attached, up to ${most} per message.`,
     unreadable: (name) => `${name} could not be read as an image.`,
@@ -301,6 +344,7 @@ const ZH = {
   languageHelp: {
     openscad: "OpenSCAD 与 BOSL2：渲染快，生成网格。",
     cadquery: "CadQuery：真正的圆角和可编辑的 STEP；渲染较慢。",
+    solidcraft: "SolidCraft：精确实体和 STEP，并可在浏览器中手动修改设计。",
   },
   languageOf: (name) => `使用 ${name} 编写`,
   untitled: "未命名设计",
@@ -403,6 +447,7 @@ const ZH = {
   tabs: {
     prompt: "对话",
     preview: "预览",
+    edit: "编辑",
     views: "视图",
     checks: "检查",
     code: "代码",
@@ -456,6 +501,37 @@ const ZH = {
     problems: "问题",
     slicer: "切片",
   },
+  editor: {
+    title: "SolidCraft 编辑器",
+    orDraw: "也可以在“编辑”标签中自己绘制。",
+    size: "编辑器每次打开都会下载约 110 MB，适合使用鼠标和键盘操作。",
+    load: "打开编辑器",
+    starting: "正在启动编辑器：需要下载约 110 MB……",
+    stopped: (reason) => `编辑器未能启动：${reason}。`,
+    missing: "SolidCraft 编辑器没有运行。",
+    missingHelp:
+      "助手仍可处理此设计。若要手动修改，请在主机上运行以下命令，然后重试：",
+    missingCommand: "make solidcraft",
+    opening: (n) => `正在打开 v${n}……`,
+    notOpened: (n, reason) => `无法在此打开 v${n}：${reason}`,
+    clean: (n) => (n === null ? "空白设计" : `v${n}`),
+    edited: (n) => (n === null ? "绘制内容尚未保存" : `v${n}，有未保存的更改`),
+    sent: "正在成为下一个版本",
+    behind: (from, shown) =>
+      `${from === null ? "绘制内容尚未保存" : `v${from}，有未保存的更改`}；其他标签显示${shown === null ? "尚无版本" : ` v${shown}`}`,
+    drop: (n) => `改为打开 v${n}`,
+    confirmDrop: (from) =>
+      `永久放弃${from === null ? "未保存的绘制内容" : `对 v${from} 的未保存更改`}？`,
+    save: "保存为下一个版本",
+    saveHelp:
+      "设计的容器会渲染并检查你的更改，作为下一个版本。未保存的更改会随下一条消息一起发送。",
+    saveMessage:
+      "我在“编辑”标签中手动修改了设计。请按原样把它作为下一个版本，并告诉我检查结果；不要改动其他内容。",
+    goesAlong: "你在“编辑”标签中的更改会随下一条消息一起发送。",
+    staysBehind: (n) =>
+      `“编辑”标签中有${n === null ? "未保存的绘制内容" : `对 v${n} 的未保存更改`}，下一条消息不会包含它。`,
+    confirmLeave: "离开而不保存“编辑”标签中的更改？",
+  },
   noCode: (file) => `此版本没有 ${file}。`,
   codeTooLarge: (file) => `${file} 太大，无法在此显示；请从“文件”下载。`,
   noFiles: "还没有文件。",
@@ -486,6 +562,7 @@ const ZH = {
     busy: "此设计有正在进行的运行。请等待或停止它。",
     action: "请求失败，请重试。",
     attach: "无法附加图片，请重试。",
+    edits: "“编辑”标签中的更改无法发送，因此什么都没有发送。请重试。",
     attachRefused: (most) => `只能附加图片，每条消息最多 ${most} 张。`,
     unreadable: (name) => `无法将 ${name} 读取为图片。`,
     webgl: "此浏览器无法启动 3D 预览。",

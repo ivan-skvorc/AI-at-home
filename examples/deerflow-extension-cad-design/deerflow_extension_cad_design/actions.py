@@ -43,9 +43,9 @@ from typing import Any
 
 from deerflow_extension_api import PLUGIN_OPTIONS_CONTEXT_KEY, SURFACE_PRESENTED_PATHS_CONTEXT_KEY, AgentRunError
 
-from .constants import CHOICE_KEYS, FOLDER, ID, LANGUAGES, NAMESPACE, OPENSCAD, RUN_ID
+from .constants import CHOICE_KEYS, FOLDER, ID, LANGUAGES, NAMESPACE, OPENSCAD, RUN_ID, SOLIDCRAFT, WORKING_FILES
 from .export import build_record, check_options, image_refs, needed_bodies
-from .notes import ATTACHED_SUFFIX, VIEWING_SUFFIX
+from .notes import ATTACHED_SUFFIX, EDITED_SUFFIX, VIEWING_SUFFIX
 from .store import MAX_STEPS, Conflict, NotFound, Store, clean_title, new_id, now
 from .traces import Traces
 
@@ -67,6 +67,11 @@ MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 #: A plain file name as the host stores uploads: no folder, backslash or control character.
 ATTACHMENT_NAME = re.compile(r"[^/\\\x00-\x1f\x7f]{1,255}")
+#: A design edited by hand, as the host stored it: the name goes into a shell command the model
+#: runs, so it holds nothing a shell reads as more than a name.
+EDITED_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}\.json")
+#: The host's own default limit for one upload.
+MAX_EDITED_BYTES = 50 * 1024 * 1024
 MAX_PROMPT_CHARS = 8000
 #: The most messages one page of the conversation asks the host for (its own bound), and
 #: the default. The whole history is never capped: the page asks for older pages.
@@ -327,6 +332,21 @@ def _attachments(value: Any) -> list[dict[str, Any]]:
     return files
 
 
+def _edited(value: Any) -> dict[str, Any] | None:
+    """The design the user changed by hand, ``{filename, size, version}``, as the page stored it in uploads.
+
+    ``version`` is the one the change starts from, None for a design drawn from nothing.
+    """
+    if value is None:
+        return None
+    name = value.get("filename") if isinstance(value, Mapping) else None
+    if not isinstance(name, str) or not EDITED_NAME.fullmatch(name):
+        raise ValueError("edited needs the plain name of an uploaded .json design")
+    if type(value.get("size")) is not int or not 0 < value["size"] <= MAX_EDITED_BYTES:
+        raise ValueError(f"edited needs its size in bytes, at most {MAX_EDITED_BYTES}")
+    return {"filename": name, "version": _version(value, "version")}
+
+
 def _cursor(value: Any) -> int | None:
     return value if type(value) is int and 1 <= value <= MAX_SEQ else None
 
@@ -371,13 +391,17 @@ def summarize_args(args: Any) -> str:
 _ROLES = {"human": "user", "user": "user", "ai": "assistant", "assistant": "assistant", "tool": "tool"}
 
 
-_ATTACHED_HEAD, _ATTACHED_TAIL = ATTACHED_SUFFIX.split("{names}")
+#: The head and tail of each note ``prompt`` appends for the model alone, the last one appended first.
+_NOTES = tuple((suffix[: suffix.index("{")], suffix[suffix.rindex("}") + 1 :]) for suffix in (EDITED_SUFFIX, ATTACHED_SUFFIX))
 
 
-def _without_attached_note(text: str) -> str:
-    """The user's own words: the note ``prompt`` adds for attached images is the model's, and the page shows the names instead."""
-    at = text.rfind(_ATTACHED_HEAD)
-    return text[:at] if at >= 0 and text.endswith(_ATTACHED_TAIL) else text
+def _without_notes(text: str) -> str:
+    """The user's own words: the notes ``prompt`` adds for attached images and a design changed by hand are the model's."""
+    for head, tail in _NOTES:
+        at = text.rfind(head)
+        if at >= 0 and text.endswith(tail):
+            text = text[:at]
+    return text
 
 
 def _entry(message: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -392,7 +416,7 @@ def _entry(message: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
     text = _text(message.get("content"))
     if role == "user":
-        text = _without_attached_note(text)
+        text = _without_notes(text)
     limit = MAX_TOOL_CHARS if role == "tool" else MAX_MESSAGE_CHARS
     entry: dict[str, Any] = {"id": str(message.get("id") or ""), "seq": None, "run_id": None, "role": role, "text": _cut(text, limit), "truncated": len(text) > limit, "tool_calls": []}
     if role == "assistant" and isinstance(message.get("tool_calls"), list):
@@ -607,8 +631,10 @@ class Designs:
         ``detail`` in its run option; the store says so, never the page.
         ``files`` names images the page stored in the thread's uploads first
         (``_attachments``); the message carries them as the chat's does, and one
-        line asks the model to look at them. The run asks for the design's step
-        limit, else ``DESIGN_RUN_STEPS``.
+        line asks the model to look at them. ``edited`` names a design changed by
+        hand in the Edit tab, stored the same way (``_edited``), which only a
+        SolidCraft design takes; the message tells the model to make it the next
+        version. The run asks for the design's step limit, else ``DESIGN_RUN_STEPS``.
         The run becomes the design's ``last_run``, started at a time read
         before the host admitted it, so it is never later than the run's first
         file.
@@ -619,6 +645,7 @@ class Designs:
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_PROMPT_CHARS:
             raise ValueError(f"text must be 1 to {MAX_PROMPT_CHARS} characters")
         files = _attachments(payload.get("files"))
+        edited = _edited(payload.get("edited"))
         viewing, newest = _version(payload, "viewing"), _version(payload, "newest")
         if viewing is not None and newest is not None and viewing > newest:
             raise ValueError("viewing must not be newer than newest")
@@ -629,6 +656,11 @@ class Designs:
         raw_context = payload.get("context")
         design_run_context(raw_context, design_id)  # a bad context is refused before any store read
         design = await self._call(self.store.get_design, owner, design_id)
+        if edited:
+            if design["language"] != SOLIDCRAFT:
+                raise ValueError("only a SolidCraft design is changed by hand")
+            since = f", starting from v{edited['version']}" if edited["version"] else ""
+            text += EDITED_SUFFIX.format(since=since, name=edited["filename"], file=WORKING_FILES[SOLIDCRAFT])
         detailed = await self._call(self.traces.detailed, design_id)
         run_context = design_run_context(raw_context, design_id, detail=detailed)
         message: dict[str, Any] = {"role": "user", "content": text}

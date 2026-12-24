@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-24, level 1, "A CAD design can be written in SolidCraft: cadkit renders and checks it, and its editor runs beside the stack (2/3)"
+Synced by change cycle: 2026-12-24, level 1, "SolidCraft is a third choice on the Designs page, with an Edit tab that changes a design by hand (3/3)"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

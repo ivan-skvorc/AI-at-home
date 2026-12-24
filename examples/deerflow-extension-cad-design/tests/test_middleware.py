@@ -15,7 +15,7 @@ from langchain.agents.middleware.types import ModelRequest
 from langchain_core.messages import SystemMessage
 
 from deerflow_extension_cad_design.middleware import Contributor, DesignMode
-from deerflow_extension_cad_design.notes import CADQUERY_BRIEF, DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER
+from deerflow_extension_cad_design.notes import CADQUERY_BRIEF, DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER, SOLIDCRAFT_BRIEF
 from deerflow_extension_cad_design.store import Store
 from deerflow_extension_cad_design.trace_middleware import DesignTrace
 
@@ -173,12 +173,13 @@ def test_the_brief_names_the_fixed_paths_and_stays_short():
     assert len(DESIGN_BRIEF) + len(NO_CONTAINER) <= 1470
 
 
-def test_a_cadquery_design_gets_its_own_brief_through_the_host_wrapper(tmp_path):
+@pytest.mark.parametrize(("language", "its_brief"), [("cadquery", CADQUERY_BRIEF), ("solidcraft", SOLIDCRAFT_BRIEF)])
+def test_a_design_in_another_language_gets_its_own_brief_through_the_host_wrapper(tmp_path, language, its_brief):
     store = Store(tmp_path / "d.sqlite")
-    store.create_design("alice", DESIGN, "Gears", "thread-1", language="cadquery")
+    store.create_design("alice", DESIGN, "Gears", "thread-1", language=language)
     middleware, diagnostics = wrapped(store, container=True)
-    assert run(middleware, request(flagged())).system_message.content == "BASE\n\n" + CADQUERY_BRIEF
-    assert run(middleware, request(flagged(), tools=(OTHER_TOOL,))).system_message.content == "BASE\n\n" + CADQUERY_BRIEF + "\n\n" + NO_CONTAINER
+    assert run(middleware, request(flagged())).system_message.content == "BASE\n\n" + its_brief
+    assert run(middleware, request(flagged(), tools=(OTHER_TOOL,))).system_message.content == "BASE\n\n" + its_brief + "\n\n" + NO_CONTAINER
     assert not diagnostics
 
 
@@ -192,7 +193,20 @@ def test_the_cadquery_brief_is_the_openscad_brief_with_its_working_file_and_one_
     # The one line costs about 30 tokens on a CadQuery design run; test_context_fit_critical.py measures the request.
     assert len(CADQUERY_BRIEF) - len(DESIGN_BRIEF) <= 125
     # SKILL.md's step 2 writes OpenSCAD unless the brief names CadQuery (tests/skills/test_cad_modeling.py).
-    assert "CadQuery" not in DESIGN_BRIEF
+    assert "CadQuery" not in DESIGN_BRIEF and "SolidCraft" not in DESIGN_BRIEF
+
+
+def test_the_solidcraft_brief_differs_in_its_language_and_how_it_is_edited():
+    """model.json is only SolidCraft's to write: the brief must not ask for str_replace on it."""
+    command = "cadkit.py cycle /mnt/user-data/workspace/design/model.json --design /mnt/user-data/outputs/design"
+    assert command in SOLIDCRAFT_BRIEF and "model.scad" not in SOLIDCRAFT_BRIEF and "str_replace" not in SOLIDCRAFT_BRIEF
+    shared = DESIGN_BRIEF.replace("model.scad", "model.json").splitlines()
+    added = [line for line in SOLIDCRAFT_BRIEF.splitlines() if line not in shared]
+    assert len(added) == 2
+    assert added[0].startswith("This design is written in SolidCraft") and "/mnt/skills/public/cad-modeling/references/solidcraft.md" in added[0]
+    # write_file is what the loop detector counts as progress here (FORK.md §42).
+    assert "solidcraft-cli" in added[1] and "write_file" in added[1]
+    assert len(SOLIDCRAFT_BRIEF) - len(DESIGN_BRIEF) <= 180
 
 
 def test_the_brief_leaves_no_other_folder_to_render_into():

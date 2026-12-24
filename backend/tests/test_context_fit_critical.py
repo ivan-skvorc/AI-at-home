@@ -371,7 +371,7 @@ def test_the_cad_design_page_adds_nothing_outside_a_design_run(stock_config, mod
             assert _fixed_tokens(sent) == _fixed_tokens(sent_request) and sent.system_message.content == sent_request.system_message.content
 
 
-@pytest.mark.parametrize("language", ["openscad", "cadquery"])
+@pytest.mark.parametrize("language", ["openscad", "cadquery", "solidcraft"])
 @pytest.mark.parametrize("mode", list(MODES))
 def test_a_cad_design_run_fits_in_every_mode(stock_config, mode, language):
     # A design run's context comes from the page's prompt action (_design_run_context): the
@@ -381,7 +381,8 @@ def test_a_cad_design_run_fits_in_every_mode(stock_config, mode, language):
     # line's form on the stock config's host-local provider, which runs no per-thread container
     # and binds no bash. test_a_detailed_cad_design_run_fits_in_every_mode measures container
     # mode, with the workflows brief and tools on for the Ultracode modes. A CadQuery design's
-    # brief (roadmap item 80) is one line longer and is measured the same way.
+    # brief (roadmap item 80) is one line longer, a SolidCraft design's about two, and both are
+    # measured the same way.
     from deerflow_extension_cad_design.notes import NO_CONTAINER, brief
 
     placed = _cad_design_additions()
@@ -397,7 +398,7 @@ def test_a_cad_design_run_fits_in_every_mode(stock_config, mode, language):
     assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"{mode}: a CAD design run costs ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
 
 
-@pytest.mark.parametrize("language", ["openscad", "cadquery"])
+@pytest.mark.parametrize("language", ["openscad", "cadquery", "solidcraft"])
 @pytest.mark.parametrize("mode", list(MODES))
 def test_a_detailed_cad_design_run_fits_in_every_mode(stock_config, mode, language):
     """A design whose detailed log is on, in per-thread container mode, the setup the page renders in.

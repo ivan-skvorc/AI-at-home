@@ -44,7 +44,7 @@ async def test_a_design_is_created_in_the_language_picked_and_lists_with_it(desi
     assert [d["language"] for d in (await designs.library({}, context))["designs"]] == ["cadquery"]
     # An unknown language is refused before a conversation is made for it.
     for language in ("build123d", "", None, ["cadquery"]):
-        with pytest.raises(ValueError, match="language must be one of openscad, cadquery"):
+        with pytest.raises(ValueError, match="language must be one of openscad, cadquery, solidcraft"):
             await designs.create_design({"title": "Other", "language": language}, context)
     assert len(runs.threads) == 1
 
@@ -383,6 +383,51 @@ async def test_a_ceiling_raised_in_settings_shows_without_a_restart(designs, run
     assert (await designs.get_design({"design_id": created["id"]}, older))["max_steps"] == 1000
     with pytest.raises(ValueError):
         await designs.set_steps({"design_id": created["id"], "steps": 4000}, older)
+
+
+async def test_a_design_changed_by_hand_rides_the_message_with_where_to_put_it(designs, runs):
+    context = action_context("alice", runs)
+    design = (await designs.create_design({"title": "Box", "language": "solidcraft"}, context))["design"]
+    edited = {"filename": "edited-v3.json", "size": 48_000, "version": 3}
+    await designs.prompt({"design_id": design["id"], "text": "round the corners", "edited": edited, "viewing": 3, "newest": 5}, context)
+    message = runs.started[-1]["input"]["messages"][0]
+    assert message["content"].startswith("round the corners\n\n[Designs page: the user is looking at v3 ")
+    assert message["content"].endswith(
+        "\n\n[Designs page: the user changed the design by hand, starting from v3. Before anything else, run "
+        "`install -Dm644 /mnt/user-data/uploads/edited-v3.json /mnt/user-data/workspace/design/model.json`, then `cycle` it as the next version. Keep what they changed.]"
+    )
+    # The chat's attachment list would put the design's size and a reading hint before the model.
+    assert "additional_kwargs" not in message
+    # Drawn from nothing: no version to name.
+    await designs.prompt({"design_id": design["id"], "text": "save", "edited": {"filename": "edited.json", "size": 155}}, context)
+    assert "changed the design by hand. Before" in runs.started[-1]["input"]["messages"][0]["content"]
+
+
+async def test_a_design_changed_by_hand_is_refused_unless_it_is_a_plain_solidcraft_file(designs, runs):
+    context = action_context("alice", runs)
+    made = {language: (await designs.create_design({"title": language, "language": language}, context))["design"]["id"] for language in ("openscad", "solidcraft")}
+    good = {"filename": "edited.json", "size": 10}
+    with pytest.raises(ValueError, match="only a SolidCraft design"):
+        await designs.prompt({"design_id": made["openscad"], "text": "x", "edited": good}, context)
+    # The name lands in a shell command, so nothing a shell reads as more than a name passes.
+    names = ("a b.json", "$(id).json", "a;b.json", "`id`.json", "../a.json", "-r.json", ".json", "a.json\n", "a.scad", "a" * 101 + ".json", None, 7)
+    bad = [{**good, "filename": name} for name in names]
+    bad += [{**good, "size": size} for size in (0, -1, True, "10", None, 50 * 1024 * 1024 + 1)]
+    bad += [{**good, "version": version} for version in (0, "3", True)] + [[], "edited.json", {}]
+    for value in bad:
+        with pytest.raises(ValueError):
+            await designs.prompt({"design_id": made["solidcraft"], "text": "x", "edited": value}, context)
+    assert not runs.started
+
+
+async def test_the_page_shows_the_users_words_without_the_notes_on_a_changed_design(designs, runs):
+    context = action_context("alice", runs)
+    design = (await designs.create_design({"title": "Box", "language": "solidcraft"}, context))["design"]
+    payload = {"design_id": design["id"], "text": "like this", "files": [{"filename": "sketch.png", "size": 3}], "edited": {"filename": "edited.json", "size": 10}}
+    await designs.prompt(payload, context)
+    sent = runs.started[-1]["input"]["messages"][0]["content"]
+    assert sent.index("the user attached") < sent.index("changed the design by hand")
+    assert [entry["text"] for entry in simplify_messages([{"type": "human", "content": sent}])] == ["like this"]
 
 
 async def test_attached_images_ride_the_message_as_the_chats_do(designs, runs):

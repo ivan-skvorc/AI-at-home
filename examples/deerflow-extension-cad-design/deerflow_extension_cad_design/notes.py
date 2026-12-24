@@ -26,7 +26,7 @@ delivery check counts a version under it as presented.
 
 from __future__ import annotations
 
-from .constants import CADQUERY, FOLDER, OPENSCAD, SPEC_FILE, WORKING_FILE, WORKING_FILES
+from .constants import CADQUERY, FOLDER, OPENSCAD, SOLIDCRAFT, SPEC_FILE, WORKING_FILE, WORKING_FILES
 
 #: cadkit as the cad-modeling skill installs it in the CAD container.
 CADKIT = "/mnt/skills/public/cad-modeling/scripts/cadkit.py"
@@ -49,7 +49,23 @@ CADQUERY_BRIEF = DESIGN_BRIEF.replace(WORKING_FILE, WORKING_FILES[CADQUERY]).rep
     1,
 )
 
-BRIEFS = {OPENSCAD: DESIGN_BRIEF, CADQUERY: CADQUERY_BRIEF}
+#: A SolidCraft design's brief. Its working file is a feature history only SolidCraft writes, so
+#: the edit goes through a command file: written with ``write_file``, which the loop detector
+#: counts as progress like the other languages' ``str_replace``.
+SOLIDCRAFT_BRIEF = (
+    DESIGN_BRIEF.replace(
+        f"- Edit {WORKING_FILE} in place with str_replace, not bash.",
+        f"- Change {WORKING_FILES[SOLIDCRAFT]} only by running solidcraft-cli on a command file you write with write_file.",
+    )
+    .replace(WORKING_FILE, WORKING_FILES[SOLIDCRAFT])
+    .replace(
+        "Follow the cad-modeling skill",
+        "This design is written in SolidCraft: model.json as /mnt/skills/public/cad-modeling/references/solidcraft.md says, never OpenSCAD.\nFollow the cad-modeling skill",
+        1,
+    )
+)
+
+BRIEFS = {OPENSCAD: DESIGN_BRIEF, CADQUERY: CADQUERY_BRIEF, SOLIDCRAFT: SOLIDCRAFT_BRIEF}
 
 
 def brief(language: str) -> str:
@@ -83,3 +99,9 @@ VIEWING_SUFFIX = "\n\n[Designs page: the user is looking at v{seq} ({folder}/v{s
 #: them for the model, and only a model with vision has ``view_image``. Messages without
 #: attachments are sent as they were, so they cost nothing.
 ATTACHED_SUFFIX = "\n\n[Designs page: the user attached {names} in /mnt/user-data/uploads/. Look at each with view_image before you design from it; if you cannot view images, say so and ask the user to describe them.]"
+
+#: Appended last to the user's message when it carries a design they changed by hand in the Edit
+#: tab (a SolidCraft design only). The page can store a file only in the thread's uploads, so the
+#: model puts it in place (``install -D``: a design drawn from nothing has no folder yet). The
+#: design itself is never quoted: it is long, and cadkit says what changed.
+EDITED_SUFFIX = "\n\n[Designs page: the user changed the design by hand{since}. Before anything else, run `install -Dm644 /mnt/user-data/uploads/{name} {file}`, then `cycle` it as the next version. Keep what they changed.]"
