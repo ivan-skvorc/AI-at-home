@@ -287,7 +287,7 @@ class TestBundleProviders:
         Anthropic/OpenRouter — no longer single-model providers."""
         providers = {p.name: p for p in LLM_PROVIDERS}
         # marker slug -> wizard provider name (moonshot's block rides the `kimi` provider)
-        for slug in ("openai", "xai", "google", "deepseek", "mistral", "qwen", "minimax", "zai"):
+        for slug in ("openai", "xai", "google", "deepseek", "mistral", "qwen", "minimax", "zai", "meta"):
             assert providers[slug].bundle_models, f"{slug} should carry a home bundle"
         assert providers["kimi"].bundle_models, "moonshot/kimi should carry a home bundle"
 
@@ -303,7 +303,7 @@ class TestBundleProviders:
 
     def test_all_bundle_model_names_globally_unique(self):
         """Every bundled model `name:` is unique across Anthropic + OpenRouter +
-        the nine home blocks, so nothing collides when several keys are set."""
+        the home blocks, so nothing collides when several keys are set."""
         all_names: list[str] = []
         for bundle in (ANTHROPIC_BUNDLE_MODELS, OPENROUTER_BUNDLE_MODELS, *(b for _, b in HOME_API_BUNDLES.values())):
             all_names += [m["name"] for m in bundle]
@@ -358,6 +358,8 @@ class TestBundleProviders:
             "zai-glm-5.4": 1_000_000,
             "zai-glm-5.3": 1_048_576,
             "zai-glm-5.3-flash": 1_000_000,
+            "meta-muse-ember-1.1": 1_048_576,
+            "meta-muse-spark-1.3": 1_048_576,
         }
 
 
@@ -365,8 +367,8 @@ class TestHomeApiBundleProviders:
     """First-party 'home' blocks: one per big-name lab with its own API, gated by
     that lab's own key, mirroring how the Anthropic bundle is handled."""
 
-    def test_registry_covers_the_nine_first_party_labs(self):
-        assert set(HOME_API_BUNDLES) == {"openai", "xai", "google", "deepseek", "mistral", "moonshot", "qwen", "minimax", "zai"}
+    def test_registry_covers_the_first_party_labs(self):
+        assert set(HOME_API_BUNDLES) == {"openai", "xai", "google", "deepseek", "mistral", "moonshot", "qwen", "minimax", "zai", "meta"}
 
     def test_each_bundle_is_wired_into_a_wizard_provider(self):
         bundle_owner = {id(p.bundle_models): p for p in LLM_PROVIDERS if p.bundle_models}
@@ -395,6 +397,7 @@ class TestHomeApiBundleProviders:
             "qwen": "(Qwen)",
             "minimax": "(MiniMax)",
             "zai": "(z-ai)",
+            "meta": "(Meta)",
         }
         for slug, (_env, bundle) in HOME_API_BUNDLES.items():
             for entry in bundle:
@@ -422,7 +425,7 @@ class TestHomeApiBundleProviders:
             return False
 
         assert "deepseek/deepseek-v4-pro-0813" in openrouter_ids
-        for flagship in ("gpt-6.2-sol", "gpt-6.3-astra", "grok-4.7", "gemini-4-neon", "deepseek-v4-pro", "mistral-large-4-0", "kimi-k3.1-pro", "MiniMax-M4", "glm-5.4", "qwen4-max"):
+        for flagship in ("gpt-6.2-sol", "gpt-6.3-astra", "grok-4.7", "gemini-4-neon", "deepseek-v4-pro", "mistral-large-4-0", "kimi-k3.1-pro", "MiniMax-M4", "glm-5.4", "qwen4-max", "muse-ember-1.1"):
             assert flagship in home_ids, f"{flagship} missing from a home block"
             assert routed(flagship), f"{flagship} not doubled on OpenRouter"
 

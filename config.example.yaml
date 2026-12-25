@@ -325,6 +325,7 @@ models:
   #   DASHSCOPE_API_KEY  -> Qwen4 Max / Qwen3.7 Plus (Qwen)
   #   MINIMAX_API_KEY    -> MiniMax M4 / MiniMax M3.1 Flash (MiniMax)
   #   ZAI_API_KEY        -> GLM-5.4 / GLM-5.3 / GLM-5.3 Flash (z-ai)
+  #   META_API_KEY       -> Muse Ember 1.1 / Muse Spark 1.3 (Meta)
   # A lab's flagship is thus reachable through both its home API AND OpenRouter.
   # It only ever uncomments (never re-comments), skips a block whose models are
   # already active, and no-ops when the key is missing — so hand edits are safe.
@@ -793,7 +794,7 @@ models:
   #   context_window: 1048576      # OpenRouter's smallest host window, 2026-12-24 audit
   #   supports_vision: true
   #   supports_thinking: true
-  #   reasoning:                  # OpenRouter's catalog: it always reasons, at `max` when no effort is sent
+  #   reasoning:                    # always reasons, at `max` when no effort is sent (OpenRouter's catalog)
   #     thinking: required
   #     dialect: none
   #     effort:
@@ -1480,6 +1481,65 @@ models:
   #     input: 0.15
   #     output: 0.5
   # === END auto-model-config: zai ===
+
+  # ── Meta (Muse) — auto-enabled when META_API_KEY is set ───────────────────
+  # Muse Ember 1.1 (the routed flagship: Meta's most used model on OpenRouter) +
+  # Muse Spark 1.3 (the larger model Meta pairs it with), on the direct Meta Model
+  # API. Muse Wonder stays out while Meta calls it a preview. Meta's own examples
+  # name the key MODEL_API_KEY; this fork reads META_API_KEY, so that an unrelated
+  # variable with that general name never enables the block. The API serves only
+  # the countries Meta has opened it in, and accepts only `tool_choice: auto`.
+  # The startup auto-config (scripts/sync-api-key-models.py) uncomments the
+  # entries below when it finds a real META_API_KEY in your .env.
+  # === BEGIN auto-model-config: meta (uncommented at startup when META_API_KEY is set) ===
+  # - name: meta-muse-ember-1.1
+  #   display_name: Muse Ember 1.1 (Meta)
+  #   use: langchain_openai:ChatOpenAI
+  #   model: muse-ember-1.1
+  #   api_key: $META_API_KEY
+  #   base_url: https://api.meta.ai/v1
+  #   request_timeout: 600.0
+  #   max_retries: 2
+  #   max_tokens: 32000
+  #   context_window: 1048576      # Meta's models page, 2026-12-25
+  #   supports_vision: true
+  #   supports_thinking: true
+  #   reasoning:                    # always reasons ("none" gets a 400), at `max` when no effort is sent
+  #     thinking: required
+  #     dialect: none
+  #     effort:
+  #       values: [minimal, low, medium, high, xhigh, max]
+  #       default: medium
+  #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
+  #     currency: USD
+  #     input: 0.07
+  #     output: 0.35
+  #     cache_hit: 0.002
+  #
+  # - name: meta-muse-spark-1.3
+  #   display_name: Muse Spark 1.3 (Meta)
+  #   use: langchain_openai:ChatOpenAI
+  #   model: muse-spark-1.3
+  #   api_key: $META_API_KEY
+  #   base_url: https://api.meta.ai/v1
+  #   request_timeout: 600.0
+  #   max_retries: 2
+  #   max_tokens: 32000
+  #   context_window: 1048576      # Meta's models page, 2026-12-25
+  #   supports_vision: true
+  #   supports_thinking: true
+  #   reasoning:                    # always reasons ("none" gets a 400), at `high` when no effort is sent
+  #     thinking: required
+  #     dialect: none
+  #     effort:
+  #       values: [minimal, low, medium, high, xhigh, max]
+  #       default: medium
+  #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
+  #     currency: USD
+  #     input: 1.25
+  #     output: 4.25
+  #     cache_hit: 0.15
+  # === END auto-model-config: meta ===
 
   # Example: Volcengine (Doubao) model
   # - name: doubao-seed-1.8
