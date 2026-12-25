@@ -71,8 +71,8 @@ That card is 429 characters, about 108 tokens (*measured*).
 ## The model signal: `ModelTraits`
 
 Extensions learn the model through `AgentBuildContext.model_name` today, a bare config
-name. The fork's config names differ per provider (`claude-opus-5-5`,
-`openrouter-opus-5-5`, `xai-grok-4.7`, `openrouter-grok-4.7`, `gpt-oss:120b`, …), and
+name. The fork's config names differ per provider (`claude-opus-5-6`,
+`openrouter-opus-5-6`, `xai-grok-4.7`, `openrouter-grok-4.7`, `gpt-oss:120b`, …), and
 subscription and managed models are named at run time, so a name table would need an edit
 for every new entry. The extensions guide's answer to "the hooks cannot express it" is a
 generic, additive contract field, and the CAD logic stays in the extension.
@@ -138,6 +138,7 @@ spaces into `-`, and compare whole keys, never prefixes, as
 
 | Ids | Key | Never equal to |
 | --- | --- | --- |
+| `anthropic/claude-opus-5.6`, `claude-opus-5-6` | `claude-opus-5-6` | |
 | `anthropic/claude-opus-5.5`, `claude-opus-5-5` | `claude-opus-5-5` | |
 | `gpt-6.2-astra`, `openai/gpt-6.2-astra` | `gpt-6-2-astra` | `gpt-6-2-astra-pro` |
 | `grok-4.7`, `x-ai/grok-4.7` | `grok-4-7` | `grok-4-20`, `grok-4-7-fast` |

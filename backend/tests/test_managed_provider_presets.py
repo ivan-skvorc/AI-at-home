@@ -273,7 +273,7 @@ async def test_known_optional_thinking_disabled_only_for_probe(store, wire, prov
 
 
 _CLAUDE_EFFORT = {"values": ["low", "medium", "high", "xhigh", "max"], "aliases": {"minimal": "low"}, "path": "effort"}
-_ALWAYS_ON_CLAUDE = ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5")
+_ALWAYS_ON_CLAUDE = ("claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5")
 
 
 @pytest.mark.parametrize("model", [*_ALWAYS_ON_CLAUDE, "claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5"])
@@ -281,7 +281,7 @@ def test_current_claude_ids_get_adaptive_thinking_effort_and_a_64k_limit(model):
     """A Claude added in Settings → Models reasons like its key block (roadmap item 79, F6).
 
     The provider-wide 4096 cut a thinking turn off, and every current id was
-    "thinking unsupported". Fable 5.2, Opus 5.5 and Sonnet 5.5 are declared
+    "thinking unsupported". The always-on ones are declared
     `required`: they reject `thinking: {type: disabled}`, and the connection
     probe forces a tool choice for anything not required, which they also
     reject. Opus 5 and Haiku 5.5 take disabled thinking only at `high` or below.
@@ -305,7 +305,7 @@ def test_current_claude_ids_get_adaptive_thinking_effort_and_a_64k_limit(model):
 
 @pytest.mark.asyncio
 async def test_always_on_claude_probe_uses_auto_tool_choice(store, wire):
-    for model in ("claude-opus-5-5", "claude-opus-5"):
+    for model in ("claude-opus-5-6", "claude-opus-5"):
         assert await router.test_model(_ADMIN, router.SaveModelRequest(config=ManagedModel(provider="anthropic", model=model, api_key="secret-test-key"))) == {"ok": True, "message": "success"}
     always_on, optional = wire.requests[0][1], wire.requests[1][1]
     assert always_on["tool_choice"] == {"type": "auto"}

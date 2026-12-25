@@ -161,19 +161,22 @@ class TestProviders:
             # Override must not mutate the shared provider-level config.
             assert provider.extra_config["supports_vision"] is True
 
-    def test_anthropic_sonnet_5_5_omits_rejected_thinking_templates(self):
-        """Sonnet 5.5 rejects budget_tokens and thinking disabled; other Claude models keep them."""
+    def test_always_thinking_claudes_omit_rejected_thinking_templates(self):
+        """They reject budget_tokens and thinking disabled; Haiku 5.5, which takes the latter, keeps both."""
         providers = {provider.name: provider for provider in LLM_PROVIDERS}
         anthropic = providers["anthropic"]
         # Fork: the Anthropic default is the bundle's primary model (FORK.md §2),
         # and its other Claude models think adaptively rather than on a budget.
-        assert anthropic.default_model == "claude-opus-5-5"
+        assert anthropic.default_model == "claude-opus-5-6"
 
-        config = anthropic.extra_config_for("claude-sonnet-5-5")
-        assert "when_thinking_enabled" not in config
-        assert "when_thinking_disabled" not in config
+        for model in ("claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5"):
+            config = anthropic.extra_config_for(model)
+            assert "when_thinking_enabled" not in config, model
+            assert "when_thinking_disabled" not in config, model
 
-        assert anthropic.extra_config_for("claude-sonnet-5")["when_thinking_enabled"]["thinking"]["type"] == "adaptive"
+        haiku = anthropic.extra_config_for("claude-haiku-5-5")
+        assert haiku["when_thinking_enabled"]["thinking"]["type"] == "adaptive"
+        assert haiku["when_thinking_disabled"]["thinking"]["type"] == "disabled"
         # Omission must not mutate the shared provider-level config.
         assert "when_thinking_enabled" in anthropic.extra_config
 
@@ -226,28 +229,24 @@ class TestBundleProviders:
 
     def test_anthropic_bundle_has_latest_models(self):
         provider = next(p for p in LLM_PROVIDERS if p.name == "anthropic")
-        assert provider.default_model == "claude-opus-5-5"
+        assert provider.default_model == "claude-opus-5-6"
         assert provider.default_model in provider.models
         assert [m["model"] for m in provider.bundle_models] == [
             "claude-fable-5-2",
+            "claude-opus-5-6",
             "claude-opus-5-5",
-            "claude-opus-5",
+            "claude-sonnet-5-6",
             "claude-sonnet-5-5",
-            "claude-sonnet-5",
             "claude-haiku-5-5",
         ]
         by_model = {m["model"]: m for m in provider.bundle_models}
-        # Fable 5.2 / Opus 5.5 / Opus 5 / Sonnet 5.5 / Sonnet 5 must use adaptive thinking (budget_tokens 400s).
-        assert by_model["claude-fable-5-2"]["when_thinking_enabled"]["thinking"]["type"] == "adaptive"
-        assert by_model["claude-opus-5-5"]["when_thinking_enabled"]["thinking"]["type"] == "adaptive"
-        assert by_model["claude-opus-5"]["when_thinking_enabled"]["thinking"]["type"] == "adaptive"
-        # Opus 5.5 and Sonnet 5.5, like Fable 5.2, cannot disable thinking (400 on type: disabled).
-        assert by_model["claude-opus-5-5"]["when_thinking_disabled"]["thinking"]["type"] == "adaptive"
-        assert by_model["claude-sonnet-5-5"]["when_thinking_enabled"]["thinking"]["type"] == "adaptive"
-        assert by_model["claude-sonnet-5-5"]["when_thinking_disabled"]["thinking"]["type"] == "adaptive"
-        assert by_model["claude-sonnet-5"]["when_thinking_enabled"]["thinking"]["type"] == "adaptive"
+        # Fable, Opus and Sonnet must use adaptive thinking (budget_tokens 400s) and
+        # cannot disable it (400 on type: disabled).
+        for model in ("claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5"):
+            assert by_model[model]["when_thinking_enabled"]["thinking"]["type"] == "adaptive", model
+            assert by_model[model]["when_thinking_disabled"]["thinking"]["type"] == "adaptive", model
         # Haiku 5.5 rejects Haiku 4.5's budget form (400); it is adaptive, and unlike
-        # the always-on three it accepts an explicit disable.
+        # the always-on ones it accepts an explicit disable.
         assert by_model["claude-haiku-5-5"]["when_thinking_enabled"]["thinking"]["type"] == "adaptive"
         assert by_model["claude-haiku-5-5"]["when_thinking_disabled"]["thinking"]["type"] == "disabled"
         # One shared key + native Anthropic provider on every entry.
@@ -266,10 +265,10 @@ class TestBundleProviders:
         # Every Claude *below* the pair still lives only on the direct bundle,
         # which is what the Sonnet/Haiku exclusions below hold.
         assert "anthropic/claude-fable-5.2" in bundle_ids
-        assert "anthropic/claude-opus-5.5" in bundle_ids
+        assert "anthropic/claude-opus-5.6" in bundle_ids
         assert "openai/gpt-6.3-astra" in bundle_ids
         assert "openai/gpt-6.2-sol" in bundle_ids
-        for below_the_pair in ("anthropic/claude-opus-5", "anthropic/claude-sonnet-5", "anthropic/claude-haiku-4.5"):
+        for below_the_pair in ("anthropic/claude-opus-5.5", "anthropic/claude-sonnet-5.6", "anthropic/claude-haiku-5.5"):
             assert below_the_pair not in bundle_ids, f"{below_the_pair} belongs to the direct Anthropic bundle only"
 
         assert any(m.startswith("x-ai/") for m in bundle_ids)
@@ -321,26 +320,26 @@ class TestBundleProviders:
         declared = {m["name"]: m["context_window"] for bundle in (ANTHROPIC_BUNDLE_MODELS, OPENROUTER_BUNDLE_MODELS, *(b for _, b in HOME_API_BUNDLES.values())) for m in bundle if "context_window" in m}
         assert declared == {
             "claude-fable-5-2": 1_000_000,
+            "claude-opus-5-6": 1_000_000,
             "claude-opus-5-5": 1_000_000,
-            "claude-opus-5": 1_000_000,
+            "claude-sonnet-5-6": 1_000_000,
             "claude-sonnet-5-5": 1_000_000,
-            "claude-sonnet-5": 1_000_000,
             # Routed: the smallest window among the slug's OpenRouter hosts, since
-            # OpenRouter may send a request to any of them (2026-12-11 audit).
+            # OpenRouter may send a request to any of them (2026-12-24 audit).
             "openrouter-fable-5-2": 1_000_000,
-            "openrouter-opus-5-5": 1_000_000,
+            "openrouter-opus-5-6": 1_000_000,
             "openrouter-grok-4.7": 500_000,
             "openrouter-gpt-6.3-astra": 1_050_000,
             "openrouter-gpt-6.2-sol": 1_050_000,
             "openrouter-gemini-4-neon": 1_048_576,
-            "openrouter-llama-4-maverick": 524_288,
+            "openrouter-muse-ember-1.1": 1_048_576,
             "openrouter-minimax-m4": 1_000_000,
             "openrouter-qwen4-max": 1_000_000,
-            "openrouter-kimi-k3.1-pro": 770_000,
+            "openrouter-kimi-k3.1-pro": 262_144,
             "openrouter-mistral-large-4": 1_048_576,
             "openrouter-deepseek-v4-pro": 1_000_000,
-            "openrouter-deepseek-v4.1-flash": 262_144,
-            "openrouter-glm-5.4": 1_048_576,
+            "openrouter-deepseek-v4.1-flash": 524_288,
+            "openrouter-glm-5.4": 262_144,
             "openrouter-nemotron-3-ultra": 202_800,
             # Home: the lab's own page, else the lab's own host on OpenRouter.
             "openai-gpt-6.3-astra": 1_050_000,
@@ -690,7 +689,7 @@ class TestBuildMinimalConfig:
     def test_anthropic_bundle_writes_all_models(self):
         content = build_minimal_config(
             provider_use="langchain_anthropic:ChatAnthropic",
-            model_name="claude-opus-5-5",
+            model_name="claude-opus-5-6",
             display_name="Anthropic",
             api_key_field="api_key",
             env_var="ANTHROPIC_API_KEY",
@@ -699,10 +698,10 @@ class TestBuildMinimalConfig:
         data = yaml.safe_load(content)
         assert [m["model"] for m in data["models"]] == [
             "claude-fable-5-2",
+            "claude-opus-5-6",
             "claude-opus-5-5",
-            "claude-opus-5",
+            "claude-sonnet-5-6",
             "claude-sonnet-5-5",
-            "claude-sonnet-5",
             "claude-haiku-5-5",
         ]
         fable = data["models"][0]

@@ -225,11 +225,14 @@ fences, including unclosed fences, in complete and streamed replies.
    turns off reasoning for GPT-6.1 Terra, GPT-6 Sol and GPT-6 Luna. The direct
    GPT-6 key blocks (`OPENAI_API_KEY`) reason the same way.
 
-   The Anthropic preset recognizes the six current Claude IDs the key block ships
-   (`claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`,
-   `claude-sonnet-5`, `claude-haiku-5-5`) with image input, a 64,000-token output
+   The Anthropic preset recognizes the six Claude IDs the key block ships
+   (`claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-5`, `claude-sonnet-5-6`,
+   `claude-sonnet-5-5`, `claude-haiku-5-5`), and `claude-opus-5` and
+   `claude-sonnet-5`, with image input, a 64,000-token output
    limit, adaptive thinking and the mode's effort (Reasoning `medium`, Pro `high`,
-   Ultra `xhigh`). Fable 5.2, Opus 5.5 and Sonnet 5.5 always think. The Claude 4
+   Ultra `xhigh`). All but Haiku 5.5, Opus 5 and Sonnet 5 always think. Opus 5.6
+   has Anthropic keep requests for 30 days; an organization with zero data
+   retention may get an error instead. The Claude 4
    and 4.5 IDs keep their budget thinking, and other Claude IDs get a 4,096-token
    limit and no thinking unless **Advanced settings** say otherwise.
 

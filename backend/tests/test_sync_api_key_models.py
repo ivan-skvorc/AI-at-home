@@ -196,8 +196,8 @@ class TestRealExampleConfig:
         out = sync_api.sync(self.text, {"anthropic"})
         data = yaml.safe_load(out)
         names = {m["model"] for m in data["models"]}
-        assert {"claude-fable-5-2", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5"}.issubset(names)
-        assert "claude-sonnet-4-6" not in names  # rolled out when Sonnet 5.5 shipped (2026-09-28)
+        assert {"claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"}.issubset(names)
+        assert not {"claude-opus-5", "claude-sonnet-5"} & names  # rolled out when Opus 5.6 and Sonnet 5.6 shipped (2026-12-21)
         assert "claude-haiku-4-5" not in names  # rolled out when Haiku 5.5 shipped (2026-10-07)
         assert all(m["api_key"] == "$ANTHROPIC_API_KEY" for m in data["models"])
 
@@ -212,22 +212,22 @@ class TestRealExampleConfig:
         data = yaml.safe_load(out)
         by_model = {m["model"]: m for m in data["models"]}
 
-        for slug in ("claude-fable-5-2", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5"):
+        for slug in ("claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"):
             enabled = by_model[slug]["when_thinking_enabled"]["thinking"]
             assert enabled.get("type") == "adaptive", slug
             assert enabled.get("display") == "summarized", slug
             assert "budget_tokens" not in enabled, slug
 
-    def test_fable_never_sends_disabled_thinking_but_opus_sonnet_do(self):
-        """Fable 5.2, Opus 5.5 and Sonnet 5.5 reject `thinking: {type: disabled}` with a 400, so
-        neither may send it on either toggle state: when thinking is "disabled" they
+    def test_only_haiku_ever_sends_disabled_thinking(self):
+        """Every bundled Claude but Haiku 5.5 rejects `thinking: {type: disabled}` with a
+        400, so none may send it on either toggle state: when thinking is "disabled" they
         keep adaptive+summarized (they cannot turn thinking off, and summarized keeps
-        the multi-turn replay legal). Opus 5 / Sonnet 5 / Haiku 5.5 accept
-        and keep `type: disabled`. Regression guard against both the disable-path 400
+        the multi-turn replay legal). Haiku 5.5 accepts
+        and keeps `type: disabled`. Regression guard against both the disable-path 400
         and the omitted-display replay 400.
 
-        Opus 5 and Haiku 5.5 additionally reject `type: disabled` above effort
-        `high`; their contract's `max_without_thinking: high` lowers a higher
+        Haiku 5.5 additionally rejects `type: disabled` above effort
+        `high`; its contract's `max_without_thinking: high` lowers a higher
         request while thinking is off — see
         `test_anthropic_entries_declare_the_effort_contract` and
         `test_stock_claude_blocks_send_the_requested_effort`."""
@@ -235,14 +235,12 @@ class TestRealExampleConfig:
         data = yaml.safe_load(out)
         by_model = {m["model"]: m for m in data["models"]}
 
-        for always_on in ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"):
+        for always_on in ("claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5"):
             disabled = by_model[always_on]["when_thinking_disabled"]["thinking"]
             assert disabled.get("type") == "adaptive", (always_on, disabled)
             assert disabled.get("display") == "summarized", (always_on, disabled)
 
-        for slug in ("claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5"):
-            disabled = by_model[slug].get("when_thinking_disabled") or {}
-            assert disabled.get("thinking", {}).get("type") == "disabled", slug
+        assert by_model["claude-haiku-5-5"]["when_thinking_disabled"] == {"thinking": {"type": "disabled"}}
 
     def test_openrouter_block_enables_expected_models(self):
         out = sync_api.sync(self.text, {"openrouter"})
@@ -251,12 +249,12 @@ class TestRealExampleConfig:
         expected = {
             "anthropic/claude-fable-5.2",
             # Anthropic and OpenAI each route a *pair* — FORK.md step 3.
-            "anthropic/claude-opus-5.5",
+            "anthropic/claude-opus-5.6",
             "x-ai/grok-4.7",
             "openai/gpt-6.3-astra",
             "openai/gpt-6.2-sol",
             "google/gemini-4-neon",
-            "meta-llama/llama-4-maverick",
+            "meta/muse-ember-1.1",
             "minimax/minimax-m4",
             "qwen/qwen4-max",
             "moonshotai/kimi-k3.1-pro",
@@ -265,12 +263,24 @@ class TestRealExampleConfig:
             "deepseek/deepseek-v4-pro-0813",
             # The acclaimed smaller sibling (FORK.md step 2): the snapshot DeepSeek's
             # own `deepseek-flash` id serves.
-            "deepseek/deepseek-v4.1-flash-1017",
+            "deepseek/deepseek-v4.1-flash-1214",
             "z-ai/glm-5.4",
             "nvidia/nemotron-3-ultra-550b-a55b",
         }
         assert expected == ids
         assert all(m["api_key"] == "$OPENROUTER_API_KEY" for m in data["models"])
+
+    def test_routed_muse_ember_never_falls_back_to_its_max_effort(self):
+        """OpenRouter runs it at `max` when a request names no effort (its catalog,
+        2026-12-24), so a title or a summary would think longest of all."""
+        from deerflow.config.app_config import AppConfig
+        from deerflow.models.factory import create_chat_model
+
+        entry = next(m for m in yaml.safe_load(sync_api.sync(self.text, {"openrouter"}))["models"] if m["model"] == "meta/muse-ember-1.1")
+        app_config = AppConfig.model_validate({"models": [{**entry, "api_key": "test"}], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+        for asked, sent in ((None, "medium"), ("low", "low"), ("xhigh", "xhigh")):
+            model = create_chat_model(entry["name"], thinking_enabled=asked is not None, app_config=app_config, attach_tracing=False, reasoning_effort=asked)
+            assert model._get_request_payload("hi")["reasoning_effort"] == sent
 
     def test_openrouter_block_has_no_unreleased_slugs(self):
         """Guard against re-introducing slugs for models that never shipped.
@@ -291,12 +301,12 @@ class TestRealExampleConfig:
         The contract writes it at `effort`, which ChatAnthropic serializes as
         `output_config.effort`. It declares no `default`, so a caller that chooses
         nothing (titles, summaries, memory, IM channels) sends none and the API
-        default applies. Opus 5 and Haiku 5.5 reject `thinking: {type: disabled}`
-        above `high`, so only they carry `max_without_thinking: high`; a legacy
+        default applies. Haiku 5.5 rejects `thinking: {type: disabled}`
+        above `high`, so only it carries `max_without_thinking: high`; a legacy
         `supports_reasoning_effort` or `reasoning_effort` beside the contract
         would be a second serialization of one setting."""
         out = sync_api.sync(self.text, {"anthropic"})
-        ceiling = {"claude-opus-5", "claude-haiku-5-5"}
+        ceiling = {"claude-haiku-5-5"}
         for entry in yaml.safe_load(out)["models"]:
             model = entry["model"]
             assert "supports_reasoning_effort" not in entry, model
@@ -310,9 +320,9 @@ class TestRealExampleConfig:
         """On the wire: the effort a mode asks for reaches `output_config.effort`.
 
         Built through `create_chat_model` from the uncommented example block, as
-        the Gateway builds them. With thinking off, Opus 5 and Haiku 5.5 send
+        the Gateway builds them. With thinking off, Haiku 5.5 sends
         `thinking: {type: disabled}` with `xhigh` lowered to `high`, the only
-        combination the API accepts; Fable 5.2, Opus 5.5 and Sonnet 5.5 stay on
+        combination the API accepts; the others stay on
         adaptive thinking. With no effort requested nothing is sent."""
         from langchain_core.messages import HumanMessage
 
@@ -337,12 +347,10 @@ class TestRealExampleConfig:
             assert "output_config" not in payload(name, thinking=True, effort=None), name
             assert payload(name, thinking=False, effort="minimal")["output_config"] == {"effort": "low"}, name
 
-        for name in ("claude-opus-5", "claude-haiku-5-5"):
-            off = payload(name, thinking=False, effort="xhigh")
-            assert off["thinking"] == {"type": "disabled"}, name
-            assert off["output_config"] == {"effort": "high"}, name
-        assert payload("claude-sonnet-5", thinking=False, effort="xhigh")["output_config"] == {"effort": "xhigh"}
-        for name in ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5"):
+        off = payload("claude-haiku-5-5", thinking=False, effort="xhigh")
+        assert off["thinking"] == {"type": "disabled"}
+        assert off["output_config"] == {"effort": "high"}
+        for name in ("claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5"):
             off = payload(name, thinking=False, effort="xhigh")
             assert off["thinking"] == {"type": "adaptive", "display": "summarized"}, name
             assert off["output_config"] == {"effort": "xhigh"}, name
@@ -464,7 +472,7 @@ class TestFirstPartyKeyCoverage:
     """
 
     # The two labs with no first-party consumer chat API: deliberately routed-only.
-    ROUTED_ONLY_PREFIXES = {"meta-llama", "nvidia"}
+    ROUTED_ONLY_PREFIXES = {"meta", "nvidia"}
 
     def setup_method(self):
         self.text = (REPO_ROOT / "config.example.yaml").read_text()
@@ -558,7 +566,7 @@ class TestFirstPartyKeyCoverage:
     # FORK.md, step 3: two labs route a *pair* rather than a single flagship,
     # because their top tier is really two models a factor of two apart in price.
     PAIRED_ROUTED_LABS = {
-        "anthropic": ("anthropic/claude-fable-5.2", "anthropic/claude-opus-5.5"),
+        "anthropic": ("anthropic/claude-fable-5.2", "anthropic/claude-opus-5.6"),
         "openai": ("openai/gpt-6.3-astra", "openai/gpt-6.2-sol"),
     }
 
@@ -605,7 +613,7 @@ class TestFirstPartyKeyCoverage:
     #: fails here instead of silently exempting a model.
     ROUTED_HOME_ALIASES = {
         # DeepSeek's own API serves this snapshot as `deepseek-flash`.
-        "deepseek/deepseek-v4.1-flash-1017": "deepseek-flash",
+        "deepseek/deepseek-v4.1-flash-1214": "deepseek-flash",
     }
 
     def test_only_meta_and_nvidia_stay_openrouter_only(self):

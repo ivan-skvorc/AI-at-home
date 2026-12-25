@@ -6,14 +6,14 @@ every launch path and, when it finds a real provider API key in your ``.env``
 (or the process environment), uncomments the matching ready-to-use model block
 in ``config.yaml`` so the models light up on first start with no manual editing.
 
-    ANTHROPIC_API_KEY  -> direct Claude Fable 5.2 / Opus 5.5 / Opus 5 / Sonnet 5.5 /
-                          Sonnet 5 / Haiku 5.5
-    OPENROUTER_API_KEY -> Claude Fable 5.2 / Claude Opus 5.5 / Grok 4.7 /
+    ANTHROPIC_API_KEY  -> direct Claude Fable 5.2 / Opus 5.6 / Opus 5.5 / Sonnet 5.6 /
+                          Sonnet 5.5 / Haiku 5.5
+    OPENROUTER_API_KEY -> Claude Fable 5.2 / Claude Opus 5.6 / Grok 4.7 /
                           GPT-6.3 Astra / GPT-6.2 Sol /
                           MiniMax M4 / Qwen4 Max / Kimi K3.1 Pro /
                           Mistral Large 4 / Gemini 4 Neon /
                           DeepSeek V4 Pro / DeepSeek V4.1 Flash / GLM-5.4 /
-                          Llama 4 Maverick / Nemotron 3 Ultra (all via OpenRouter)
+                          Muse Ember 1.1 / Nemotron 3 Ultra (all via OpenRouter)
 
 Every big-name lab that ships a first-party API also gets a "home" block enabled
 by that lab's own key, mirroring how Anthropic is handled — the lab's full lineup

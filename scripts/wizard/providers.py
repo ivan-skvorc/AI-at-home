@@ -25,7 +25,7 @@ class LLMProvider:
     # provider-level extra_config holds the default (default_model) capability.
     model_vision_overrides: dict[str, bool] = field(default_factory=dict)
     # Per-model extra_config keys to leave out for models whose API rejects
-    # them (e.g. Claude Sonnet 5.5 rejects budget_tokens and thinking disabled).
+    # them (e.g. Claude Sonnet 5.6 rejects budget_tokens and thinking disabled).
     model_omitted_config: dict[str, tuple[str, ...]] = field(default_factory=dict)
     auth_hint: str | None = None
     base_url_prompt: str | None = None
@@ -131,7 +131,7 @@ ANTHROPIC_ADAPTIVE_THINKING_CONFIG = {
     },
 }
 
-# Claude Fable 5.2, Claude Opus 5.5 and Claude Sonnet 5.5 have thinking permanently on: an explicit
+# Every bundled Claude but Haiku 5.5 has thinking permanently on: an explicit
 # `thinking: {type: disabled}` is rejected with a 400, so neither toggle state can
 # turn thinking off. Both states therefore send adaptive thinking with
 # `display: summarized` — `summarized` for the same multi-turn-replay reason as the
@@ -190,9 +190,8 @@ def _anthropic_effort_contract(*, max_without_thinking: str | None = None) -> di
 
 # Latest Claude models, enabled together when the user has an ANTHROPIC_API_KEY.
 # Opus and Sonnet each ship their previous generation alongside the current one
-# (Opus 5 + Opus 5.5, Sonnet 5 + Sonnet 5.5); Haiku and Fable ship only the
-# latest. Fable 5.2, Opus 5.5 and Sonnet 5.5 run adaptive thinking that cannot be
-# disabled; Opus 5 / Sonnet 5 / Haiku 5.5 run adaptive thinking that can be.
+# (Opus 5.5 + Opus 5.6, Sonnet 5.5 + Sonnet 5.6); Haiku and Fable ship only the
+# latest. All run adaptive thinking, which only Haiku 5.5 lets a request disable.
 # Ordered most- to least-capable; the previous generation is kept alongside its
 # successor so existing threads can stay pinned to it.
 ANTHROPIC_BUNDLE_MODELS: list[dict] = [
@@ -206,6 +205,20 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "max_retries": 2,
         "max_tokens": 64000,
         "context_window": 1000000,  # Anthropic's overview, 2026-12-11 audit
+        "supports_vision": True,
+        **ANTHROPIC_ALWAYS_ON_THINKING_CONFIG,
+        "reasoning": _anthropic_effort_contract(),
+    },
+    {
+        "name": "claude-opus-5-6",
+        "display_name": "Claude Opus 5.6 (Anthropic)",
+        "use": "langchain_anthropic:ChatAnthropic",
+        "model": "claude-opus-5-6",
+        "api_key": "$ANTHROPIC_API_KEY",
+        "default_request_timeout": 600.0,
+        "max_retries": 2,
+        "max_tokens": 64000,
+        "context_window": 1000000,  # Anthropic's overview, 2026-12-24 audit
         "supports_vision": True,
         **ANTHROPIC_ALWAYS_ON_THINKING_CONFIG,
         "reasoning": _anthropic_effort_contract(),
@@ -225,18 +238,18 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "reasoning": _anthropic_effort_contract(),
     },
     {
-        "name": "claude-opus-5",
-        "display_name": "Claude Opus 5 (Anthropic)",
+        "name": "claude-sonnet-5-6",
+        "display_name": "Claude Sonnet 5.6 (Anthropic)",
         "use": "langchain_anthropic:ChatAnthropic",
-        "model": "claude-opus-5",
+        "model": "claude-sonnet-5-6",
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
         "max_tokens": 64000,
-        "context_window": 1000000,  # Anthropic's overview, 2026-12-11 audit
+        "context_window": 1000000,  # Anthropic's overview, 2026-12-24 audit
         "supports_vision": True,
-        **ANTHROPIC_ADAPTIVE_THINKING_CONFIG,
-        "reasoning": _anthropic_effort_contract(max_without_thinking="high"),
+        **ANTHROPIC_ALWAYS_ON_THINKING_CONFIG,
+        "reasoning": _anthropic_effort_contract(),
     },
     {
         "name": "claude-sonnet-5-5",
@@ -250,20 +263,6 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
         "context_window": 1000000,  # 1M (Anthropic's overview; docs/model-audit-log.md, 2026-09-28 pass)
         "supports_vision": True,
         **ANTHROPIC_ALWAYS_ON_THINKING_CONFIG,
-        "reasoning": _anthropic_effort_contract(),
-    },
-    {
-        "name": "claude-sonnet-5",
-        "display_name": "Claude Sonnet 5 (Anthropic)",
-        "use": "langchain_anthropic:ChatAnthropic",
-        "model": "claude-sonnet-5",
-        "api_key": "$ANTHROPIC_API_KEY",
-        "default_request_timeout": 600.0,
-        "max_retries": 2,
-        "max_tokens": 64000,
-        "context_window": 1000000,  # Anthropic's overview, 2026-12-11 audit
-        "supports_vision": True,
-        **ANTHROPIC_ADAPTIVE_THINKING_CONFIG,
         "reasoning": _anthropic_effort_contract(),
     },
     {
@@ -294,6 +293,7 @@ def _openrouter_model(
     max_tokens: int = 32000,
     temperature: float | None = None,
     context_window: int | None = None,
+    reasoning: dict | None = None,
 ) -> dict:
     """Build one OpenRouter model entry (shared api_key + base_url + defaults).
 
@@ -319,6 +319,8 @@ def _openrouter_model(
     entry["supports_vision"] = supports_vision
     if supports_thinking:
         entry["supports_thinking"] = True
+    if reasoning is not None:
+        entry["reasoning"] = reasoning
     return entry
 
 
@@ -342,7 +344,7 @@ def _openrouter_model(
 #
 # One flagship per lab, with two deliberate exceptions where a lab's top tier is
 # really two models at very different prices: Anthropic routes **Fable 5.2 and
-# Opus 5.5**, OpenAI routes **GPT-6.3 Astra and GPT-6.2 Sol**. Routing only the
+# Opus 5.6**, OpenAI routes **GPT-6.3 Astra and GPT-6.2 Sol**. Routing only the
 # dearer of each pair bills an OpenRouter-only user 2x for work the cheaper one
 # does; routing only the cheaper puts the lab's best model out of reach on that
 # key. FORK.md's audit, step 3, is where the rule and its exceptions live.
@@ -363,8 +365,8 @@ def _openrouter_model(
 OPENROUTER_BUNDLE_MODELS: list[dict] = [
     # 1,000,000 (OpenRouter's smallest host window, 2026-12-11 audit).
     _openrouter_model("openrouter-fable-5-2", "Claude Fable 5.2 (OpenRouter) (p)", "anthropic/claude-fable-5.2", supports_vision=True, context_window=1000000),
-    # 1M (the OpenRouter catalog; docs/model-aware-skills.md).
-    _openrouter_model("openrouter-opus-5-5", "Claude Opus 5.5 (OpenRouter) (p)", "anthropic/claude-opus-5.5", supports_vision=True, context_window=1000000),
+    # 1,000,000 (OpenRouter's smallest host window, 2026-12-24 audit).
+    _openrouter_model("openrouter-opus-5-6", "Claude Opus 5.6 (OpenRouter) (p)", "anthropic/claude-opus-5.6", supports_vision=True, context_window=1000000),
     # 500K (docs.x.ai; docs/model-audit-log.md, 2026-10-02 pass).
     _openrouter_model("openrouter-grok-4.7", "Grok 4.7 (OpenRouter) (p)", "x-ai/grok-4.7", supports_vision=True, context_window=500000),
     # 1,050,000 (OpenRouter's smallest host window, 2026-12-11 audit).
@@ -373,24 +375,33 @@ OPENROUTER_BUNDLE_MODELS: list[dict] = [
     _openrouter_model("openrouter-gpt-6.2-sol", "GPT-6.2 Sol (OpenRouter) (p)", "openai/gpt-6.2-sol", supports_vision=True, context_window=1050000),
     # 1,048,576 (OpenRouter's smallest host window, 2026-12-11 audit).
     _openrouter_model("openrouter-gemini-4-neon", "Gemini 4 Neon (OpenRouter) (p)", "google/gemini-4-neon", supports_vision=True, context_window=1048576),
-    # 524,288 (OpenRouter's smallest host window, 2026-12-11 audit).
-    _openrouter_model("openrouter-llama-4-maverick", "Llama 4 Maverick (OpenRouter) (p)", "meta-llama/llama-4-maverick", supports_vision=True, supports_thinking=False, context_window=524288),
+    # Meta's most used model on OpenRouter (docs/model-audit-log.md, 2026-12-24 pass).
+    # 1,048,576 (OpenRouter's smallest host window, 2026-12-24 audit).
+    # OpenRouter's catalog: it always reasons, at `max` when no effort is sent.
+    _openrouter_model(
+        "openrouter-muse-ember-1.1",
+        "Muse Ember 1.1 (OpenRouter) (p)",
+        "meta/muse-ember-1.1",
+        supports_vision=True,
+        context_window=1048576,
+        reasoning={"thinking": "required", "dialect": "none", "effort": {"values": ["minimal", "low", "medium", "high", "xhigh", "max"], "default": "medium"}},
+    ),
     # 1,000,000 (OpenRouter's smallest host window, 2026-12-11 audit).
     _openrouter_model("openrouter-minimax-m4", "MiniMax M4 (OpenRouter) (p)", "minimax/minimax-m4", supports_vision=True, max_tokens=16000, temperature=1.0, context_window=1000000),
     # 1,000,000 (OpenRouter's smallest host window, 2026-12-11 audit).
     _openrouter_model("openrouter-qwen4-max", "Qwen4 Max (OpenRouter) (p)", "qwen/qwen4-max", supports_vision=True, context_window=1000000),
-    # 770,000 (OpenRouter's smallest host window, 2026-12-11 audit).
-    _openrouter_model("openrouter-kimi-k3.1-pro", "Kimi K3.1 Pro (OpenRouter) (p)", "moonshotai/kimi-k3.1-pro", supports_vision=True, context_window=770000),
+    # 262,144 (OpenRouter's smallest host window, 2026-12-24 audit).
+    _openrouter_model("openrouter-kimi-k3.1-pro", "Kimi K3.1 Pro (OpenRouter) (p)", "moonshotai/kimi-k3.1-pro", supports_vision=True, context_window=262144),
     # 1,048,576 (OpenRouter's smallest host window, 2026-12-11 audit).
     _openrouter_model("openrouter-mistral-large-4", "Mistral Large 4 (OpenRouter) (p)", "mistralai/mistral-large-4-0", supports_vision=True, supports_thinking=False, context_window=1048576),
     # The GA build DeepSeek's own API serves as `deepseek-v4-pro`; bare `deepseek/deepseek-v4-pro` is the 0423 pre-GA build.
     # 1,000,000 (OpenRouter's smallest host window, 2026-12-11 audit).
     _openrouter_model("openrouter-deepseek-v4-pro", "DeepSeek V4 Pro (OpenRouter) (p)", "deepseek/deepseek-v4-pro-0813", context_window=1000000),
-    # The snapshot DeepSeek's own `deepseek-flash` id serves (DeepSeek's pricing page, 2026-11-16).
-    # 262,144 (OpenRouter's smallest host window, 2026-12-11 audit).
-    _openrouter_model("openrouter-deepseek-v4.1-flash", "DeepSeek V4.1 Flash (OpenRouter) (p)", "deepseek/deepseek-v4.1-flash-1017", supports_vision=True, context_window=262144),
-    # 1,048,576 (OpenRouter's smallest host window, 2026-12-11 audit).
-    _openrouter_model("openrouter-glm-5.4", "GLM-5.4 (OpenRouter) (p)", "z-ai/glm-5.4", supports_vision=True, max_tokens=16000, context_window=1048576),
+    # The snapshot DeepSeek's own `deepseek-flash` id serves (DeepSeek's change log, 2026-12-14).
+    # 524,288 (OpenRouter's smallest host window, 2026-12-24 audit).
+    _openrouter_model("openrouter-deepseek-v4.1-flash", "DeepSeek V4.1 Flash (OpenRouter) (p)", "deepseek/deepseek-v4.1-flash-1214", supports_vision=True, context_window=524288),
+    # 262,144 (OpenRouter's smallest host window, 2026-12-24 audit).
+    _openrouter_model("openrouter-glm-5.4", "GLM-5.4 (OpenRouter) (p)", "z-ai/glm-5.4", supports_vision=True, max_tokens=16000, context_window=262144),
     # 202,800 (OpenRouter's smallest host window, 2026-12-11 audit).
     _openrouter_model("openrouter-nemotron-3-ultra", "Nemotron 3 Ultra (OpenRouter) (p)", "nvidia/nemotron-3-ultra-550b-a55b", max_tokens=16000, context_window=202800),
 ]
@@ -805,10 +816,10 @@ ZAI_HOME_BUNDLE_MODELS: list[dict] = [
 # `tests/test_config_integrity.py` and `tests/test_setup_wizard.py` pin it.
 MODEL_PRICES: dict[str, dict] = {
     "claude-fable-5-2": {"price": {"currency": "USD", "input": 8.0, "output": 40.0, "cache_hit": 0.2}},  # 0.025x, not the usual 0.1x
+    "claude-opus-5-6": {"price": {"currency": "USD", "input": 4.0, "output": 20.0, "cache_hit": 0.2}},  # 0.05x
     "claude-opus-5-5": {"price": {"currency": "USD", "input": 4.0, "output": 20.0, "cache_hit": 0.2}},  # 0.05x
-    "claude-opus-5": {"price": {"currency": "USD", "input": 5.0, "output": 25.0, "cache_hit": 0.5}},
+    "claude-sonnet-5-6": {"price": {"currency": "USD", "input": 2.0, "output": 10.0, "cache_hit": 0.1}},  # 0.05x
     "claude-sonnet-5-5": {"price": {"currency": "USD", "input": 2.0, "output": 10.0, "cache_hit": 0.1}},  # 0.05x
-    "claude-sonnet-5": {"price": {"currency": "USD", "input": 2.0, "output": 10.0, "cache_hit": 0.2}},
     # Haiku 5.5 bills by prompt length: these are the <=100K-token rates; a longer
     # prompt pays $0.50/$2.50 (cache $0.05). Read off Anthropic's pricing page 2026-10-10.
     "claude-haiku-5-5": {"price": {"currency": "USD", "input": 0.1, "output": 0.5, "cache_hit": 0.01}},
@@ -835,7 +846,7 @@ MODEL_PRICES: dict[str, dict] = {
     "openai-gpt-6.1-terra": {"price": {"currency": "USD", "input": 1.0, "output": 5.0}},
     "openai-gpt-6-luna": {"price": {"currency": "USD", "input": 0.1, "output": 0.5}},
     "openrouter-fable-5-2": {"price": {"currency": "USD", "input": 8.0, "output": 40.0}},
-    "openrouter-opus-5-5": {"price": {"currency": "USD", "input": 4.0, "output": 20.0}},
+    "openrouter-opus-5-6": {"price": {"currency": "USD", "input": 4.0, "output": 20.0}},
     "openrouter-grok-4.7": {"price": {"currency": "USD", "input": 2.0, "output": 6.0}},
     "openrouter-gpt-6.3-astra": {"price": {"currency": "USD", "input": 8.0, "output": 40.0}},
     "openrouter-gpt-6.2-sol": {"price": {"currency": "USD", "input": 2.0, "output": 10.0}},
@@ -843,7 +854,7 @@ MODEL_PRICES: dict[str, dict] = {
     # own, and no end date; the `until` is inherited from the home entry's
     # Google-announced window for the same introductory rate.
     "openrouter-gemini-4-neon": {"price": {"currency": "USD", "input": 3.0, "output": 15.0}},
-    "openrouter-llama-4-maverick": {"price": {"currency": "USD", "input": 0.35, "output": 1.0}},
+    "openrouter-muse-ember-1.1": {"price": {"currency": "USD", "input": 0.07, "output": 0.35}},
     # MiniMax's permanent rate; the old 60%-off OpenRouter promotion ended.
     "openrouter-minimax-m4": {"price": {"currency": "USD", "input": 0.8, "output": 3.1}},
     # The list rate is Alibaba's own $1.50/$4.50 International price. OpenRouter
@@ -1074,10 +1085,10 @@ LLM_PROVIDERS: list[LLMProvider] = [
     LLMProvider(
         name="anthropic",
         display_name="Anthropic",
-        description="Latest Claude Fable 5.2, Opus 5.5, Opus 5, Sonnet 5.5, Sonnet 5 and Haiku 5.5",
+        description="Latest Claude Fable 5.2, Opus 5.6, Opus 5.5, Sonnet 5.6, Sonnet 5.5 and Haiku 5.5",
         use="langchain_anthropic:ChatAnthropic",
-        models=["claude-fable-5-2", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5"],
-        default_model="claude-opus-5-5",
+        models=["claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"],
+        default_model="claude-opus-5-6",
         env_var="ANTHROPIC_API_KEY",
         package="langchain-anthropic",
         extra_config={
@@ -1088,8 +1099,8 @@ LLM_PROVIDERS: list[LLMProvider] = [
             **ANTHROPIC_ADAPTIVE_THINKING_CONFIG,
         },
         bundle_models=ANTHROPIC_BUNDLE_MODELS,
-        # Sonnet 5.5 thinks by default and rejects budget_tokens and thinking disabled.
-        model_omitted_config={"claude-sonnet-5-5": ("when_thinking_enabled", "when_thinking_disabled")},
+        # These reject budget_tokens and thinking disabled, and think without being asked.
+        model_omitted_config={entry["model"]: ("when_thinking_enabled", "when_thinking_disabled") for entry in ANTHROPIC_BUNDLE_MODELS if entry["when_thinking_disabled"]["thinking"]["type"] != "disabled"},
     ),
     LLMProvider(
         name="deepseek",
@@ -1295,7 +1306,7 @@ LLM_PROVIDERS: list[LLMProvider] = [
     LLMProvider(
         name="openrouter",
         display_name="OpenRouter",
-        description="One key: Claude Fable 5.2 + Opus 5.5, GPT-6.3 Astra + GPT-6.2 Sol, xAI/Google flagships & open alternatives",
+        description="One key: Claude Fable 5.2 + Opus 5.6, GPT-6.3 Astra + GPT-6.2 Sol, xAI/Google flagships & open alternatives",
         use="langchain_openai:ChatOpenAI",
         models=[entry["model"] for entry in OPENROUTER_BUNDLE_MODELS],
         default_model=OPENROUTER_BUNDLE_MODELS[0]["model"],

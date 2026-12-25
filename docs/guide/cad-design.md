@@ -406,8 +406,8 @@ the model is sent on its next turn; the page still shows everything.
   Messages the chat hides and subagents' messages are not shown.
 - **What the model keeps.** A long design run is compacted: the model gets a
   summary and the newest part of the conversation. On a model whose entry
-  declares a large `context_window` (the stock Claude Opus 5.5, Sonnet 5.5 and
-  Grok 4.7 entries) compaction starts at 150,000 tokens, keeps the newest 30,000
+  declares a large `context_window` (the stock Claude Fable, Opus and Sonnet
+  entries, for example) compaction starts at 150,000 tokens, keeps the newest 30,000
   and shows the summary whole up to 32,000 characters. On a model with no
   declared window (GPT-6.2 Astra today) it starts at 32,000 tokens, keeps 16,000
   and cuts a summary over 6,000 characters in the middle; adding the model's
