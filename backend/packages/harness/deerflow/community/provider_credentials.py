@@ -61,6 +61,7 @@ ENV_TEMPLATE_PLACEHOLDERS = frozenset(
         "your-jina-api-key",
         "your-langsmith-api-key",
         "your-langsmith-project",
+        "your-meta-api-key",
         "your-minimax-api-key",
         "your-mistral-api-key",
         "your-moonshot-api-key",
