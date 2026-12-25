@@ -283,6 +283,16 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
 ]
 
 
+def _muse_effort_contract() -> dict:
+    """The contract of Meta's Muse models, direct and routed.
+
+    They always reason (`none` gets a 400). With no effort sent, Muse Ember runs
+    at `max` and Muse Spark at `high`, so a title or a summary would think longer
+    than most turns; `medium` is this fork's default.
+    """
+    return {"reasoning": {"thinking": "required", "dialect": "none", "effort": {"values": ["minimal", "low", "medium", "high", "xhigh", "max"], "default": "medium"}}}
+
+
 def _openrouter_model(
     name: str,
     display_name: str,
@@ -377,14 +387,13 @@ OPENROUTER_BUNDLE_MODELS: list[dict] = [
     _openrouter_model("openrouter-gemini-4-neon", "Gemini 4 Neon (OpenRouter) (p)", "google/gemini-4-neon", supports_vision=True, context_window=1048576),
     # Meta's most used model on OpenRouter (docs/model-audit-log.md, 2026-12-24 pass).
     # 1,048,576 (OpenRouter's smallest host window, 2026-12-24 audit).
-    # OpenRouter's catalog: it always reasons, at `max` when no effort is sent.
     _openrouter_model(
         "openrouter-muse-ember-1.1",
         "Muse Ember 1.1 (OpenRouter) (p)",
         "meta/muse-ember-1.1",
         supports_vision=True,
         context_window=1048576,
-        reasoning={"thinking": "required", "dialect": "none", "effort": {"values": ["minimal", "low", "medium", "high", "xhigh", "max"], "default": "medium"}},
+        reasoning=_muse_effort_contract()["reasoning"],
     ),
     # 1,000,000 (OpenRouter's smallest host window, 2026-12-11 audit).
     _openrouter_model("openrouter-minimax-m4", "MiniMax M4 (OpenRouter) (p)", "minimax/minimax-m4", supports_vision=True, max_tokens=16000, temperature=1.0, context_window=1000000),
@@ -730,6 +739,21 @@ MINIMAX_HOME_BUNDLE_MODELS: list[dict] = [
     ),
 ]
 
+# Meta: Muse Ember 1.1 (the routed flagship: Meta's most used model on OpenRouter)
+# + Muse Spark 1.3 (the larger model Meta pairs it with). Muse Wonder stays out
+# while Meta calls it a preview. Meta's examples name the key MODEL_API_KEY; this
+# fork reads META_API_KEY, so that an unrelated variable with that general name
+# never enables the block.
+META_HOME_BUNDLE_MODELS: list[dict] = [
+    # 1,048,576 for both (Meta's models page, 2026-12-25).
+    _home_openai_compat_model(
+        "meta-muse-ember-1.1", "Muse Ember 1.1 (Meta)", "muse-ember-1.1", api_key_env="META_API_KEY", base_url="https://api.meta.ai/v1", supports_vision=True, context_window=1048576, effort_contract=_muse_effort_contract()
+    ),
+    _home_openai_compat_model(
+        "meta-muse-spark-1.3", "Muse Spark 1.3 (Meta)", "muse-spark-1.3", api_key_env="META_API_KEY", base_url="https://api.meta.ai/v1", supports_vision=True, context_window=1048576, effort_contract=_muse_effort_contract()
+    ),
+]
+
 # Zhipu / z.ai: GLM-5.4 (flagship, 2026-12-11) + GLM-5.3 (the previous
 # generation, which still out-used 5.4 on most days on OpenRouter) + GLM-5.3
 # Flash (cheaper; replaced GLM-4.5 Air on 2026-10-02). GLM-5.4 only accepts
@@ -877,6 +901,8 @@ MODEL_PRICES: dict[str, dict] = {
     "zai-glm-5.4": {"price": {"currency": "USD", "input": 1.4, "output": 4.4}},
     "zai-glm-5.3": {"price": {"currency": "USD", "input": 1.4, "output": 4.4}},
     "zai-glm-5.3-flash": {"price": {"currency": "USD", "input": 0.15, "output": 0.5}},
+    "meta-muse-ember-1.1": {"price": {"currency": "USD", "input": 0.07, "output": 0.35, "cache_hit": 0.002}},
+    "meta-muse-spark-1.3": {"price": {"currency": "USD", "input": 1.25, "output": 4.25, "cache_hit": 0.15}},
 }
 
 
@@ -904,6 +930,7 @@ for _bundle in (
     QWEN_HOME_BUNDLE_MODELS,
     MINIMAX_HOME_BUNDLE_MODELS,
     ZAI_HOME_BUNDLE_MODELS,
+    META_HOME_BUNDLE_MODELS,
 ):
     _apply_prices(_bundle)
 del _bundle
@@ -923,6 +950,7 @@ HOME_API_BUNDLES: dict[str, tuple[str, list[dict]]] = {
     "qwen": ("DASHSCOPE_API_KEY", QWEN_HOME_BUNDLE_MODELS),
     "minimax": ("MINIMAX_API_KEY", MINIMAX_HOME_BUNDLE_MODELS),
     "zai": ("ZAI_API_KEY", ZAI_HOME_BUNDLE_MODELS),
+    "meta": ("META_API_KEY", META_HOME_BUNDLE_MODELS),
 }
 
 
@@ -1338,6 +1366,26 @@ LLM_PROVIDERS: list[LLMProvider] = [
             "supports_thinking": True,
         },
         bundle_models=XAI_HOME_BUNDLE_MODELS,
+    ),
+    LLMProvider(
+        name="meta",
+        display_name="Meta Muse",
+        description="Muse Ember 1.1 + Muse Spark 1.3 (direct Meta Model API)",
+        use="langchain_openai:ChatOpenAI",
+        models=[entry["model"] for entry in META_HOME_BUNDLE_MODELS],
+        default_model=META_HOME_BUNDLE_MODELS[0]["model"],
+        env_var="META_API_KEY",
+        package="langchain-openai",
+        extra_config={
+            "base_url": "https://api.meta.ai/v1",
+            "request_timeout": 600.0,
+            "max_retries": 2,
+            "max_tokens": 32000,
+            "supports_vision": True,
+            "supports_thinking": True,
+            **_muse_effort_contract(),
+        },
+        bundle_models=META_HOME_BUNDLE_MODELS,
     ),
     LLMProvider(
         name="mistral",

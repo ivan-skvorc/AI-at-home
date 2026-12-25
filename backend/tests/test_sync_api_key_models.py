@@ -270,17 +270,20 @@ class TestRealExampleConfig:
         assert expected == ids
         assert all(m["api_key"] == "$OPENROUTER_API_KEY" for m in data["models"])
 
-    def test_routed_muse_ember_never_falls_back_to_its_max_effort(self):
-        """OpenRouter runs it at `max` when a request names no effort (its catalog,
-        2026-12-24), so a title or a summary would think longest of all."""
+    def test_muse_models_never_fall_back_to_the_apis_own_effort(self):
+        """With no effort named, Muse Ember runs at `max` and Muse Spark at `high`
+        (Meta's reasoning page, 2026-12-25), so a title or a summary would think
+        longer than most turns. Direct and routed, `medium` is sent instead."""
         from deerflow.config.app_config import AppConfig
         from deerflow.models.factory import create_chat_model
 
-        entry = next(m for m in yaml.safe_load(sync_api.sync(self.text, {"openrouter"}))["models"] if m["model"] == "meta/muse-ember-1.1")
-        app_config = AppConfig.model_validate({"models": [{**entry, "api_key": "test"}], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
-        for asked, sent in ((None, "medium"), ("low", "low"), ("xhigh", "xhigh")):
-            model = create_chat_model(entry["name"], thinking_enabled=asked is not None, app_config=app_config, attach_tracing=False, reasoning_effort=asked)
-            assert model._get_request_payload("hi")["reasoning_effort"] == sent
+        entries = [{**m, "api_key": "test"} for m in yaml.safe_load(sync_api.sync(self.text, {"openrouter", "meta"}))["models"] if "muse" in m["model"]]
+        assert {m["name"] for m in entries} == {"openrouter-muse-ember-1.1", "meta-muse-ember-1.1", "meta-muse-spark-1.3"}
+        app_config = AppConfig.model_validate({"models": entries, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+        for entry in entries:
+            for asked, sent in ((None, "medium"), ("low", "low"), ("max", "max")):
+                model = create_chat_model(entry["name"], thinking_enabled=asked is not None, app_config=app_config, attach_tracing=False, reasoning_effort=asked)
+                assert model._get_request_payload("hi")["reasoning_effort"] == sent, (entry["name"], asked)
 
     def test_openrouter_block_has_no_unreleased_slugs(self):
         """Guard against re-introducing slugs for models that never shipped.
@@ -393,7 +396,7 @@ class TestRealExampleConfig:
 
 class TestHomeApiBlocks:
     """The first-party 'home' blocks (openai, xai, google, deepseek, mistral,
-    moonshot, qwen, minimax, zai) each enable one lab's lineup on its own key,
+    moonshot, qwen, minimax, zai, meta) each enable one lab's lineup on its own key,
     mirroring the Anthropic block. They round-trip to exactly the wizard bundles."""
 
     def setup_method(self):
@@ -436,7 +439,7 @@ class TestHomeApiBlocks:
         out = sync_api.sync(self.text, all_slugs)
         names = [m["name"] for m in yaml.safe_load(out)["models"]]
         assert len(names) == len(set(names)), "model names collide when every key is set"
-        # 6 Anthropic + 15 OpenRouter + 22 home = 43 distinct models.
+        # 6 Anthropic + 15 OpenRouter + 24 home = 45 distinct models.
         # OpenRouter gained Opus 5 and GPT-6 Astra (the two paired labs of
         # FORK.md step 3); the OpenAI home block gained Astra's direct twin.
         # Mistral's home block lost Medium 3.5 on 2026-11-10 (deprecated, with
@@ -444,8 +447,9 @@ class TestHomeApiBlocks:
         # 2026-11-13 (deprecated for GPT-6 Sol), and OpenRouter gained DeepSeek
         # V4.1 Flash on 2026-11-16 (the acclaimed-smaller-sibling rule). On
         # 2026-12-11 z.ai's home block gained GLM-5.4 and kept GLM-5.3, while
-        # Gemini 4 Neon took Carbon's home slot.
-        assert len(names) == 43
+        # Gemini 4 Neon took Carbon's home slot. Meta's home block came on
+        # 2026-12-25.
+        assert len(names) == 45
 
     def test_openai_home_and_openrouter_gpt_are_distinct_entries(self):
         """The GPT flagship is doubled: a direct OpenAI entry AND the OpenRouter
@@ -471,8 +475,8 @@ class TestFirstPartyKeyCoverage:
     so the audit step needs no network.
     """
 
-    # The two labs with no first-party consumer chat API: deliberately routed-only.
-    ROUTED_ONLY_PREFIXES = {"meta", "nvidia"}
+    # The lab with no first-party consumer chat API: deliberately routed-only.
+    ROUTED_ONLY_PREFIXES = {"nvidia"}
 
     def setup_method(self):
         self.text = (REPO_ROOT / "config.example.yaml").read_text()
@@ -616,7 +620,7 @@ class TestFirstPartyKeyCoverage:
         "deepseek/deepseek-v4.1-flash-1214": "deepseek-flash",
     }
 
-    def test_only_meta_and_nvidia_stay_openrouter_only(self):
+    def test_only_nvidia_stays_openrouter_only(self):
         """Every other routed lab must own a direct block; when an OpenRouter-only
         lab ships a first-party API, this fails until it gets a home block.
 

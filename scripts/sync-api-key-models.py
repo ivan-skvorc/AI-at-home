@@ -30,6 +30,7 @@ OpenRouter:
     DASHSCOPE_API_KEY  -> Qwen4 Max / Qwen3.7 Plus (Qwen)
     MINIMAX_API_KEY    -> MiniMax M4 / MiniMax M3.1 Flash (MiniMax)
     ZAI_API_KEY        -> GLM-5.4 / GLM-5.3 / GLM-5.3 Flash (z-ai)
+    META_API_KEY       -> Muse Ember 1.1 / Muse Spark 1.3 (Meta)
 
 Idempotent and bounded: the script only ever *uncomments* the model entries
 between a provider's ``BEGIN/END auto-model-config`` markers, and never touches
@@ -75,6 +76,7 @@ PROVIDERS: list[tuple[str, str]] = [
     ("qwen", "DASHSCOPE_API_KEY"),
     ("minimax", "MINIMAX_API_KEY"),
     ("zai", "ZAI_API_KEY"),
+    ("meta", "META_API_KEY"),
 ]
 
 BEGIN_MARKER = "BEGIN auto-model-config: {slug}"

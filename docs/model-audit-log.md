@@ -11,6 +11,44 @@ Newest first. Append a pass; never rewrite one. A dated line is what tells the
 next person whether the roster was checked last week or last year, and _which_
 providers that pass could actually reach.
 
+- **2026-12-25 (branch `claude/confident-hopper-gfnkn2`) — closes the two gaps of the
+  2026-12-24 pass, once the owner allowed `docs.grok.com`, `dev.meta.ai`,
+  `llama.developer.meta.com` and `ai.meta.com`. xAI's prices are tier 1 again and unchanged.
+  Meta sells a direct API, so it gets a home block. No bundled price changed. No
+  `config_version` bump.** Not a full pass: only xAI and Meta were read.
+
+  **What the network reached.**
+  - `docs.grok.com` (where `docs.x.ai` redirects), 200: pricing and models. Grok 4.7 `$2/$6`
+    and Grok 4.3 `$1.25/$2.50`, for prompts under 200K tokens; at or above that the whole
+    request bills double, as before. Grok 4.6 costs the same as 4.7. These had not been re-read
+    since 2026-11-29.
+  - `dev.meta.ai`, 200: pricing, models, Muse Ember, Muse Spark, reasoning, chat completions,
+    tool calling, authentication, the geographic policy. `llama.developer.meta.com` redirects
+    to it, and `ai.meta.com` answers but renders no text.
+
+  **Meta's home block** (`META_API_KEY`), by FORK.md step 3's rule for a lab that ships a
+  consumer API. Base URL `https://api.meta.ai/v1`, OpenAI-compatible.
+  - **Muse Ember 1.1** `$0.07/$0.35`, cache `$0.002`: the doubled flagship.
+  - **Muse Spark 1.3** `$1.25/$4.25`, cache `$0.15`: the larger model Meta pairs it with,
+    "recommended for new work". Its OpenRouter use is small (4–10B tokens a day), so it is
+    direct only.
+  - **Muse Wonder** (`$4/$20`) stays out: Meta calls it a preview. Look again at general
+    availability.
+  - Both windows are 1,048,576. Both always reason (`none` gets a 400), by default at `max` and
+    `high`; the entries send `medium` unless a mode picks another effort. The routed Ember's
+    effort values, read from OpenRouter's catalog on 12-24, are now confirmed on Meta's page.
+  - Meta's examples read the key from `MODEL_API_KEY`. The block is gated on `META_API_KEY`,
+    because a variable with so general a name may be set for something else.
+  - Limits to know: only `tool_choice: auto` is accepted, chat completions do not carry
+    reasoning from one turn to the next, and the API is open only in some countries.
+
+  **Open:** xAI's docs now give `https://api.grok.com/v1` as the API address and no longer
+  mention `api.x.ai`, which the bundle uses. No page announces that the old address stops, and
+  neither could be called from here, so it was left. With a key, call both; move to the new
+  address when the old one is retired or fails.
+
+  **Settings that need a live key to confirm:** both Meta entries.
+
 - **2026-12-24 (branch `claude/confident-hopper-gfnkn2`) — tier 1 for every price except
   xAI's home block, which was left as shipped because its docs could not be reached. No
   bundled list price changed. Roster: Claude Opus 5.6 and Sonnet 5.6 (released 12-21) roll in
