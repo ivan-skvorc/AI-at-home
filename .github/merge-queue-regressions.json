@@ -7,7 +7,7 @@
     "baseline_cases": 85,
     "selectors": [
       {
-        "selector": "tests/test_agent_guidance_check.py::test_repository_guidance_has_no_budget_finding",
+        "selector": "tests/test_agent_guidance_check.py::test_repository_guidance_has_no_checker_errors",
         "fix_prs": [
           9558,
           9750,

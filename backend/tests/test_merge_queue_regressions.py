@@ -1,6 +1,7 @@
 """Report-only merge queue regression pilot contracts."""
 
 import json
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -41,6 +42,11 @@ def test_manifest_uses_initial_regression_sample():
     assert len(manifest["frontend"]["selectors"]) == manifest["frontend"]["baseline_cases"] == 2
     assert len({item["selector"] for item in manifest["backend"]["selectors"]}) == 11
     assert all(item["fix_prs"] for suite in ("backend", "frontend") for item in manifest[suite]["selectors"])
+    # Fork: upstream lists its own test names, and one name pytest cannot find
+    # ends the whole CI job before the first test. A sync can bring such a name.
+    for selector in (item["selector"] for item in manifest["backend"]["selectors"]):
+        path, _, name = selector.partition("::")
+        assert re.search(rf"^(async )?def {name.partition('[')[0]}\(", (ROOT / "backend" / path).read_text(encoding="utf-8"), re.MULTILINE), selector
 
 
 @pytest.mark.parametrize(
