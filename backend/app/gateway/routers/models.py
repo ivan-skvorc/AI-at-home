@@ -91,11 +91,11 @@ class ModelResponse(BaseModel):
     supports_thinking: bool = Field(default=False, description="Whether model supports thinking mode (deprecated: derived from `reasoning`)")
     supports_reasoning_effort: bool = Field(default=False, description="Whether model supports reasoning effort (deprecated: derived from `reasoning`)")
     provider: str | None = Field(default=None, description="Managed provider display label; no endpoint or credentials")
+    context_window: int | None = Field(default=None, description="Configured context window in tokens; null when unknown")
     reasoning: ReasoningCapabilitiesResponse = Field(..., description="Normalized reasoning capability contract")
     supports_tools: bool | None = Field(default=None, description="Whether model supports tool calling (None if unknown)")
     supports_vision: bool = Field(default=False, description="Fork feature. Whether the model takes image input; view_image is offered only then")
     price: ModelPriceResponse | None = Field(default=None, description="Effective price with any active discount; null when this model has no configured price")
-    context_window: int | None = Field(default=None, description="Fork feature. Configured total context window in tokens; null when unknown")
     size_bytes: int | None = Field(default=None, description="Fork feature. On-disk weight size in bytes for a local model; null for hosted models")
 
 
@@ -131,6 +131,7 @@ def _model_response(model: ModelConfig, pricing: dict) -> ModelResponse:
         display_name=model.display_name,
         description=model.description,
         provider=model._managed_provider,
+        context_window=getattr(model, "context_window", None),
         supports_thinking=model.supports_thinking,
         supports_reasoning_effort=model.supports_reasoning_effort,
         reasoning=ReasoningCapabilitiesResponse(**reasoning_capabilities_payload(resolve_reasoning_contract(model))),
@@ -139,11 +140,9 @@ def _model_response(model: ModelConfig, pricing: dict) -> ModelResponse:
         # because only such a model is offered view_image (roadmap item 79, C5).
         supports_vision=model.supports_vision,
         price=_price_response(pricing, model),
-        # Fork feature: how much room a model has, and how much of the GPU it
-        # already occupies. Both are config metadata rather than anything the
-        # provider returns, and the picker shows them together because the
-        # weights are what decides whether the window is actually affordable.
-        context_window=getattr(model, "context_window", None),
+        # Fork feature: how much of the GPU the model already occupies. Config
+        # metadata like ``context_window`` above, and the picker shows the two
+        # together because the weights decide whether the window is affordable.
         size_bytes=getattr(model, "size_bytes", None),
     )
 

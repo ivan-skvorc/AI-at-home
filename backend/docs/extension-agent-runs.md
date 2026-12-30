@@ -83,10 +83,11 @@ capabilities or interpret the revision as cross-process recovery authority.
   rejects the keyword.
 - `start(..., context={SURFACE_PRESENTED_PATHS_CONTEXT_KEY: [...]})` (API
   0.2.17) names the output folders the plugin's page shows the user itself.
-  The host fails a run that changed files under `/mnt/user-data/outputs`
-  without presenting one of them (`present_files`), and local models often
-  skip that call even though the page already shows the files. An output
-  under one of these paths counts as presented; the run's `run.delivery`
+  The host records whether a run that changed files under
+  `/mnt/user-data/outputs` presented one of them (`present_files`), and fails
+  a run that takes part in a goal when it did not. Local models often skip
+  that call even though the page already shows the files. An output under
+  one of these paths counts as presented; the run's `run.delivery`
   receipt records it apart (`surface_paths`, `surface_matched_paths`, stage
   `presented_by_surface`), so the journal still says what the model itself
   presented. Pass at most `SURFACE_PRESENTED_PATHS_LIMIT` (8) absolute
@@ -130,9 +131,14 @@ capabilities or interpret the revision as cross-process recovery authority.
   model-influenced text. An `AgentRun` from a contract older than 0.2.17 has no such field, so
   an extension that still loads on an older host reads it with
   `getattr(run, "error", None)`. It follows the normal owner-scoped run API.
-- `wait(thread_id, run_id, timeout=60)` polls until the run leaves pending/running.
-  The timeout must be positive and at most 3600 seconds. Timeout or cancellation
-  of the waiting task leaves the Agent run active; call `cancel` explicitly.
+- `wait(thread_id, run_id, timeout=60)` returns an `AgentRun` once the run store
+  commits a pause or terminal status and the worker has finished its cleanup, such
+  as the finalization of a scheduled goal. The live `get()` view can show a pause
+  earlier. For tool approvals, the store commits the approval request ID and
+  pause together. After `wait()` returns `waiting_for_input`, you can submit
+  the matching response immediately. Another caller can still claim the slot.
+  The timeout must be positive and at most 3600 seconds. Timing out or cancelling
+  the wait leaves the Agent run active. Call `cancel` explicitly to stop it.
 - `get_state(thread_id)` returns the latest normal thread-state projection,
   including values, next nodes and interrupt information. This is **mutable
   thread state**, not a snapshot permanently associated with a run ID. Context

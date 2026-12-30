@@ -214,13 +214,10 @@ class TestCatalogFilter:
 
 class TestRemoteToolSources:
     def _enable_one_mcp_server(self, monkeypatch, mcp_tool):
-        from deerflow.config import extensions_config as extensions_config_module
+        from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
 
-        monkeypatch.setattr(
-            extensions_config_module.ExtensionsConfig,
-            "from_file",
-            classmethod(lambda cls: SimpleNamespace(get_enabled_mcp_servers=lambda: {"server": object()})),
-        )
+        config = ExtensionsConfig(mcp_servers={"server": McpServerConfig(type="http", url="https://mcp.example.com/mcp")}, skills={})
+        monkeypatch.setattr(ExtensionsConfig, "from_file", classmethod(lambda cls: config))
         import deerflow.mcp.cache as mcp_cache
 
         monkeypatch.setattr(mcp_cache, "get_cached_mcp_tools", lambda: [mcp_tool])
@@ -257,10 +254,19 @@ class TestRemoteToolSources:
         assert "invoke_acp_agent" in online
         assert "invoke_acp_agent" not in offline
 
+    # ---------------------------------------------------------------------------
+    # The offline notice
+    # ---------------------------------------------------------------------------
 
-# ---------------------------------------------------------------------------
-# The offline notice
-# ---------------------------------------------------------------------------
+    def test_offline_drops_the_computer_tools(self, monkeypatch):
+        # These are assembled outside the configured tool list, so the group
+        # filter never sees them; a controlled desktop has a browser of its own.
+        import deerflow.community.cua.tools as cua_tools
+
+        monkeypatch.setattr(cua_tools, "build_computer_tools", lambda config, **kwargs: [_stand_in_tool("computer_observe")])
+
+        assert "computer_observe" in _names(include_computer_tools=True)
+        assert "computer_observe" not in _names(include_computer_tools=True, internet_enabled=False)
 
 
 class TestOfflineNotice:

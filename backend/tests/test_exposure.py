@@ -137,13 +137,15 @@ class TestResolveFacts:
         write_config(tmp_path, "sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n")
         facts = exposure.resolve_facts(tmp_path, surface="docker", env={})
         assert facts.sandbox_isolated is True
-        assert facts.host_bash is False
 
-    def test_local_sandbox_with_host_bash_is_host_code_execution(self, tmp_path):
+    def test_the_legacy_host_bash_setting_no_longer_means_host_code_execution(self, tmp_path):
+        """Fork: the local provider lost its shell upstream, so the ignored setting is no finding."""
         write_config(tmp_path, "sandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n  allow_host_bash: true\n")
         facts = exposure.resolve_facts(tmp_path, surface="docker", env={})
         assert facts.sandbox_isolated is False
-        assert facts.host_bash is True
+        sandbox = next(factor for factor in exposure.assess(facts).factors if factor.name == "sandbox")
+        assert "no shell" in sandbox.detail
+        assert not sandbox.contributes
 
 
 # ---------------------------------------------------------------------------
@@ -162,7 +164,6 @@ def facts(**overrides) -> exposure.DeploymentFacts:
         production_env=False,
         multi_user_mode=True,
         sandbox_isolated=True,
-        host_bash=False,
         config_present=True,
     )
     base.update(overrides)
@@ -179,7 +180,7 @@ class TestAssess:
         assert "this machine" in result.headline
 
     def test_loopback_stays_ok_even_with_every_other_setting_relaxed(self):
-        result = exposure.assess(facts(multi_user_mode=False, sandbox_isolated=False, host_bash=True))
+        result = exposure.assess(facts(multi_user_mode=False, sandbox_isolated=False))
         assert result.tier == "local-only"
         assert result.status == "ok"
 
@@ -201,11 +202,10 @@ class TestAssess:
                 reach="wildcard",
                 multi_user_mode=False,
                 sandbox_isolated=False,
-                host_bash=True,
             )
         )
         contributing = {f.name for f in result.factors if f.contributes}
-        assert contributing == {"bind", "auth", "multi-user", "sandbox"}
+        assert contributing == {"bind", "auth", "multi-user"}
         for factor in result.factors:
             if factor.contributes:
                 assert factor.fix, f"{factor.name} contributes but offers no fix"

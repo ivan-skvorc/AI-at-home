@@ -103,11 +103,15 @@ interface ArtifactsProviderProps {
   // several providers at once under one pathname, so each passes its own
   // thread id here to stay isolated instead of clobbering a shared key.
   storageScope?: string;
+  // A provider nested inside another chat (the worker panel). Its panel state
+  // is never persisted, and only its unsaved drafts are kept, under this key.
+  isolatedPath?: string;
 }
 
 export function ArtifactsProvider({
   children,
   storageScope,
+  isolatedPath,
 }: ArtifactsProviderProps) {
   const [artifacts, setArtifacts] = useState<string[]>([]);
   const [selectedArtifact, setSelectedArtifact] = useState<string | null>(null);
@@ -121,13 +125,14 @@ export function ArtifactsProvider({
   const { setOpen: setSidebarOpen } = useSidebar();
   const pathname = usePathname();
   // Isolation scope for persisted panel state: an explicit per-instance scope
-  // (keep-alive chat tabs) or the route pathname (classic single chat).
-  const scope = storageScope ?? pathname;
+  // (keep-alive chat tabs) or the route pathname (classic single chat). A
+  // nested provider persists nothing.
+  const scope = isolatedPath ? null : (storageScope ?? pathname);
   const { user } = useAuth();
   // Drafts follow the same scope, so two keep-alive chats under one pathname
   // never share (or overwrite) each other's unsaved file edits.
   const { drafts, setDrafts } = useArtifactDrafts(
-    scope ?? "",
+    isolatedPath ?? scope ?? "",
     user?.id ?? null,
   );
   const hydratedPathRef = useRef<string | null>(null);
@@ -165,14 +170,14 @@ export function ArtifactsProvider({
   const select = useCallback(
     (artifact: string, autoSelect = false) => {
       setSelectedArtifact(artifact);
-      if (env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true") {
+      if (!isolatedPath && env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true") {
         setSidebarOpen(false);
       }
       if (!autoSelect) {
         setAutoSelect(false);
       }
     },
-    [setSidebarOpen, setSelectedArtifact, setAutoSelect],
+    [isolatedPath, setSidebarOpen, setSelectedArtifact, setAutoSelect],
   );
 
   const deselect = useCallback(() => {

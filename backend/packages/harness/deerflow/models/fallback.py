@@ -19,6 +19,12 @@ back — an unknown bug should cost one request, not two.
 The chain is **flat by construction**: a fallback model is built without its own
 chain, so `a -> b -> a` is not a cycle that has to be detected, it is a shape
 that cannot be expressed. That plus ``MAX_CHAIN`` is the whole bound.
+
+Upstream later added its own ``fallbacks:`` key, resolved per caller at agent
+assembly and switched by the LLM error middleware (``models/fallbacks.py``). One
+model never gets both: ``fallback:`` wins when it is set, a model that sets only
+``fallbacks:`` is left unwrapped here (also when the global chain is on), and
+either way the members are built without chains of their own.
 """
 
 from __future__ import annotations
@@ -152,6 +158,15 @@ def should_fall_back(error: BaseException) -> bool:
     if re.search(r"\b5\d\d\b", text) and "error" in text:
         return True
     return False
+
+
+def uses_upstream_fallbacks(config: Any) -> bool:
+    """Whether *config* leaves its fallback to upstream's ``fallbacks:`` switch.
+
+    Both places that could build a chain ask this one question, so a model can
+    never end up with a second fallback inside the first.
+    """
+    return bool(getattr(config, "fallbacks", None)) and not getattr(config, "fallback", None)
 
 
 def resolve_fallback_chain(

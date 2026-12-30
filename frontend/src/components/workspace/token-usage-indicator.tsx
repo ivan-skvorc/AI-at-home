@@ -27,6 +27,7 @@ import {
   type TokenUsagePreferences,
   type TokenUsageViewPreset,
 } from "@/core/messages/usage-model";
+import { useActiveThreadTokenUsage } from "@/core/threads/hooks";
 import {
   formatCost,
   type ContextUsage,
@@ -72,6 +73,7 @@ export function auxCategoryLabel(
 
 interface TokenUsageIndicatorProps {
   threadId?: string;
+  isStreamActive: boolean;
   messages: Message[];
   pendingMessages?: Message[];
   backendUsage?: TokenUsage | null;
@@ -85,6 +87,7 @@ interface TokenUsageIndicatorProps {
 
 export function TokenUsageIndicator({
   threadId,
+  isStreamActive,
   messages,
   pendingMessages,
   backendUsage,
@@ -96,15 +99,20 @@ export function TokenUsageIndicator({
   className,
 }: TokenUsageIndicatorProps) {
   const { t } = useI18n();
+  const activeUsage = useActiveThreadTokenUsage(
+    enabled && preferences.headerTotal ? threadId : undefined,
+    isStreamActive,
+  );
 
   const usage = useMemo(
     () =>
       selectHeaderTokenUsage({
+        activeUsage,
         backendUsage: threadId ? backendUsage : null,
         messages,
         pendingMessages,
       }),
-    [backendUsage, messages, pendingMessages, threadId],
+    [activeUsage, backendUsage, messages, pendingMessages, threadId],
   );
   const preset = getTokenUsageViewPreset(preferences);
   // Cost only reflects persisted runs (the backend does not price in-flight

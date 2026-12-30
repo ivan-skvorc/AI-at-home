@@ -27,7 +27,8 @@ Cases marked for real Compose run only when a `docker` CLI is installed.
   `frontend/package.json` pin falls back to Corepack; without Corepack, the
   runner stops before running the mismatched pnpm.
 - **Shell filters stay compatible with GNU and BSD sed**, because macOS ships
-  the BSD tools. `sandbox-mode.sh` uses Bash and awk only.
+  the BSD tools. `sandbox-mode.sh` and `sandbox-image.sh` use Bash, sed and
+  awk only.
 - **Lookups that run before the environment exists use the standard library
   only.** Config detection, label checks and the dotenv helpers run before
   `uv sync`.
@@ -48,9 +49,11 @@ Cases marked for real Compose run only when a `docker` CLI is installed.
   value.
 - **`deploy.sh` lets Compose parse `.env`.** Compose accepts forms that a
   `KEY=VALUE` grep misses, so the script asks `docker compose config` what a key
-  resolves to. Do not export a value the script read from `.env`: that shadows
+  resolves to. Do not export a secret the script read from `.env`: that shadows
   Compose's own parsing, and `make up` then replaces the operator's secret with a
-  generated one.
+  generated one. The runtime home and config paths are exported, because the
+  script creates and seeds them before Compose runs. It exports the value
+  Compose resolved, with a relative path rooted at the checkout.
 - **Secrets resolve shell, then `.env`, then the persisted file, then a new
   value.** A failing probe stops the script; it does not guess.
 - **One dotenv selection per deployment.** `DEER_FLOW_COMPOSE_ENV_FILE` is
@@ -69,8 +72,9 @@ Cases marked for real Compose run only when a `docker` CLI is installed.
 
 - **Validate before you stop anything.** `serve.sh` resolves the bind host and
   config first, so a bad value cannot tear down a running stack.
-- **`down` skips secret and permission checks.** Permission damage in the runtime
-  home must not prevent teardown.
+- **`down` resolves the Compose paths before runtime setup.** Keep directory
+  creation, config seeding and secret checks on the build and start paths so
+  unavailable mounts cannot prevent teardown.
 - **`make clean` deletes the runtime home**, which the compose stacks mount. It
   refuses while the Gateway container runs, and it stops sandbox containers
   before the delete because their thread mounts live in that tree.
@@ -97,6 +101,20 @@ Cases marked for real Compose run only when a `docker` CLI is installed.
   models.** It does not call models or external services.
 
 Detector and gate depth: [STATIC_ANALYSIS.md](STATIC_ANALYSIS.md).
+
+## Website deployment
+
+- **`deploy_website.py` uses the standard library only.** The release job holds
+  the BytePlus key and installs nothing, so no dependency can read it. Project
+  code and `pnpm` run in the build job, which has no secrets.
+
+## Issue triage
+
+- **`score_issues.py` is an opt-in maintainer triage CLI.** Keep issue text in
+  the untrusted input message, retain evidence and failed entries in reports,
+  and exclude invalid assessments from label writes. See the
+  [triage guide](../docs/guide/issue-triage.md) for usage and validation
+  boundaries.
 
 ## Fork-specific scripts
 

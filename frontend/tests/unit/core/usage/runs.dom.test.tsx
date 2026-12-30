@@ -94,3 +94,13 @@ test("a run recorded without its split marks the total unattributed", () => {
   ).map((td) => td.textContent);
   expect(cells.slice(-3)).toEqual(["100Unattributed tokens: 100", "0", "0"]);
 });
+
+test.each([
+  ["waiting_for_input", "Waiting for input"],
+  ["unrecognized", enUS.usage.unknownStatus],
+])("shows the correct label for run status %s", (status, label) => {
+  render(
+    <UsageRuns runs={[{ ...run, status }]} locale="en-US" text={enUS.usage} />,
+  );
+  expect(screen.getByText(label)).toBeTruthy();
+});

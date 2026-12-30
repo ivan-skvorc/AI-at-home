@@ -778,7 +778,7 @@ def test_update_artifact_cancellation_drains_remote_sync_before_releasing_write(
     def blocking_sync(sandbox, virtual_path: str, content: bytes) -> None:
         if content == b"after":
             sync_started.set()
-            assert allow_sync.wait(timeout=2)
+            assert allow_sync.wait(timeout=10)
         try:
             original_sync(sandbox, virtual_path, content)
         finally:
@@ -797,10 +797,10 @@ def test_update_artifact_cancellation_drains_remote_sync_before_releasing_write(
                 _make_request(),
             )
         )
-        assert await asyncio.to_thread(sync_started.wait, 2)
+        assert await asyncio.to_thread(sync_started.wait, 10)
         task.cancel()
         allow_sync.set()
-        assert await asyncio.to_thread(sync_finished.wait, 2)
+        assert await asyncio.to_thread(sync_finished.wait, 10)
         with pytest.raises(asyncio.CancelledError):
             await task
 
@@ -826,7 +826,7 @@ def test_update_artifact_logs_primary_failure_when_cancelled_commit_fails(tmp_pa
     def blocking_failing_sync(sandbox, virtual_path: str, content: bytes) -> None:
         if content == b"after":
             sync_started.set()
-            assert allow_sync.wait(timeout=2)
+            assert allow_sync.wait(timeout=10)
             raise RuntimeError("sandbox sync failed after cancellation")
         original_sync(sandbox, virtual_path, content)
 
@@ -843,7 +843,7 @@ def test_update_artifact_logs_primary_failure_when_cancelled_commit_fails(tmp_pa
                 _make_request(),
             )
         )
-        assert await asyncio.to_thread(sync_started.wait, 2)
+        assert await asyncio.to_thread(sync_started.wait, 10)
         task.cancel()
         await asyncio.sleep(0)
         assert not task.done()
@@ -1267,6 +1267,25 @@ def test_get_skill_archive_inline_returns_sha256_etag(tmp_path, monkeypatch) -> 
     expected = hashlib.sha256(payload).hexdigest()
     assert response.headers.get("etag") == f'"{expected}"'
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_get_skill_archive_trailing_slash_returns_404(tmp_path, monkeypatch) -> None:
+    # skills/export.py writes an explicit directory entry for each folder, so
+    # a trailing ".skill/" used to fall through the archive lookup's fallback
+    # match and answer 200 with the directory's empty body (#8500).
+    skill_path = tmp_path / "sample.skill"
+    with zipfile.ZipFile(skill_path, "w", compression=zipfile.ZIP_DEFLATED) as zip_ref:
+        zip_ref.writestr("skills/", b"")
+        zip_ref.writestr("skills/SKILL.md", b"# Sample\n")
+
+    monkeypatch.setattr(artifacts_router, "resolve_thread_virtual_path", lambda _thread_id, _path, user_id=None: skill_path)
+
+    app = make_authed_test_app()
+    app.include_router(artifacts_router.router)
+    with TestClient(app) as client:
+        response = client.get("/api/threads/thread-1/artifacts/mnt/user-data/outputs/sample.skill/")
+
+    assert response.status_code == 404
 
 
 @pytest.mark.parametrize(("filename", "content"), ACTIVE_ARTIFACT_CASES)

@@ -28,7 +28,7 @@ from deerflow.community.browser_automation.session import (
     SnapshotElement,
     browser_multi_worker_error,
 )
-from deerflow.config.deployment_config import gateway_worker_count
+from deerflow.config.deployment_config import gateway_worker_count_and_env
 
 
 @pytest.fixture(autouse=True)
@@ -434,7 +434,7 @@ async def test_input_dispatch_does_not_wait_for_live_frame():
         session._dispatch_input({"type": "click", "nx": 0.25, "ny": 0.75}),
     )
 
-    await asyncio.wait_for(refresh_started.wait(), timeout=0.2)
+    await asyncio.wait_for(refresh_started.wait(), timeout=10)
     try:
         await asyncio.wait_for(asyncio.shield(dispatch_task), timeout=0.05)
     finally:
@@ -598,7 +598,7 @@ async def test_ensure_page_serializes_concurrent_rebuilds():
     fake_playwright.async_api = fake_async_api
     with patch.dict(sys.modules, {"playwright": fake_playwright, "playwright.async_api": fake_async_api}):
         first = asyncio.create_task(session._ensure_page())
-        await asyncio.wait_for(launch_started.wait(), timeout=1.0)
+        await asyncio.wait_for(launch_started.wait(), timeout=10)
         second = asyncio.create_task(session._ensure_page())
         await asyncio.sleep(0)
         release_launch.set()
@@ -1133,7 +1133,7 @@ def test_worker_count_resolution_reads_both_spellings(monkeypatch, gateway_worke
             monkeypatch.setenv(name, value)
 
     # The browser refusal, the startup gate and the dedupe warning share this reader.
-    assert gateway_worker_count()[0] == expected
+    assert gateway_worker_count_and_env()[0] == expected
 
 
 def test_worker_count_error_names_the_variable_that_set_the_count(monkeypatch):

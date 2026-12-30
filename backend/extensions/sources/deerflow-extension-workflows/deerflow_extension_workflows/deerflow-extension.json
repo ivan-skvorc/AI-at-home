@@ -1,6 +1,8 @@
 {
   "schema_version": 1,
   "id": "community.workflows",
+  "category": "orchestration",
+  "icon": "git-branch",
   "locales": {
     "zh-CN": {
       "title": "脚本工作流",
@@ -45,5 +47,5 @@
       ]
     }
   },
-  "docs_url": "https://github.com/bytedance/deer-flow/tree/main/examples/deerflow-extension-workflows#readme"
+  "docs_url": "https://github.com/ivan-skvorc/AI-at-home/tree/main/examples/deerflow-extension-workflows#readme"
 }

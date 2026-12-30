@@ -48,6 +48,13 @@ class TestExternalBackendBasics:
         # Different thread → same static sandbox.
         assert backend.create("thread-b", "other-id").sandbox_id == info.sandbox_id
 
+    def test_create_accepts_the_provider_runtime_options(self):
+        # The provider passes these to every backend; a refusal here would hide
+        # an unhealthy container behind a TypeError.
+        backend = ExternalSandboxBackend(base_url=BASE_URL)
+        info = backend.create("t", "id", provision_lark_cli_runtime=True, provision_lark_cli_broker=True)
+        assert info.sandbox_url == BASE_URL
+
 
 class TestNeverTouchesContainer:
     def test_destroy_is_a_noop_and_makes_no_network_call(self):
@@ -88,6 +95,17 @@ class TestHealthChecks:
             assert backend.discover("anything").sandbox_url == BASE_URL
         with patch("deerflow.community.aio_sandbox.external_backend.requests.get", side_effect=requests.RequestException):
             assert backend.discover("anything") is None
+
+    @pytest.mark.parametrize("state", ["alive", "unknown"])
+    def test_probe_instance_asks_the_container(self, state):
+        # Recovery after a transport failure waits for a certain answer. The
+        # inherited default always says "unknown", which would defer every later
+        # acquire until the Gateway restarts.
+        backend = ExternalSandboxBackend(base_url=BASE_URL)
+        info = SandboxInfo(sandbox_id="x", sandbox_url=BASE_URL)
+        with patch("deerflow.community.aio_sandbox.external_backend.probe_endpoint", return_value=state) as probe:
+            assert backend.probe_instance(info) == state
+        probe.assert_called_once_with(info)
 
     def test_list_running_reflects_health(self):
         backend = ExternalSandboxBackend(base_url=BASE_URL)

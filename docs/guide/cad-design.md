@@ -298,14 +298,14 @@ exact.
 force a model to follow them, which is why the banner above judges from the
 files.
 
-- **The page hands the versions over.** DeerFlow marks a run that wrote
-  output files and presented none of them (`present_files`) as failed, so a
-  good render used to end in "The run failed.", and local models often skip
-  the call. Every design run now tells DeerFlow that the page shows
+- **The page hands the versions over.** DeerFlow records whether a run that
+  wrote output files presented one of them (`present_files`), and local models
+  often skip the call. Every design run tells DeerFlow that the page shows
   `/mnt/user-data/outputs/design` itself, so a version rendered there counts
   as delivered and the assistant is not asked to present it. A run whose new
-  files all lie outside that folder, such as a render into `outputs/stand`,
-  still fails unless the assistant presents one of them.
+  files all lie outside that folder, such as a render into `outputs/stand`, is
+  recorded as not delivered unless the assistant presents one of them. Only a
+  run that takes part in a goal fails for that.
 - **A failed run says why.** Under "The run failed." the page shows
   DeerFlow's reason as plain text, the message the chat shows for that run,
   such as "Artifact delivery incomplete: no produced output artifact was

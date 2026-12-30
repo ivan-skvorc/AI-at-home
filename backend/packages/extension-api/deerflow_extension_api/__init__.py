@@ -38,6 +38,7 @@ from deerflow_extension_api.auth import (
     require_plugin_management,
     resolve_principal,
 )
+from deerflow_extension_api.capabilities import CapabilityLookup, CapabilityUnavailableError, DocumentConverter, DocumentConverterRegistry, RunEventStoreRegistry, lookup_capability, require_capability
 from deerflow_extension_api.compaction import (
     CompactionEvent,
     ContextCompactionObserver,
@@ -50,6 +51,8 @@ from deerflow_extension_api.contracts import (
     ExtensionService,
     HostPolicySnapshot,
     MiddlewareContributor,
+    ReadOnlyDict,
+    RunEventStoreFactory,
     SystemModelCallObserver,
     SystemModelRequest,
     SystemModelResult,
@@ -57,6 +60,7 @@ from deerflow_extension_api.contracts import (
     TaskInfo,
     TaskLifecycleContributor,
     TaskOutcome,
+    TaskStopDetail,
     extension,
 )
 from deerflow_extension_api.host_capabilities import HostCapabilityError
@@ -113,10 +117,11 @@ from deerflow_extension_api.runtime_bridge import (
 from deerflow_extension_api.settings import SettingsField
 from deerflow_extension_api.skill_mutations import AssessmentRef, AssetRevision, BundleFile, HostCheckResult, MutationCapabilities, Operation, Proposal, ProposalBundle, SkillMutationService, SkillRevisionView
 from deerflow_extension_api.state import ExtensionData
+from deerflow_extension_api.testing import TestRegistry
 
 #: Contract version. Before 1.0, minors may break and patches are additive.
 #: From 1.0 on, bump the major for breaking changes.
-API_VERSION = "0.2.20"
+API_VERSION = "0.2.21"
 
 __all__ = [
     "AGENT_RUNS_CONTEXT_KEY",
@@ -159,6 +164,13 @@ __all__ = [
     "CompletedRunSnapshot",
     "EvidenceLimits",
     "HostCapabilityError",
+    "CapabilityLookup",
+    "CapabilityUnavailableError",
+    "DocumentConverter",
+    "DocumentConverterRegistry",
+    "lookup_capability",
+    "require_capability",
+    "TestRegistry",
     "AssessmentRef",
     "AssetRevision",
     "BundleFile",
@@ -195,6 +207,7 @@ __all__ = [
     "InvalidRunEvidenceCursor",
     "MessageProvenance",
     "MiddlewareContributor",
+    "ReadOnlyDict",
     "MiddlewareDescriptor",
     "MiddlewarePlacement",
     "Placement",
@@ -202,6 +215,8 @@ __all__ = [
     "RunEvidenceReader",
     "RUN_EVIDENCE_READER_RESOLVER_KEY",
     "RunEventPage",
+    "RunEventStoreFactory",
+    "RunEventStoreRegistry",
     "RunEventView",
     "RunPage",
     "RunStatusView",
@@ -214,6 +229,7 @@ __all__ = [
     "TaskInfo",
     "TaskLifecycleContributor",
     "TaskOutcome",
+    "TaskStopDetail",
     "ToolDescriptor",
     "canonical_hash",
     "canonical_json",

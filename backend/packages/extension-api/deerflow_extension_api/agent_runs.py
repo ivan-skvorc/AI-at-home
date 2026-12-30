@@ -16,8 +16,9 @@ EXTENSION_MESSAGE_ORIGIN_KEY = "deerflow_extension_origin"
 #: page shows the user itself, a list of at most
 #: ``SURFACE_PRESENTED_PATHS_LIMIT`` absolute virtual paths strictly below
 #: ``/mnt/user-data/outputs`` (a folder covers every file below it). The host's
-#: delivery check fails a run that changed outputs without presenting one
-#: (``present_files``); an output under one of these paths counts as presented,
+#: delivery check records whether a run that changed outputs presented one
+#: (``present_files``), and fails a run that takes part in a goal when it did
+#: not; an output under one of these paths counts as presented,
 #: and the run's ``run.delivery`` receipt records it apart, as
 #: ``surface_paths``, ``surface_matched_paths`` and the stage
 #: ``presented_by_surface``. Entries that are not such a path (relative,
@@ -125,6 +126,18 @@ class AgentRuns(Protocol):
         Action/tool dispatch scopes handles to the registered plugin namespace.
         Contributed routes scope request-resolved handles explicitly. A scoped
         handle cannot be rebound to a different plugin.
+        """
+        ...
+
+    def capture_authority(self) -> Mapping[str, Any] | None:
+        """Persistable snapshot of this handle's existing authority, or None.
+
+        Returns the mint-time ceiling (token_version, source, permissions) of
+        the live session handle so a service can restore equivalent authority
+        later through the host's delegated-restore capability. Capture only
+        reflects authority the handle already holds; it is not a credential to
+        serialize across hosts, and None means this host or handle cannot be
+        restored. Hosts that predate this method lack it entirely.
         """
         ...
 

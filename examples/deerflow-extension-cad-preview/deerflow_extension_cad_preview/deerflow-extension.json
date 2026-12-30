@@ -1,6 +1,8 @@
 {
   "schema_version": 1,
   "id": "cad-preview",
+  "category": "workspace",
+  "icon": "box",
   "locales": {
     "en-US": {
       "title": "CAD model preview",

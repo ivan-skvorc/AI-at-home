@@ -20,9 +20,12 @@ Read the guide for an area before you change it.
 | Memory, subagents, skills, tools | [memory](packages/harness/deerflow/agents/memory/AGENTS.md), [subagents](packages/harness/deerflow/subagents/AGENTS.md), [skills](packages/harness/deerflow/skills/AGENTS.md), [tools](packages/harness/deerflow/tools/AGENTS.md) |
 | Sandbox, uploads, MCP, models, extensions | [sandbox](packages/harness/deerflow/sandbox/AGENTS.md), [uploads](packages/harness/deerflow/uploads/AGENTS.md), [mcp](packages/harness/deerflow/mcp/AGENTS.md), [models](packages/harness/deerflow/models/AGENTS.md), [extensions](packages/harness/deerflow/extensions/AGENTS.md) |
 | Trace ID, embedded client, other root modules | [harness package](packages/harness/deerflow/AGENTS.md) |
-| Search, fetch and sandbox providers | [community](packages/harness/deerflow/community/AGENTS.md), then the provider's own guide |
+| Existing search, fetch and sandbox providers | [community](packages/harness/deerflow/community/AGENTS.md), then the provider's own guide |
 | Gateway, routers, IM channels | [gateway](app/gateway/AGENTS.md), [routers](app/gateway/routers/AGENTS.md), [channels](app/channels/AGENTS.md) |
 | Tests, benchmarks | [tests](tests/AGENTS.md), [benchmarks](scripts/benchmark/AGENTS.md) |
+
+Keep the [child history inventory](../docs/guide/subagents.md#inspect-one-threads-child-history)
+read-only. Read identities and both row counts from one SQLite snapshot.
 
 ## Verify
 
@@ -37,7 +40,9 @@ make test-live          # calls real APIs; needs DEER_FLOW_RUN_LIVE_TESTS=1
 
 [change_cycle.md](../change_cycle.md) sets the test scope: `make lint` and the
 tests of the features a change touches (level 1), `make test` and
-`make test-blocking-io` at level 2 or when a touched file is `ALL`. Live
+`make test-blocking-io` at level 2 or when a touched file is `ALL`. Cover
+behavior changes in the owning module's existing suite rather than opening a new
+file per fix, and update or delete superseded tests in the same change. Live
 tests stay opt-in, so the default suite needs no network and no API key.
 
 ## Rules
@@ -62,6 +67,9 @@ tests stay opt-in, so the default suite needs no network and no API key.
   [run interaction policy](docs/RUN_INTERACTION_POLICY.md#hitl-tool-approval).
 - **Add a schema change with `make migrate-rev MSG="..."`** and follow the
   migrations guide.
+- **Notification preferences are a send-time trust boundary.** Malformed
+  provider or per-event resolver output fails closed and stays retryable without
+  consuming an attempt. Never treat malformed data as opt-in.
 
 ## Fork-specific backend
 

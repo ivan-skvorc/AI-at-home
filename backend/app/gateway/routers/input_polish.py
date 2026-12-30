@@ -1,11 +1,17 @@
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from langchain_core.messages import AIMessage
 from pydantic import BaseModel, Field
 
 import deerflow.utils.llm_text as llm_text
-from app.gateway.authz import require_permission
-from app.gateway.deps import get_config
+from app.gateway.authz import _is_internal_caller, authorize_model_use, require_permission
+from app.gateway.deps import get_config, get_current_user_from_request
+from deerflow.agents.middlewares.model_length_termination_detectors import (
+    OllamaLengthDetector,
+    default_detectors,
+)
 from deerflow.config.app_config import AppConfig
 from deerflow.runtime.aux_usage import AUX_CATEGORY_INPUT_POLISH, arecord_aux_usage_metadata
 from deerflow.utils.oneshot_llm import run_oneshot_llm_with_usage
@@ -13,6 +19,8 @@ from deerflow.utils.oneshot_llm import run_oneshot_llm_with_usage
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["input-polish"])
+
+_LENGTH_DETECTORS = (*default_detectors(), OllamaLengthDetector())
 
 
 class InputPolishRequest(BaseModel):
@@ -24,6 +32,19 @@ class InputPolishRequest(BaseModel):
 class InputPolishResponse(BaseModel):
     rewritten_text: str = Field(..., description="Polished draft text")
     changed: bool = Field(..., description="Whether the model changed the original draft")
+
+
+def _is_length_capped(message: AIMessage) -> bool:
+    """Provider-normalized length-cap detection."""
+    for detector in _LENGTH_DETECTORS:
+        try:
+            hit = detector.detect(message)
+        except Exception:  # noqa: BLE001 - provider detectors must not break the route
+            logger.exception("ModelLengthTerminationDetector %r raised; treating as no-match", getattr(detector, "name", type(detector).__name__))
+            continue
+        if hit is not None:
+            return True
+    return False
 
 
 def _clean_rewritten_text(text: str) -> str:
@@ -43,6 +64,7 @@ def _build_system_instruction() -> str:
         "Rewrite the user's rough draft into a clearer instruction for an AI agent before it is sent.\n"
         "Do not answer the task.\n"
         "Preserve the user's language, intent, entities, file paths, URLs, code blocks, and any leading slash command prefix exactly.\n"
+        "Copy each [[DEERFLOW_REF_...]] placeholder exactly once and keep it attached to the same clause if you reorder the draft.\n"
         "Improve the draft by making the goal, scope, constraints, and desired output explicit when they are implied by the draft.\n"
         "For vague quality words such as 'better', 'good-looking', or 'polished', translate them into concrete but generic quality criteria.\n"
         "Do not invent facts, business context, tools, file names, dates, metrics, or user preferences that are not implied.\n"
@@ -68,8 +90,6 @@ async def polish_input(
     request: Request,
     config: AppConfig = Depends(get_config),
 ) -> InputPolishResponse:
-    del request  # Required by the auth decorator.
-
     if not config.input_polish.enabled:
         raise HTTPException(status_code=404, detail="Input polishing is disabled")
 
@@ -85,6 +105,14 @@ async def polish_input(
         raise HTTPException(status_code=400, detail=f"Input text exceeds {max_chars} characters")
 
     model_name = config.input_polish.model_name
+    user = await get_current_user_from_request(request)
+    await asyncio.to_thread(
+        authorize_model_use,
+        user,
+        model_name,
+        is_internal=_is_internal_caller(request, user),
+        app_config=config,
+    )
     try:
         result = await run_oneshot_llm_with_usage(
             system_instruction=_build_system_instruction(),
@@ -113,6 +141,10 @@ async def polish_input(
     except Exception as exc:
         logger.exception("Failed to polish input: thread_id=%s err=%s", body.thread_id, exc)
         raise HTTPException(status_code=503, detail="Failed to polish input") from exc
+
+    if result.message is not None and _is_length_capped(result.message):
+        logger.warning("Input polish response was length-capped: thread_id=%s", body.thread_id)
+        raise HTTPException(status_code=503, detail="Failed to polish input")
 
     if not rewritten:
         raise HTTPException(status_code=503, detail="Failed to polish input")

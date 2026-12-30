@@ -1,16 +1,23 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
-import { Folder } from "lucide-react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Folder } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
+import { Button } from "@/components/ui/button";
 import { ArtifactTrigger } from "@/components/workspace/artifacts";
 import { BrowserTrigger } from "@/components/workspace/browser-view";
 import { ContextUsageBadge } from "@/components/workspace/context-usage-badge";
+import { ThreadWorkersTrigger } from "@/components/workspace/coordination/session-relations-card";
+import { WorkerAuthorizationAlert } from "@/components/workspace/coordination/worker-authorization-alert";
+import {
+  useWorkerDrafts,
+  WorkerComposer,
+} from "@/components/workspace/coordination/worker-composer";
 import { DeviationMonitorStatus } from "@/components/workspace/deviation-monitor/deviation-monitor-status";
 import { useDeviationMonitorNewChatDefault } from "@/components/workspace/deviation-monitor/use-new-chat-default";
 import { ExportTrigger } from "@/components/workspace/export-trigger";
@@ -24,6 +31,7 @@ import { MESSAGE_LIST_DEFAULT_PADDING_BOTTOM } from "@/components/workspace/mess
 import { ThreadContext } from "@/components/workspace/messages/context";
 import { HumanInputCard } from "@/components/workspace/messages/human-input-card";
 import { SearchableMessageList as MessageList } from "@/components/workspace/search-message-window";
+import { useMarkOpenSidebarResult } from "@/components/workspace/sidebar-schedule-status";
 import {
   SidecarProvider,
   SidecarTrigger,
@@ -45,8 +53,24 @@ import { TokenUsageIndicator } from "@/components/workspace/token-usage-indicato
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
 import { Welcome } from "@/components/workspace/welcome";
 import { WorkspaceSidebarTrigger } from "@/components/workspace/workspace-sidebar-trigger";
+import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { hasPermission, PERMISSIONS } from "@/core/auth/permissions";
+import {
+  authorizeCoordinationTask,
+  cancelCoordinationTask,
+  COORDINATION_TASKS_QUERY_KEY,
+  getCoordinationTaskByThread,
+  invalidateWorkerThreadQueries,
+  resumeCoordinationTask,
+  submitCoordinationInput,
+  useCoordinationTaskByThread,
+  useThreadCoordinationTasks,
+  useWorkerTaskInputs,
+  workerApprovalState,
+  workerPauseKey,
+  workerReplyState,
+} from "@/core/coordination";
 import {
   useBrowserControlEnabled,
   useKnowledgeBaseEnabled,
@@ -73,7 +97,11 @@ import { useNotification } from "@/core/notification/hooks";
 import { useProject } from "@/core/projects";
 import { useThreadScheduledTaskEvents } from "@/core/scheduled-tasks/events";
 import { useScheduleToolResultRefresh } from "@/core/scheduled-tasks/hooks";
-import { useLocalSettings, useThreadSettings } from "@/core/settings";
+import {
+  useLocalSettings,
+  useThreadSettings,
+  type LocalSettings,
+} from "@/core/settings";
 import { getThreadContextOverride } from "@/core/settings/local";
 import {
   promoteThreadContext,
@@ -99,9 +127,15 @@ import {
 import {
   selectContextUsage,
   threadTokenUsageToCostSummary,
+  selectContextUsageBreakdown,
   threadTokenUsageToTokenUsage,
 } from "@/core/threads/token-usage";
-import { projectIdOfThread, textOfMessage } from "@/core/threads/utils";
+import {
+  pathOfThread,
+  projectIdOfThread,
+  textOfMessage,
+} from "@/core/threads/utils";
+import { uuid } from "@/core/utils/uuid";
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
@@ -156,9 +190,52 @@ function ChatInstanceContent({
   const { t, locale } = useI18n();
   const { user } = useAuth();
   const canStopStreaming = hasPermission(user, PERMISSIONS.RUNS_CANCEL);
-  const canCreateRuns = hasPermission(user, PERMISSIONS.RUNS_CREATE);
   const router = useRouter();
   const searchParams = useSearchParams();
+  const hasWorkerThreadId = threadId.startsWith("coord-worker-");
+  const workerDataEnabled =
+    !isNewThread && !isMock && hasPermission(user, PERMISSIONS.RUNS_READ);
+  const {
+    data: workerTask,
+    error: workerTaskError,
+    refetch: refreshSummary,
+    expectInput,
+  } = useCoordinationTaskByThread(
+    workerDataEnabled && hasWorkerThreadId ? threadId : undefined,
+  );
+  const {
+    data: taskInputs,
+    error: taskInputsError,
+    refetch: refreshInputs,
+  } = useWorkerTaskInputs(workerTask);
+  const workerNotFound =
+    workerTaskError instanceof GatewayApiError &&
+    workerTaskError.status === 404;
+  const workerLookupUnresolved =
+    hasWorkerThreadId &&
+    (!workerDataEnabled ||
+      (!workerNotFound && (workerTask === undefined || !!workerTaskError)));
+  const isManagedWorkerThread =
+    workerTask !== undefined || workerLookupUnresolved;
+  const { data: workerTasks } = useThreadCoordinationTasks(
+    workerDataEnabled && !isManagedWorkerThread ? threadId : undefined,
+  );
+  const parentThreadId = workerTask?.task.parent_thread_id;
+  const workerStatus = workerTask?.task.status;
+  const workerSettled =
+    workerStatus === "succeeded" || workerStatus === "failed";
+  const workerAuthorizationRequired =
+    workerTask?.authorization_required === true;
+  const canRenewWorkerAuthorization = hasPermission(
+    user,
+    PERMISSIONS.RUNS_CREATE,
+  );
+  const canCreateRuns =
+    canRenewWorkerAuthorization &&
+    !workerLookupUnresolved &&
+    !workerAuthorizationRequired &&
+    workerStatus !== "cancelled" &&
+    workerStatus !== "cancelling";
   // Project-scoped new chat: `/workspace/chats/new?project={id}` assigns the
   // thread to the project on the FIRST submit — primarily via an explicit
   // `POST /api/threads` pre-create with `project_id`, with the run-request
@@ -175,6 +252,18 @@ function ChatInstanceContent({
   // `isNewThread` stays true until the backend actually creates the thread.
   const [isWelcomeMode, setIsWelcomeMode] = useState(isNewThread);
   const queryClient = useQueryClient();
+  const refreshWorkerTasks = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: COORDINATION_TASKS_QUERY_KEY,
+    });
+  }, [queryClient]);
+  const renewWorkerAuthorization = useMutation({
+    mutationFn: authorizeCoordinationTask,
+    retry: false,
+    onError: () => toast.error(t.coordinationTasks.actionFailed),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: COORDINATION_TASKS_QUERY_KEY }),
+  });
   const [settings, setSettings] = useThreadSettings(threadId);
   const modelControl = useModelControl(
     `${user?.id ?? "anonymous"}:${threadId}`,
@@ -234,10 +323,11 @@ function ChatInstanceContent({
     threadTokenUsage.data,
   );
   const contextUsage = selectContextUsage(threadTokenUsage.data);
-  const mountedRef = useRef(false);
-  // The launch callback merges onto the thread's current context; reading it
-  // through a ref keeps the one-shot effect from re-running on every settings
-  // change (and re-claiming nothing, since the stash is already consumed).
+  const contextUsageBreakdown = selectContextUsageBreakdown(
+    threadTokenUsage.data,
+  );
+  const [mounted, setMounted] = useState(false);
+  // Read by the promotion callbacks, which fire long after they were built.
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   // The runs list, for the model the newest run used. Same query key as the
@@ -253,7 +343,8 @@ function ChatInstanceContent({
   const { recordOnPromotion } = useThreadWorkflowMemory({
     threadId,
     isNewThread,
-    isMock,
+    // A background worker's thread has no composer selection to remember.
+    isMock: isMock || hasWorkerThreadId,
     metadata: threadMetadata.data?.metadata,
     // A child thread an extension started was never shown in a composer: the
     // model its run used is the only witness of what it ran on, until the
@@ -284,10 +375,9 @@ function ChatInstanceContent({
         ) {
           return false;
         }
-        setSettings("context", {
-          ...settingsRef.current.context,
-          ...workflow,
-        } as typeof settingsRef.current.context);
+        // Only the recorded fields: the rest of the context can be values the
+        // model list resolved, which are not this chat's choices.
+        setSettings("context", workflow as Partial<LocalSettings["context"]>);
         return true;
       },
       [setSettings, threadId],
@@ -310,7 +400,6 @@ function ChatInstanceContent({
     isNewThread,
     applyLaunch: (launch) =>
       setSettings("context", {
-        ...settingsRef.current.context,
         mode: "democracy",
         model_name: launch.organizer,
         democracy_participants: launch.participants,
@@ -334,7 +423,7 @@ function ChatInstanceContent({
   isActiveRef.current = isActive;
 
   useEffect(() => {
-    mountedRef.current = true;
+    setMounted(true);
   }, []);
 
   // Keep welcome layout in sync when the controlled thread changes (tab switch,
@@ -401,16 +490,21 @@ function ChatInstanceContent({
     regenerateMessage,
     isUploading,
     isHistoryLoading,
+    isStreamActive,
     hasMoreHistory,
     historyLoadFailed,
     loadMoreHistory,
-    approvalRequests,
-    hasPendingApproval,
+    approvalRequests: streamApprovals,
+    hasPendingApproval: streamHasPendingApproval,
     submitHitlApproval,
     waitingForInputRunIds,
   } = useThreadStream({
     threadId: isNewThread ? undefined : threadId,
     displayThreadId: threadId,
+    hiddenFromThreadLists: workerTask !== undefined,
+    ...(workerTask?.assignment?.assistant_id
+      ? { assistantId: workerTask.assignment.assistant_id }
+      : {}),
     context: settings.context,
     isMock,
     // onSend only animates the UI; do NOT flip `isNewThread` here — the
@@ -439,6 +533,7 @@ function ChatInstanceContent({
       onThreadStarted?.(slotKey, createdThreadId);
     },
     onFinish: (state) => {
+      if (isManagedWorkerThread) refreshWorkerTasks();
       // A run in this thread ended (a send, or a joined scheduled run) while
       // it is open: it has been read. A background slot (fork keep-alive) has
       // not been read; the hook is disabled there, so this is a no-op.
@@ -457,6 +552,7 @@ function ChatInstanceContent({
     restInterrupts: threadMetadata.data?.interrupts,
     restInterruptsLoading: threadMetadata.isLoading,
     restInterruptsError: threadMetadata.isError,
+    restInterruptsUpdatedAt: threadMetadata.dataUpdatedAt,
   });
 
   // Report the run state to the slot provider: it decides whether leaving this
@@ -469,8 +565,55 @@ function ChatInstanceContent({
   useEffect(() => {
     return () => reportBusy?.(slotKey, false);
   }, [reportBusy, slotKey]);
+  // Fork: a background slot shows nobody its result, so only the visible one
+  // may mark it viewed.
+  useMarkOpenSidebarResult(
+    isNewThread || isMock || !isActive ? null : threadId,
+    threadMetadata.data,
+    !isHistoryLoading && !thread.isLoading,
+    thread.messages,
+    scheduledTaskEvents.data,
+  );
 
   const hasThreadMessages = thread.messages.length > 0;
+  const workerExecution = workerTask?.execution;
+  const workerRunId = workerExecution?.run_id;
+  // The task can acknowledge an input before its next run is admitted.
+  useEffect(() => {
+    if (workerRunId) invalidateWorkerThreadQueries(queryClient, threadId);
+  }, [queryClient, threadId, workerRunId, workerExecution?.status]);
+  const pendingWorkerInput = workerExecution?.pending_input;
+  const { approvalRequests, approvalExecutionId } = workerApprovalState(
+    workerExecution,
+    streamApprovals,
+  );
+  const hasPendingApproval =
+    streamHasPendingApproval || approvalRequests.length > 0;
+  const workerDrafts = useWorkerDrafts();
+  const canReply = canCreateRuns && !hasPendingApproval;
+  // The search result belongs to the visible chat, not to a background slot.
+  const viewingSearchResult = isActive && !!searchParams.get("message");
+  const { activeRequestId, needsReply: workerNeedsReply } = useMemo(
+    () =>
+      workerReplyState(
+        canReply ? workerTask : undefined,
+        viewingSearchResult ? [] : thread.messages,
+      ),
+    [canReply, workerTask, thread.messages, viewingSearchResult],
+  );
+  const hasOpenHumanInputCard = useMemo(
+    () =>
+      isManagedWorkerThread
+        ? !!activeRequestId
+        : hasOpenHumanInputRequest(
+            thread.messages,
+            (message) => !isHiddenFromUIMessage(message),
+          ),
+    [activeRequestId, isManagedWorkerThread, thread.messages],
+  );
+  const workerExecutionError = workerTask?.waiting_for_input
+    ? undefined
+    : workerExecution?.error;
   // A schedule_task result refreshes the header button and cards at once.
   useScheduleToolResultRefresh(isMock ? null : threadId, thread.messages);
 
@@ -479,6 +622,7 @@ function ChatInstanceContent({
       isActive &&
       !isNewThread &&
       !isMock &&
+      !isManagedWorkerThread &&
       threadMetadata.data === null &&
       !threadMetadata.isLoading &&
       !threadMetadata.isFetching &&
@@ -493,6 +637,7 @@ function ChatInstanceContent({
     hasThreadMessages,
     isActive,
     isHistoryLoading,
+    isManagedWorkerThread,
     isMock,
     isNewThread,
     router,
@@ -540,31 +685,152 @@ function ChatInstanceContent({
   // Submission fence. The cleanup runs when `threadId` changes (conversation
   // switch on a persisted page — sidebar navigation keeps this component
   // mounted), when the new-chat project scope changes (the sidebar "New
-  // chat" link can drop `?project=` without a pathname change), or on
-  // unmount. handleSubmit awaits the project pre-create before sending, and
-  // a navigation during that await must not let the stale continuation
-  // start a run for the abandoned conversation: its onStart would rewrite
-  // the newly selected conversation's URL and its completion would clear
-  // the new composer.
+  // chat" link can drop `?project=` without a pathname change), when the
+  // worker task changes, or on unmount. A stale project pre-create must
+  // not start a run in the abandoned conversation, and a late worker
+  // receipt must not rewrite the new URL or clear the new composer.
   const submissionEpochRef = useRef(0);
+  const workerFollowUp = useRef<Promise<unknown> | null>(null);
+  const [workerFollowUpBusy, setWorkerFollowUpBusy] = useState(false);
   useEffect(() => {
+    setWorkerFollowUpBusy(false);
     return () => {
       submissionEpochRef.current += 1;
+      workerFollowUp.current = null;
     };
-  }, [threadId, projectParam]);
+  }, [threadId, projectParam, workerTask?.task.id, user?.id]);
+
+  const [workerReplyBusy, setWorkerReplyBusy] = useState(false);
+  const workerReplyAttempts = useRef(
+    new Map<
+      string,
+      {
+        value: string;
+        requestId: string;
+        expectedInterruptId?: string;
+        pending: boolean;
+      }
+    >(),
+  );
+
+  async function resumeWorkerReply(
+    value: string,
+    expectedInterruptId?: string,
+  ) {
+    if (!canReply || !workerTask?.waiting_for_input || !workerExecution?.id) {
+      throw new Error("Worker reply is unavailable");
+    }
+    const pauseKey = workerPauseKey(workerTask.task.id, workerExecution);
+    const previous = workerReplyAttempts.current.get(pauseKey);
+    if (previous?.pending) {
+      throw new Error("A worker reply is pending");
+    }
+    const attempt =
+      previous?.value === value &&
+      previous.expectedInterruptId === expectedInterruptId
+        ? previous
+        : {
+            value,
+            requestId: uuid(),
+            expectedInterruptId,
+            pending: false,
+          };
+    workerReplyAttempts.current.set(pauseKey, attempt);
+    attempt.pending = true;
+    setWorkerReplyBusy(true);
+    try {
+      await resumeCoordinationTask(workerTask.task.id, {
+        value,
+        requestId: attempt.requestId,
+        expectedExecutionId: workerExecution.id,
+        expectedInterruptId: attempt.expectedInterruptId,
+      });
+      workerReplyAttempts.current.delete(pauseKey);
+    } catch (error) {
+      toast.error(t.coordinationTasks.actionFailed);
+      throw error;
+    } finally {
+      attempt.pending = false;
+      setWorkerReplyBusy(false);
+      refreshWorkerTasks();
+      invalidateWorkerThreadQueries(queryClient, threadId);
+    }
+  }
 
   const handleSubmit = useCallback(
     async (message: PromptInputMessage, options?: InputBoxSubmitOptions) => {
+      const onSent = () => {
+        // Fork (live chat slots): a send that settles after the user moved to
+        // another chat must leave that chat's address alone.
+        if (isActiveRef.current) {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("message");
+          url.searchParams.delete("message_seq");
+          history.replaceState(
+            null,
+            "",
+            `${url.pathname}${url.search}${url.hash}`,
+          );
+        }
+        options?.onSent?.();
+      };
+
       const submissionEpoch = submissionEpochRef.current;
       setModelChoiceSummary("");
+      if (isManagedWorkerThread) {
+        if (
+          !canCreateRuns ||
+          !workerTask ||
+          workerTask.waiting_for_input ||
+          workerFollowUp.current
+        ) {
+          throw new Error("Worker follow-up is unavailable");
+        }
+        const attempt = submitCoordinationInput(workerTask.task.id, {
+          content: message.text,
+          requestId: options?.workerRequestId ?? uuid(),
+        });
+        workerFollowUp.current = attempt;
+        setWorkerFollowUpBusy(true);
+        try {
+          const receipt = await attempt;
+          expectInput(workerTask.task.id, receipt.sequence);
+        } catch (error) {
+          if (workerFollowUp.current === attempt)
+            toast.error(t.coordinationTasks.actionFailed);
+          throw error;
+        } finally {
+          if (workerFollowUp.current === attempt) {
+            workerFollowUp.current = null;
+            setWorkerFollowUpBusy(false);
+          }
+          refreshWorkerTasks();
+          invalidateWorkerThreadQueries(queryClient, threadId);
+        }
+        if (submissionEpochRef.current !== submissionEpoch) {
+          // Retire only the old draft. PromptInput now belongs to another chat.
+          options?.onSent?.();
+          throw new Error("thread-submission-stale");
+        }
+        onSent();
+        return;
+      }
       const choice = await prepareModelControl(message.text);
-      const modelInput = modelTaskInput(message.text, choice);
+      const modelInput = modelTaskInput(
+        message.text,
+        choice,
+        options?.additionalKwargs,
+      );
       if (submissionEpochRef.current !== submissionEpoch)
         throw new Error("thread-submission-stale");
       const runModelContext: Record<string, unknown> = {};
       if (choice?.model_name) {
         if (choice.scope === "task") {
-          if (!modeUsesSubagents(settings.context.mode)) {
+          if (
+            !modeUsesSubagents(
+              options?.resolvedSelection?.mode ?? settings.context.mode,
+            )
+          ) {
             toast.error(
               locale.startsWith("zh")
                 ? "当前未启用子任务，请先启用 Ultra 模式。"
@@ -676,17 +942,7 @@ function ChatInstanceContent({
       }
       const executionOptions = {
         ...scopedOptions,
-        onSent: () => {
-          const url = new URL(window.location.href);
-          url.searchParams.delete("message");
-          url.searchParams.delete("message_seq");
-          history.replaceState(
-            null,
-            "",
-            `${url.pathname}${url.search}${url.hash}`,
-          );
-          scopedOptions?.onSent?.();
-        },
+        onSent,
         additionalKwargs: {
           ...scopedOptions?.additionalKwargs,
           ...modelInput.additionalKwargs,
@@ -704,7 +960,12 @@ function ChatInstanceContent({
       void sendPromise;
     },
     [
+      canCreateRuns,
       currentKnowledgeScopeSnapshot,
+      isManagedWorkerThread,
+      expectInput,
+      queryClient,
+      refreshWorkerTasks,
       sendMessage,
       threadId,
       ensureProjectThread,
@@ -716,52 +977,90 @@ function ChatInstanceContent({
       recordOnPromotion,
       onThreadStarted,
       slotKey,
+      t.coordinationTasks.actionFailed,
+      workerTask,
     ],
   );
-  const handleSubmitHumanInput = useCallback(
-    async (request: HumanInputRequest, response: HumanInputResponse) => {
-      let sent = false;
-      await sendMessage(
-        threadId,
-        {
-          text: buildHumanInputResponseText(request, response),
-          files: [],
+
+  async function handleSubmitHumanInput(
+    request: HumanInputRequest,
+    response: HumanInputResponse,
+  ) {
+    if (!canCreateRuns) return false;
+    const text = buildHumanInputResponseText(request, response);
+    if (isManagedWorkerThread) {
+      if (request.request_id !== activeRequestId) return false;
+      try {
+        await resumeWorkerReply(text, request.request_id);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    let sent = false;
+    await sendMessage(
+      threadId,
+      {
+        text,
+        files: [],
+      },
+      undefined,
+      {
+        additionalKwargs: {
+          hide_from_ui: true,
+          human_input_response: response,
+          ...(currentKnowledgeScopeSnapshot
+            ? { [KNOWLEDGE_SCOPE_KEY]: currentKnowledgeScopeSnapshot }
+            : {}),
         },
-        undefined,
-        {
-          additionalKwargs: {
-            hide_from_ui: true,
-            human_input_response: response,
-            ...(currentKnowledgeScopeSnapshot
-              ? { [KNOWLEDGE_SCOPE_KEY]: currentKnowledgeScopeSnapshot }
-              : {}),
-          },
-          onSent: () => {
-            sent = true;
-          },
+        onSent: () => {
+          sent = true;
         },
-      );
-      return sent;
-    },
-    [currentKnowledgeScopeSnapshot, sendMessage, threadId],
-  );
+      },
+    );
+    return sent;
+  }
   const handleSubmitApproval = useCallback(
     (
       request: (typeof approvalRequests)[number],
       responses: Parameters<typeof submitHitlApproval>[2],
-    ) => submitHitlApproval(threadId, request, responses),
-    [submitHitlApproval, threadId],
+    ) => canCreateRuns && submitHitlApproval(threadId, request, responses),
+    [canCreateRuns, submitHitlApproval, threadId],
   );
   const handleStop = useCallback(async () => {
-    await thread.stop();
-  }, [thread]);
+    if (!isManagedWorkerThread) {
+      await thread.stop();
+      return;
+    }
+    try {
+      const { task } =
+        workerTask ?? (await getCoordinationTaskByThread(threadId));
+      await cancelCoordinationTask(task.id, task.revision);
+    } catch {
+      toast.error(t.coordinationTasks.actionFailed);
+    } finally {
+      refreshWorkerTasks();
+      invalidateWorkerThreadQueries(queryClient, threadId);
+    }
+  }, [
+    isManagedWorkerThread,
+    queryClient,
+    refreshWorkerTasks,
+    t.coordinationTasks.actionFailed,
+    thread,
+    threadId,
+    workerTask,
+  ]);
   const handleRegenerate = useCallback(
     (messageId: string, supersededMessageIds: string[]) =>
       regenerateMessage(threadId, messageId, supersededMessageIds),
     [regenerateMessage, threadId],
   );
   const editVersionsEnabled =
-    !isNewThread && !isMock && env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true";
+    !isManagedWorkerThread &&
+    !isNewThread &&
+    !isMock &&
+    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true";
   const {
     editVersionSwitchers,
     handleEditMessage,
@@ -793,14 +1092,6 @@ function ChatInstanceContent({
     thread.values.goal,
     thread.values.goal_outcome,
     thread.messages,
-  );
-  const hasOpenHumanInputCard = useMemo(
-    () =>
-      hasOpenHumanInputRequest(
-        thread.messages,
-        (message) => !isHiddenFromUIMessage(message),
-      ),
-    [thread.messages],
   );
 
   // Project affiliation chip: shown once the materialized thread's metadata
@@ -836,6 +1127,8 @@ function ChatInstanceContent({
           threadId={threadId}
           browserEnabled={browserEnabled}
           filesEnabled={threadFilesEnabled}
+          workerTasks={workerTasks}
+          allowWorkerReferences={!isManagedWorkerThread}
         >
           <div className="relative flex size-full min-h-0 justify-between">
             <header
@@ -850,6 +1143,19 @@ function ChatInstanceContent({
             >
               {!isMock && <WorkspaceSidebarTrigger className="md:hidden" />}
               <div className="flex min-w-0 flex-1 items-center gap-2 text-sm font-medium">
+                {parentThreadId && (
+                  <Link
+                    href={pathOfThread(parentThreadId)}
+                    title={t.coordinationTasks.back}
+                    aria-label={t.coordinationTasks.back}
+                    className="hover:bg-muted flex shrink-0 items-center gap-1 rounded-full border px-2 py-1 text-xs"
+                  >
+                    <ArrowLeft className="size-3" />
+                    <span className="hidden sm:inline">
+                      {t.coordinationTasks.back}
+                    </span>
+                  </Link>
+                )}
                 <ThreadTitle
                   threadId={threadId}
                   thread={thread}
@@ -891,7 +1197,8 @@ function ChatInstanceContent({
                 )}
                 {tokenUsageEnabled ? (
                   <TokenUsageIndicator
-                    threadId={isNewThread ? undefined : threadId}
+                    threadId={isNewThread || isMock ? undefined : threadId}
+                    isStreamActive={isStreamActive}
                     backendUsage={backendTokenUsage}
                     costSummary={backendCostSummary}
                     contextUsage={contextUsage}
@@ -910,6 +1217,7 @@ function ChatInstanceContent({
                 the last controls are the ones clipped. The Files panel also
                 holds the Artifacts tab. */}
                 {threadFilesEnabled && <ThreadFilesTrigger />}
+                <ThreadWorkersTrigger />
                 <SidecarTrigger />
                 {browserEnabled && <BrowserTrigger />}
                 <ExportTrigger threadId={threadId} />
@@ -931,6 +1239,7 @@ function ChatInstanceContent({
                   thread={thread}
                   scheduledTaskEvents={scheduledTaskEvents.data}
                   enableConversationOutline
+                  enableConversationQuotes={!isManagedWorkerThread}
                   paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
                   hasMoreHistory={hasMoreHistory}
                   historyLoadFailed={historyLoadFailed}
@@ -938,6 +1247,7 @@ function ChatInstanceContent({
                   isHistoryLoading={isHistoryLoading}
                   tokenUsageInlineMode={tokenUsageInlineMode}
                   approvalRequests={approvalRequests}
+                  approvalExecutionId={approvalExecutionId}
                   approvalMetadataLoading={
                     hasPendingApproval && approvalRequests.length === 0
                   }
@@ -948,8 +1258,11 @@ function ChatInstanceContent({
                   }
                   onReloadApprovalMetadata={() => threadMetadata.refetch()}
                   waitingForInputRunIds={waitingForInputRunIds}
-                  onSubmitApproval={handleSubmitApproval}
+                  onSubmitApproval={
+                    !canCreateRuns ? undefined : handleSubmitApproval
+                  }
                   canRegenerate={
+                    !isManagedWorkerThread &&
                     !isNewThread &&
                     !isMock &&
                     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
@@ -957,14 +1270,20 @@ function ChatInstanceContent({
                     !thread.isLoading &&
                     !hasPendingApproval
                   }
-                  onRegenerateMessage={handleRegenerate}
+                  onRegenerateMessage={
+                    isManagedWorkerThread ? undefined : handleRegenerate
+                  }
                   canEdit={editBase && !hasGoal}
                   editLockedByGoal={editBase && hasGoal}
                   onEditMessage={handleEditMessage}
                   editVersionSwitchers={editVersionSwitchers}
                   onSelectEditVersion={handleSelectEditVersion}
+                  activeHumanInputRequestId={activeRequestId}
                   onSubmitHumanInput={
-                    isMock || env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
+                    !canCreateRuns ||
+                    (isManagedWorkerThread && !activeRequestId) ||
+                    isMock ||
+                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true"
                       ? undefined
                       : handleSubmitHumanInput
                   }
@@ -1021,7 +1340,7 @@ function ChatInstanceContent({
                       </div>
                     </div>
                   )}
-                  {modelControl.request && (
+                  {!isManagedWorkerThread && modelControl.request && (
                     <div className="mb-3" data-testid="model-selection-card">
                       <HumanInputCard
                         request={modelControl.request}
@@ -1050,94 +1369,187 @@ function ChatInstanceContent({
                       }
                     />
                   )}
-                  {mountedRef.current ? (
+                  {workerTask?.authorization_required && (
+                    <div className="mb-2">
+                      <WorkerAuthorizationAlert
+                        canRenew={canRenewWorkerAuthorization}
+                        busy={renewWorkerAuthorization.isPending}
+                        onRenew={() =>
+                          renewWorkerAuthorization.mutate(workerTask.task.id)
+                        }
+                      />
+                    </div>
+                  )}
+                  {mounted ? (
                     <div className="w-full">
+                      {workerTask && (workerTaskError ?? taskInputsError) && (
+                        <div
+                          role="alert"
+                          className="text-muted-foreground mb-2 flex items-center gap-2 px-3 text-sm"
+                        >
+                          {t.coordinationTasks.loadFailed}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              void (workerTaskError
+                                ? refreshSummary()
+                                : refreshInputs())
+                            }
+                          >
+                            {t.coordinationTasks.retry}
+                          </Button>
+                        </div>
+                      )}
                       <ThreadRunInputs
                         inputs={runInputs}
+                        taskInputs={taskInputs}
                         threadId={isNewThread || isMock ? undefined : threadId}
                         isRunning={thread.isLoading}
-                        canCreate={canCreateRuns}
+                        canCreate={
+                          canCreateRuns && !workerTask?.waiting_for_input
+                        }
                         canCancel={canStopStreaming}
                       />
-                      <InputBox
-                        className={cn(
-                          "bg-background/5 w-full",
-                          isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
+                      {workerSettled &&
+                        canCreateRuns &&
+                        !thread.isLoading &&
+                        !hasPendingApproval && (
+                          <p className="text-muted-foreground mb-2 px-3 text-xs">
+                            {t.coordinationTasks.sendingReopensWorker}
+                          </p>
                         )}
-                        isWelcomeMode={isWelcomeMode}
-                        threadId={threadId}
-                        projectId={projectParam ?? affiliatedProjectId}
-                        draftThreadId={isNewThread ? "new" : threadId}
-                        knowledgeScopeControl={
-                          selectorVisible && knowledgeScope ? (
-                            <KnowledgeScopeSelector
-                              agentName="lead_agent"
-                              disabled={
-                                thread.isLoading ||
-                                isUploading ||
-                                hasPendingApproval
-                              }
-                              selection={knowledgeScope}
-                              onChange={setKnowledgeScope}
-                            />
-                          ) : undefined
-                        }
-                        autoFocus={isWelcomeMode}
-                        status={
-                          thread.error
-                            ? "error"
-                            : thread.isLoading
-                              ? "streaming"
-                              : "ready"
-                        }
-                        context={settings.context}
-                        initialValue={democracyTask ?? imagePrompt}
-                        extraHeader={
-                          isWelcomeMode &&
-                          !hasGoal &&
-                          !hasTodos && <Welcome mode={settings.context.mode} />
-                        }
-                        disabled={
-                          isMock ||
-                          env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
-                          isUploading ||
-                          modelControl.busy ||
-                          (!isNewThread && isHistoryLoading) ||
-                          hasPendingApproval
-                        }
-                        inputLocked={hasPendingApproval}
-                        onContextChange={(context, options) => {
-                          if (options?.automatic)
-                            resolveThreadContext(threadId, context);
-                          else setSettings("context", context);
-                        }}
-                        onGoalChange={setLocalGoal}
-                        onPrepareThread={ensureProjectThread}
-                        onReferenceFileAttached={() => {
-                          if (!isNewThread) return;
-                          // Fork (live chat slots): the owner holds thread-id
-                          // state, so promote the draft the way onStart does —
-                          // same id, now real — and only rewrite the URL from
-                          // the visible slot.
-                          if (isActiveRef.current) {
-                            history.replaceState(
-                              null,
-                              "",
-                              `/workspace/chats/${threadId}`,
-                            );
+                      {workerExecutionError && (
+                        <p
+                          role="alert"
+                          className="text-destructive mb-2 px-3 text-sm break-words"
+                        >
+                          {workerExecutionError}
+                        </p>
+                      )}
+                      {workerNeedsReply && workerTask ? (
+                        <WorkerComposer
+                          item={workerTask}
+                          draftState={workerDrafts}
+                          busy={
+                            isUploading || isHistoryLoading || workerReplyBusy
                           }
-                          recordOnPromotion(
-                            threadId,
-                            settingsRef.current.context,
-                          );
-                          onThreadStarted?.(slotKey, threadId);
-                        }}
-                        onSubmit={handleSubmit}
-                        onBusySubmit={canSendInput ? sendInput : undefined}
-                        onStop={handleStop}
-                        canStopStreaming={canStopStreaming}
-                        canCreateRuns={canCreateRuns}
-                      />
+                          onSubmit={(message) =>
+                            resumeWorkerReply(
+                              message,
+                              pendingWorkerInput?.interrupt_id ??
+                                pendingWorkerInput?.request?.request_id,
+                            )
+                          }
+                        />
+                      ) : (
+                        <InputBox
+                          className={cn(
+                            "bg-background/5 w-full",
+                            isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
+                          )}
+                          isWelcomeMode={isWelcomeMode}
+                          threadId={threadId}
+                          managedWorkerMode={isManagedWorkerThread}
+                          workerTaskId={workerTask?.task.id}
+                          projectId={
+                            isManagedWorkerThread
+                              ? undefined
+                              : (projectParam ?? affiliatedProjectId)
+                          }
+                          draftThreadId={isNewThread ? "new" : threadId}
+                          knowledgeScopeControl={
+                            !isManagedWorkerThread &&
+                            selectorVisible &&
+                            knowledgeScope ? (
+                              <KnowledgeScopeSelector
+                                agentName="lead_agent"
+                                disabled={
+                                  thread.isLoading ||
+                                  isUploading ||
+                                  hasPendingApproval
+                                }
+                                selection={knowledgeScope}
+                                onChange={setKnowledgeScope}
+                              />
+                            ) : undefined
+                          }
+                          autoFocus={isWelcomeMode}
+                          status={
+                            thread.error
+                              ? "error"
+                              : thread.isLoading
+                                ? "streaming"
+                                : "ready"
+                          }
+                          context={settings.context}
+                          initialValue={democracyTask ?? imagePrompt}
+                          extraHeader={
+                            isWelcomeMode &&
+                            !hasGoal &&
+                            !hasTodos && (
+                              <Welcome mode={settings.context.mode} />
+                            )
+                          }
+                          disabled={
+                            isMock ||
+                            env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" ||
+                            isUploading ||
+                            (!isManagedWorkerThread && modelControl.busy) ||
+                            (!isNewThread && isHistoryLoading) ||
+                            hasPendingApproval
+                          }
+                          inputLocked={
+                            hasPendingApproval ||
+                            workerFollowUpBusy ||
+                            workerAuthorizationRequired ||
+                            workerTask?.waiting_for_input
+                          }
+                          contextUsageBreakdown={contextUsageBreakdown}
+                          contextUsageEnabled={tokenUsageEnabled}
+                          onContextUsageOpen={() => {
+                            void threadTokenUsage.refetch();
+                          }}
+                          onContextChange={(context, options) => {
+                            if (options?.automatic)
+                              resolveThreadContext(threadId, context);
+                            else setSettings("context", context);
+                          }}
+                          onGoalChange={setLocalGoal}
+                          onPrepareThread={ensureProjectThread}
+                          onReferenceFileAttached={() => {
+                            if (!isNewThread) return;
+                            // Fork (live chat slots): the owner holds thread-id
+                            // state, so promote the draft the way onStart does —
+                            // same id, now real — and only rewrite the URL from
+                            // the visible slot.
+                            if (isActiveRef.current) {
+                              history.replaceState(
+                                null,
+                                "",
+                                `/workspace/chats/${threadId}`,
+                              );
+                            }
+                            recordOnPromotion(
+                              threadId,
+                              settingsRef.current.context,
+                            );
+                            onThreadStarted?.(slotKey, threadId);
+                          }}
+                          onSubmit={handleSubmit}
+                          onBusySubmit={
+                            canSendInput &&
+                            canCreateRuns &&
+                            !workerTask?.waiting_for_input
+                              ? sendInput
+                              : undefined
+                          }
+                          onStop={handleStop}
+                          canStopStreaming={canStopStreaming}
+                          canCreateRuns={canCreateRuns}
+                        />
+                      )}
                     </div>
                   ) : (
                     <div

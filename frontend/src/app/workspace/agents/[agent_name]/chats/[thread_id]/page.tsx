@@ -34,6 +34,7 @@ import { MESSAGE_LIST_DEFAULT_PADDING_BOTTOM } from "@/components/workspace/mess
 import { ThreadContext } from "@/components/workspace/messages/context";
 import { HumanInputCard } from "@/components/workspace/messages/human-input-card";
 import { SearchableMessageList as MessageList } from "@/components/workspace/search-message-window";
+import { useMarkOpenSidebarResult } from "@/components/workspace/sidebar-schedule-status";
 import {
   SidecarProvider,
   SidecarTrigger,
@@ -81,7 +82,11 @@ import { useModelControl } from "@/core/models/use-model-control";
 import { notificationBody } from "@/core/notification/body";
 import { useNotification } from "@/core/notification/hooks";
 import { useThreadScheduledTaskEvents } from "@/core/scheduled-tasks/events";
-import { useLocalSettings, useThreadSettings } from "@/core/settings";
+import {
+  useLocalSettings,
+  useThreadSettings,
+  type LocalSettings,
+} from "@/core/settings";
 import { getThreadContextOverride } from "@/core/settings/local";
 import { resolveThreadContext, selectThreadModel } from "@/core/settings/store";
 import { createThread } from "@/core/threads/api";
@@ -100,6 +105,7 @@ import {
 } from "@/core/threads/thread-workflow";
 import {
   selectContextUsage,
+  selectContextUsageBreakdown,
   threadTokenUsageToCostSummary,
   threadTokenUsageToTokenUsage,
 } from "@/core/threads/token-usage";
@@ -166,6 +172,9 @@ export default function AgentChatPage() {
     threadTokenUsage.data,
   );
   const contextUsage = selectContextUsage(threadTokenUsage.data);
+  const contextUsageBreakdown = selectContextUsageBreakdown(
+    threadTokenUsage.data,
+  );
   // A conversation shows what it ran with (FORK.md §36): its record, else the
   // model its newest run used. A custom agent's run uses the agent's model,
   // which the composer would otherwise hide behind the account preference,
@@ -175,8 +184,6 @@ export default function AgentChatPage() {
     isNewThread || isMock ? undefined : threadId,
     { enabled: !isMock },
   );
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
   useThreadWorkflowMemory({
     threadId,
     isNewThread,
@@ -202,10 +209,9 @@ export default function AgentChatPage() {
         ) {
           return false;
         }
-        setSettings("context", {
-          ...settingsRef.current.context,
-          ...workflow,
-        } as typeof settingsRef.current.context);
+        // Only the recorded fields: the rest of the context can be values the
+        // model list resolved, which are not this chat's choices.
+        setSettings("context", workflow as Partial<LocalSettings["context"]>);
         return true;
       },
       [setSettings, threadId],
@@ -269,6 +275,7 @@ export default function AgentChatPage() {
 
   const {
     thread,
+    isStreamActive,
     pendingUsageMessages,
     sendMessage,
     sendInput,
@@ -322,7 +329,16 @@ export default function AgentChatPage() {
     restInterrupts: threadMetadata.data?.interrupts,
     restInterruptsLoading: threadMetadata.isLoading,
     restInterruptsError: threadMetadata.isError,
+    restInterruptsUpdatedAt: threadMetadata.dataUpdatedAt,
   });
+
+  useMarkOpenSidebarResult(
+    isNewThread || isMock ? null : threadId,
+    threadMetadata.data,
+    !isHistoryLoading && !thread.isLoading,
+    thread.messages,
+    scheduledTaskEvents.data,
+  );
 
   const hasThreadMessages = thread.messages.length > 0;
 
@@ -366,7 +382,11 @@ export default function AgentChatPage() {
       const choice = await prepareModelControl(message.text);
       if (submissionEpochRef.current !== submissionEpoch)
         throw new Error("thread-submission-stale");
-      const modelInput = modelTaskInput(message.text, choice);
+      const modelInput = modelTaskInput(
+        message.text,
+        choice,
+        options?.additionalKwargs,
+      );
       const runContext: Record<string, unknown> = { agent_name };
       if (
         choice?.scope === "conversation" &&
@@ -380,7 +400,11 @@ export default function AgentChatPage() {
       }
       if (choice?.model_name) {
         if (choice.scope === "task") {
-          if (!modeUsesSubagents(settings.context.mode)) {
+          if (
+            !modeUsesSubagents(
+              options?.resolvedSelection?.mode ?? settings.context.mode,
+            )
+          ) {
             toast.error(
               locale.startsWith("zh")
                 ? "当前未启用子任务，请先启用 Ultra 模式。"
@@ -674,7 +698,8 @@ export default function AgentChatPage() {
                 </Tooltip>
                 {tokenUsageEnabled ? (
                   <TokenUsageIndicator
-                    threadId={isNewThread ? undefined : threadId}
+                    threadId={isNewThread || isMock ? undefined : threadId}
+                    isStreamActive={isStreamActive}
                     backendUsage={backendTokenUsage}
                     costSummary={backendCostSummary}
                     contextUsage={contextUsage}
@@ -852,7 +877,7 @@ export default function AgentChatPage() {
                     agentSkillNames={agent?.skills}
                     agentSkillsLoading={agentSkillsLoading}
                     defaultModelName={agent?.model}
-                    defaultModelLoading={agentSkillsLoading}
+                    agentReasoning={agent}
                     knowledgeScopeControl={
                       selectorVisible && knowledgeScope ? (
                         <KnowledgeScopeSelector
@@ -897,6 +922,11 @@ export default function AgentChatPage() {
                       hasPendingApproval
                     }
                     inputLocked={hasPendingApproval}
+                    contextUsageBreakdown={contextUsageBreakdown}
+                    contextUsageEnabled={tokenUsageEnabled}
+                    onContextUsageOpen={() => {
+                      void threadTokenUsage.refetch();
+                    }}
                     onContextChange={(context, options) => {
                       if (options?.automatic)
                         resolveThreadContext(threadId, context);

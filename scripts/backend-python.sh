@@ -8,8 +8,10 @@
 # `uv run python` inside backend/ has PyYAML and the deerflow package. A
 # Docker-only host (`make up`) has neither uv nor backend/.venv, and `uv run`
 # without a .venv would first install every backend dependency just to edit
-# config.yaml. So: uv when both uv and backend/.venv exist, otherwise the host
-# python3/python if it can import yaml, otherwise stop and say what to install.
+# config.yaml. So: uv when both uv and backend/.venv exist and that environment
+# can import yaml, otherwise the host python3/python if it can, otherwise stop
+# and say what to install. `--no-sync` runs the environment as it is: a sync
+# would ask the package index first, and fail where a mirror refuses the query.
 #
 # Used by scripts/config-upgrade.sh and `make sandbox-enable/disable`. Pinned by
 # backend/tests/test_backend_python_fallback.py.
@@ -32,9 +34,10 @@ case "$script" in
     *) script="$PWD/$script" ;;
 esac
 
-if command -v uv >/dev/null 2>&1 && [ -d "$REPO_ROOT/backend/.venv" ]; then
+if command -v uv >/dev/null 2>&1 && [ -d "$REPO_ROOT/backend/.venv" ] \
+    && (cd "$REPO_ROOT/backend" && uv run --no-sync python -c 'import yaml') >/dev/null 2>&1; then
     cd "$REPO_ROOT/backend"
-    exec uv run python "$script" "$@"
+    exec uv run --no-sync python "$script" "$@"
 fi
 
 # `import yaml` doubles as a liveness probe: the Windows Store python3 alias

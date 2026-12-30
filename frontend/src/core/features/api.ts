@@ -2,7 +2,13 @@ import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 
 export interface FeaturesResponse {
+  voice_input?: {
+    enabled: boolean;
+    max_audio_bytes: number;
+    max_duration_seconds: number;
+  };
   run_inputs?: boolean;
+  sidebar_run_status?: boolean;
   tool_approval?: {
     enabled: boolean;
     default_mode: "ask" | "auto" | "full";
@@ -76,11 +82,14 @@ export interface ThreadActivityFeature {
    * When false the sidebar does not poll and chats are never marked read.
    */
   available: boolean;
+  /** Optional sidebar run markers, independent of the activity feed. */
+  sidebarRunStatus: boolean;
 }
 
 /** Assumed while loading, on error, and when an older backend sends no block. */
 export const DEFAULT_THREAD_ACTIVITY_FEATURE: ThreadActivityFeature = {
   available: false,
+  sidebarRunStatus: false,
 };
 
 export interface ConversationReferencesCapability {
@@ -98,11 +107,14 @@ export interface SubagentBatchesCapability {
  * The feature hooks in `core/features` (and `useToolApprovalFeature`) read
  * this one response through `useFeaturesQuery` (`./query.ts`) and pick their
  * block with a `select*` function below, so they share one `/api/features`
- * request. `useAgentsApiEnabled` (`core/agents/hooks.ts`) still queries on its
- * own key; see docs/quality-exceptions.md.
+ * request. `useAgentsApiEnabled` (`core/agents/hooks.ts`) and
+ * `useVoiceInputCapability` still query on their own keys; see
+ * docs/quality-exceptions.md.
  */
-export async function fetchFeatures(): Promise<FeaturesResponse> {
-  const res = await fetch(`${getBackendBaseURL()}/api/features`);
+export async function fetchFeatures(
+  signal?: AbortSignal,
+): Promise<FeaturesResponse> {
+  const res = await fetch(`${getBackendBaseURL()}/api/features`, { signal });
   if (!res.ok) {
     throw new Error(`Failed to load features: ${res.statusText}`);
   }
@@ -227,8 +239,8 @@ export function selectDeviationMonitorFeature(
 export function selectThreadActivityFeature(
   features: FeaturesResponse,
 ): ThreadActivityFeature {
-  const feature = features.thread_activity;
   return {
-    available: feature?.available === true,
+    available: features.thread_activity?.available === true,
+    sidebarRunStatus: features.sidebar_run_status === true,
   };
 }

@@ -5,6 +5,7 @@ import {
   selectConversationReferencesCapability,
   selectScheduledTasksFeature,
   selectSubagentBatchesCapability,
+  selectThreadActivityFeature,
 } from "@/core/features/api";
 
 // The selectors read the parsed `/api/features` body; malformed fields arrive
@@ -88,6 +89,29 @@ describe("conversation references feature capability", () => {
     });
   });
 });
+
+it.each([
+  ["missing", undefined, false],
+  ["disabled", false, false],
+  ["malformed", "true", false],
+  ["enabled", true, true],
+] as const)(
+  "reports sidebar run status independently of thread activity: %s",
+  (_case, sidebar_run_status, enabled) => {
+    expect(
+      selectThreadActivityFeature(
+        features({
+          agents_api: { enabled: true },
+          thread_activity: { available: false },
+          sidebar_run_status,
+        }),
+      ),
+    ).toEqual({
+      available: false,
+      sidebarRunStatus: enabled,
+    });
+  },
+);
 
 describe("scheduled tasks feature", () => {
   it("reads the scheduled_tasks block", () => {

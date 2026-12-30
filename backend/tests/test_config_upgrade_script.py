@@ -12,6 +12,7 @@ Pins the config-regeneration integrity guarantees:
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 import textwrap
 from pathlib import Path
@@ -687,7 +688,7 @@ class TestSandboxCadImageMigration:
     def test_a_section_the_toggle_wrote_on_the_real_example_keeps_every_comment(self, tmp_path):
         """The installs this migration is for, as `make sandbox-enable MODE=container` left them at version 79.
 
-        The toggle writes no `allow_host_bash`, `prewarm` or output caps, keys of
+        The toggle writes no `prewarm` or output caps, keys of
         the example's local-sandbox block. Were the upgrade to add them, it would
         rewrite the whole file through `yaml.dump` and drop every comment.
         """
@@ -1172,7 +1173,13 @@ class TestModelBundleEffortMigration:
         from wizard import providers
         from wizard.writer import build_minimal_config
 
-        current = getattr(providers, bundle_name)
+        # The bundle moved to ClaudeChatModel after this migration, which leaves an
+        # installed block's client alone.
+        current = copy.deepcopy(getattr(providers, bundle_name))
+        for entry in current:
+            if entry["use"] == "deerflow.models.claude_provider:ClaudeChatModel":
+                entry["use"] = "langchain_anthropic:ChatAnthropic"
+                del entry["retry_max_attempts"]
         old = copy.deepcopy(current)
         for entry in old:
             for key in ("reasoning", "when_thinking_enabled", "when_thinking_disabled") if entry["model"].startswith("gpt-6") else ("reasoning",):
@@ -1194,9 +1201,15 @@ class TestModelBundleEffortMigration:
         """The marker blocks the example ships are exactly what the migration makes of the old ones.
 
         The old blocks are rebuilt from today's example: the inserted lines
-        dropped, the old limit and the old comments put back.
+        dropped, the old limit and the old comments put back. The Claude client
+        changed later, so both sides carry the one the blocks had then.
         """
         example = (REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8")
+        begin, end = (example.index(f"=== {edge} auto-model-config: anthropic") for edge in ("BEGIN", "END"))
+        blocks = example[begin:end].replace("use: deerflow.models.claude_provider:ClaudeChatModel", "use: langchain_anthropic:ChatAnthropic")
+        blocks, retries = re.subn(r"  #   retry_max_attempts: 1 .*\n", "", blocks)
+        assert retries == blocks.count("use: langchain_anthropic:ChatAnthropic") == 6
+        example = example[:begin] + blocks + example[end:]
         old_lines: list[str] = []
         region = None
         dropping = False
@@ -1274,8 +1287,8 @@ class TestAnExistingSandboxSection:
         """`make sandbox-enable MODE=container`, then `make sandbox-disable`, at version 79, then the upgrade.
 
         The disabled section names the example's own provider but carries only
-        `use`, `allow_host_bash` and the kept `environment:`. Were the upgrade to
-        add the example block's six other keys, it would rewrite the file
+        `use` and the kept `environment:`. Were the upgrade to
+        add the example block's other keys, it would rewrite the file
         through `yaml.dump` and drop every comment, and once stamped current it
         would be named as missing them on every launch.
         """
@@ -1288,7 +1301,7 @@ class TestAnExistingSandboxSection:
         assert toggle.toggle("enable", config, "container") == 0
         assert toggle.toggle("disable", config) == 0
         before = config.read_text(encoding="utf-8")
-        assert set(yaml.safe_load(before)["sandbox"]) == {"use", "allow_host_bash", "environment"}
+        assert set(yaml.safe_load(before)["sandbox"]) == {"use", "environment"}
         capsys.readouterr()
 
         assert config_upgrade.upgrade(config, real_example, REPO_ROOT) == 0
@@ -1311,7 +1324,7 @@ class TestAnExistingSandboxSection:
 
     def test_a_local_section_gets_no_key_of_the_example_block(self, tmp_path):
         example = tmp_path / "config.example.yaml"
-        example.write_text("config_version: 4\nsandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n  allow_host_bash: false\n", encoding="utf-8")
+        example.write_text("config_version: 4\nsandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n  prewarm: false\n", encoding="utf-8")
         config = tmp_path / "config.yaml"
         original = "config_version: 3\n# mine\nsandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n"
         config.write_text(original, encoding="utf-8")
@@ -1321,7 +1334,7 @@ class TestAnExistingSandboxSection:
         assert config.read_text(encoding="utf-8") == original.replace("config_version: 3", "config_version: 4")
 
     def test_a_config_without_a_sandbox_section_gets_the_whole_block(self):
-        example = {"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider", "allow_host_bash": False}, "models": []}
+        example = {"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider", "prewarm": False}, "models": []}
 
         assert config_upgrade.example_to_merge({"models": []}, example) is example
         for sandbox in ({"use": "deerflow.community.aio_sandbox:AioSandboxProvider"}, {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, None):

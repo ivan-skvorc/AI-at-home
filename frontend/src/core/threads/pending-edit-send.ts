@@ -1,3 +1,5 @@
+import type { WorkerReferencePayload } from "../coordination/references";
+
 /**
  * Hand-off for the message an edit has to replay in the thread it just created.
  *
@@ -13,6 +15,8 @@ const PENDING_EDIT_SEND_PREFIX = "deerflow:pending-edit-send:v1";
 
 export type PendingEditSend = {
   text: string;
+  /** The background workers the text mentions, so the replay keeps them. */
+  workerReferences?: WorkerReferencePayload[];
 };
 
 export type PendingEditSendStorage = Pick<
@@ -49,6 +53,9 @@ export function writePendingEditSend(
       JSON.stringify({
         version: PENDING_EDIT_SEND_VERSION,
         text: pending.text,
+        ...(pending.workerReferences?.length
+          ? { workerReferences: pending.workerReferences }
+          : {}),
       }),
     );
   } catch {
@@ -78,7 +85,11 @@ export function takePendingEditSend(
       return null;
     }
     storage.removeItem(key);
-    const parsed = JSON.parse(raw) as { version?: unknown; text?: unknown };
+    const parsed = JSON.parse(raw) as {
+      version?: unknown;
+      text?: unknown;
+      workerReferences?: unknown;
+    };
     if (
       parsed.version !== PENDING_EDIT_SEND_VERSION ||
       typeof parsed.text !== "string" ||
@@ -86,7 +97,15 @@ export function takePendingEditSend(
     ) {
       return null;
     }
-    return { text: parsed.text };
+    return {
+      text: parsed.text,
+      ...(Array.isArray(parsed.workerReferences)
+        ? {
+            workerReferences:
+              parsed.workerReferences as WorkerReferencePayload[],
+          }
+        : {}),
+    };
   } catch {
     return null;
   }

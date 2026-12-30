@@ -58,7 +58,7 @@
 > - 🧮 **A cost estimate that survives a restart and an edit** — interrupted runs count (they spent the tokens), and turns replaced by an edit stay in the total as a **Replaced turns** row instead of quietly vanishing. Editing a message branches the conversation into a second thread, so the total now covers **every** thread of it while the graph shows only the turns you can still see: the number stops dropping when you edit, and the chart stops losing the turns you kept.
 > - 🧭 **Cost-aware subagent routing** — a policy that sends delegated subtasks to the cheapest model that can actually do them, never one that lacks the tools, vision or context window. Off until you write a policy.
 > - 🧠 **Long-term memory off by default** — the agent no longer learns from or injects your saved memory until you opt in per browser under **Settings → Memory**. When off, the backend skips memory injection, extraction and memory tools entirely.
-> - 💡 **Follow-up suggestions off by default** — the follow-up chips cost an extra model call after every answer, so they are opt-in under **Settings → Suggestions**, where you can also pick a cheap model to generate them.
+> - 💡 **Follow-up suggestions off by default** — a suggested next message in the empty composer costs an extra model call after every answer, so it is opt-in under **Settings → Suggestions**, where you can also pick a cheap model to write it.
 > - ✏️ **Conversation renaming you can switch off** — the shipped default spends **no** model call (the title is your first message, shortened); point it at a cheap model for a real summary, or turn it off entirely. The choice is saved to your account, so **off holds everywhere**: on every device and browser, and for chats started from IM channels, schedules and workflows.
 > - 🪄 **Rename a conversation on demand, on a model you pick** — an **Auto rename** button in the chat header: pick a model, press **Run**, and the chat is named from what is actually in it now rather than from the line it opened with. Deliberation between models in an Ultra or Democracy turn is left out, so a panel is named after its conclusion rather than after the argument. One call on the model you chose, counted in the header's total.
 >
@@ -121,11 +121,11 @@ The landing-page case studies open as allowlisted, read-only showcases without r
 
 - [**LLM Space**](https://github.com/deer-flow/llm-space) - Meet our secret weapon behind DeerFlow — one desktop tool to prototype agent ideas, inspect each harness step, replay failures, and benchmark performance.
 
-## Coding Plan from ByteDance Volcengine
+## BytePlus Agent Plan
 
-- We strongly recommend using Doubao-Seed-2.0-Code, DeepSeek v3.2 and Kimi 2.5 to run DeerFlow
-- [Learn more](https://www.byteplus.com/en/activity/codingplan?utm_campaign=deer_flow&utm_content=deer_flow&utm_medium=devrel&utm_source=OWO&utm_term=deer_flow)
-- [中国大陆地区的开发者请点击这里](https://www.volcengine.com/activity/codingplan?utm_campaign=deer_flow&utm_content=deer_flow&utm_medium=devrel&utm_source=OWO&utm_term=deer_flow)
+- One key for LLMs, Seedream images/slides & Seedance 2.5 video
+- [BytePlus Agent Plan](https://www.byteplus.com/en/activity/agentplan?utm_campaign=deer_flow&utm_content=deer_flow&utm_medium=devrel&utm_source=OWO&utm_term=deer_flow)
+- [中国大陆地区请点击这里](https://www.volcengine.com/activity/codingplan?utm_campaign=deer_flow&utm_content=deer_flow&utm_medium=devrel&utm_source=OWO&utm_term=deer_flow)
 
 ## InfoQuest
 
@@ -143,7 +143,7 @@ DeerFlow has newly integrated the intelligent search and crawling toolset indepe
 
 - [Official Website](#official-website)
 - [Sister Projects](#sister-projects)
-- [Coding Plan from ByteDance Volcengine](#coding-plan-from-bytedance-volcengine)
+- [BytePlus Agent Plan](#byteplus-agent-plan)
 - [InfoQuest](#infoquest)
 - [Table of Contents](#table-of-contents)
 - [One-Line Agent Setup](#one-line-agent-setup)
@@ -260,6 +260,7 @@ Open http://localhost:2026.
 
 - All configuration options, providers and manual setup: the [Configuration](docs/guide/configuration.md) guide; this fork's additions are under [Configuration](#configuration) below
 - Docker, local development, upgrades, sizing and startup modes: the [Running the Application](docs/guide/deployment.md) guide; this fork's changes are under [Running the Application](#running-the-application) below
+- Upgrading a custom Redis checkpoint cache prefix: [Redis checkpoint history cache upgrade](docs/guide/deployment.md#redis-checkpoint-history-cache-upgrade)
 - Running on a server or exposing it beyond localhost: read the [Security Notice](#️-security-notice) first
 
 ### Configuration
@@ -268,7 +269,7 @@ Upstream's configuration reference (the `make setup` wizard and manual `config.y
 
 Pick **Anthropic** or **OpenRouter** and the wizard enables a whole set of latest models from that one key — Anthropic writes Fable 5.2 / Opus 5.6 / Opus 5.5 / Sonnet 5.6 / Sonnet 5.5 / Haiku 5.5, and OpenRouter writes Claude Fable 5.2 and Opus 5.6, GPT-6.3 Astra and GPT-6.2 Sol, plus the xAI / Google flagships and a spread of alternatives (Meta's Muse Ember, MiniMax, Mistral, DeepSeek, Kimi, GLM, Qwen). If you configure by hand instead (`make config`), the same ready-to-uncomment blocks are at the top of `config.example.yaml` under `models:` — uncomment the one matching your key.
 
-**Tools out of the box**: the defaults are chosen so the agent has its full toolset from the first launch — web search (SearXNG, key-less), web fetch (Camoufox local browser, key-less), image search, file read/write tools, and bash. When Docker (or Apple Container) is installed, both `make setup` and `make config` default to the **container sandbox** with bash enabled, so git/clone and program runs work immediately; without a container runtime the local sandbox is used and host bash stays off (a security default — enable the container sandbox later with `make sandbox-enable MODE=container`). If an older `config.yaml` is missing default tools (for example the agent reports it has no web_search/web_fetch/bash), `make config-upgrade` backfills the missing entries without touching your existing ones, and `make doctor` names exactly which tools are absent.
+**Tools out of the box**: the defaults are chosen so the agent has its full toolset from the first launch — web search (SearXNG, key-less), web fetch (Camoufox local browser, key-less), image search, file read/write tools, and bash. When Docker (or Apple Container) is installed, both `make setup` and `make config` default to the **container sandbox** with bash enabled, so git/clone and program runs work immediately; without a container runtime the local sandbox is used, which serves the file tools only and has no shell (an old `sandbox.allow_host_bash: true` is ignored with a warning — enable the container sandbox later with `make sandbox-enable MODE=container`). If an older `config.yaml` is missing default tools (for example the agent reports it has no web_search/web_fetch/bash), `make config-upgrade` backfills the missing entries without touching your existing ones, and `make doctor` names exactly which tools are absent.
 
 #### Config validation (loud, not silent)
 
@@ -343,7 +344,7 @@ Then restart the app. For a private repo, set `GITHUB_TOKEN` in `.env` (scoped t
 - `devices: [/dev/kvm]` — forward the host's KVM device so a virtual machine inside the sandbox is hardware-accelerated. Off by default; `/dev/kvm` is the only value accepted, anything else fails config validation, and the container is never run `--privileged`. Read the next paragraphs before setting it.
 - `image` — a custom sandbox image, built `FROM` the pinned tag, for system packages the agent cannot install at run time (QEMU, for one). Switching to container mode from another mode, `make sandbox-enable MODE=container` writes a fresh sandbox section, so set `devices:` and a custom `image:` again afterwards; when the section is already in container mode it changes only the `image:` line (to the default, or to the stock tag with `IMAGE=stock`), so `devices:` and your other keys stay and only a custom `image:` has to be set again. The default is the one image this repository ships, the CAD image for the [CAD design page](#cad-design-page): the pinned tag plus the CAD tools, which every start builds and keeps current in the background (where Apple Container runs the sandboxes, on a Mac in the open network mode, the default is the stock tag).
 
-The bundled **`repo-runner` skill** walks the agent through the whole loop (clone → detect toolchain → install in an isolated venv → run/debug → report the exact commands). Invoke it with `/repo-runner <github-url and what to do>`. It checks `id -u` first and carries on as an unprivileged user, skipping `apt-get` and `sudo`; it stops only when the sandbox has host bash disabled.
+The bundled **`repo-runner` skill** walks the agent through the whole loop (clone → detect toolchain → install in an isolated venv → run/debug → report the exact commands). Invoke it with `/repo-runner <github-url and what to do>`. It checks `id -u` first and carries on as an unprivileged user, skipping `apt-get` and `sudo`; it stops only when there is no container sandbox to run commands in.
 
 **Running a virtual machine in the sandbox.** When a project needs a VM (an OS image to boot, a kernel module to test), the skill's *When the project needs a virtual machine* section gives the agent a recipe: probe what the container has, start a headless QEMU guest in the background from files kept under `/mnt/user-data/workspace/vm/`, seed it with cloud-init, reach it over SSH on `127.0.0.1:2222`, and check at the start of each later turn whether it is still running. Three things decide whether that works for you:
 
@@ -498,8 +499,8 @@ This fork adds the containerized sandbox below.
 #### Containerized sandbox & private GitHub repos
 
 **Why:** the default `LocalSandboxProvider` runs file tools against the host
-filesystem and keeps host `bash` disabled (`sandbox.allow_host_bash: false`)
-because the host is not an isolation boundary. The containerized **AIO
+filesystem and has no `bash`, because the host is not an isolation boundary;
+`sandbox.allow_host_bash` no longer turns one on. The containerized **AIO
 sandbox** gives the agent a full shell, per conversation, inside an isolated
 Docker (or Apple Container) container instead — enable it when you want the
 agent to run real commands, e.g. cloning and working on a GitHub repo. The
@@ -574,20 +575,28 @@ version; the [Table of Contents](#table-of-contents) lists them.
 | Topic | Guide |
 | --- | --- |
 | Models, providers, `config.yaml`, environment variables | [Configuration](docs/guide/configuration.md) |
+| DeepSeek web search, thinking mode and citation excerpts | [DeepSeek Web Search](backend/docs/CONFIGURATION.md#deepseek-web-search) |
+| DDG web search source filters | [DuckDuckGo source filters](backend/docs/CONFIGURATION.md#duckduckgo-source-filters) |
 | Docker, local development, upgrades, production deployment | [Running the Application](docs/guide/deployment.md) |
-| Sandbox modes, file system, uploads and outputs | [Sandbox](docs/guide/sandbox.md) |
+| Workspace file tools, isolated shell providers, uploads and outputs | [Sandbox](docs/guide/sandbox.md) |
+| boxd machines, bounded output copies and cleanup retries | [boxd sandbox provider](backend/packages/harness/deerflow/community/boxd_sandbox/README.md) |
+| BytePlus veFaaS cloud sandboxes, SigV4 control plane and optional TOS mounts | [veFaaS sandbox provider](backend/packages/harness/deerflow/community/vefaas_sandbox/README.md) |
 | Skills, built-in tools, script workflows, Claude Code integration | [Skills & Tools](docs/guide/skills-and-tools.md) |
 | Edit gates, verify-before-finish, the skill learning loop, bundled coding skills, subagent kinds, git and PRs | [Coding Agent](docs/guide/coding-agent.md) |
-| MCP servers | [MCP Server](docs/guide/mcp.md) |
-| Sub-agents and task delegation | [Sub-Agents](docs/guide/subagents.md), [Tool restrictions](docs/guide/subagents.md#tool-restrictions) |
+| MCP servers and model-specific image handling | [MCP Server](docs/guide/mcp.md), [Image results](backend/docs/MCP_SERVER.md#image-results-and-model-capabilities) |
+| Sub-agents, task delegation and optional SQLite checkpoint history | [Sub-Agents](docs/guide/subagents.md), [Inspect one thread's child history](docs/guide/subagents.md#inspect-one-threads-child-history), [Tool restrictions](docs/guide/subagents.md#tool-restrictions), [Batch recovery and outcome diagnostics](backend/docs/BATCH_CONTINUATION.md#conservative-recovery-opt-in) |
+| Published extensions and installation | [Extension directory](examples/README.md#published-extensions) |
+| Agent teams, SQLite/PostgreSQL persistence and shutdown behavior | [Agent teams extension](https://github.com/deer-flow/deerflow-extension-agent-teams#readme) |
 | Long-term memory | [Long-Term Memory](docs/guide/memory.md) |
-| Session goals, context compaction, task notes, evidence-based decisions | [Context, Goals and Agent Decisions](docs/guide/context.md) |
+| OpenViking memory backend and OpenViking SuperAgent runtime | [OpenViking Integration](docs/OPENVIKING.md) |
+| Session goals, context compaction, todo counters, task notes, evidence-based decisions | [Context, Goals and Agent Decisions](docs/guide/context.md) |
 | The deviation monitor: turning it on per chat, cadence, what a stop looks like | [Deviation Monitor](docs/guide/deviation-monitor.md) |
 | Private knowledge retrieval (RAGFlow) | [Private Knowledge Retrieval](docs/guide/knowledge-retrieval.md) |
 | Agentic browser control | [Agentic Browser Control](docs/guide/browser-control.md) |
 | Projects, instructions, document shelf | [Projects](docs/guide/projects.md) |
 | Scheduled tasks | [Scheduled Tasks](docs/guide/scheduled-tasks.md) |
 | Feishu, Slack, Telegram, Discord, DingTalk and other IM channels | [IM Channels](docs/guide/im-channels.md) |
+| GitHub webhooks and tool setup | [GitHub Event-Driven Agents](backend/docs/GITHUB_AGENTS.md) |
 | File attachments, downloads, Office previews and the CAD model preview | [File Previews](docs/guide/file-previews.md) |
 | The CAD design page: the CAD container and image, version folders, what the checks mean, the model per design, the detailed log and the Library export for fine-tuning, limits | [CAD Design Page](docs/guide/cad-design.md) |
 | Token usage dashboard, workspace, chat archive | [Workspace UI](docs/guide/workspace.md) |
@@ -2092,7 +2101,7 @@ The refresh takes a few minutes, so the button starts it and the page polls: eac
 - [Install.md](Install.md) - Setup instructions written for coding agents
 - [Configuration Reference](backend/docs/CONFIGURATION.md) - Every `config.yaml` option
 - [Backend Architecture](backend/README.md) - Backend architecture and API reference
-- [Conversation Sharing](docs/guide/sharing.md) - Expiring read-only snapshots, artifact previews and workspace copies
+- [Conversation Sharing](docs/guide/sharing.md) - Expiring snapshots, file links and previews, and workspace copies
 - [Architecture Overview](docs/ARCHITECTURE.md) - How the services fit together
 - [Contributing Guide](CONTRIBUTING.md) - Development environment, workflow and tests
 - [The Change Cycle](change_cycle.md) - The procedure every change follows, at three levels: map the change to features, test them, PR, merge
@@ -2102,6 +2111,8 @@ The refresh takes a few minutes, so the button starts it and the page polls: eac
 ## ⚠️ Security Notice
 
 DeerFlow can execute commands and read and write files. It is designed to run in a local trusted environment, and a Gateway admin account is equivalent to code execution on the host. Before you deploy it on a server or expose it to a network, read the full [Security Notice](docs/guide/security.md) and [SECURITY.md](SECURITY.md).
+
+Runtime tool approval is disabled by default. The Gateway warns at startup when it is disabled. See [Skills & Tools](docs/guide/skills-and-tools.md) for configuration.
 
 ### Improper Deployment May Introduce Security Risks
 

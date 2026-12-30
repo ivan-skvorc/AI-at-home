@@ -142,7 +142,7 @@ with its own tools. All of them run on the lead's model unless you set one
 | `coder` | File tools and `bash` | One bounded change that owns its files and runs its tests |
 
 `reviewer` and `coder` need `bash` to run anything. On a sandbox without a
-shell (the stock local sandbox, where host bash is off) they still run with
+shell (the stock local sandbox, which serves the file tools only) they still run with
 their other tools, the agent's list of kinds says "No shell in this run", and
 `coder` reports its change as unverified. Turn on the container sandbox
 (`make sandbox-enable MODE=container`) for them to run tests.

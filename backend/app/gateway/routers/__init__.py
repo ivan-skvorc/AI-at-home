@@ -14,6 +14,7 @@ from . import (
     thread_runs,
     threads,
     uploads,
+    voice_input,
 )
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "browser",
     "chat_organize",
     "input_polish",
+    "voice_input",
     "mcp",
     "models",
     "scheduled_tasks",

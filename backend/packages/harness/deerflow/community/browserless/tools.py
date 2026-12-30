@@ -24,7 +24,7 @@ from deerflow.utils.atomic_write import publish_bytes_atomically as _publish_byt
 from deerflow.utils.output_names import output_name_candidates
 from deerflow.utils.readability import ReadabilityExtractor
 
-from .browserless_client import BrowserlessClient, BrowserlessFetchResult, BrowserlessScreenshotResult
+from .browserless_client import BrowserlessClient, BrowserlessFetchResult, BrowserlessHTTPFailure, BrowserlessScreenshotResult
 
 logger = logging.getLogger(__name__)
 
@@ -203,8 +203,15 @@ def _thread_outputs_path(runtime: Runtime) -> Path | str:
     return Path(outputs_path)
 
 
+def _failure_artifact(content: str) -> dict | None:
+    if isinstance(content, BrowserlessHTTPFailure) and 400 <= content.status_code <= 599:
+        return {"deerflow_http_response": {"status_code": content.status_code}}
+    return None
+
+
 def _tool_message(content: str, tool_call_id: str) -> Command:
-    return Command(update={"messages": [ToolMessage(content, tool_call_id=tool_call_id)]})
+    message = ToolMessage(str(content), tool_call_id=tool_call_id, artifact=_failure_artifact(content))
+    return Command(update={"messages": [message]})
 
 
 def _reserve_output_name(outputs_path: Path, name: str) -> bool:
@@ -290,6 +297,7 @@ async def web_fetch_tool(url: str) -> tuple[str, dict | None]:
     Args:
         url: The URL to fetch the contents of.
     """
+    client: BrowserlessClient | None = None
     try:
         # Config resolution stats and hashes the config files; keep it off the event loop.
         cfg = await asyncio.to_thread(_get_tool_config, "web_fetch") or {}
@@ -331,7 +339,7 @@ async def web_fetch_tool(url: str) -> tuple[str, dict | None]:
         )
 
         if isinstance(result, str):
-            return result, None
+            return str(result), _failure_artifact(result)
 
         article = await asyncio.to_thread(_readability_extractor.extract_article, result.html, url=url)
         # Preserve target HTTP evidence outside page prose. Direct string callers
@@ -342,8 +350,9 @@ async def web_fetch_tool(url: str) -> tuple[str, dict | None]:
         return f"{article.to_markdown()[:4096]}{_target_status_warning(result)}", artifact
 
     except Exception as e:
-        logger.error(f"Error in web_fetch_tool: {e}")
-        return f"Error: {str(e)}", None
+        detail = client.redact(e) if client is not None else str(e)
+        logger.error("Error in web_fetch_tool: %s", detail)
+        return f"Error: {detail}", None
 
 
 @tool("web_capture", parse_docstring=True)
@@ -371,6 +380,7 @@ async def web_capture_tool(
         viewport_width: Optional viewport width in pixels.
         viewport_height: Optional viewport height in pixels.
     """
+    client: BrowserlessClient | None = None
     try:
         # Config resolution stats and hashes the config files; keep it off the event loop.
         cfg = await asyncio.to_thread(_get_tool_config, "web_capture") or {}
@@ -426,5 +436,6 @@ async def web_capture_tool(
         )
 
     except Exception as e:
-        logger.error(f"Error in web_capture_tool: {e}")
-        return _tool_message(f"Error: {str(e)}", tool_call_id)
+        detail = client.redact(e) if client is not None else str(e)
+        logger.error("Error in web_capture_tool: %s", detail)
+        return _tool_message(f"Error: {detail}", tool_call_id)

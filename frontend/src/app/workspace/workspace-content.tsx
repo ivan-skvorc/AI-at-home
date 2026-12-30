@@ -13,9 +13,14 @@ import { GatewayOfflineBanner } from "@/components/workspace/gateway-offline-ban
 import { ModelLoadErrorBanner } from "@/components/workspace/model-load-error-banner";
 import { SettingsDialogHost } from "@/components/workspace/settings";
 import { AutoTitlePreferenceSync } from "@/components/workspace/settings/auto-title-preference-sync";
+import { WorkspaceSidebarScheduleProvider } from "@/components/workspace/sidebar-schedule-status";
 import { WorkspaceSettingsDeepLink } from "@/components/workspace/workspace-settings-deep-link";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
 import { ExtensionPageBootstrap } from "@/core/extensions/hooks";
+import {
+  NAV_LAYOUT_COOKIE,
+  parseNavLayoutCookie,
+} from "@/core/settings/nav-layout";
 import { UserPreferencesBoundary } from "@/core/settings/user-preferences-boundary";
 import { LiveChatSlotsProvider } from "@/core/threads/live-chat-slots-context";
 import { ReadAloudConfigProvider } from "@/core/voice-input/read-aloud-context";
@@ -39,26 +44,37 @@ export async function WorkspaceContent({
   const initialSidebarOpen = parseSidebarOpenCookie(
     cookieStore.get("sidebar_state")?.value,
   );
+  // The nav order is a client preference, but the cookie mirror lets the
+  // first paint use it instead of the shipped order.
+  const initialNavLayout = parseNavLayoutCookie(
+    cookieStore.get(NAV_LAYOUT_COOKIE)?.value,
+  );
 
   return (
     <QueryClientProvider>
       <UserPreferencesBoundary>
         <ExtensionPageBootstrap />
         <SidebarProvider className="h-screen" defaultOpen={initialSidebarOpen}>
-          <LiveChatSlotsProvider>
-            <ReadAloudConfigProvider>
-              <WorkspaceSidebar />
-              <SidebarInset className="min-w-0">
-                <GatewayOfflineBanner gatewayUnavailable={gatewayUnavailable} />
-                <ModelLoadErrorBanner gatewayUnavailable={gatewayUnavailable} />
-                {/* Persistent keep-alive host for chat tabs. Mounted above the
-                route so navigating between chats never remounts them; hidden
-                (but still mounted) on non-chat workspace routes. */}
-                <KeepAliveChatViewport />
-                {children}
-              </SidebarInset>
-            </ReadAloudConfigProvider>
-          </LiveChatSlotsProvider>
+          <WorkspaceSidebarScheduleProvider>
+            <LiveChatSlotsProvider>
+              <ReadAloudConfigProvider>
+                <WorkspaceSidebar initialNavLayout={initialNavLayout} />
+                <SidebarInset className="min-w-0">
+                  <GatewayOfflineBanner
+                    gatewayUnavailable={gatewayUnavailable}
+                  />
+                  <ModelLoadErrorBanner
+                    gatewayUnavailable={gatewayUnavailable}
+                  />
+                  {/* Persistent keep-alive host for chat tabs. Mounted above the
+                  route so navigating between chats never remounts them; hidden
+                  (but still mounted) on non-chat workspace routes. */}
+                  <KeepAliveChatViewport />
+                  {children}
+                </SidebarInset>
+              </ReadAloudConfigProvider>
+            </LiveChatSlotsProvider>
+          </WorkspaceSidebarScheduleProvider>
         </SidebarProvider>
         <CommandPalette />
         {/* Above every route, so each delete path (sidebar, chats page,

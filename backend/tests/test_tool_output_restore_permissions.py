@@ -2,6 +2,7 @@
 
 import json
 import os
+import stat
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -12,9 +13,9 @@ from deerflow.agents.middlewares import tool_output_budget_middleware as mw
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits are not available on Windows")
-@pytest.mark.parametrize("mask", [0o022, 0o002, 0o077], ids=["other-readable", "group-writable", "private"])
+@pytest.mark.parametrize("mask", [0o000, 0o022, 0o002, 0o077], ids=["unmasked", "default", "group-shared", "private"])
 @pytest.mark.parametrize("hook", ["sync", "async"])
-def test_blob_restore_respects_gateway_umask(tmp_path, mask, hook):
+def test_blob_restore_keeps_outputs_owner_only(tmp_path, mask, hook):
     # umask is process-global: isolate changes from middleware worker threads.
     script = """
 import asyncio
@@ -70,7 +71,7 @@ for scenario in ("missing", "mismatched"):
 print(json.dumps({"modes": modes}))
 """
     completed = subprocess.run([sys.executable, "-c", script, str(tmp_path), str(mask), hook], capture_output=True, text=True, timeout=30, check=True)
-    assert json.loads(completed.stdout)["modes"] == [0o666 & ~mask] * 3
+    assert json.loads(completed.stdout)["modes"] == [0o600] * 3
 
 
 def test_restore_creation_collision_preserves_other_writers_temp(tmp_path, monkeypatch):
@@ -92,7 +93,7 @@ def test_restore_failure_preserves_published_output_and_cleans_owned_temp(tmp_pa
     destination = tmp_path / "output.txt"
     destination.write_bytes(b"previous complete output")
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise OSError("storage unavailable")
 
     monkeypatch.setattr(mw.os, operation, fail)
@@ -101,3 +102,54 @@ def test_restore_failure_preserves_published_output_and_cleans_owned_temp(tmp_pa
 
     assert destination.read_bytes() == b"previous complete output"
     assert list(tmp_path.iterdir()) == [destination]
+
+
+# Fork: the Docker stack's Gateway writes as root and the AIO sandbox reads as uid 1000.
+_MOUNTED_CONTAINER = SimpleNamespace(uses_thread_data_mounts=True, needs_upload_permission_adjustment=True)
+_LOCAL = SimpleNamespace(uses_thread_data_mounts=True, needs_upload_permission_adjustment=False)
+_REMOTE = SimpleNamespace(uses_thread_data_mounts=False, needs_upload_permission_adjustment=True)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits are not available on Windows")
+@pytest.mark.parametrize(
+    ("provider", "bound", "mode"),
+    [
+        (_MOUNTED_CONTAINER, None, 0o644),
+        # Saved before the first sandbox tool constructs the bound provider.
+        (None, "aio", 0o644),
+        (_LOCAL, "aio", 0o600),
+        (_REMOTE, None, 0o600),
+        (None, "local", 0o600),
+        (None, None, 0o600),
+    ],
+    ids=["mounted-container", "bound-not-started", "local", "remote", "bound-local", "no-sandbox"],
+)
+def test_a_mounted_sandbox_can_read_saved_and_restored_output(tmp_path, monkeypatch, provider, bound, mode):
+    monkeypatch.setattr(mw, "get_initialized_sandbox_provider", lambda: provider)
+    monkeypatch.setattr(mw, "get_active_sandbox_binding", lambda: SimpleNamespace(provider_id=bound) if bound else None)
+
+    virtual_path = mw._externalize("full output", tool_name="web_search", tool_call_id="c1", outputs_path=str(tmp_path), storage_subdir="sub")
+    restored = tmp_path / "sub" / "restored.txt"
+    assert mw._write_restored_output(str(restored), b"full output") is True
+
+    saved = tmp_path / "sub" / virtual_path.rsplit("/", 1)[1]
+    assert [stat.S_IMODE(path.stat().st_mode) for path in (saved, restored)] == [mode, mode]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits are not available on Windows")
+def test_the_sandbox_read_bits_do_not_reach_a_planted_link(tmp_path, monkeypatch):
+    monkeypatch.setattr(mw, "get_initialized_sandbox_provider", lambda: _MOUNTED_CONTAINER)
+    secret = tmp_path / "gateway-secret"
+    secret.write_text("secret")
+    secret.chmod(0o600)
+    storage = tmp_path / "outputs" / "sub"
+    storage.mkdir(parents=True)
+    destination = storage / "output.txt"
+    destination.symlink_to(secret)
+
+    assert mw._write_restored_output(str(destination), b"restored") is True
+
+    assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+    assert secret.read_text() == "secret"
+    assert not destination.is_symlink()
+    assert stat.S_IMODE(destination.stat().st_mode) == 0o644

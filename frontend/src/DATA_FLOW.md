@@ -6,7 +6,7 @@ material for `core/threads/` and `core/messages/`, not optional reading.
 
 ### Data Flow
 
-1. Optional composer helpers such as `core/input-polish` can rewrite the local draft before submission, and `core/voice-input` can transcribe browser microphone input into that same local draft; confirmed user input then flows to thread hooks (`core/threads/hooks.ts`) → LangGraph SDK streaming. Voice transcript joining separates every adjacent pair of trimmed word segments, preserves CJK joins and provider whitespace, and attaches leading punctuation/percent signs while retaining spaces after sentence punctuation. Regression cases live in `tests/unit/core/voice-input/speech-recognition.test.ts`.
+1. Optional composer helpers such as `core/input-polish` can rewrite the local draft before submission, and `core/voice-input` can dictate into that same local draft (`useTieredVoiceInput`: on this device, then through the Gateway, then the browser's cloud service only where the operator allows it; FORK.md §24); confirmed user input then flows to thread hooks (`core/threads/hooks.ts`) → LangGraph SDK streaming. Voice transcript joining separates every adjacent pair of trimmed word segments, preserves CJK joins and provider whitespace, and attaches leading punctuation/percent signs while retaining spaces after sentence punctuation. Regression cases live in `tests/unit/core/voice-input/speech-recognition.test.ts`.
 2. Stream events update thread state (messages, artifacts, todos, goal). The main thread stream uses the LangGraph SDK's `throttle: true` mode so updates received in the same macrotask coalesce before React is notified; do not replace it with a numeric delay without validating the SDK's trailing-debounce behavior on a continuous stream.
    File-tool artifact auto-open work must run in an effect with timer cleanup; never schedule timers while rendering streamed `write_file` or `str_replace` updates.
    `ThreadState.artifacts` remains the authoritative artifact list. The artifacts provider persists only thread-scoped panel UI state (`open`, selected path, and a refresh bootstrap cache) in session storage; an initial empty stream value must not overwrite that restored state before history finishes loading.
@@ -54,10 +54,14 @@ material for `core/threads/` and `core/messages/`, not optional reading.
    fallback thread override that masks a later server preference — or the
    workflow the conversation recorded on another device (FORK.md §36), which
    `applyWorkflow` adopts only while the chat has no override. That holds in
-   passwordless mode too, where no account sync is active: it refreshes only
-   keys the conversation already overrides and merges the rest into the
-   in-memory base, never the chat's own overrides (an offline switch there
-   would otherwise reach every chat). The fork's
+   passwordless mode too, where no account sync is active: what the model list
+   resolved lands in that chat's own in-memory layer, over its choices and the
+   account preference, because several chats stay mounted at once and each
+   resolves against its own model. It also reaches the in-memory base the
+   workspace shows, never the chat's own overrides (an offline switch there
+   would otherwise reach every chat). A choice the user makes drops the
+   resolved value of the same key. One stored key goes: a model override the
+   list no longer has. The fork's
    `democracy` mode must stay in both preference schemas (`preferences-sync.ts`
    and the Gateway's `Preferences` model): a narrowed union drops it silently on
    the way out and 422s on the way in. Pinned by
@@ -172,7 +176,7 @@ While the current turn is still loading, a content-only AI message after the lat
 The same rule applies after an earlier tool call: a later content-only AI message remains visible after the current last tool-call step while streaming, because that message may itself gain another tool call before the turn settles.
 Because the same message is rendered by two different components over its lifetime, reasoning must sit above the answer text in both. `MessageListItem` paints the settled bubble's `<Reasoning>` disclosure above its content, so `MessageGroup` puts the trailing reasoning disclosure above the assistant text that follows it and `convertToSteps` emits a message's reasoning step before its content step — otherwise the two swap places the instant the turn settles (#4576). Assistant text emitted _before_ that reasoning keeps its earlier position; only the answer the reasoning produced moves below it.
 
-Editing a user message forks the conversation instead of rewriting it. `core/messages/utils.ts::getHumanTurnEditPoints()` gives every visible user message its turn ordinal plus the terminal assistant message of the _previous_ turn — the point an edited version branches from (the first turn branches from the start of the conversation, so it is always editable). `components/workspace/chats/use-edit-versions.ts` then drives `core/threads/hooks.ts::useCreateEditVersion()`, which branches through `POST /api/threads/{id}/branches` (or `POST /api/threads` for the first turn), stamps the new thread as a hidden version, registers it in the root's `deerflow_edit_version_groups`, and parks the edited text in session storage for `usePendingEditSend()` to replay once the version thread mounts. The model and its invariants live in `core/threads/edit-versions.ts`; the `‹ n/m ›` control is `components/workspace/messages/message-version-switcher.tsx`. The older latest-turn-only in-place path (`editAndRegenerateMessage()` → `POST /api/threads/{id}/runs/edit-regenerate/prepare`) is still exported by `useThreadStream` and still backed by the Gateway, but no surface wires it any more.
+Editing a user message forks the conversation instead of rewriting it. `core/messages/utils.ts::getHumanTurnEditPoints()` gives every visible user message its turn ordinal plus the terminal assistant message of the _previous_ turn — the point an edited version branches from (the first turn branches from the start of the conversation, so it is always editable). `components/workspace/chats/use-edit-versions.ts` then drives `core/threads/hooks.ts::useCreateEditVersion()`, which branches through `POST /api/threads/{id}/branches` (or `POST /api/threads` for the first turn), stamps the new thread as a hidden version, registers it in the root's `deerflow_edit_version_groups`, and parks the edited text, with the background workers it still mentions, in session storage for `usePendingEditSend()` to replay once the version thread mounts. The model and its invariants live in `core/threads/edit-versions.ts`; the `‹ n/m ›` control is `components/workspace/messages/message-version-switcher.tsx`. The older latest-turn-only in-place path (`editAndRegenerateMessage()` → `POST /api/threads/{id}/runs/edit-regenerate/prepare`) is still exported by `useThreadStream` and still backed by the Gateway, but no surface wires it any more.
 
 `MessageGroup` builds its tool-result and browser-preview lookups once per processing group before converting messages to steps. The lookup preserves the first non-empty result and first screenshot-bearing browser view for each tool-call ID, matching the streamed-message display semantics without repeatedly scanning the full group for every tool call.
 

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 from urllib.parse import urlparse
 
-from deerflow.config.deployment_config import gateway_worker_count
+from deerflow.config.deployment_config import gateway_worker_count_and_env
 
 from .egress import BrowserEgressProxy, EgressResolver
 
@@ -153,9 +153,9 @@ def browser_multi_worker_error(workers: int | None = None, env_name: str | None 
     environment, which is the same source the count came from.
     """
     if workers is None:
-        workers, env_name = gateway_worker_count()
+        workers, env_name = gateway_worker_count_and_env()
     elif env_name is None:
-        env_name = gateway_worker_count()[1]
+        env_name = gateway_worker_count_and_env()[1]
     if workers <= 1:
         return None
     return f"{env_name}={workers} cannot enable agentic browser tools: browser sessions are process-local and uvicorn does not provide thread affinity. Set {env_name}=1 or disable the browser_navigate tool."

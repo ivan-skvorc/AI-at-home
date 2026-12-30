@@ -7,15 +7,11 @@ import {
 } from "../models/reasoning";
 import type { Model } from "../models/types";
 import {
-  applyThreadContextOverride,
   getLocalSettings,
   type LocalSettings,
   type ThreadContextOverride,
 } from "../settings/local";
-import {
-  getBaseSettingsSnapshot,
-  getThreadContextSnapshot,
-} from "../settings/store";
+import { getThreadSettingsSnapshot } from "../settings/store";
 import { deriveModeContext } from "../threads/run-context";
 import { isWorkflowScriptMode } from "../threads/ultracode";
 
@@ -123,10 +119,7 @@ export function composerSeed(
 
 /** The scope's context as `useThreadSettings(scope)` reads it: account defaults under the page's own choices. */
 export function scopedComposerContext(scope: string): ComposerContext {
-  return applyThreadContextOverride(
-    getBaseSettingsSnapshot(),
-    getThreadContextSnapshot(scope),
-  ).context;
+  return getThreadSettingsSnapshot(scope).context;
 }
 
 /**

@@ -13,41 +13,52 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import logging
 import re
 import uuid
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NamedTuple
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from langchain_core.messages import BaseMessage
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 from starlette.background import BackgroundTask
 
 from app.gateway.artifact_archive import ArtifactArchiveError, ArtifactArchiveResult, build_artifact_archive
 from app.gateway.authz import require_cancel_permission_if, require_permission
 from app.gateway.checkpoint_lineage import (
     CheckpointLineageError,
+    CheckpointLineageTimeoutError,
     CheckpointParentMissingError,
     checkpoint_configurable,
     checkpoint_messages,
-    find_checkpoint_before_message,
     find_checkpoint_before_message_chronologically,
+    find_replay_checkpoint_before_message,
     history_parent_index,
     is_duration_only_checkpoint,
     parent_from_history_index,
+    replay_lineage_timeout_http_error,
     resolve_history_versions,
     resolve_stamp_candidate_versions,
 )
+from app.gateway.checkpoint_mode_errors import (
+    CHECKPOINT_MODE_ERRORS as _CHECKPOINT_MODE_ERRORS,
+)
+from app.gateway.checkpoint_mode_errors import (
+    checkpoint_mode_http_error as _checkpoint_mode_http_error,
+)
 from app.gateway.context_usage import build_context_usage
 from app.gateway.conversation_reader import (
-    default_history_hidden_run_ids as _default_history_hidden_run_ids,
+    _is_thread_history_hidden_message_row,
+    read_visible_message_page,
 )
 from app.gateway.conversation_reader import (
-    read_visible_message_page,
+    default_history_hidden_run_ids as _default_history_hidden_run_ids,
 )
 from app.gateway.conversation_reader import (
     scan_visible_thread_messages as _scan_visible_thread_messages,
@@ -55,38 +66,48 @@ from app.gateway.conversation_reader import (
 from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
 from app.gateway.edit_version_family import EditVersionFamily, resolve_edit_version_family
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
+from app.gateway.mention_edits import ends_mention_label, iter_mention_starts
 from app.gateway.pagination import trim_run_message_page
 from app.gateway.pricing import build_pricing_map, lookup_pricing, pricing_currency, resolve_run_pricing, token_cost
-from app.gateway.run_inputs import RunInputRequest, change_run_input, list_thread_inputs, submit_run_input
+from app.gateway.run_inputs import RunInputRequest, change_run_input, list_thread_inputs, submit_http_run_input
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.services import (
-    abuild_checkpoint_state_accessor,
+    RUN_FAILED_FALLBACK_MESSAGE,
+    STEP_LIMIT_FALLBACK_MESSAGE,
+    _refresh_store_backed_run,
     build_thread_checkpoint_state_accessor,
+    format_step_limit_fallback_message,
+    read_wait_run_result,
     serialize_wait_run_status,
     sse_consumer,
     start_run,
+    start_run_reporting_reuse,
     wait_for_run_completion,
 )
 from app.gateway.spend_budget import resolve_run_spend_budget
 from app.gateway.sse_headers import sse_response_headers
 from app.gateway.tool_approvals import ApprovalResponseBody, answer_approval, list_approvals, revoke_approval_grants
 from app.gateway.utils import sanitize_log_param
-from deerflow.agents.human_input import read_human_input_response
+from app.gateway.worker_reference_edits import AmbiguousWorkerMentions, EditWorkerReference, resolve_edit_worker_references, worker_mention_spans
+from deerflow.agents.human_input import extract_unanswered_human_input_request, read_human_input_response
 from deerflow.agents.middlewares.dynamic_context_middleware import strip_injected_user_message_id_suffix
 from deerflow.authz.sandbox_authz import safe_app_config_async
 from deerflow.config import get_app_config
 from deerflow.config.paths import get_paths, make_safe_user_id
-from deerflow.constants import DELIVERY_PRESENTATION_TOOL_NAMES
-from deerflow.runtime import CancelOutcome, ConflictError, RunRecord, RunStatus, ThreadOperationKind, serialize_channel_values_for_api
+from deerflow.constants import DELIVERY_PRESENTATION_TOOL_NAMES, MAX_EVENT_SEQ
+from deerflow.coordination_references import MAX_WORKER_REFERENCES
+from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_KEY
+from deerflow.runtime import CancelOutcome, ConflictError, RunManager, RunRecord, RunStatus, ThreadOperationKind
 from deerflow.runtime.aux_usage import aget_thread_aux_usage
 from deerflow.runtime.goal import is_active_goal
 from deerflow.runtime.run_origin import DEERFLOW_PARENT_THREAD_KEY
+from deerflow.runtime.runs import RollbackRejection
 from deerflow.runtime.runs.store.base import format_run_cursor_created_at, normalize_run_created_at_iso
 from deerflow.runtime.secret_context import redact_config_secrets, redact_metadata_secrets
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.sandbox.exceptions import SandboxAuthorizationError
 from deerflow.utils.llm_text import strip_leading_think_blocks
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text, message_to_text
+from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, UNTRUSTED_INPUT_KEY, get_original_user_content_text, message_to_text, prompt_block_text, replace_content_blocks_text, resolve_original_user_content
 from deerflow.utils.thread_id import ThreadId
 from deerflow.workspace_changes import get_workspace_changes_response
 
@@ -112,10 +133,30 @@ async def revoke_tool_approval_grants(thread_id: ThreadId, request: Request):
     return await revoke_approval_grants(thread_id, request)
 
 
-@router.post("/{thread_id}/runs/{run_id}/inputs")
+@router.post(
+    "/{thread_id}/runs/{run_id}/inputs",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": RunInputRequest.model_json_schema()},
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["input", "files"],
+                        "properties": {
+                            "input": {"type": "string", "description": "JSON input with mode set to queue"},
+                            "files": {"type": "array", "items": {"type": "string", "format": "binary"}},
+                        },
+                    },
+                },
+            },
+        },
+    },
+)
 @require_permission("runs", "create", owner_check=True, require_existing=True)
-async def create_run_input(thread_id: ThreadId, run_id: str, body: RunInputRequest, request: Request):
-    return await submit_run_input(thread_id, run_id, body, request)
+async def create_run_input(thread_id: ThreadId, run_id: str, request: Request):
+    return await submit_http_run_input(thread_id, run_id, request)
 
 
 @router.get("/{thread_id}/inputs")
@@ -137,6 +178,8 @@ async def retry_run_input(thread_id: ThreadId, run_id: str, input_id: str, reque
 
 
 REGENERATE_HISTORY_SCAN_LIMIT = 200
+STOPPED_EDIT_JOURNAL_PAGE_LIMIT = 20
+REGENERATE_RUN_FALLBACK_LIMIT = 50
 # Doubled to keep ~200 effective checkpoints when duration-only checkpoints
 # (one per successful run in steady state) consume roughly half of history.
 REGENERATE_HISTORY_RAW_SCAN_LIMIT = REGENERATE_HISTORY_SCAN_LIMIT * 2
@@ -144,6 +187,7 @@ THREAD_MESSAGE_PAGE_SCAN_BATCH = 201
 _artifact_archive_slots = asyncio.Semaphore(4)
 _MISSING_REGENERATE_BASE_DETAIL = "Could not find an addressable checkpoint before the target user message"
 _UNSAFE_REGENERATE_LINEAGE_DETAIL = "Could not safely resolve the checkpoint before the target user message"
+_CROSS_RUN_REPLAY_DETAIL = "Cannot replay a turn that spans multiple runs. Send a new message instead."
 THREAD_MESSAGE_LEGACY_SCAN_BATCH = 201
 MAX_EVENT_TYPE_FILTERS = 100
 _LEGACY_IDEMPOTENCY_REQUEST_KEY = "idempotency_request"
@@ -184,36 +228,6 @@ def _scope_http_run_idempotency_key(request: Request, thread_id: str, key: str |
     return f"http-run:{digest}"
 
 
-async def _refresh_store_backed_run(run_mgr: Any, record: Any) -> Any:
-    """Overlay durable status/error/stop reason onto a hydrated store-only record."""
-    if not getattr(record, "store_only", False):
-        return record
-    store = getattr(run_mgr, "_store", None)
-    get = getattr(store, "get", None)
-    if get is None:
-        return record
-    try:
-        row = get(record.run_id)
-        if hasattr(row, "__await__"):
-            row = await row
-    except Exception:
-        logger.exception("Failed to refresh store-backed run %s", getattr(record, "run_id", None))
-        return record
-    if not isinstance(row, dict):
-        return record
-    raw_status = row.get("status")
-    if raw_status:
-        try:
-            record.status = RunStatus(raw_status)
-        except ValueError:
-            pass
-    if "error" in row:
-        record.error = row.get("error")
-    if "stop_reason" in row:
-        record.stop_reason = row.get("stop_reason")
-    return record
-
-
 def _is_duration_only_checkpoint(checkpoint_tuple: Any, history_index: dict[tuple[str, str], Any], versions=None, parent_versions=None) -> bool:
     return is_duration_only_checkpoint(checkpoint_tuple, parent=parent_from_history_index(checkpoint_tuple, history_index), versions=versions, parent_versions=parent_versions)
 
@@ -228,8 +242,8 @@ def compute_run_durations(runs) -> dict[str, int]:
             try:
                 created = datetime.fromisoformat(r.created_at.replace("Z", "+00:00"))
                 updated = datetime.fromisoformat(r.updated_at.replace("Z", "+00:00"))
-                # Note: updated_at - created_at represents the row's total lifetime,
-                # which can slightly overshoot the actual AI turn end if the row is mutated later.
+                # Duration includes admission time. The store preserves the last
+                # lifecycle timestamp across evidence and queued input updates.
                 durations[r.run_id] = int((updated - created).total_seconds())
             except Exception:
                 logger.warning("Failed to parse timestamps for run %s", r.run_id, exc_info=True)
@@ -317,6 +331,7 @@ class RegeneratePrepareResponse(BaseModel):
 class EditRegeneratePrepareRequest(BaseModel):
     human_message_id: str = Field(..., min_length=1, description="Source human message id to edit and rerun")
     replacement_text: str = Field(..., min_length=1, description="Replacement user-visible text")
+    worker_references: list[EditWorkerReference] | None = Field(default=None, max_length=MAX_WORKER_REFERENCES)
 
 
 class EditRegeneratePrepareResponse(RegeneratePrepareResponse):
@@ -349,14 +364,21 @@ class RunResponse(BaseModel):
     middleware_tokens: int = 0
     message_count: int = 0
     stop_reason: str | None = None
-    # The host's reason for a run that ended with status ``error``, the text
-    # the run's stream error event and the ``/wait`` envelope already carry.
-    error: str | None = None
+    error: str | None = Field(default=None, exclude_if=lambda value: value is None, description="Public failure summary for runs in error status.")
     # The model the run actually used: the requested name at admission, then
     # the effective one the worker assembled (agent default, `models[0]`,
     # fallback). A child thread an extension started requests none, so this is
     # the only place its real model is visible.
     model_name: str | None = None
+    # Fork: the host's own failure reason. ``error`` above is the summary a
+    # polling client may see; a trusted in-process extension is promised the
+    # real one (``AgentRun.error``, extension API 0.2.17). A private attribute
+    # is never serialized, so it cannot reach an HTTP response.
+    _host_error: str | None = PrivateAttr(default=None)
+
+    @property
+    def host_error(self) -> str | None:
+        return self._host_error
 
 
 class ThreadRunsPageResponse(BaseModel):
@@ -458,10 +480,36 @@ class ThreadSpendBudget(BaseModel):
     exceeded: bool = Field(default=False, description="A cap is at or past the hard stop; new runs are refused with HTTP 402")
 
 
+class ThreadContextUsageBreakdown(BaseModel):
+    """Approximate composition of the last model request, by source.
+
+    Counts only: percentages are relative to ``context_window`` when the model
+    declares one, and the frontend derives the per-category share when it does
+    not. ``percentage``/``remaining_tokens`` are null in that case.
+    """
+
+    total_tokens: int = 0
+    percentage: float | None = None
+    remaining_tokens: int | None = None
+    system_prompt_tokens: int = 0
+    builtin_tools_tokens: int = 0
+    mcp_tools_tokens: int = 0
+    skill_body_tokens: int = 0
+    memory_tokens: int = 0
+    task_state_tokens: int = 0
+    other_injection_tokens: int = 0
+    conversation_tokens: int = 0
+    tool_result_tokens: int = 0
+    model_name: str | None = None
+    context_window: int | None = None
+    captured_at: str | None = None
+
+
 class ThreadContextUsage(BaseModel):
     token_count: int = 0
     max_context_tokens: int | None = None
     percentage: float | None = None
+    breakdown: ThreadContextUsageBreakdown | None = None
 
 
 class ThreadDelegatedUsage(BaseModel):
@@ -483,14 +531,27 @@ class ThreadDelegatedUsage(BaseModel):
 
 class ThreadTokenUsageResponse(BaseModel):
     thread_id: str
+    active_usage_tracked: bool | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="For include_active requests, whether the run journal records token usage.",
+    )
     total_tokens: int = 0
     total_input_tokens: int = 0
     total_output_tokens: int = 0
     total_runs: int = 0
+    total_batch_items: int = Field(
+        default=0,
+        description="Subagent batch items whose stored token usage is included in the totals, by_model and by_caller.subagent (they are not runs).",
+    )
+    # Batch items are neither a step nor a replaced turn, so their spend is
+    # named on its own: it is inside ``total_cost`` and outside ``steps``.
+    batch_items_cost: float | None = Field(default=None, description="Standard-rate spend of those batch items, included in total_cost. Null when there are none or none of their models is priced.")
+    batch_items_promo_cost: float | None = Field(default=None, description="The same batch spend at live promotional rates; null when nothing in it is discounted.")
     by_model: dict[str, ThreadTokenUsageModelBreakdown] = Field(default_factory=dict)
     by_caller: ThreadTokenUsageCallerBreakdown = Field(default_factory=ThreadTokenUsageCallerBreakdown)
     # Real-cost estimate from ``models[*].pricing`` (fork feature). ``total_cost``
-    # covers the run totals only; ``aux`` sinks (memory/suggestions) are priced
+    # covers the runs and the batch items; ``aux`` sinks (memory/suggestions) are priced
     # and reported separately so the sidebar can show one counter each. Both are
     # null when no pricing is configured or priced models mix currencies.
     total_cost: float | None = None
@@ -518,7 +579,8 @@ class ThreadTokenUsageResponse(BaseModel):
     # ``total_cost``; it is broken out here because it is *not* a step of the
     # conversation on screen, and reporting it as one would make the chart show
     # more steps than the thread has turns. The relation the header states in
-    # words: sum(steps) + superseded_cost == total_cost.
+    # words: sum(steps) + superseded_cost == total_cost, plus batch_items_cost
+    # when the conversation ran subagent batches.
     superseded_cost: float | None = Field(
         default=None,
         description="Standard-rate spend on runs hidden from the transcript (replaced or failed edits, superseded regenerations). Null when the thread has none, so the UI can drop the row rather than print a zero.",
@@ -558,7 +620,13 @@ def require_cancel_permission_when_action(request: Request, action: str | None) 
     require_cancel_permission_if(request, action is not None)
 
 
-def _cancel_conflict_detail(run_id: str, record: RunRecord) -> str:
+def _cancel_conflict_detail(run_id: str, record: RunRecord, action: str, outcome: CancelOutcome | RollbackRejection) -> str:
+    if outcome == RollbackRejection.executor_unavailable:
+        return f"Run {run_id} has an accepted rollback whose executor is no longer alive; rollback is no longer available"
+    if outcome == RollbackRejection.not_accepted:
+        return f"Run {run_id} was already cancelled without an accepted rollback; rollback is no longer possible"
+    if action == "rollback" and outcome == CancelOutcome.unknown:
+        return f"Could not confirm whether rollback was accepted for run {run_id}. Retry the request."
     if record.status in (RunStatus.pending, RunStatus.running):
         return f"Run {run_id} is not active on this worker and cannot be cancelled"
     return f"Run {run_id} is not cancellable (status: {record.status.value})"
@@ -612,6 +680,20 @@ async def _raise_lease_valid_elsewhere(
     )
 
 
+def _public_run_error(record: RunRecord) -> str | None:
+    """Give polling clients a recovery hint without publishing raw exception text."""
+    if record.status != RunStatus.error:
+        return None
+    if record.stop_reason != "recursion_capped":
+        return RUN_FAILED_FALLBACK_MESSAGE
+
+    # The requested limit in kwargs may have been clamped. Only carry over
+    # the effective number from the worker's summary, never paths or details.
+    message = record.error if isinstance(record.error, str) else ""
+    match = re.match(r"The run stopped at its step limit \(recursion_limit=([0-9]{1,10})\) before finishing\.", message)
+    return format_step_limit_fallback_message(int(match[1])) if match else STEP_LIMIT_FALLBACK_MESSAGE
+
+
 def _record_to_response(record: RunRecord) -> RunResponse:
     kwargs = dict(record.kwargs or {})
     legacy_idempotency_request = kwargs.pop(_LEGACY_IDEMPOTENCY_REQUEST_KEY, None)
@@ -623,7 +705,7 @@ def _record_to_response(record: RunRecord) -> RunResponse:
     if "config" in kwargs:
         kwargs["config"] = redact_config_secrets(kwargs["config"])
 
-    return RunResponse(
+    response = RunResponse(
         run_id=record.run_id,
         thread_id=record.thread_id,
         assistant_id=record.assistant_id,
@@ -642,9 +724,11 @@ def _record_to_response(record: RunRecord) -> RunResponse:
         middleware_tokens=record.middleware_tokens,
         message_count=record.message_count,
         stop_reason=record.stop_reason,
-        error=record.error,
+        error=_public_run_error(record),
         model_name=record.model_name,
     )
+    response._host_error = record.error
+    return response
 
 
 def _message_id(message: Any) -> str | None:
@@ -726,6 +810,80 @@ def _is_visible_ai_message(message: Any) -> bool:
     return _message_type(message) == "ai" and not _is_hidden_or_control_message(message)
 
 
+def _check_replay_turn(messages: list[Any], source_human: Any, *, seeded_until: int | None = None) -> None:
+    """A replay rewinds to the prompt but hides only one run in history."""
+    source_index = next((i for i, message in enumerate(messages) if message is source_human), None)
+    if source_index is None:
+        return
+    active_run_id = _message_additional_kwargs(source_human).get("run_id")
+    for index in range(source_index + 1, len(messages)):
+        message = messages[index]
+        if _message_type(message) != "human" or _message_name(message) == "summary":
+            continue
+        if _is_regenerate_human_message(message):
+            active_run_id = _message_additional_kwargs(message).get("run_id")
+            continue
+        if seeded_until is not None and index <= seeded_until:
+            continue
+        # Check the whole tail, even if a stopped reply only reached the journal.
+        # Without ThreadDataMiddleware stamps, worker and batch wakeups still
+        # carry the external-input marker, unlike in-run goal continuations.
+        extra = _message_additional_kwargs(message)
+        control_run_id = extra.get("run_id")
+        if active_run_id and control_run_id:
+            if active_run_id == control_run_id:
+                continue
+        elif extra.get(UNTRUSTED_INPUT_KEY) is not True:
+            continue
+        raise HTTPException(409, _CROSS_RUN_REPLAY_DETAIL)
+
+
+def _seed_prefix_matches(seed_messages: list[Any], current_messages: list[Any]) -> bool:
+    if len(seed_messages) > len(current_messages):
+        return False
+    for inherited, current in zip(seed_messages, current_messages, strict=False):
+        inherited_id = _message_id(inherited)
+        if inherited_id != _message_id(current) or _message_type(inherited) != _message_type(current):
+            return False
+        if _message_type(inherited) == "human" and _message_additional_kwargs(inherited).get("run_id") != _message_additional_kwargs(current).get("run_id"):
+            return False
+        if inherited_id is None and _message_content(inherited) != _message_content(current):
+            return False
+    return True
+
+
+async def _checked_replay_base(thread_id: str, request: Request, head: Any, messages: list[Any], source: Any, target_index: int | None, seed_metadata: Mapping[str, Any] | None) -> Any:
+    """Identify the inherited prefix on the same pinned walk as the replay base."""
+    source_id = _message_id(source)
+    if not source_id:
+        raise HTTPException(status_code=409, detail="The source user message is missing an id")
+    if seed_metadata is None or target_index is None:
+        _check_replay_turn(messages, source)
+        return await _find_base_checkpoint_before_human(thread_id, source_id, request, head_checkpoint=head)
+
+    seeded_until = target_index
+    seed_id = seed_metadata.get("history_seed_checkpoint_id")
+    branch = seed_metadata.get("branch_seed") is True
+
+    def match_seed(snapshot: Any) -> bool:
+        nonlocal seeded_until
+        if branch:
+            metadata = getattr(snapshot, "metadata", None)
+            if not isinstance(metadata, Mapping) or metadata.get("deerflow_branch") is not True:
+                return False
+        elif _checkpoint_configurable(snapshot).get("checkpoint_id") != seed_id:
+            return False
+        inherited = _checkpoint_messages(snapshot)
+        if len(inherited) > target_index and _seed_prefix_matches(inherited, messages):
+            seeded_until = len(inherited) - 1
+        return True
+
+    needs_seed = target_index < len(messages) - 1 and (branch or (isinstance(seed_id, str) and bool(seed_id))) and not match_seed(head)
+    base = await _find_base_checkpoint_before_human(thread_id, source_id, request, head_checkpoint=head, match_ancestor=match_seed if needs_seed else None)
+    _check_replay_turn(messages, source, seeded_until=seeded_until)
+    return base
+
+
 def _checkpoint_messages(snapshot: Any) -> list[Any]:
     return checkpoint_messages(snapshot)
 
@@ -751,10 +909,30 @@ def _checkpoint_response(checkpoint_tuple: Any) -> dict[str, Any]:
     }
 
 
+def _replay_source(message: Any) -> tuple[Any, str]:
+    """Resolve the checkpoint content and original editable text together."""
+    return resolve_original_user_content(_message_content(message), _message_additional_kwargs(message).get(ORIGINAL_USER_CONTENT_KEY))
+
+
+def _replay_content(content: Any, text: str) -> list:
+    if not isinstance(content, list):
+        return [{"type": "text", "text": text}]
+    if get_original_user_content_text(content) != text:
+        content = replace_content_blocks_text(content, text)
+    blocks = deepcopy(content)
+    # Send provider text aliases back through the graph as canonical text.
+    for block in blocks:
+        if isinstance(block, dict) and prompt_block_text(block) is not None:
+            block["type"] = "text"
+    return blocks
+
+
 def _clean_human_message_for_regenerate(message: Any) -> dict[str, Any]:
     additional_kwargs = _message_additional_kwargs(message)
-    content = get_original_user_content_text(_message_content(message), additional_kwargs)
+    content, text = _replay_source(message)
     additional_kwargs.pop(ORIGINAL_USER_CONTENT_KEY, None)
+    # Conversation attachments and their display chips belong to each send.
+    additional_kwargs.pop("conversation_references", None)
     # A validated card answer must remain hidden and keep its request
     # correlation when it re-enters the graph. Other replayed user inputs are
     # made visible just as before.
@@ -764,7 +942,7 @@ def _clean_human_message_for_regenerate(message: Any) -> dict[str, Any]:
 
     clean_message: dict[str, Any] = {
         "type": "human",
-        "content": [{"type": "text", "text": content}],
+        "content": _replay_content(content, text),
         "additional_kwargs": additional_kwargs,
     }
     # Replay the id the client originally sent. The dynamic-context reminder
@@ -781,17 +959,104 @@ def _clean_human_message_for_regenerate(message: Any) -> dict[str, Any]:
     return clean_message
 
 
-def _clean_human_message_for_edit(message: Any, *, replacement_id: str, replacement_text: str) -> dict[str, Any]:
+def _mention_selections(source_kwargs: dict[str, Any]) -> list[tuple[str, str, Any]]:
+    skills = source_kwargs.get("skill_references")
+    mentions = source_kwargs.get("extension_mentions")
+    selections = [("skill_references", name, name) for name in (skills if isinstance(skills, list) else []) if isinstance(name, str) and name]
+    selections += [("extension_mentions", item["label"], item) for item in (mentions if isinstance(mentions, list) else []) if isinstance(item, Mapping) and isinstance(item.get("label"), str) and item["label"]]
+    return selections
+
+
+def _mentioned_labels(text: str, labels: list[str], *, excluded_spans: Sequence[tuple[int, int]] = ()) -> Counter[str]:
+    """Count the "@label" spans in text, matching the longest label first.
+
+    Like restoreReferenceLabels in the composer, each span counts once, so
+    "@Alice Chen" is not also a mention of "Alice". Spans already claimed by
+    background worker references are excluded so a surviving worker mention
+    cannot keep a removed skill or extension with the same or shorter label.
+    """
+    found: Counter[str] = Counter()
+    position = 0
+    for at, opening in iter_mention_starts(text):
+        if at - len(opening) < position:
+            continue
+        for label in labels:
+            end = at + 1 + len(label)
+            if text.startswith(label, at + 1) and ends_mention_label(text, end, opening):
+                if any(at < span_end and end > span_start for span_start, span_end in excluded_spans):
+                    break
+                found[label] += 1
+                position = end
+                break
+    return found
+
+
+def _edited_mention_metadata(
+    selections: list[tuple[str, str, Any]],
+    source_text: str,
+    replacement_text: str,
+    *,
+    source_worker_references: Any,
+    kept_worker_references: list[dict],
+) -> dict[str, Any]:
+    """Keep the @ selections whose "@label" text survived the edit.
+
+    The composer sends each @ selection as metadata and replaces its token
+    with readable "@label" text, which is what the edit box shows. Deleting
+    that text is how a user drops the selection.
+
+    Selections that share a label, such as two members both shown as
+    "Release / Alice", cannot be told apart in plain text. They are kept only
+    while the edited text still has every "@label" the source text had;
+    otherwise all of them are dropped rather than guessing which one stays.
+    """
+    if not selections:
+        return {}
+    shared = Counter(label for _, label, _ in selections)
+    labels = sorted(shared, key=len, reverse=True)
+    source_worker_spans, source_counts = worker_mention_spans(source_text, source_worker_references, shared)
+    kept_worker_spans, _ = worker_mention_spans(replacement_text, kept_worker_references, shared, source_counts=source_counts)
+    before = _mentioned_labels(source_text, labels, excluded_spans=source_worker_spans)
+    after = _mentioned_labels(replacement_text, labels, excluded_spans=kept_worker_spans)
+    kept: dict[str, Any] = {}
+    for key, label, value in selections:
+        if after[label] and (shared[label] == 1 or after[label] >= max(before[label], shared[label])):
+            kept.setdefault(key, []).append(deepcopy(value))
+    return kept
+
+
+def _clean_human_message_for_edit(
+    message: Any,
+    *,
+    replacement_id: str,
+    content: list,
+    replacement_text: str,
+    edited_text: str,
+    preserve_unchanged_context: bool = False,
+    worker_references: list[EditWorkerReference] | None = None,
+) -> dict[str, Any]:
     source_kwargs = _message_additional_kwargs(message)
-    additional_kwargs: dict[str, Any] = {}
-    for key in ("files", "referenced_message_contexts"):
-        if key in source_kwargs:
-            additional_kwargs[key] = deepcopy(source_kwargs[key])
+    context_keys = ("files", "referenced_message_contexts")
+    if preserve_unchanged_context:
+        context_keys += ("skill_references", "extension_mentions", KNOWLEDGE_SCOPE_KEY)
+    additional_kwargs = {key: deepcopy(source_kwargs[key]) for key in context_keys if key in source_kwargs}
+
+    _, original_text = _replay_source(message)
+    selections = _mention_selections(source_kwargs)
+    original_workers = source_kwargs.get("worker_references")
+    try:
+        kept = resolve_edit_worker_references(original_workers, original_text, replacement_text, worker_references, replay_text=edited_text, other_labels={label for _, label, _ in selections})
+    except AmbiguousWorkerMentions as exc:
+        raise HTTPException(status_code=409, detail="Edited worker mentions are ambiguous; reselect the referenced workers before rerunning.") from exc
+    if not preserve_unchanged_context:
+        additional_kwargs.update(_edited_mention_metadata(selections, original_text, edited_text, source_worker_references=original_workers, kept_worker_references=kept))
+    if kept:
+        additional_kwargs["worker_references"] = kept
 
     clean_message: dict[str, Any] = {
         "type": "human",
         "id": replacement_id,
-        "content": [{"type": "text", "text": replacement_text}],
+        "content": content,
         "additional_kwargs": additional_kwargs,
     }
     name = _message_name(message)
@@ -813,24 +1078,12 @@ def _has_active_goal(snapshot: Any) -> bool:
     return is_active_goal(_checkpoint_values(snapshot).get("goal"))
 
 
-def _latest_editable_turn(messages: list[Any], human_message_id: str) -> tuple[int, Any, int, Any, list[str]]:
+def _latest_editable_human_index(messages: list[Any], human_message_id: str) -> int:
     latest_human_index = next((index for index in range(len(messages) - 1, -1, -1) if _is_visible_human_message(messages[index])), None)
     if latest_human_index is None or _message_id(messages[latest_human_index]) != human_message_id:
         raise HTTPException(status_code=409, detail="Only the latest completed user turn can be edited")
 
-    source_human = messages[latest_human_index]
-    last_ai_index: int | None = None
-    for index, message in enumerate(messages[latest_human_index + 1 :], start=latest_human_index + 1):
-        if _is_visible_human_message(message):
-            break
-        if _is_visible_ai_message(message):
-            last_ai_index = index
-
-    if last_ai_index is None or not _is_terminal_assistant_text_message(messages[last_ai_index]):
-        raise HTTPException(status_code=409, detail="Only completed assistant text turns can be edited")
-
-    source_message_ids = [message_id for message in messages[latest_human_index : last_ai_index + 1] if (message_id := _message_id(message))]
-    return latest_human_index, source_human, last_ai_index, messages[last_ai_index], source_message_ids
+    return latest_human_index
 
 
 def _event_message_id(row: dict[str, Any]) -> str | None:
@@ -853,6 +1106,107 @@ def _run_last_ai_matches_message(record: RunRecord, message: Any) -> bool:
     return any(last_ai_message == text[: len(last_ai_message)] for text in (target_text.strip(), strip_leading_think_blocks(target_text)))
 
 
+_TERMINAL_REPLAY_SOURCE_RUN_STATUSES = frozenset(
+    {
+        RunStatus.success.value,
+        RunStatus.error.value,
+        RunStatus.timeout.value,
+        RunStatus.interrupted.value,
+    }
+)
+
+
+async def _replay_hidden_run_ids(run_mgr: RunManager, thread_id: str, *, user_id: str | None) -> set[str]:
+    if callable(getattr(run_mgr, "list_successful_regenerate_sources", None)) and callable(getattr(run_mgr, "list_edit_replay_visibility", None)):
+        return await _default_history_hidden_run_ids(run_mgr, thread_id, user_id=user_id)
+
+    # Minimal run-manager test doubles may expose only the recent run list.
+    records = await run_mgr.list_by_thread(thread_id, user_id=user_id, limit=REGENERATE_RUN_FALLBACK_LIMIT)
+    latest_replays: dict[str, str | None] = {}
+    latest_edits: dict[str, str | None] = {}
+    failed_attempt_ids: set[str] = set()
+
+    def _created_at_sort_key(item: Any) -> str:
+        created_at = getattr(item, "created_at", None)
+        if hasattr(created_at, "isoformat"):
+            return created_at.isoformat()
+        return str(created_at or "")
+
+    for record in sorted(reversed(records), key=_created_at_sort_key):
+        metadata = getattr(record, "metadata", None) or {}
+        source = metadata.get("regenerate_from_run_id")
+        status = _run_status_value(record)
+        if isinstance(source, str) and source:
+            latest_replays[source] = status
+        if metadata.get("replay_kind") == "edit":
+            if isinstance(source, str) and source:
+                latest_edits[source] = status
+            if status in {RunStatus.error.value, RunStatus.timeout.value, RunStatus.interrupted.value}:
+                failed_attempt_ids.add(record.run_id)
+    superseded_ids = {source for source, status in latest_replays.items() if status == RunStatus.success.value}
+    hidden_source_ids = {source for source, status in latest_edits.items() if status in {RunStatus.pending.value, RunStatus.running.value, RunStatus.waiting_for_input.value, RunStatus.success.value}}
+    return superseded_ids | hidden_source_ids | failed_attempt_ids
+
+
+async def _resolve_target_run(
+    thread_id: str,
+    message_id: str,
+    target_message: Any,
+    source_human: Any,
+    request: Request,
+) -> tuple[str, Mapping[str, Any] | None]:
+    user_id = await _run_scope_user_id(request, thread_id)
+    run_mgr = get_run_manager(request)
+    hidden_run_ids = await _replay_hidden_run_ids(run_mgr, thread_id, user_id=user_id)
+    event_store = get_run_event_store(request)
+
+    async def latest_matching(predicate, *, before_seq=None):
+        rows, _ = await _scan_visible_thread_messages(
+            thread_id,
+            limit=1,
+            before_seq=before_seq,
+            after_seq=None,
+            event_store=event_store,
+            user_id=user_id,
+            hidden_run_ids=hidden_run_ids,
+            include_middleware=False,
+            include_extra=False,
+            batch_size=REGENERATE_HISTORY_SCAN_LIMIT,
+            message_filter=predicate,
+        )
+        return rows[-1] if rows else None
+
+    # Both lookups page through the journal. A rolled-back retry can leave
+    # arbitrarily many tool calls and a duplicate prompt after this answer.
+    row = await latest_matching(lambda item: item.get("event_type") in {"ai_message", "llm.ai.response"} and _event_message_id(item) == message_id)
+    if row is not None:
+        run_id = row.get("run_id")
+        if isinstance(run_id, str) and run_id:
+            human_id = strip_injected_user_message_id_suffix(_message_id(source_human))
+            prompt = await latest_matching(lambda item: _is_regenerate_human_message(item.get("content")), before_seq=row["seq"]) if human_id else None
+            if prompt and strip_injected_user_message_id_suffix(_event_message_id(prompt)) == human_id:
+                if prompt.get("run_id") != run_id:
+                    raise HTTPException(409, _CROSS_RUN_REPLAY_DETAIL)
+                metadata = row.get("metadata")
+                if isinstance(metadata, Mapping) and (metadata.get("branch_seed") is True or metadata.get("checkpoint_history_seed") is True):
+                    return run_id, metadata
+            return run_id, None
+
+    source_run_id = _message_additional_kwargs(source_human).get("run_id")
+    if isinstance(source_run_id, str) and source_run_id and source_run_id not in hidden_run_ids:
+        return source_run_id, None
+
+    records = await run_mgr.list_by_thread(thread_id, user_id=user_id, limit=REGENERATE_RUN_FALLBACK_LIMIT)
+    fallback_record = next(
+        (record for record in records if record.run_id not in hidden_run_ids and _run_status_value(record) in _TERMINAL_REPLAY_SOURCE_RUN_STATUSES and _run_last_ai_matches_message(record, target_message)),
+        None,
+    )
+    if fallback_record is not None:
+        return fallback_record.run_id, None
+    logger.warning("Could not find source run for regenerate message %s in recent run events or earlier pages for thread %s", sanitize_log_param(message_id), sanitize_log_param(thread_id))
+    raise HTTPException(status_code=409, detail="Could not find source run for assistant message")
+
+
 async def _find_target_run_id(
     thread_id: str,
     message_id: str,
@@ -860,37 +1214,8 @@ async def _find_target_run_id(
     source_human: Any,
     request: Request,
 ) -> str:
-    user_id = await _run_scope_user_id(request, thread_id)
-    event_store = get_run_event_store(request)
-    rows = await event_store.list_messages(thread_id, limit=REGENERATE_HISTORY_SCAN_LIMIT, user_id=user_id)
-    for row in reversed(rows):
-        if row.get("event_type") not in {"ai_message", "llm.ai.response"}:
-            continue
-        if _event_message_id(row) == message_id:
-            run_id = row.get("run_id")
-            if isinstance(run_id, str) and run_id:
-                return run_id
-
-    source_run_id = _message_additional_kwargs(source_human).get("run_id")
-    if isinstance(source_run_id, str) and source_run_id:
-        return source_run_id
-
-    run_mgr = get_run_manager(request)
-    records = await run_mgr.list_by_thread(thread_id, user_id=user_id, limit=10)
-    fallback_record = next(
-        (record for record in records if record.status == RunStatus.success and _run_last_ai_matches_message(record, target_message)),
-        None,
-    )
-    if fallback_record is not None:
-        return fallback_record.run_id
-    if len(rows) >= REGENERATE_HISTORY_SCAN_LIMIT:
-        logger.warning(
-            "Could not find source run for regenerate message %s in recent run events for thread %s (limit=%s)",
-            message_id,
-            thread_id,
-            REGENERATE_HISTORY_SCAN_LIMIT,
-        )
-    raise HTTPException(status_code=409, detail="Could not find source run for assistant message")
+    run_id, _ = await _resolve_target_run(thread_id, message_id, target_message, source_human, request)
+    return run_id
 
 
 async def _find_base_checkpoint_before_human(
@@ -899,19 +1224,20 @@ async def _find_base_checkpoint_before_human(
     request: Request,
     *,
     head_checkpoint: Any | None = None,
+    match_ancestor: Callable[[Any], bool] | None = None,
 ) -> Any:
-    accessor, base_config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
+    try:
+        accessor, base_config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
+    except _CHECKPOINT_MODE_ERRORS as exc:
+        raise _checkpoint_mode_http_error(exc, thread_id) from exc
     if head_checkpoint is not None:
         try:
-            return await find_checkpoint_before_message(
-                accessor,
-                head_checkpoint,
-                human_message_id,
-                max_depth=REGENERATE_HISTORY_RAW_SCAN_LIMIT,
-            )
+            return await find_replay_checkpoint_before_message(accessor, head_checkpoint, human_message_id, match_ancestor=match_ancestor)
+        except CheckpointLineageTimeoutError as exc:
+            raise replay_lineage_timeout_http_error(thread_id, exc) from exc
         except CheckpointParentMissingError:
-            # Old checkpoints and imported histories may not have parent links.
-            # Preserve the bounded chronological fallback for those records.
+            # Some legacy or imported heads have no recorded parent link.
+            # Only those heads can use the chronological compatibility scan.
             logger.debug(
                 "Could not resolve parent lineage for regenerate thread %s; falling back to history scan",
                 sanitize_log_param(thread_id),
@@ -934,6 +1260,8 @@ async def _find_base_checkpoint_before_human(
             versions, parent_versions = await resolve_stamp_candidate_versions(accessor, item, parent, version_cache)
             if not _is_duration_only_checkpoint(item, history_index, versions=versions, parent_versions=parent_versions):
                 checkpoints.append(item)
+    except _CHECKPOINT_MODE_ERRORS as exc:
+        raise _checkpoint_mode_http_error(exc, thread_id) from exc
     except Exception as exc:
         logger.exception("Failed to list checkpoints for regenerate thread %s", thread_id)
         raise HTTPException(status_code=500, detail="Failed to inspect checkpoint history") from exc
@@ -950,8 +1278,8 @@ async def _find_base_checkpoint_before_human(
     if len(checkpoints) >= REGENERATE_HISTORY_SCAN_LIMIT:
         logger.warning(
             "Could not locate target user message %s in recent checkpoint history for thread %s (limit=%s)",
-            human_message_id,
-            thread_id,
+            sanitize_log_param(human_message_id),
+            sanitize_log_param(thread_id),
             REGENERATE_HISTORY_SCAN_LIMIT,
         )
     raise HTTPException(
@@ -967,7 +1295,7 @@ def _run_status_value(record: Any) -> str | None:
     return str(status) if status is not None else None
 
 
-async def _require_successful_source_run(thread_id: str, run_id: str, request: Request) -> RunRecord:
+async def _require_terminal_source_run(thread_id: str, run_id: str, request: Request) -> RunRecord:
     run_mgr = get_run_manager(request)
     user_id = await _run_scope_user_id(request, thread_id)
     record = await run_mgr.get(run_id, user_id=user_id)
@@ -981,8 +1309,8 @@ async def _require_successful_source_run(thread_id: str, run_id: str, request: R
     record_thread_id = getattr(record, "thread_id", None)
     if isinstance(record_thread_id, str) and record_thread_id and record_thread_id != thread_id:
         raise HTTPException(status_code=409, detail="Could not find source run for assistant message")
-    if _run_status_value(record) != RunStatus.success.value:
-        raise HTTPException(status_code=409, detail="Only successful assistant runs can be edited and rerun")
+    if _run_status_value(record) not in _TERMINAL_REPLAY_SOURCE_RUN_STATUSES:
+        raise HTTPException(status_code=409, detail="Only finished assistant runs can be edited and rerun")
     await _reject_multi_input_replay(run_id, request, user_id=user_id)
     return record
 
@@ -1020,13 +1348,58 @@ async def _find_interrupted_target_run_id(
         return None
     if _run_status_value(record) != RunStatus.interrupted.value:
         return None
+    if source_run_id in await _replay_hidden_run_ids(run_mgr, thread_id, user_id=user_id):
+        return None
     return source_run_id
 
 
-async def _prepare_regenerate_payload(thread_id: str, message_id: str, request: Request) -> RegeneratePrepareResponse:
-    accessor, latest_config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
+async def _find_interrupted_edit_response(thread_id: str, source_human: Any, request: Request) -> tuple[str, str] | None:
+    run_id = await _find_interrupted_target_run_id(thread_id, source_human, request)
+    if run_id is None:
+        return None
+
+    user_id = await _run_scope_user_id(request, thread_id)
+    event_store = get_run_event_store(request)
+    before_seq = None
+    messages_newest_first = []
+    latest_visible_ai = None
+    for _ in range(STOPPED_EDIT_JOURNAL_PAGE_LIMIT):
+        rows = await event_store.list_messages_by_run(thread_id, run_id, limit=REGENERATE_HISTORY_SCAN_LIMIT, before_seq=before_seq, user_id=user_id)
+        for row in reversed(rows):
+            if _is_thread_history_hidden_message_row(row, thread_id=thread_id):
+                continue
+            message = row.get("content")
+            if _message_type(message) is None or (_is_hidden_or_control_message(message) and not _is_regenerate_human_message(message)):
+                continue
+            messages_newest_first.append(message)
+            if latest_visible_ai is None and row.get("event_type") in {"ai_message", "llm.ai.response"} and _is_visible_ai_message(message):
+                latest_visible_ai = message
+        if len(rows) < REGENERATE_HISTORY_SCAN_LIMIT:
+            break
+        next_before_seq = rows[0].get("seq")
+        if not isinstance(next_before_seq, int) or (before_seq is not None and next_before_seq >= before_seq):
+            return None
+        before_seq = next_before_seq
+    else:
+        # An incomplete journal scan cannot establish that the turn is editable.
+        return None
+
+    if extract_unanswered_human_input_request(messages_newest_first[::-1]) is not None:
+        return None
+    if latest_visible_ai is not None and _is_terminal_assistant_text_message(latest_visible_ai) and (message_id := _message_id(latest_visible_ai)):
+        return run_id, message_id
+    return None
+
+
+async def _replay_head(thread_id: str, request: Request) -> Any:
     try:
+        accessor, latest_config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
         latest_checkpoint = await accessor.aget(latest_config)
+    except _CHECKPOINT_MODE_ERRORS as exc:
+        raise _checkpoint_mode_http_error(exc, thread_id) from exc
+    except HTTPException:
+        # Config-loading and other route-level errors keep their status/detail.
+        raise
     except Exception as exc:
         logger.exception("Failed to read latest checkpoint for regenerate thread %s", thread_id)
         raise HTTPException(status_code=500, detail="Failed to read latest checkpoint") from exc
@@ -1034,8 +1407,14 @@ async def _prepare_regenerate_payload(thread_id: str, message_id: str, request: 
     if not latest_checkpoint_id:
         raise HTTPException(status_code=404, detail=f"Thread {thread_id} has no checkpoint")
 
+    return latest_checkpoint
+
+
+async def _prepare_regenerate_payload(thread_id: str, message_id: str, request: Request, *, head: Any = None) -> RegeneratePrepareResponse:
+    latest_checkpoint = head if head is not None else await _replay_head(thread_id, request)
     messages = _checkpoint_messages(latest_checkpoint)
     target_index = next((i for i, message in enumerate(messages) if _message_id(message) == message_id), None)
+    seed_metadata = None
     if target_index is None:
         # A response interrupted during an LLM call can be visible in the live
         # stream without ever reaching a checkpoint. The server-stamped run ID
@@ -1057,32 +1436,22 @@ async def _prepare_regenerate_payload(thread_id: str, message_id: str, request: 
             raise HTTPException(status_code=409, detail="Only the latest assistant message can be regenerated")
 
         previous_human = next((message for message in reversed(messages[:target_index]) if _is_regenerate_human_message(message)), None)
-        target_run_id = (
-            await _find_target_run_id(
+        if previous_human is not None:
+            target_run_id, seed_metadata = await _resolve_target_run(
                 thread_id,
                 message_id,
                 target_message,
                 previous_human,
                 request,
             )
-            if previous_human is not None
-            else None
-        )
+        else:
+            target_run_id = None
     if previous_human is None:
         raise HTTPException(status_code=409, detail="Could not find the user message for this assistant response")
     if target_run_id is None:
         raise HTTPException(status_code=409, detail="Could not find source run for assistant message")
+    base_checkpoint_tuple = await _checked_replay_base(thread_id, request, latest_checkpoint, messages, previous_human, target_index, seed_metadata)
     await _reject_multi_input_replay(target_run_id, request, user_id=await _run_scope_user_id(request, thread_id))
-    previous_human_id = _message_id(previous_human)
-    if not previous_human_id:
-        raise HTTPException(status_code=409, detail="The source user message is missing an id")
-
-    base_checkpoint_tuple = await _find_base_checkpoint_before_human(
-        thread_id,
-        previous_human_id,
-        request,
-        head_checkpoint=latest_checkpoint,
-    )
     checkpoint = _checkpoint_response(base_checkpoint_tuple)
     metadata = {
         "regenerate_from_message_id": message_id,
@@ -1106,85 +1475,103 @@ async def _prepare_regenerate_payload(thread_id: str, message_id: str, request: 
     )
 
 
+class _EditSource(NamedTuple):
+    human: Any
+    answer_id: str
+    message_ids: list[str]
+    run_id: str
+    record: RunRecord
+    base: Any
+
+
+async def _edit_source(thread_id: str, human_message_id: str, request: Request, latest_checkpoint: Any) -> _EditSource:
+    messages = _checkpoint_messages(latest_checkpoint)
+    if _has_active_goal(latest_checkpoint):
+        raise HTTPException(status_code=409, detail="Cannot edit while a goal is active")
+
+    latest_human_index = _latest_editable_human_index(messages, human_message_id)
+    source_human = messages[latest_human_index]
+    if extract_unanswered_human_input_request(messages[latest_human_index:]) is not None:
+        raise HTTPException(status_code=409, detail="Only completed assistant text turns can be edited")
+
+    last_ai_index = next((index for index in range(len(messages) - 1, latest_human_index, -1) if _is_visible_ai_message(messages[index])), None)
+    source_ai = messages[last_ai_index] if last_ai_index is not None else None
+    target_run_id = None
+    if last_ai_index is not None and _is_terminal_assistant_text_message(source_ai):
+        source_ai_id = _message_id(source_ai)
+        if not source_ai_id:
+            raise HTTPException(status_code=409, detail="The source assistant message is missing an id")
+        source_message_ids = [message_id for message in messages[latest_human_index : last_ai_index + 1] if (message_id := _message_id(message))]
+    else:
+        stopped_response = await _find_interrupted_edit_response(thread_id, source_human, request)
+        if stopped_response is None:
+            raise HTTPException(status_code=409, detail="Only completed assistant text turns can be edited")
+        target_run_id, source_ai_id = stopped_response
+        checkpoint_message_ids = [message_id for message in messages[latest_human_index:] if (message_id := _message_id(message))]
+        source_message_ids = list(dict.fromkeys([*checkpoint_message_ids, source_ai_id]))
+
+    seed_metadata = None
+    if target_run_id is None:
+        # A clarification reply owns the subsequent answer, but the visible
+        # question is still the edit/rewind base.
+        prompt = next((item for item in reversed(messages[latest_human_index:last_ai_index]) if _is_regenerate_human_message(item)), source_human)
+        target_run_id, seed_metadata = await _resolve_target_run(thread_id, source_ai_id, source_ai, prompt, request)
+    base_checkpoint_tuple = await _checked_replay_base(thread_id, request, latest_checkpoint, messages, source_human, last_ai_index, seed_metadata)
+    source_record = await _require_terminal_source_run(thread_id, target_run_id, request)
+    return _EditSource(source_human, source_ai_id, source_message_ids, target_run_id, source_record, base_checkpoint_tuple)
+
+
 async def _prepare_edit_regenerate_payload(
     thread_id: str,
     human_message_id: str,
     replacement_text: str,
     request: Request,
+    *,
+    worker_references: list[EditWorkerReference] | None = None,
 ) -> EditRegeneratePrepareResponse:
     normalized_text = replacement_text.strip()
     if not normalized_text:
         raise HTTPException(status_code=409, detail="Edited message cannot be empty")
 
-    accessor, latest_config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
-    try:
-        latest_checkpoint = await accessor.aget(latest_config)
-    except Exception as exc:
-        logger.exception("Failed to read latest checkpoint for edit replay thread %s", thread_id)
-        raise HTTPException(status_code=500, detail="Failed to read latest checkpoint") from exc
-    latest_checkpoint_id = _checkpoint_configurable(latest_checkpoint).get("checkpoint_id")
-    if not latest_checkpoint_id:
-        raise HTTPException(status_code=404, detail=f"Thread {thread_id} has no checkpoint")
-
-    messages = _checkpoint_messages(latest_checkpoint)
-    if _has_active_goal(latest_checkpoint):
-        raise HTTPException(status_code=409, detail="Cannot edit while a goal is active")
-
-    _, source_human, _, source_ai, source_message_ids = _latest_editable_turn(messages, human_message_id)
-    source_text = get_original_user_content_text(_message_content(source_human), _message_additional_kwargs(source_human)).strip()
-    if normalized_text == source_text:
-        raise HTTPException(status_code=409, detail="Edited message is unchanged")
-
-    source_human_id = _message_id(source_human)
-    source_ai_id = _message_id(source_ai)
-    if not source_human_id:
-        raise HTTPException(status_code=409, detail="The source user message is missing an id")
-    if not source_ai_id:
-        raise HTTPException(status_code=409, detail="The source assistant message is missing an id")
-
-    base_checkpoint_tuple = await _find_base_checkpoint_before_human(
-        thread_id,
-        source_human_id,
-        request,
-        head_checkpoint=latest_checkpoint,
-    )
-    target_run_id = await _find_target_run_id(thread_id, source_ai_id, source_ai, source_human, request)
-    source_record = await _require_successful_source_run(thread_id, target_run_id, request)
-    checkpoint = _checkpoint_response(base_checkpoint_tuple)
+    latest_checkpoint = await _replay_head(thread_id, request)
+    source_human, source_ai_id, source_message_ids, target_run_id, source_record, base_checkpoint_tuple = await _edit_source(thread_id, human_message_id, request, latest_checkpoint)
     replacement_human_message_id = str(uuid.uuid4())
+    source_content, original_text = _replay_source(source_human)
+    is_unchanged_text = original_text.strip() == normalized_text
+    replay_text = original_text if is_unchanged_text and isinstance(source_content, list) else normalized_text
+    replacement = _clean_human_message_for_edit(
+        source_human,
+        replacement_id=replacement_human_message_id,
+        content=_replay_content(source_content, replay_text),
+        replacement_text=replacement_text,
+        edited_text=replay_text,
+        preserve_unchanged_context=is_unchanged_text,
+        worker_references=worker_references,
+    )
+
+    checkpoint = _checkpoint_response(base_checkpoint_tuple)
     source_metadata = getattr(source_record, "metadata", None) or {}
     existing_group_id = source_metadata.get("edit_version_group_id") if isinstance(source_metadata, dict) else None
     # Reserved for future edit-chain grouping across repeated edits of the same
     # original prompt; current visibility still keys off regenerate_from_run_id.
-    edit_version_group_id = existing_group_id if isinstance(existing_group_id, str) and existing_group_id else source_human_id
+    edit_version_group_id = existing_group_id if isinstance(existing_group_id, str) and existing_group_id else human_message_id
     metadata = {
         "replay_kind": "edit",
         "regenerate_from_message_id": source_ai_id,
         "regenerate_from_run_id": target_run_id,
         "regenerate_checkpoint_id": checkpoint["checkpoint_id"],
-        "edit_from_message_id": source_human_id,
+        "edit_from_message_id": human_message_id,
         "edit_message_id": replacement_human_message_id,
         "edit_version_group_id": edit_version_group_id,
     }
-    edit_input: dict[str, Any] = {
-        "messages": [
-            _clean_human_message_for_edit(
-                source_human,
-                replacement_id=replacement_human_message_id,
-                replacement_text=normalized_text,
-            )
-        ]
-    }
+    edit_input: dict[str, Any] = {"messages": [replacement]}
     base_values = base_checkpoint_tuple.values if isinstance(getattr(base_checkpoint_tuple, "values", None), dict) else {}
     latest_values = latest_checkpoint.values if isinstance(latest_checkpoint.values, dict) else {}
     latest_title = latest_values.get("title")
-    if _has_title(base_values) and isinstance(latest_title, str) and latest_title:
-        # The replay base can predate a manual rename, so replay the current
-        # title rather than letting checkpoint rollback restore the older one
-        # (#4457, the same rollback regenerate already guards against). An
-        # untitled base is deliberately left alone: it belongs to a thread the
-        # title middleware has not named yet, and pinning the current title
-        # there would keep a name generated from the prompt this edit replaced.
+    if (_has_title(base_values) or is_unchanged_text) and isinstance(latest_title, str) and latest_title:
+        # Keep the current title across checkpoint rollback. For a changed
+        # first prompt, an untitled replay base lets the title middleware
+        # generate a title for that new prompt.
         edit_input["title"] = latest_title
     return EditRegeneratePrepareResponse(
         input=edit_input,
@@ -1194,6 +1581,37 @@ async def _prepare_edit_regenerate_payload(
         replacement_human_message_id=replacement_human_message_id,
         source_message_ids=source_message_ids,
     )
+
+
+async def validate_prepared_replay(thread_id: str, request: Request, metadata: Mapping[str, Any], configurable: Mapping[str, Any]) -> str:
+    """Re-resolve the target under the admission lock before the edit can hide its source."""
+    stale = "Replay target changed. Prepare the replay again."
+    answer_id = metadata.get("regenerate_from_message_id")
+    if not isinstance(answer_id, str) or not answer_id:
+        raise HTTPException(409, stale)
+    try:
+        head = await _replay_head(thread_id, request)
+        if metadata.get("replay_kind") == "edit":
+            human_id = metadata.get("edit_from_message_id")
+            if not isinstance(human_id, str) or not human_id:
+                raise HTTPException(409, stale)
+            source = await _edit_source(thread_id, human_id, request, head)
+            if source.answer_id != answer_id:
+                raise HTTPException(409, stale)
+            run_id = source.run_id
+            base = _checkpoint_response(source.base)
+        else:
+            prepared = await _prepare_regenerate_payload(thread_id, answer_id, request, head=head)
+            run_id, base = prepared.target_run_id, prepared.checkpoint
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(409, stale) from exc
+        raise
+    if run_id != metadata.get("regenerate_from_run_id") or base["checkpoint_id"] != metadata.get("regenerate_checkpoint_id"):
+        raise HTTPException(409, stale)
+    if base["checkpoint_id"] != configurable.get("checkpoint_id") or base["checkpoint_ns"] != configurable.get("checkpoint_ns", ""):
+        raise HTTPException(409, stale)
+    return _checkpoint_configurable(head)["checkpoint_id"]
 
 
 # ---------------------------------------------------------------------------
@@ -1220,7 +1638,7 @@ async def prepare_edit_regenerate_run(
     request: Request,
 ) -> EditRegeneratePrepareResponse:
     """Prepare input and checkpoint for editing then rerunning the latest user turn."""
-    return await _prepare_edit_regenerate_payload(thread_id, body.human_message_id, body.replacement_text, request)
+    return await _prepare_edit_regenerate_payload(thread_id, body.human_message_id, body.replacement_text, request, worker_references=body.worker_references)
 
 
 @router.post("/{thread_id}/runs", response_model=RunResponse)
@@ -1257,12 +1675,15 @@ async def stream_run(
     """
     bridge = get_stream_bridge(request)
     run_mgr = get_run_manager(request)
-    record = await start_run(
+    # created and reused describe this request, not the shared cached record,
+    # whose idempotency_reused flag any overlapping retry sets.
+    started = await start_run_reporting_reuse(
         body,
         thread_id,
         request,
         idempotency_key=_scope_http_run_idempotency_key(request, thread_id, idempotency_key),
     )
+    record = started.record
 
     # Same shape join already rejects: a reused store-only handle on a
     # process-local bridge has no owner stream. Subscribing would create an
@@ -1281,7 +1702,10 @@ async def stream_run(
             record,
             request,
             run_mgr,
-            emit_gap_on_missing_stream=record.idempotency_reused,
+            # Only the creating request may cancel on disconnect; a retry that
+            # closes its stream must not interrupt the run it joined.
+            apply_on_disconnect=started.created,
+            emit_gap_on_missing_stream=started.reused,
         ),
         media_type="text/event-stream",
         # LangGraph Platform includes run metadata in Content-Location.
@@ -1307,16 +1731,15 @@ async def wait_run(
     """
     bridge = get_stream_bridge(request)
     run_mgr = get_run_manager(request)
-    record = await start_run(
+    # created and reused describe this request, not the shared cached record,
+    # whose idempotency_reused flag any overlapping retry sets.
+    started = await start_run_reporting_reuse(
         body,
         thread_id,
         request,
         idempotency_key=_scope_http_run_idempotency_key(request, thread_id, idempotency_key),
     )
-    # Capture before waiting: create_or_reject mutates the shared cached
-    # record's idempotency_reused flag, so an overlapping retry must not
-    # change this request's checkpoint-vs-status decision.
-    reused = bool(getattr(record, "idempotency_reused", False))
+    record, reused = started.record, started.reused
 
     # Reused/hydrated records have no local task. Wait on the bridge when this
     # worker can observe it; otherwise return durable status rather than
@@ -1326,32 +1749,16 @@ async def wait_run(
         return serialize_wait_run_status(record)
 
     if record.task is not None or getattr(record, "store_only", False):
-        completed = await wait_for_run_completion(bridge, record, request, run_mgr)
+        # Only the creating request may cancel on disconnect; a retry that
+        # dropped its connection must not interrupt the run it joined.
+        completed = await wait_for_run_completion(bridge, record, request, run_mgr, apply_on_disconnect=started.created)
     else:
         completed = True
 
     if completed:
         record = await _refresh_store_backed_run(run_mgr, record)
-        if record.status == RunStatus.error:
-            # A failure before the first checkpoint leaves an earlier answer at
-            # the thread head. Return this run's error, never that old state.
-            return serialize_wait_run_status(record)
-
-    # Idempotent reuse is not bound to a run-specific checkpoint id. The latest
-    # thread head may be a later run, so do not claim it as this run's result.
-    if completed and not reused:
-        try:
-            accessor, config = await abuild_checkpoint_state_accessor(
-                request,
-                thread_id=thread_id,
-                assistant_id=body.assistant_id,
-            )
-            snapshot = await accessor.aget(config)
-            snapshot_config = snapshot.config or {}
-            if snapshot_config.get("configurable", {}).get("checkpoint_id"):
-                return serialize_channel_values_for_api(snapshot.values)
-        except Exception:
-            logger.exception("Failed to fetch final state for run %s", record.run_id)
+        if not reused:
+            return await read_wait_run_result(request, record)
 
     return serialize_wait_run_status(record)
 
@@ -1543,7 +1950,7 @@ async def cancel_run(
     if record is None or record.thread_id != thread_id:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
-    outcome = await run_mgr.cancel(run_id, action=action)
+    outcome = await run_mgr.cancel_with_reason(run_id, action=action)
 
     # Success paths — the run was cancelled locally, durably requested from
     # a live owner, or taken over from a dead worker.
@@ -1554,18 +1961,24 @@ async def cancel_run(
     ):
         if wait and record.task is not None:
             try:
-                await record.task
+                # The manager has already requested cancellation. A cancelled
+                # HTTP waiter must not cancel the worker again during finalization.
+                await asyncio.shield(record.task)
             except asyncio.CancelledError:
-                pass
+                caller = asyncio.current_task()
+                if caller is not None and caller.cancelling():
+                    raise
             return Response(status_code=204)
         if wait and outcome == CancelOutcome.requested:
             bridge = get_stream_bridge(request)
             if record.store_only and bridge.supports_cross_process:
+                # Cancellation is already requested; a disconnect adds nothing.
                 completed = await wait_for_run_completion(
                     bridge,
                     record,
                     request,
                     run_mgr,
+                    apply_on_disconnect=False,
                 )
                 if completed:
                     return Response(status_code=204)
@@ -1575,7 +1988,7 @@ async def cancel_run(
         await _raise_lease_valid_elsewhere(run_id, run_mgr, record)
 
     # not_cancellable, not_active_locally, unknown
-    raise HTTPException(status_code=409, detail=_cancel_conflict_detail(run_id, record))
+    raise HTTPException(status_code=409, detail=_cancel_conflict_detail(run_id, record, action, outcome))
 
 
 @router.get("/{thread_id}/runs/{run_id}/join")
@@ -1642,7 +2055,7 @@ async def _stream_existing_run(
 
     # Cancel if an action was requested (stop-button / interrupt flow)
     if action is not None:
-        outcome = await run_mgr.cancel(run_id, action=action)
+        outcome = await run_mgr.cancel_with_reason(run_id, action=action)
         if outcome == CancelOutcome.taken_over:
             # The run was on another worker and is now marked ``error`` in the
             # store.  There is no local stream to drain — return immediately so
@@ -1652,7 +2065,7 @@ async def _stream_existing_run(
         if outcome not in (CancelOutcome.cancelled, CancelOutcome.requested):
             if outcome == CancelOutcome.lease_valid_elsewhere:
                 await _raise_lease_valid_elsewhere(run_id, run_mgr, record)
-            raise HTTPException(status_code=409, detail=_cancel_conflict_detail(run_id, record))
+            raise HTTPException(status_code=409, detail=_cancel_conflict_detail(run_id, record, action, outcome))
         if outcome == CancelOutcome.requested and record.store_only and not bridge.supports_cross_process:
             # The request is durable, but this bridge cannot observe the
             # owner's stream. Returning 202 is safer than hanging forever on
@@ -1660,16 +2073,22 @@ async def _stream_existing_run(
             return Response(status_code=202)
         if wait and record.task is not None:
             try:
-                await record.task
-            except (asyncio.CancelledError, Exception):
+                await asyncio.shield(record.task)
+            except asyncio.CancelledError:
+                caller = asyncio.current_task()
+                if caller is not None and caller.cancelling():
+                    raise
+            except Exception:
                 pass
             return Response(status_code=204)
         if wait and outcome == CancelOutcome.requested:
+            # Cancellation is already requested; a disconnect adds nothing.
             completed = await wait_for_run_completion(
                 bridge,
                 record,
                 request,
                 run_mgr,
+                apply_on_disconnect=False,
             )
             return Response(status_code=204 if completed else 202)
 
@@ -1717,6 +2136,9 @@ async def join_existing_run_stream(thread_id: ThreadId, run_id: str, request: Re
 # Messages / Events / Token usage endpoints
 # ---------------------------------------------------------------------------
 
+# `run_events.seq` maps to a 32-bit INTEGER on PostgreSQL, so cursor values
+# above MAX_EVENT_SEQ fail at the driver instead of returning an empty page.
+
 
 @router.get("/{thread_id}/messages")
 @require_permission("runs", "read", owner_check=True)
@@ -1724,8 +2146,8 @@ async def list_thread_messages(
     thread_id: ThreadId,
     request: Request,
     limit: int = Query(default=50, ge=1, le=200),
-    before_seq: int | None = Query(default=None, ge=1),
-    after_seq: int | None = Query(default=None, ge=1),
+    before_seq: int | None = Query(default=None, ge=1, le=MAX_EVENT_SEQ),
+    after_seq: int | None = Query(default=None, ge=1, le=MAX_EVENT_SEQ),
 ) -> list[dict]:
     """Return displayable messages for a thread (across all runs), with feedback attached."""
     # Resolve the data-filter id once (None for internal callers on threads
@@ -1864,7 +2286,7 @@ async def list_thread_messages_page(
     thread_id: ThreadId,
     request: Request,
     limit: int = Query(default=50, ge=1, le=200),
-    before_seq: int | None = Query(default=None, ge=1),
+    before_seq: int | None = Query(default=None, ge=1, le=MAX_EVENT_SEQ),
 ) -> ThreadMessagesPageResponse:
     """Return a backward page ordered by the thread-global event sequence."""
     if "after_seq" in request.query_params:
@@ -1893,8 +2315,8 @@ async def list_run_messages(
     run_id: str,
     request: Request,
     limit: int = Query(default=50, le=200, ge=1),
-    before_seq: int | None = Query(default=None, ge=1),
-    after_seq: int | None = Query(default=None, ge=1),
+    before_seq: int | None = Query(default=None, ge=1, le=MAX_EVENT_SEQ),
+    after_seq: int | None = Query(default=None, ge=1, le=MAX_EVENT_SEQ),
 ) -> dict:
     """Return paginated messages for a specific run.
 
@@ -2094,12 +2516,13 @@ async def list_run_events(
     event_types: str | None = Query(default=None),
     task_id: str | None = Query(default=None),
     limit: int = Query(default=500, ge=1, le=2000),
-    after_seq: int | None = Query(default=None, ge=1),
+    after_seq: int | None = Query(default=None, ge=1, le=MAX_EVENT_SEQ),
+    dispatch_message_id: Annotated[str | None, Query(min_length=1, description="Assistant message that issued the subagent call.")] = None,
 ) -> list[dict]:
     """Return the full event stream for a run (debug/audit).
 
-    ``task_id`` + ``after_seq`` let the subtask card page through one subagent
-    task's persisted steps without the run-wide ``limit`` truncating the tail (#3779).
+    ``task_id`` and ``dispatch_message_id`` identify one subagent call's
+    persisted steps. Use ``after_seq`` to page through the matches.
     """
     await _require_run_visible_to_scope(run_id, thread_id, request)
     user_id = await _run_scope_user_id(request, thread_id)
@@ -2119,6 +2542,17 @@ async def list_run_events(
         types = types or None
     else:
         types = None
+    dispatch_filter = {}
+    if dispatch_message_id is not None:
+        # An explicit keyword declares that the store filters before paging.
+        try:
+            parameters = inspect.signature(event_store.list_events).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        parameter = parameters.get("dispatch_message_id")
+        if parameter is None or parameter.kind not in (inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
+            raise HTTPException(status_code=501, detail="Dispatch filtering requires a compatible run event store.")
+        dispatch_filter["dispatch_message_id"] = dispatch_message_id
     events = await event_store.list_events(
         thread_id,
         run_id,
@@ -2127,6 +2561,7 @@ async def list_run_events(
         limit=limit,
         after_seq=after_seq,
         user_id=user_id,
+        **dispatch_filter,
     )
     return [
         {
@@ -2294,6 +2729,39 @@ def _thread_pricing_map() -> dict:
     return build_pricing_map(models, logger=logger)
 
 
+async def _batch_item_usage(request: Request, thread_ids: Sequence[str], user_id: str | None) -> list[dict[str, Any]]:
+    """Token usage of the subagent batch items of every thread of one conversation."""
+    repo = getattr(request.app.state, "subagent_batch_repo", None)
+    if repo is None:
+        return []
+    items: list[dict[str, Any]] = []
+    for thread_id in thread_ids:
+        items.extend(await repo.list_item_token_usage(user_id=user_id, thread_id=thread_id))
+    return items
+
+
+def _add_batch_item_usage(agg: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Add the thread's subagent batch items to a run-based token aggregate.
+
+    Batch items run outside any run, so the run store never sees their tokens.
+    They count as subagent work; ``runs`` per model stays a count of runs.
+    """
+    if not items:
+        return agg
+    agg = {**agg, "by_model": {model: dict(entry) for model, entry in (agg.get("by_model") or {}).items()}, "by_caller": dict(agg.get("by_caller") or {})}
+    for item in items:
+        agg["total_tokens"] = agg.get("total_tokens", 0) + item["total_tokens"]
+        agg["total_input_tokens"] = agg.get("total_input_tokens", 0) + item["input_tokens"]
+        agg["total_output_tokens"] = agg.get("total_output_tokens", 0) + item["output_tokens"]
+        agg["by_caller"]["subagent"] = agg["by_caller"].get("subagent", 0) + item["total_tokens"]
+        entry = agg["by_model"].setdefault(item["model_name"] or "unknown", {"tokens": 0, "runs": 0})
+        entry["tokens"] = entry.get("tokens", 0) + item["total_tokens"]
+        for field in ("input_tokens", "output_tokens", "cache_read_tokens"):
+            entry[field] = entry.get(field, 0) + item[field]
+    agg["total_batch_items"] = len({item["item_id"] for item in items})
+    return agg
+
+
 @router.get("/{thread_id}/token-usage", response_model=ThreadTokenUsageResponse)
 @require_permission("threads", "read", owner_check=True)
 async def thread_token_usage(
@@ -2320,6 +2788,10 @@ async def thread_token_usage(
     """
     run_store = get_run_store(request)
     scope_user_id = await _run_scope_user_id(request, thread_id)
+    active_usage_tracked = None
+    if include_active:
+        run_events = getattr(request.app.state, "run_events_config", None)
+        active_usage_tracked = getattr(run_events, "track_token_usage", True)
     family = await resolve_edit_version_family(
         getattr(request.app.state, "thread_store", None),
         thread_id,
@@ -2331,7 +2803,8 @@ async def thread_token_usage(
     else:
         agg, hidden_run_ids = await _family_aggregate(request, run_store, family, thread_id, include_active=include_active, user_id=scope_user_id)
 
-    pricing = _thread_pricing_map()
+    batch_items = await _batch_item_usage(request, family.member_thread_ids, scope_user_id)
+    pricing = await asyncio.to_thread(_thread_pricing_map)
     currency = pricing_currency(pricing)
     context_usage = await build_context_usage(request, thread_id, run_store, user_id=scope_user_id)
 
@@ -2398,6 +2871,30 @@ async def thread_token_usage(
                 models_with_promo.add(model)
             model_promo_costs[model] = model_promo_costs.get(model, 0.0) + (token_cost(legacy_input, legacy_output, promo_price, legacy_cache_read) if promo_price is not None else model_cost)
 
+    # Subagent batch items ran outside any run, so they have no recorded rates:
+    # they are priced at the live ones. Added only now, after the loop above,
+    # which would otherwise price their tokens a second time.
+    batch_items_cost: float | None = None
+    batch_items_promo_cost: float | None = None
+    batch_items_have_promo = False
+    for item in batch_items:
+        model = item["model_name"] or "unknown"
+        price = lookup_pricing(pricing, model)
+        if price is None or not (item["input_tokens"] or item["output_tokens"]):
+            continue
+        priced_models.add(model)
+        item_cost = token_cost(item["input_tokens"], item["output_tokens"], price, item["cache_read_tokens"])
+        promo_price = price.promo()
+        if promo_price is not None:
+            models_with_promo.add(model)
+            batch_items_have_promo = True
+        item_promo_cost = token_cost(item["input_tokens"], item["output_tokens"], promo_price, item["cache_read_tokens"]) if promo_price is not None else item_cost
+        model_costs[model] = model_costs.get(model, 0.0) + item_cost
+        model_promo_costs[model] = model_promo_costs.get(model, 0.0) + item_promo_cost
+        batch_items_cost = round((batch_items_cost or 0.0) + item_cost, 6)
+        batch_items_promo_cost = round((batch_items_promo_cost or 0.0) + item_promo_cost, 6)
+    agg = _add_batch_item_usage(agg, batch_items)
+
     total_cost: float | None = None
     promo_total_cost: float | None = None
     thread_has_promo = bool(models_with_promo)
@@ -2449,8 +2946,8 @@ async def thread_token_usage(
     for run_entry in agg.get("by_run") or []:
         # Priced in the loop above, from that run's own recorded rates. Reusing
         # the figure rather than recomputing it is what makes the header's
-        # stated relation — sum(steps) + superseded_cost == total_cost — an
-        # identity instead of two calculations that happen to agree.
+        # stated relation — sum(steps) + superseded_cost (+ batch_items_cost)
+        # == total_cost — an identity instead of two calculations that happen to agree.
         run_id = str(run_entry.get("run_id") or "")
         step_cost, step_promo_cost, step_has_promo = run_costs.get(run_id, (None, None, False))
         if run_id and run_id in hidden_run_ids:
@@ -2515,10 +3012,14 @@ async def thread_token_usage(
 
     return ThreadTokenUsageResponse(
         thread_id=thread_id,
+        active_usage_tracked=active_usage_tracked,
         total_tokens=agg.get("total_tokens", 0),
         total_input_tokens=agg.get("total_input_tokens", 0),
         total_output_tokens=agg.get("total_output_tokens", 0),
         total_runs=agg.get("total_runs", 0),
+        total_batch_items=agg.get("total_batch_items", 0),
+        batch_items_cost=batch_items_cost,
+        batch_items_promo_cost=batch_items_promo_cost if batch_items_have_promo else None,
         by_model=by_model,
         by_caller=ThreadTokenUsageCallerBreakdown(**(agg.get("by_caller") or {})),
         total_cost=total_cost,

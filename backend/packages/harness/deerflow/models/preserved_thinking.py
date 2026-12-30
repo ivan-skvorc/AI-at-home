@@ -40,7 +40,6 @@ from contextvars import ContextVar
 from typing import Any
 
 import anthropic
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 
@@ -291,14 +290,3 @@ class PreservedThinkingMixin:
                 _attach(chunk.message, holder)
                 first = False
             yield chunk
-
-
-class GuardedChatAnthropic(PreservedThinkingMixin, ChatAnthropic):
-    """``ChatAnthropic`` with the preserved-thinking guard.
-
-    ``create_chat_model`` builds this class for ``use: langchain_anthropic:ChatAnthropic``.
-    """
-
-    def _get_request_payload(self, input_: Any, *, stop: list[str] | None = None, **kwargs: Any) -> dict:
-        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
-        return self._guard_preserved_thinking(payload, input_)

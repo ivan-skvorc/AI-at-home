@@ -42,8 +42,8 @@ cd ../frontend && pnpm exec playwright test cad-design
   (`SURFACE_PRESENTED_PATHS_CONTEXT_KEY`) and plan mode off after merging, so a
   page can never point a run at another design or switch its log, and a design
   run never plans: the page draws no to-do list. Without that folder the
-  host fails a render the model did not `present_files`, which the brief no
-  longer asks for.
+  run's receipt records an undelivered render, and a run in a goal fails, when
+  the model did not `present_files`, which the brief no longer asks for.
 - **The conversation comes from the durable feed**, which `messages` pages
   through `AgentRuns.list_messages`, never from the checkpoint, which
   compaction rewrites. The page merges what arrives (`ui/history.js`) and never

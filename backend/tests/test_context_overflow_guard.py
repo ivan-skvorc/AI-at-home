@@ -17,6 +17,8 @@ The properties under test:
 - on a small window tool schemas always go out in short form (same names and
   parameters, shorter text), and on a large one only as the last step before a
   refusal (FORK.md §47);
+- a long chat whose older turns are what does not fit goes on without the oldest
+  of them, in the request view only;
 - a request that still cannot fit is never sent: the run ends with a visible
   error naming the model, the room it really has, and — when the system prompt
   and tools are what fills it — the fix that applies, not "start a new chat";
@@ -39,6 +41,7 @@ from deerflow.agents.middlewares.context_window_guard_middleware import (
     ELIDED_TOOL_RESULT_PREFIX,
     ContextWindowGuardMiddleware,
     estimate_request_tokens,
+    short_tool_schema,
 )
 from deerflow.utils.context_budget import estimate_tokens
 
@@ -261,6 +264,57 @@ async def test_a_request_that_cannot_fit_is_never_sent(asynchronous):
     # The conversation is what outgrew the window here, so compaction is the fix.
     assert "/compact" in result.content
     assert result.additional_kwargs["error_detail"] == result.content
+
+
+@pytest.mark.anyio
+@ASYNC
+@pytest.mark.parametrize("model", [LOCAL, LARGE], ids=["32k", "128k"])
+async def test_a_long_chat_goes_on_without_its_oldest_turns(asynchronous, model):
+    # Text-only turns that compaction did not shrink (it is off, failed or in
+    # its cooldown). The inner ContextBudgetMiddleware trims such a request, but
+    # this guard is outside it and used to end the run first.
+    limit = LIMIT if model is LOCAL else LARGE_LIMIT
+    turn = limit // 5 * 4  # characters for a fifth of the room, so six turns do not fit
+    history = [message for index in range(6) for message in (HumanMessage(f"question {index}"), AIMessage(content=f"{index}" * turn))]
+    question = HumanMessage("and what did you conclude?")
+    request = _request([*history, question], model=model, tools=[_long_tool()])
+    assert estimate_request_tokens(request) > limit
+
+    sent, _ = await _send(request, asynchronous)
+
+    assert sent is not None, "older turns can go, so the chat goes on"
+    assert estimate_request_tokens(sent) <= limit
+    assert sent.system_message.content == "You are DeerFlow."
+    assert sent.messages[-1].content == question.content
+    # Oldest first: what is left is the end of the conversation, in order.
+    kept = [message.content for message in sent.messages]
+    assert 1 < len(kept) < len(request.messages)
+    assert kept == [message.content for message in request.messages][-len(kept) :]
+    assert len(request.messages) == 13, "request view only"
+
+
+def test_the_short_form_leaves_out_what_a_call_must_not_hold():
+    # The bound tool checks a `not` and says what to do instead. str_replace
+    # spelled its refused placeholder texts out twice, ~350 tokens a request.
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "edit",
+            "description": "Edit a file.",
+            "parameters": {
+                "type": "object",
+                "oneOf": [{"required": ["text"], "not": {"required": ["edits"]}}, {"required": ["edits"]}],
+                "properties": {
+                    "text": {"type": "string", "not": {"pattern": "elided"}},
+                    "edits": {"type": "array", "items": {"type": "object", "properties": {"not": {"type": "string"}}}},
+                },
+            },
+        },
+    }
+    parameters = short_tool_schema(tool)["function"]["parameters"]
+    assert parameters["oneOf"] == [{"required": ["text"]}, {"required": ["edits"]}], "which arguments go together stays"
+    assert parameters["properties"]["text"] == {"type": "string"}
+    assert set(parameters["properties"]["edits"]["items"]["properties"]) == {"not"}, "a parameter named `not` is a parameter"
 
 
 def test_cjk_text_is_not_undercounted():

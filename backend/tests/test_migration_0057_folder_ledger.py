@@ -15,7 +15,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
 from support.postgres import asyncpg_test_url
@@ -95,8 +95,6 @@ async def test_folder_ledger_upgrade_downgrade_and_schema(tmp_path, backend):
         async with engine.connect() as conn:
 
             def tables(sync):
-                from sqlalchemy import inspect
-
                 return set(inspect(sync).get_table_names())
 
             assert not (await conn.run_sync(tables)) & TABLES
@@ -105,4 +103,37 @@ async def test_folder_ledger_upgrade_downgrade_and_schema(tmp_path, backend):
         if schema:
             async with engine.begin() as conn:
                 await conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_database_stamped_at_0057_gains_upstreams_tables_at_the_merged_head(tmp_path):
+    """The shape every existing fork install has when it first starts the merge.
+
+    0057 is one parent of the merge revision and upstream's tip is the other,
+    so the upgrade has to run the whole upstream branch and keep the ledger.
+    """
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'install.db'}")
+    config = bootstrap._get_alembic_config(engine)
+
+    def tables(sync):
+        return set(inspect(sync).get_table_names())
+
+    try:
+        await asyncio.to_thread(command.upgrade, config, REVISION)
+        now = datetime.now(UTC)
+        async with engine.begin() as conn:
+            assert "coord_tasks" not in await conn.run_sync(tables)
+            await conn.execute(_folder_insert("a", now, deleted_at=None))
+        for _ in range(2):
+            await bootstrap.bootstrap_schema(engine, backend="sqlite")
+        async with engine.connect() as conn:
+            assert (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all() == [bootstrap._get_head_revision()]
+            present = await conn.run_sync(tables)
+            assert TABLES <= present
+            # One table from upstream's oldest and one from its newest table revision.
+            assert {"coord_tasks", "agent_shares"} <= present
+            assert "cron_cursor_local" in await conn.run_sync(lambda sync: {column["name"] for column in inspect(sync).get_columns("scheduled_tasks")})
+            assert (await conn.execute(text("SELECT name FROM folder_ledger_folders"))).scalars().all() == ["acme"]
+    finally:
         await engine.dispose()

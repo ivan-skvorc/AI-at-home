@@ -38,3 +38,6 @@ WORKFLOWS_NAMESPACE = "community.workflows"
 TRACES_FILE = "traces.sqlite"
 #: Where a stored message held an image: the image is a log body of its own, by digest.
 IMAGE_REF = "image_ref"
+#: The ``additional_kwargs`` flag of the host's durable-context messages (DurableContextMiddleware):
+#: hidden user messages built from the run's state, one at the head and one per later change.
+DURABLE_CONTEXT = "durable_context_data"

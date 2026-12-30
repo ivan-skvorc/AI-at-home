@@ -62,7 +62,6 @@ function composer(
                 draftAgentName="researcher"
                 agentSkillsLoading={agent.loading}
                 defaultModelName={agent.model}
-                defaultModelLoading={agent.loading}
                 context={{ mode: "pro" } as never}
                 onContextChange={onContextChange as never}
               />

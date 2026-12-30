@@ -32,7 +32,7 @@ from deerflow_extension_api import plugin_run_options
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
-from .constants import ID, IMAGE_REF, NAMESPACE, RUN_ID
+from .constants import DURABLE_CONTEXT, ID, IMAGE_REF, NAMESPACE, RUN_ID
 from .notes import DETAIL_NOTE
 from .store import Store
 from .traces import Body, Call, Traces
@@ -82,13 +82,18 @@ def stored_message(message: Any) -> tuple[dict[str, Any], list[Body]]:
     with a fresh random id (on a window over 64K it keeps one message per
     look, under that look's id, until a newer look evicts it); that id is left
     out, so the same images are the same message and a retried request has
-    the same digest (the next attempt).
+    the same digest (the next attempt). A durable-context message gets its id
+    and the host's bookkeeping about it (``durable_context_...``) only after
+    the first request that carries it, so those are left out too: the later
+    requests only grew.
     """
     dump = dump_message(message)
     extra = dump.get("additional_kwargs")
     message_id = dump.get("id")
     if (isinstance(message_id, str) and message_id.startswith(IMAGE_CONTEXT_ID)) or (isinstance(extra, Mapping) and extra.get(IMAGE_CONTEXT_MARKER) is True):
         dump = {**dump, "id": None}
+    elif isinstance(extra, Mapping) and extra.get(DURABLE_CONTEXT) is True:
+        dump = {**dump, "id": None, "additional_kwargs": {key: value for key, value in extra.items() if key == DURABLE_CONTEXT or not key.startswith("durable_context_")}}
     content = dump.get("content")
     if not isinstance(content, list) or not any(_is_image(part) for part in content):
         return dump, []

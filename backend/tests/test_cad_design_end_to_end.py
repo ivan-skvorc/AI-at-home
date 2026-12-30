@@ -14,9 +14,9 @@ dropped the request the cad-design middleware handed on, and the middleware's
 own tests called it directly, past the wrapper, and passed. The model renders
 in the design thread's per-thread container, so the brief also tells it to send
 the user to the setup when the run has none: no container mode, or no bash
-tool. These runs use the host-local provider, which has no bash tool unless the
-operator allows host bash, and the container case stands in the projected host
-policy for the AIO provider, whose containers a test cannot start.
+tool. These runs use the host-local provider, which has no bash tool, or a test
+provider that declares isolation, and the container case stands in the projected
+host policy for the AIO provider, whose containers a test cannot start.
 """
 
 from __future__ import annotations
@@ -62,8 +62,11 @@ run_events:
 
 LOCAL_SANDBOX = "  use: deerflow.sandbox.local:LocalSandboxProvider\n"
 assert LOCAL_SANDBOX in CONFIG
-#: config.example.yaml's bash entry; the lead agent offers it once host bash is allowed.
-HOST_BASH_TOOL = "tools:\n  - name: bash\n    group: bash\n    use: deerflow.sandbox.tools:bash_tool\n"
+# Fork: the local provider runs no commands any more, so a run that needs ``bash``
+# gets a provider that declares isolation (support/isolated_sandbox.py).
+ISOLATED_SANDBOX = "  use: support.isolated_sandbox:IsolatedTestSandboxProvider\n"
+#: config.example.yaml's bash entry; the lead agent offers it with an isolated sandbox.
+BASH_TOOL = "tools:\n  - name: bash\n    group: bash\n    use: deerflow.sandbox.tools:bash_tool\n"
 #: config.example.yaml's read_file entry, for a run that reads the cad-modeling skill first.
 READ_FILE_TOOL = "  - name: read_file\n    group: file:read\n    use: deerflow.sandbox.tools:read_file_tool\n"
 
@@ -111,7 +114,6 @@ def _reset_singletons(monkeypatch: pytest.MonkeyPatch) -> None:
     """The process caches a Gateway start reads; monkeypatch restores them afterwards."""
     from app.gateway import deps as deps_module
     from deerflow.config import (
-        acp_config,
         agents_api_config,
         checkpointer_config,
         guardrails_config,
@@ -137,7 +139,6 @@ def _reset_singletons(monkeypatch: pytest.MonkeyPatch) -> None:
         (guardrails_config, "_guardrails_config"),
         (checkpointer_config, "_checkpointer_config"),
         (stream_bridge_config, "_stream_bridge_config"),
-        (acp_config, "_acp_agents"),
     ):
         monkeypatch.setattr(module, attr, getattr(module, attr), raising=False)
     for module, attr, value in (
@@ -160,8 +161,9 @@ def _reset_singletons(monkeypatch: pytest.MonkeyPatch) -> None:
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
     """A started Gateway with the shipped plugin records, signed in, and its CSRF token.
 
-    Parametrize it indirectly with "host-bash" to allow host bash, which puts a
-    ``bash`` tool on the lead agent the way the container sandbox does, or with
+    Parametrize it indirectly with "other-sandbox" for an isolated provider that is
+    not the per-thread container one, which puts a ``bash`` tool on the lead agent
+    the way the container sandbox does, or with
     "container" to also project the host policy of the AIO provider's local
     container mode (``HostPolicySnapshot.sandbox_container``); "container-files"
     adds the ``read_file`` tool the brief's first step uses.
@@ -179,7 +181,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixt
     assert {record["name"] for record in plugins} >= {"workflows", "cad-design"}
     config = tmp_path / "config.yaml"
     mode = getattr(request, "param", None)
-    sandbox = CONFIG.replace(LOCAL_SANDBOX, LOCAL_SANDBOX + "  allow_host_bash: true\n") + HOST_BASH_TOOL if mode in ("host-bash", "container", "container-files") else CONFIG
+    sandbox = CONFIG.replace(LOCAL_SANDBOX, ISOLATED_SANDBOX) + BASH_TOOL if mode in ("other-sandbox", "container", "container-files") else CONFIG
     if mode == "container-files":
         sandbox += READ_FILE_TOOL
     if mode in ("container", "container-files"):
@@ -281,10 +283,11 @@ def test_a_design_prompt_brings_the_brief_and_without_bash_the_setup_line(client
     assert [(message["role"], message["text"]) for message in messages] == [("user", "A 30 x 20 x 10 mm block with a 5 mm cone on top"), ("assistant", "Done.")]
 
 
-@pytest.mark.parametrize("client", ["host-bash"], indirect=True)
-def test_host_bash_is_no_cad_container(client):
-    # A bash tool is bound, but the CAD code would run as a Gateway subprocess: the page
-    # shows its setup banner, and the brief tells the model to send the user there too.
+@pytest.mark.parametrize("client", ["other-sandbox"], indirect=True)
+def test_bash_from_another_sandbox_is_no_cad_container(client):
+    # A bash tool is bound, but the runs have no per-thread container over the thread's
+    # folders: the page shows its setup banner, and the brief tells the model to send
+    # the user there too.
     from deerflow_extension_cad_design.notes import DESIGN_BRIEF, NO_CONTAINER
 
     design = _action(client, "create_design", {"title": "Block"})["design"]
@@ -422,14 +425,13 @@ def test_a_logged_design_run_records_what_the_model_received(client):
 def test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation(client):
     """The host's per-request context does not split the exported run.
 
-    Once the model has read the skill, the host puts its durable-context
-    message at the head of every request and adds two passages to the system
-    text at once. A render's output path is in its result, so it adds no
-    artifact handle to that message while the result is in the request (roadmap
-    item 79, B1): the request after the render only grew, which also keeps
-    Claude's thinking of the turns before it. The record still reads as one
-    conversation that only grew, so the Library writes the run as one
-    structured ShareGPT line.
+    Once the model has read the skill, the host adds its durable-context
+    message after that turn and keeps it there. A render's output path is in
+    its result, so it adds no artifact handle while the result is in the
+    request (roadmap item 79, B1): the request after the render only grew,
+    which also keeps Claude's thinking of the turns before it. The record
+    still reads as one conversation that only grew, so the Library writes the
+    run as one structured ShareGPT line.
     """
     design = _action(client, "create_design", {"title": "Plate"})["design"]
     assert _action(client, "set_detailed", {"design_id": design["id"], "on": True}) == {"detailed": True}
@@ -454,7 +456,9 @@ def test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation(clien
     (durable,) = segments[1]["durable_context"]
     assert "cad-modeling" in segments[1]["messages"][durable]["content"]
     assert "(from bash)" not in segments[1]["messages"][durable]["content"]
-    assert segments[1]["system"] != segments[0]["system"]
+    # Fork: the host's notes on tool results and durable context are in the system
+    # text from the first call on, so a tool call no longer rewrites it.
+    assert segments[1]["system"] == segments[0]["system"]
 
 
 def _render_into(folder: str) -> list[AIMessage]:
@@ -467,14 +471,15 @@ def _render_into(folder: str) -> list[AIMessage]:
 
 
 @pytest.mark.parametrize("client", ["container"], indirect=True)
-def test_a_design_run_that_renders_without_present_files_ends_as_a_success(client):
+def test_a_design_run_that_renders_without_present_files_ends_as_a_success(client, monkeypatch):
     """The owner's report: "It says the run failed but generates a 3d model and preview."
 
-    Through the real worker's delivery check, which fails a run that changed
-    outputs without presenting one: a design run names the design folder as
+    Through the real worker's delivery check, which records whether a run that
+    changed outputs presented one: a design run names the design folder as
     shown by the page (actions.py prompt, extension API 0.2.17), so a version
     the model rendered there and never presented is delivered. A render into a
-    folder the page does not show still fails, and run_status says why.
+    folder the page does not show is recorded as undelivered, fails when the
+    run's delivery is required, and run_status then says why.
     """
     from deerflow.config.paths import get_paths, make_safe_user_id
 
@@ -496,11 +501,29 @@ def test_a_design_run_that_renders_without_present_files_ends_as_a_success(clien
     assert sorted(receipt["surface_matched_paths"]) == ["/mnt/user-data/outputs/design/v1/a.stl", "/mnt/user-data/outputs/design/v1/model.scad"]
 
     # cadkit's own example folder: the page shows nothing there, so nothing was delivered.
+    # Fork: delivery is required only of a run that takes part in a goal, or whose
+    # goal cannot be read; an ordinary run records the verdict and stays a success.
+    def undelivered(run_id):
+        events = client.get(f"/api/threads/{design['thread_id']}/runs/{run_id}/events", params={"event_types": "run.delivery"})
+        (content,) = [event["content"] for event in events.json() if event["event_type"] == "run.delivery"]
+        assert content["satisfied"] is False
+        return content["enforcement"]
+
+    SCRIPT.extend(_render_into("/mnt/user-data/outputs/bracket"))
+    started = _action(client, "prompt", {"design_id": design["id"], "text": "Again", "context": FLASH})
+    assert _settle(client, design["id"], started["run_id"]) == "success"
+    assert undelivered(started["run_id"]) == "advisory"
+
+    async def unreadable_goal(*_args, **_kwargs):
+        raise RuntimeError("checkpoint read failed")
+
+    monkeypatch.setattr("deerflow.runtime.runs.worker.read_thread_goal", unreadable_goal)
     SCRIPT.extend(_render_into("/mnt/user-data/outputs/stand"))
     started = _action(client, "prompt", {"design_id": design["id"], "text": "Again", "context": FLASH})
     assert _settle(client, design["id"], started["run_id"]) == "error"
     answer = _action(client, "run_status", {"design_id": design["id"], "run_id": started["run_id"]})
     assert answer["status"] == "error" and answer["error"].startswith("Artifact delivery incomplete"), answer
+    assert undelivered(started["run_id"]) == "required"
 
 
 def test_the_owner_reads_a_version_folder_through_the_host_routes_the_page_uses(client):

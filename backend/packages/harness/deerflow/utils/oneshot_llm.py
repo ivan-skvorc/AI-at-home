@@ -58,6 +58,9 @@ class OneshotResult:
     # Best model identity for pricing lookup: the provider-reported model id
     # when present, else the requested override name.
     model_name: str | None
+    # The raw response, for callers that also read provider termination signals
+    # (input polish refuses a length-capped rewrite). Billing does not need it.
+    message: AIMessage | None = None
 
 
 def _response_model_name(response: Any, requested: str | None) -> str | None:
@@ -190,4 +193,5 @@ async def run_oneshot_llm_with_usage(
         text=result.text,
         usage=usage if isinstance(usage, dict) else None,
         model_name=_response_model_name(result.message, model_name),
+        message=result.message,
     )

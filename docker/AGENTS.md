@@ -21,6 +21,10 @@ cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
   another project's app at the origin that holds the login; `allow-same-origin`,
   or a lost sandbox header, lets its script act as the user and changes nothing
   you can see. Its image and `solidcraft-cli` in `sandbox-cad/` are one version.
+- **A dev `environment:` entry outranks `env_file`.** `make docker-start` runs
+  Compose from `docker/` without `--env-file`, so `${VAR:-}` sees only the
+  shell. Add a `.env` key that such an entry passes through to the dotenv export
+  list in `scripts/docker.sh`, or the container gets an empty value.
 - **The root `PORT` controls Docker ingress only.** Local Next.js stays on
   `3000`, so a value in `.env` cannot redirect the wait for the dev port.
 - **Production starts the Gateway with the image's Python and `exec`**, and

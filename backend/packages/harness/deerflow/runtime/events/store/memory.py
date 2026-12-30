@@ -17,7 +17,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 
 from deerflow.runtime.events.message_identity import message_identity
-from deerflow.runtime.events.store.base import RunEventLifecycleRejected, RunEventStore
+from deerflow.runtime.events.store.base import RunEventLifecycleRejected, RunEventStore, allocate_event_seq
 from deerflow.runtime.user_context import AUTO, _AutoSentinel
 
 
@@ -49,8 +49,7 @@ class MemoryRunEventStore(RunEventStore):
         return lock
 
     def _next_seq(self, thread_id: str) -> int:
-        current = self._seq_counters.get(thread_id, 0)
-        next_val = current + 1
+        next_val = allocate_event_seq(self._seq_counters.get(thread_id, 0))
         self._seq_counters[thread_id] = next_val
         return next_val
 
@@ -107,6 +106,11 @@ class MemoryRunEventStore(RunEventStore):
         )
 
     async def put_batch(self, events):
+        counts: dict[str, int] = {}
+        for ev in events:
+            counts[ev["thread_id"]] = counts.get(ev["thread_id"], 0) + 1
+        for thread_id, count in counts.items():
+            allocate_event_seq(self._seq_counters.get(thread_id, 0), count=count)
         results = []
         for ev in events:
             record = self._put_one(**ev)
@@ -173,6 +177,7 @@ class MemoryRunEventStore(RunEventStore):
         *,
         event_types=None,
         task_id=None,
+        dispatch_message_id=None,
         limit=500,
         after_seq=None,
         user_id: str | None | _AutoSentinel = AUTO,
@@ -184,6 +189,8 @@ class MemoryRunEventStore(RunEventStore):
             run_events = [e for e in run_events if e["event_type"] in event_types]
         if task_id is not None:
             run_events = [e for e in run_events if (e.get("metadata") or {}).get("task_id") == task_id]
+        if dispatch_message_id is not None:
+            run_events = [e for e in run_events if (e.get("metadata") or {}).get("dispatch_message_id") == dispatch_message_id]
         if after_seq is not None:
             run_events = [e for e in run_events if e.get("seq", 0) > after_seq]
         return deepcopy(run_events[:limit])
@@ -255,15 +262,20 @@ class MemoryRunEventStore(RunEventStore):
     async def delete_by_run(self, thread_id, run_id, *, user_id: str | None | _AutoSentinel = AUTO):
         """Delete one run's events; ``user_id`` is accepted for parity only."""
         async with self._get_mutation_lock(thread_id):
-            all_events = self._events.get(thread_id, [])
-            if not all_events:
+            events_by_run = self._events_by_run.get(thread_id)
+            if not events_by_run or run_id not in events_by_run:
                 return 0
-            remaining = [e for e in all_events if e["run_id"] != run_id]
-            removed = len(all_events) - len(remaining)
-            self._events[thread_id] = remaining
-            # Keep the message projection in lockstep (same surviving dict objects).
-            self._messages[thread_id] = [e for e in remaining if e["category"] == "message"]
-            # Drop the deleted run from the run-keyed projections.
-            self._events_by_run.get(thread_id, {}).pop(run_id, None)
-            self._messages_by_run.get(thread_id, {}).pop(run_id, None)
+            removed = len(events_by_run.pop(run_id))
+            if not events_by_run:
+                # Drop the projections but retain the thread's seq watermark.
+                self._events.pop(thread_id, None)
+                self._events_by_run.pop(thread_id, None)
+                self._messages.pop(thread_id, None)
+                self._messages_by_run.pop(thread_id, None)
+                return removed
+
+            self._events[thread_id] = [e for e in self._events[thread_id] if e["run_id"] != run_id]
+            messages_by_run = self._messages_by_run.get(thread_id, {})
+            if messages_by_run.pop(run_id, None):
+                self._messages[thread_id] = [e for e in self._messages[thread_id] if e["run_id"] != run_id]
             return removed

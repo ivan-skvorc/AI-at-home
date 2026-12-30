@@ -56,13 +56,13 @@ def _offer_sandbox_choice(project_root: Path) -> None:
 
     Defaults to yes when a container runtime is installed: the container
     sandbox is the only mode where the bash tool (and therefore git/clone) is
-    active out of the box — with the local sandbox, host bash stays disabled.
+    available: the local sandbox has file tools only.
     Because the prompt's default is "a runtime is available", a non-interactive
     first install also lands on the container sandbox whenever Docker/Apple
     Container is present, and falls back to the local sandbox otherwise.
     """
     if not _prompt_yes_no("Enable the containerized AIO sandbox (requires Docker)?", default=_container_runtime_available()):
-        print("  Keeping the local sandbox: the bash tool (git, program runs) stays disabled by default.")
+        print("  Keeping the local sandbox: file tools only, without the bash tool (git, program runs).")
         print("  Enable later with 'make sandbox-enable MODE=container'.")
         return
     script = project_root / "scripts" / "sandbox_toggle.py"

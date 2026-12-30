@@ -301,7 +301,7 @@ class TestRealExampleConfig:
     def test_anthropic_entries_declare_the_effort_contract(self):
         """Every direct Claude is sent the mode's effort (roadmap item 79, F1).
 
-        The contract writes it at `effort`, which ChatAnthropic serializes as
+        The contract writes it at `effort`, which ClaudeChatModel serializes as
         `output_config.effort`. It declares no `default`, so a caller that chooses
         nothing (titles, summaries, memory, IM channels) sends none and the API
         default applies. Haiku 5.5 rejects `thinking: {type: disabled}`
@@ -348,6 +348,8 @@ class TestRealExampleConfig:
             assert on["thinking"] == {"type": "adaptive", "display": "summarized"}, name
             assert on["max_tokens"] == 64000, name
             assert "output_config" not in payload(name, thinking=True, effort=None), name
+            # The block's client marks the message for the prompt cache.
+            assert "cache_control" in on["messages"][-1]["content"][-1], name
             assert payload(name, thinking=False, effort="minimal")["output_config"] == {"effort": "low"}, name
 
         off = payload("claude-haiku-5-5", thinking=False, effort="xhigh")
@@ -370,7 +372,8 @@ class TestRealExampleConfig:
         example = yaml.safe_load(sync_api.sync(self.text, {"anthropic"}))["models"]
         for entry in example + ANTHROPIC_BUNDLE_MODELS:
             effort = ((entry.get("reasoning") or {}).get("effort") or {}).get("values") or []
-            if entry["use"] == "langchain_anthropic:ChatAnthropic" and {"xhigh", "max"} & set(effort):
+            assert entry["use"] == "deerflow.models.claude_provider:ClaudeChatModel", entry["name"]
+            if {"xhigh", "max"} & set(effort):
                 assert entry["max_tokens"] >= 64000, entry["name"]
         assert all(entry.get("reasoning") for entry in example + ANTHROPIC_BUNDLE_MODELS)
 

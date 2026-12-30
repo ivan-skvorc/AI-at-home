@@ -71,7 +71,19 @@ def test_uses_uv_inside_backend_when_the_venv_exists(layout):
     result = _run(repo, bin_dir, "scripts/probe.py", "--flag")
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == f"uv run python {repo}/scripts/probe.py --flag in {repo}/backend"
+    assert result.stdout.strip() == f"uv run --no-sync python {repo}/scripts/probe.py --flag in {repo}/backend"
+
+
+def test_a_venv_that_lost_pyyaml_falls_back_to_the_host_python(layout):
+    # `--no-sync` does not repair the environment, so a broken one must not be used.
+    repo, bin_dir = layout
+    _executable(bin_dir / "uv", "#!/bin/sh\nexit 1\n")
+    (repo / "backend" / ".venv").mkdir()
+
+    result = _run(repo, bin_dir, "scripts/probe.py", "--flag")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"ran {repo} --flag")
 
 
 def test_uv_without_a_venv_does_not_build_one(layout):

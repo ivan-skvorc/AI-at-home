@@ -159,7 +159,9 @@ def drive_gateway(app, *, prompt: str, context: dict) -> list[dict]:
             # Keep replay close to the Gateway default. A tighter limit can
             # produce false golden drift when protocol-neutral middleware adds
             # graph steps without changing the streamed SSE contract.
-            "config": {"recursion_limit": 100},
+            # Fork: the limit config.example.yaml ships. The fork's own hooks make a
+            # turn cost about 20 steps, and this scenario passes 100 on its last one.
+            "config": {"recursion_limit": 250},
             "context": context,
             "stream_mode": ["values"],
         }

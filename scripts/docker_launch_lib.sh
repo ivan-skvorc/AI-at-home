@@ -33,6 +33,10 @@ dotenv_line() {
 # banners report the values the stack actually came up with. The shell never
 # sources the dotenv file, so reading the environment alone would report
 # "loopback only" for a stack that `.env` exposed to the network.
+#
+# Compose does the parsing (inline comments, quotes, ${VAR}): both launchers
+# define compose_dotenv_path, which sets _DOTENV_PATH to the value Compose
+# resolves for a key. Without it, only the simple forms are understood.
 read_dotenv_value() {
     local key="$1"
     local line=""
@@ -40,6 +44,15 @@ read_dotenv_value() {
     # An exported shell variable wins, matching compose precedence.
     if [ -n "${!key+x}" ]; then
         printf '%s' "${!key}"
+        return 0
+    fi
+
+    if declare -F compose_dotenv_path >/dev/null; then
+        # A dotenv entry spells out its key, so a file that never names the key
+        # cannot set it, and the common case needs no Compose call.
+        [ -f "${DOCKER_LAUNCH_ENV_FILE:-}" ] && grep -qF -- "$key" "$DOCKER_LAUNCH_ENV_FILE" || return 0
+        compose_dotenv_path "$key"
+        printf '%s' "$_DOTENV_PATH"
         return 0
     fi
 

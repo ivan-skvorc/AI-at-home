@@ -59,8 +59,10 @@ authentication or admission bypass.
 
 - **Persist the bridge intent before a host effect, and the response before it is
   delivered to the worker.** Replay reuses committed outputs and decisions.
-- **Replay after a restart needs an authenticated recovery action.** Legacy
-  records are for inspection only.
+- **Replay after a restart needs an authenticated recovery action**, or, in SQLite
+  mode, the bounded grant its owner minted at launch (`unattended_recovery`); the
+  host rechecks that grant on every operation. Legacy records are for inspection
+  only.
 - **A captured file is read by its stored step and version.** Do not overwrite it
   from a mutable source.
 - **Compatibility checks include the worker source, the supervisor source and

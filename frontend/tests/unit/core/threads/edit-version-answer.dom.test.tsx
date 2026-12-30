@@ -157,6 +157,35 @@ test("a prompt edit still parks the text and asks for no rewrite", async () => {
   expect(await readPendingSend()).toContain("Ask it differently");
 });
 
+test("a prompt edit replays with the background workers it still mentions", async () => {
+  const workerReferences = [{ task_id: "task-1", title: "Market scan" }];
+  const captured = await renderCreateEditVersion();
+  await editVersion(captured, {
+    text: "@Market scan, go on",
+    workerReferences,
+  });
+
+  const { usePendingEditSend } =
+    await import("@/components/workspace/chats/use-edit-versions");
+  const sendMessage = rs.fn();
+  function VersionChat() {
+    usePendingEditSend({
+      threadId: VERSION_THREAD_ID,
+      enabled: true,
+      sendMessage,
+    });
+    return null;
+  }
+  render(<VersionChat />, { wrapper });
+
+  expect(sendMessage).toHaveBeenCalledExactlyOnceWith(
+    VERSION_THREAD_ID,
+    { text: "@Market scan, go on", files: [] },
+    undefined,
+    { additionalKwargs: { worker_references: workerReferences } },
+  );
+});
+
 test("the two kinds register under different group keys", async () => {
   const captured = await renderCreateEditVersion();
 

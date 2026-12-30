@@ -91,7 +91,7 @@ def test_managed_definitions_cache_reuses_and_invalidates_store_snapshot(monkeyp
             self.revision = 1
             self.definitions = [_managed("triager")]
             self.signature_calls = 0
-            self.list_calls = 0
+            self.snapshot_calls = 0
 
         def signature(self):
             self.signature_calls += 1
@@ -100,9 +100,9 @@ def test_managed_definitions_cache_reuses_and_invalidates_store_snapshot(monkeyp
         def cache_identity(self):
             return "fake-managed-subagent-store"
 
-        def list(self):
-            self.list_calls += 1
-            return self.definitions
+        def snapshot(self):
+            self.snapshot_calls += 1
+            return self.revision, self.definitions
 
     store = FakeStore()
     config = SubagentsAppConfig()
@@ -113,8 +113,14 @@ def test_managed_definitions_cache_reuses_and_invalidates_store_snapshot(monkeyp
 
     assert "triager" in registry.get_subagent_names(app_config=config)
     assert registry.get_subagent_config("triager", app_config=config).description == "Managed triager"
+    assert store.signature_calls == 0
+    assert store.snapshot_calls == 1
+
+    now[0] += registry._MANAGED_SIGNATURE_TTL_SECONDS
+
+    assert "triager" in registry.get_subagent_names(app_config=config)
     assert store.signature_calls == 1
-    assert store.list_calls == 1
+    assert store.snapshot_calls == 1
 
     store.revision = 2
     store.definitions = [_managed("writer")]
@@ -123,14 +129,14 @@ def test_managed_definitions_cache_reuses_and_invalidates_store_snapshot(monkeyp
     assert "writer" in registry.get_subagent_names(app_config=config)
     assert "triager" not in registry.get_subagent_names(app_config=config)
     assert store.signature_calls == 2
-    assert store.list_calls == 2
+    assert store.snapshot_calls == 2
 
 
-def test_list_subagents_checks_managed_signature_once_per_ttl_window(monkeypatch):
+def test_list_subagents_loads_managed_snapshot_once_per_ttl_window(monkeypatch):
     class FakeStore:
         def __init__(self):
             self.signature_calls = 0
-            self.list_calls = 0
+            self.snapshot_calls = 0
             self.definitions = [_managed(f"worker-{index}") for index in range(25)]
 
         def signature(self):
@@ -140,9 +146,9 @@ def test_list_subagents_checks_managed_signature_once_per_ttl_window(monkeypatch
         def cache_identity(self):
             return "signature-ttl-managed-subagent-store"
 
-        def list(self):
-            self.list_calls += 1
-            return self.definitions
+        def snapshot(self):
+            self.snapshot_calls += 1
+            return 1, self.definitions
 
     store = FakeStore()
     config = SubagentsAppConfig()
@@ -154,15 +160,15 @@ def test_list_subagents_checks_managed_signature_once_per_ttl_window(monkeypatch
 
     # Six built-ins (FORK.md §60) plus the 25 managed workers.
     assert len(configs) == 31
-    assert store.signature_calls == 1
-    assert store.list_calls == 1
+    assert store.signature_calls == 0
+    assert store.snapshot_calls == 1
 
 
 def test_managed_definitions_cache_serializes_concurrent_first_load(monkeypatch):
     class FakeStore:
         def __init__(self):
             self.signature_calls = 0
-            self.list_calls = 0
+            self.snapshot_calls = 0
 
         def signature(self):
             self.signature_calls += 1
@@ -171,9 +177,9 @@ def test_managed_definitions_cache_serializes_concurrent_first_load(monkeypatch)
         def cache_identity(self):
             return "concurrent-managed-subagent-store"
 
-        def list(self):
-            self.list_calls += 1
-            return [_managed("planner")]
+        def snapshot(self):
+            self.snapshot_calls += 1
+            return 1, [_managed("planner")]
 
     store = FakeStore()
     config = SubagentsAppConfig()
@@ -185,5 +191,5 @@ def test_managed_definitions_cache_serializes_concurrent_first_load(monkeypatch)
         results = list(pool.map(lambda _: registry.get_subagent_names(app_config=config), range(16)))
 
     assert all("planner" in names for names in results)
-    assert store.signature_calls == 1
-    assert store.list_calls == 1
+    assert store.signature_calls == 0
+    assert store.snapshot_calls == 1

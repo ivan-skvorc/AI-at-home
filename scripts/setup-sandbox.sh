@@ -28,7 +28,7 @@ if [ -f "$REPO_ROOT/.env" ]; then
     unset _python _exports
 fi
 # The preflight's lookups: the Gateway's config file (resolve_gateway_config)
-# and its sandbox: section, read with a BOM, CRLF, quotes and comments.
+# and the network mode in its sandbox: section.
 # shellcheck source=scripts/sandbox-preflight.sh
 . "$SCRIPT_DIR/sandbox-preflight.sh"
 
@@ -38,11 +38,16 @@ echo "=========================================="
 echo ""
 
 # The image of the config the Gateway loads; a commented-out section names none.
+# sandbox-image.sh reads it (BOM, CRLF, quotes, a value on the next line) the
+# way docker.sh init does, and fails on a value it cannot resolve.
 CONFIG="$(resolve_gateway_config)"
 IMAGE=""
 CONFIGURED=1
 if [ -n "$CONFIG" ] && [ -f "$CONFIG" ]; then
-    IMAGE="$(_sandbox_config_value "$CONFIG" image)"
+    if ! IMAGE="$(bash "$SCRIPT_DIR/sandbox-image.sh" "$CONFIG")"; then
+        echo "✗ Could not resolve sandbox.image from $CONFIG; refusing to fall back to the default image." >&2
+        exit 1
+    fi
 fi
 
 if [ -z "$IMAGE" ]; then
@@ -73,7 +78,7 @@ fi
 APPLE_PULL_SUCCEEDED=0
 if command -v container >/dev/null 2>&1 && [ "$(uname)" = "Darwin" ]; then
     echo "Detected Apple Container on macOS, pulling image..."
-    if container image pull "$IMAGE"; then
+    if container image pull -- "$IMAGE"; then
         APPLE_PULL_SUCCEEDED=1
         echo "✓ Sandbox image pulled successfully using Apple Container"
     else
@@ -83,7 +88,7 @@ fi
 
 if command -v docker >/dev/null 2>&1; then
     echo "Pulling image using Docker..."
-    if docker pull "$IMAGE"; then
+    if docker pull -- "$IMAGE"; then
         echo ""
         echo "✓ Sandbox image pulled successfully"
     else

@@ -16,9 +16,11 @@ messages — against the usable window of the model actually serving the call
 On a **small** window (a local GPU's; ``ContextBudget.is_small``) the tool
 schemas always go out in short form (FORK.md §47): the same names, parameters,
 types, enums and required lists, with each description cut to its opening
-sentences and an optional argument's ``anyOf [T, null]`` reduced to ``T``. A stock tool set costs ~8K tokens in full, a third of a synced 32K
-Ollama entry's prompt space before the user has typed anything. Always, rather
-than only when over, so the request prefix is stable for the server's KV cache.
+sentences, an optional argument's ``anyOf [T, null]`` reduced to ``T`` and the
+``not`` constraints left to the tool, which checks them anyway. A stock tool set
+costs ~8K tokens in full, a third of a synced 32K Ollama entry's prompt space
+before the user has typed anything. Always, rather than only when over, so the
+request prefix is stable for the server's KV cache.
 
 When the request still does not fit, the guard:
 
@@ -28,7 +30,12 @@ When the request still does not fit, the guard:
    last assistant message — are never touched, nor is any non-tool message, so
    the system prompt and the user's question always survive;
 2. on a larger window, sends the tool schemas in short form too;
-3. and when even that cannot make it fit, does not send it: the run ends with a
+3. drops the oldest whole turns from the request view with the trimming
+   ``ContextBudgetMiddleware`` uses, so a chat that compaction could not shrink
+   goes on instead of ending. The current request with its quotes, the results
+   it is waiting for and the injected context always stay. That middleware sits
+   inside this one and would never see such a request otherwise;
+4. and when even that cannot make it fit, does not send it: the run ends with a
    visible error naming the model, the room it really has and what is using it,
    carried by the same ``deerflow_error_fallback`` marker the LLM error handler
    uses, so the run is recorded as failed rather than as a confident answer to a
@@ -53,6 +60,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
+from deerflow.agents.middlewares.context_window import trim_messages_to_budget
 from deerflow.utils.context_budget import REQUEST_FIT_SHARE, ContextBudget, estimate_tokens, resolve_context_budget
 
 logger = logging.getLogger(__name__)
@@ -79,7 +87,12 @@ _SHORT_PARAMETER_DESCRIPTION_CHARS = 120
 # "description" lives under "properties" and is kept.
 _SCHEMA_MAP_KEYWORDS = ("properties", "patternProperties", "$defs", "definitions")
 _SCHEMA_LIST_KEYWORDS = ("anyOf", "oneOf", "allOf", "prefixItems")
-_SCHEMA_KEYWORDS = ("items", "additionalProperties", "not", "if", "then", "else", "contains")
+_SCHEMA_KEYWORDS = ("items", "additionalProperties", "if", "then", "else", "contains")
+# What a call must *not* hold is for the validator, not for the model: the bound
+# tool checks it and answers with an error that says what to do instead.
+# ``str_replace`` spells its refused placeholder texts out twice this way, ~350
+# tokens on every request.
+_DROPPED_SCHEMA_KEYWORDS = ("not",)
 
 
 def _content_tokens(content: Any) -> int:
@@ -109,6 +122,10 @@ def _message_tokens(message: BaseMessage) -> int:
     return tokens
 
 
+def _messages_tokens(messages: list[BaseMessage]) -> int:
+    return sum(_message_tokens(message) for message in messages)
+
+
 def _tool_tokens(tool: Any) -> int:
     try:
         if isinstance(tool, dict):
@@ -122,7 +139,7 @@ def _tool_tokens(tool: Any) -> int:
 
 def estimate_request_tokens(request: ModelRequest) -> int:
     """Estimate everything one model call sends: system prompt, tool schemas and messages."""
-    total = sum(_message_tokens(message) for message in request.messages)
+    total = _messages_tokens(request.messages)
     if request.system_message is not None:
         total += _message_tokens(request.system_message)
     return total + sum(_tool_tokens(tool) for tool in request.tools or ())
@@ -156,14 +173,14 @@ def _without_null_option(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def _short_schema(node: Any) -> Any:
-    """A JSON schema with its description text shortened, its titles dropped and
-    nullable optionals reduced to their type."""
+    """A JSON schema with its description text shortened, its titles and ``not``
+    constraints dropped and nullable optionals reduced to their type."""
     if not isinstance(node, dict):
         return node
     node = _without_null_option(node)
     short: dict[str, Any] = {}
     for key, value in node.items():
-        if key == "title" and isinstance(value, str):
+        if (key == "title" and isinstance(value, str)) or key in _DROPPED_SCHEMA_KEYWORDS:
             continue
         if key == "description" and isinstance(value, str):
             short[key] = _shorten(value, _SHORT_PARAMETER_DESCRIPTION_CHARS)
@@ -181,10 +198,10 @@ def _short_schema(node: Any) -> Any:
 def short_tool_schema(tool: Any) -> Any:
     """Return *tool* as a short-form OpenAI function schema, or unchanged.
 
-    The name and the parameter structure are exactly the bound tool's, so a call
-    the model makes against the short form validates against the real tool. A
-    provider built-in tool (a dict that is not a ``function`` schema) and a tool
-    whose schema cannot be rendered are returned as they are.
+    The name, the parameters, their types and the required lists are exactly the
+    bound tool's, and the call is validated against its full schema. A provider
+    built-in tool (a dict that is not a ``function`` schema) and a tool whose
+    schema cannot be rendered are returned as they are.
     """
     try:
         if isinstance(tool, dict):
@@ -261,7 +278,7 @@ def _refusal(model: str, budget: ContextBudget, *, limit: int, total: int, fixed
 
 
 class ContextWindowGuardMiddleware(AgentMiddleware):
-    """Shrink an oversized request by its oldest tool results, or refuse to send it."""
+    """Shrink an oversized request by its oldest tool results and turns, or refuse to send it."""
 
     def __init__(self, app_config: Any | None = None) -> None:
         super().__init__()
@@ -315,16 +332,31 @@ class ContextWindowGuardMiddleware(AgentMiddleware):
             elided += 1
 
         # A larger window keeps full tool guidance while it can; short form is
-        # the last thing tried before refusing.
+        # tried before any turn of the conversation goes.
         if total > limit and tools is original_tools and tools:
             tools = [short_tool_schema(tool) for tool in tools]
             fixed = estimate_request_tokens(request.override(messages=[], tools=tools))
             total = fixed + sum(costs)
 
+        dropped = 0
+        if total > limit and fixed < limit:
+            trimmed = trim_messages_to_budget(messages, target_tokens=limit - fixed, token_counter=_messages_tokens)
+            if trimmed is not None and fixed + _messages_tokens(trimmed) <= limit:
+                dropped = len(messages) - len(trimmed)
+                messages = trimmed
+                total = fixed + _messages_tokens(trimmed)
+
         model = _model_label(request.model)
         if total <= limit:
             shortened = " and sent tool schemas in short form" if tools is not original_tools else ""
-            logger.info("Context guard: removed %d earlier tool result(s)%s so a request to %s fits its %d-token prompt space", elided, shortened, model, window)
+            logger.info(
+                "Context guard: removed %d earlier tool result(s) and %d earlier message(s)%s so a request to %s fits its %d-token prompt space",
+                elided,
+                dropped,
+                shortened,
+                model,
+                window,
+            )
             return request.override(messages=messages, tools=tools)
 
         content = _refusal(model, budget, limit=limit, total=total, fixed=fixed, tool_count=len(tools))

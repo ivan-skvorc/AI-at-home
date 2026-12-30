@@ -23,7 +23,7 @@ from langchain_core.tools import StructuredTool, ToolException
 from langgraph.types import Command
 
 from deerflow.config.plugin_settings import defaults
-from deerflow.runtime.user_context import resolve_runtime_user_id
+from deerflow.runtime.user_context import resolve_runtime_owner
 from deerflow.tools.tool_provenance import tag_plugin_tool
 
 logger = logging.getLogger(__name__)
@@ -217,12 +217,14 @@ def _build_tool(source, plugin, declaration):
                 raise ToolException("Invalid plugin tool input.")
             context = runtime.context if isinstance(runtime.context, Mapping) else {}
             runs = context.get(AGENT_RUNS_CONTEXT_KEY)
-            user_id = resolve_runtime_user_id(runtime)
+            owner = resolve_runtime_owner(runtime)
+            if owner is None:
+                raise ToolException("Plugin tools require an execution user.")
             thread_id = context.get("thread_id")
             # Bound to the thread the run executes in; the tool names neither.
-            outputs = _CallOutputs(runtime, context, thread_id, user_id) if isinstance(thread_id, str) and thread_id else None
+            outputs = _CallOutputs(runtime, context, thread_id, owner) if isinstance(thread_id, str) and thread_id else None
             tool_context = ToolContext(
-                ExtensionPrincipal(user_id),
+                ExtensionPrincipal(owner),
                 MappingProxyType(settings),
                 thread_id,
                 run_id=context.get("run_id"),

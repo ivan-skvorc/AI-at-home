@@ -2,7 +2,7 @@
 
 Split out of [`frontend/AGENTS.md`](../../../AGENTS.md) to keep it within its
 guidance budget (`scripts/check_agent_guidance.py`). Every rule here is a fork
-feature (FORK.md §26, §32, §35, §52, §59), and none fails a build when broken.
+feature (FORK.md §11, §26, §32, §35, §52, §59), and none fails a build when broken.
 
 **No image-generation entry in the sidebar.** `workspace-header.tsx` lists
 _New chat_, then Democracy, then the extension pages that ask for
@@ -21,6 +21,13 @@ asserts on the link's **route** rather than its label. If you need the entry
 back, change the test in the same commit so the decision is visible. The same
 test pins a start-placed page right after Democracy and nowhere else, and the
 _Extensions_ group dropped when no entry is left for it.
+
+**Spend is an item of `nav-registry.ts`.** The menu under the header comes from
+upstream's registry, so the fork's Spend page (FORK.md §11) is one entry in it,
+between Token usage and Capability Center, plus its key in `DEFAULT_NAV_LAYOUT`
+(`core/settings/nav-layout.ts`). Without the entry the page still opens by its
+address and nothing fails to build. `nav-registry.test.ts` and
+`workspace-nav-chat-list.dom.test.tsx` pin it.
 
 **One sidebar chat row, everywhere.** `ThreadSidebarItem` in
 `components/workspace/recent-chat-list.tsx` renders every chat row the sidebar shows —

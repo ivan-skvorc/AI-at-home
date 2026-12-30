@@ -142,9 +142,8 @@ export function useThreadActivityFeature() {
     selectThreadActivityFeature,
     ON_EVERY_MOUNT,
   );
-  const feature = data ?? DEFAULT_THREAD_ACTIVITY_FEATURE;
   return {
-    available: feature.available,
+    ...(data ?? DEFAULT_THREAD_ACTIVITY_FEATURE),
     isLoading: isPending,
   };
 }

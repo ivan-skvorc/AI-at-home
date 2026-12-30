@@ -21,6 +21,8 @@ DOCKER_DIR="$PROJECT_ROOT/docker"
 # shellcheck source=scripts/docker_launch_lib.sh
 . "$SCRIPT_DIR/docker_launch_lib.sh"
 DOCKER_LAUNCH_ENV_FILE="$PROJECT_ROOT/.env"
+# shellcheck source=scripts/compose-dotenv.sh
+. "$SCRIPT_DIR/compose-dotenv.sh"
 
 # Docker Compose command with project name.
 # Use a filename relative to DOCKER_DIR (we always `cd` there) so Windows
@@ -29,6 +31,8 @@ COMPOSE_FILE="docker-compose-dev.yaml"
 # Dev stack project name. `logs --prod` swaps both values for the production
 # stack started by `make up` (scripts/deploy.sh: project `deer-flow`).
 COMPOSE_PROJECT="deer-flow-dev"
+# Set by `logs --prod`, which passes deploy.sh's dotenv selection itself.
+COMPOSE_CMD_OMITS_ENV_FILE=""
 # Selected by require_compose_version: prefer the V2 plugin, else hyphenated binary.
 # Kept as an array so "docker compose" stays two words under set -u / quoting.
 COMPOSE_BIN=(docker compose)
@@ -41,10 +45,12 @@ COMPOSE_BIN=(docker compose)
 # populates that container's environment; it has no effect on interpolation.)
 # The symptom is silent: you set BIND_HOST in the root .env, `make docker-start`
 # reports success, and nginx is still published on 127.0.0.1 only.
+# `logs --prod` leaves the flag out here and passes its own selection, so the
+# flag never reaches Compose twice.
 # Pinned by backend/tests/test_docker_dev_tailnet.py.
 _refresh_compose_cmd() {
     COMPOSE_CMD="${COMPOSE_BIN[*]} -p ${COMPOSE_PROJECT}"
-    if [ -f "$PROJECT_ROOT/.env" ]; then
+    if [ -z "$COMPOSE_CMD_OMITS_ENV_FILE" ] && [ -f "$PROJECT_ROOT/.env" ]; then
         COMPOSE_CMD="$COMPOSE_CMD --env-file $PROJECT_ROOT/.env"
     fi
     COMPOSE_CMD="$COMPOSE_CMD -f ${COMPOSE_FILE}"
@@ -182,37 +188,136 @@ ensure_env_files() {
     ensure_from_example "$PROJECT_ROOT/frontend/.env" "$PROJECT_ROOT/frontend/.env.example" "frontend/.env"
 }
 
-# start runs Compose from docker/ without --env-file, so ${VAR} interpolation in
-# docker-compose-dev.yaml sees the shell only, never the checkout .env. Export
-# the .env values that interpolation consumes; a value already set in the shell
-# (even empty) wins, as it does for Compose. AUTH_TRUSTED_PROXIES and
-# DEER_FLOW_CREDENTIALS_KEY belong here because the Gateway's `environment:`
-# entries (defaulting to nginx and to empty) outrank the same keys loaded through
-# env_file and would replace the operator's values.
+# Export the .env values that ${VAR} interpolation in docker-compose-dev.yaml
+# consumes. In this fork the real command also gets --env-file, so both read the
+# same file; the export keeps these keys right for every process start runs, and
+# when that flag is missing. A value already set in the shell (even empty) wins,
+# as it does for Compose. AUTH_TRUSTED_PROXIES,
+# DEER_FLOW_CREDENTIALS_KEY and PROVISIONER_API_KEY belong here because their
+# `environment:` entries (defaulting to nginx and to empty) outrank the same keys
+# loaded through env_file and would replace the operator's values. An empty
+# PROVISIONER_API_KEY makes the provisioner reject every /api/* request.
+#
+# Compose parses .env itself: a stub project rendered with --env-file reports
+# each value, so `export KEY=value`, `KEY = value`, quotes and inline comments
+# resolve as they do for env_file and for the real command.
 load_proxy_env_from_dotenv() {
     local env_file="$PROJECT_ROOT/.env"
     local var
-    local line
-    local value
+    local stub
+    local rendered
+    local wanted=()
 
     if [ ! -f "$env_file" ]; then
         return
     fi
 
-    for var in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy AUTH_TRUSTED_PROXIES DEER_FLOW_CREDENTIALS_KEY; do
-        if [ -z "${!var+x}" ]; then
-            line="$(grep -E "^[[:space:]]*${var}=" "$env_file" | tail -n 1 || true)"
-            if [ -n "$line" ]; then
-                value="${line#*=}"
-                value="${value%$'\r'}"
-                value="${value%\"}"
-                value="${value#\"}"
-                value="${value%\'}"
-                value="${value#\'}"
-                export "${var}=${value}"
-            fi
+    for var in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy AUTH_TRUSTED_PROXIES DEER_FLOW_CREDENTIALS_KEY PROVISIONER_API_KEY; do
+        # A dotenv entry spells out its key, so a file that never names the key
+        # cannot set it, and the common case needs no Compose call.
+        if [ -z "${!var+x}" ] && grep -qF -- "$var" "$env_file"; then
+            wanted+=("$var")
         fi
     done
+    if [ "${#wanted[@]}" -eq 0 ]; then
+        return
+    fi
+
+    stub=$'services:\n  probe:\n    image: scratch\n    environment:\n'
+    for var in "${wanted[@]}"; do
+        stub+="      DOTENV_${var}: \${${var}-}"$'\n'
+    done
+    if ! rendered="$(printf '%s' "$stub" | "${COMPOSE_BIN[@]}" --env-file "$env_file" --project-directory "$DOCKER_DIR" -f - config --format json 2>&1)"; then
+        echo -e "${YELLOW}✗ docker compose could not read $env_file:${NC}" >&2
+        printf '%s\n' "$rendered" >&2
+        exit 1
+    fi
+
+    # An empty value stays unexported: the entries these keys feed use `:-` and
+    # `:+`, which treat empty as unset.
+    for var in "${wanted[@]}"; do
+        if _compose_probe_field "$rendered" "DOTENV_${var}" && [ -n "$_DOTENV_FIELD" ]; then
+            if ! _decode_compose_json_string "$_DOTENV_FIELD"; then
+                echo -e "${YELLOW}✗ ${var} in $env_file contains a NUL character. Export it in the shell instead.${NC}" >&2
+                exit 1
+            fi
+            export "${var}=${_DOTENV_VALUE}"
+        fi
+    done
+}
+
+# Set _DOTENV_FIELD to the raw JSON string that the stub rendered for one
+# environment entry. `config --format json` prints one entry per line.
+_compose_probe_field() {
+    local rendered="$1"
+    local name="$2"
+    local line
+
+    while IFS= read -r line; do
+        line="${line%$'\r'}"
+        line="${line#"${line%%[![:space:]]*}"}"
+        case "$line" in
+            "\"$name\": \""*)
+                line="${line#"\"$name\": \""}"
+                line="${line%,}"
+                _DOTENV_FIELD="${line%\"}"
+                return 0
+                ;;
+        esac
+    done <<EOF
+$rendered
+EOF
+    return 1
+}
+
+# Set _DOTENV_VALUE to the value Compose resolved. `config` writes every `$` as
+# `$$` so its output stays literal, and the JSON string escapes `"`, `\`, `&`,
+# `<`, `>`, control characters and U+2028/U+2029. Undo both, so a key keeps its
+# dollar signs and the surrounding whitespace the Gateway and the provisioner
+# strip. A NUL, which no environment variable can hold, fails.
+_decode_compose_json_string() {
+    local dollar='$'
+    local rest="${1//"$dollar$dollar"/$dollar}"
+    local char
+    local code
+
+    _DOTENV_VALUE=""
+    while [[ "$rest" == *\\* ]]; do
+        _DOTENV_VALUE+="${rest%%\\*}"
+        rest="${rest#*\\}"
+        char="${rest:0:1}"
+        rest="${rest:1}"
+        case "$char" in
+            \" | \\ | /) _DOTENV_VALUE+="$char" ;;
+            b) _DOTENV_VALUE+=$'\b' ;;
+            f) _DOTENV_VALUE+=$'\f' ;;
+            n) _DOTENV_VALUE+=$'\n' ;;
+            r) _DOTENV_VALUE+=$'\r' ;;
+            t) _DOTENV_VALUE+=$'\t' ;;
+            u)
+                code="${rest:0:4}"
+                rest="${rest:4}"
+                [[ "$code" == [0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f] ]] || return 1
+                code=$((16#$code))
+                # NUL and lone UTF-16 surrogates have no byte form to export.
+                if [ "$code" -eq 0 ] || { [ "$code" -ge 55296 ] && [ "$code" -le 57343 ]; }; then
+                    return 1
+                fi
+                # Encode the code point as UTF-8 through octal printf escapes,
+                # which Bash 3.2 supports where `\u` does not.
+                if [ "$code" -lt 128 ]; then
+                    printf -v char "\\$(printf '%03o' "$code")"
+                elif [ "$code" -lt 2048 ]; then
+                    printf -v char "\\$(printf '%03o' $((192 | code >> 6)))\\$(printf '%03o' $((128 | code & 63)))"
+                else
+                    printf -v char "\\$(printf '%03o' $((224 | code >> 12)))\\$(printf '%03o' $((128 | (code >> 6) & 63)))\\$(printf '%03o' $((128 | code & 63)))"
+                fi
+                _DOTENV_VALUE+="$char"
+                ;;
+            *) return 1 ;;
+        esac
+    done
+    _DOTENV_VALUE+="$rest"
 }
 
 # Prints "skip", "bundled", or "external <url>" — see scripts/detect_searxng.py.
@@ -244,6 +349,19 @@ resolve_comfyui() {
         # GPU container on a guess.
         echo "bundled hold"
     fi
+}
+
+# The hook of read_dotenv_value (docker_launch_lib.sh): set _DOTENV_PATH to the
+# value Compose resolves for one key, as deploy.sh does for `make up`.
+compose_dotenv_path() {
+    local raw
+
+    raw="$(compose_dotenv_json_value "$1" "$DOCKER_LAUNCH_ENV_FILE" "${COMPOSE_BIN[@]}")" || exit 1
+    if ! _decode_compose_json_string "$raw"; then
+        echo -e "${YELLOW}✗ $1 in $DOCKER_LAUNCH_ENV_FILE contains a NUL character. Export it in the shell instead.${NC}" >&2
+        exit 1
+    fi
+    _DOTENV_PATH="$_DOTENV_VALUE"
 }
 
 detect_sandbox_mode() {
@@ -281,8 +399,6 @@ init() {
     echo "=========================================="
     echo ""
 
-    SANDBOX_IMAGE="enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest"
-
     # Detect sandbox mode from config.yaml
     local sandbox_mode
     sandbox_mode="$(detect_sandbox_mode)"
@@ -318,26 +434,51 @@ init() {
         return 0
     fi
 
-    if ! docker images --format '{{.Repository}}:{{.Tag}}' | grep -q "^${SANDBOX_IMAGE}$"; then
+    # Pull the image the sandbox will actually start. Only direct AIO mode
+    # reads sandbox.image; provisioner-created Pods use the provisioner's own
+    # SANDBOX_IMAGE (docker/docker-compose-dev.yaml), not config.yaml. The
+    # fallback matches AioSandboxProvider.DEFAULT_IMAGE, which is still :latest
+    # (frozen on an old pre-1.9.3 digest — see #3921/#3983).
+    SANDBOX_IMAGE=""
+    if [ "$sandbox_mode" = "aio" ]; then
+        # A configured image this lookup cannot resolve must fail before we
+        # contact the default public registry, not silently fall back to it.
+        if ! SANDBOX_IMAGE="$(bash "$SCRIPT_DIR/sandbox-image.sh" "$PROJECT_ROOT/config.yaml")"; then
+            echo -e "${YELLOW}✗ Could not resolve sandbox.image from $PROJECT_ROOT/config.yaml; refusing to fall back to the default public image.${NC}" >&2
+            return 1
+        fi
+    fi
+    if [ -z "$SANDBOX_IMAGE" ]; then
+        SANDBOX_IMAGE="enterprise-public-cn-beijing.cr.volces.com/vefaas-public/all-in-one-sandbox:latest"
+    fi
+
+    # Ask Docker whether this exact reference is cached: a Repository:Tag
+    # listing cannot match digest-pinned or untagged (implicit :latest) refs.
+    if ! docker image inspect -- "$SANDBOX_IMAGE" >/dev/null 2>&1; then
         echo -e "${BLUE}Pulling sandbox image: $SANDBOX_IMAGE ...${NC}"
         echo ""
 
-        if ! docker pull "$SANDBOX_IMAGE" 2>&1; then
+        if ! docker pull -- "$SANDBOX_IMAGE" 2>&1; then
             echo ""
-            echo -e "${YELLOW}⚠ Failed to pull sandbox image.${NC}"
+            echo -e "${YELLOW}⚠ Failed to pull the required sandbox image: $SANDBOX_IMAGE${NC}"
             echo ""
             echo "This is expected if:"
-            echo "  1. You are using local sandbox mode (default — no image needed)"
-            echo "  2. You are behind a corporate proxy or firewall"
-            echo "  3. The registry requires authentication"
+            echo "  1. You are behind a corporate proxy or firewall"
+            echo "  2. The registry requires authentication"
             echo ""
-            echo -e "${GREEN}The Docker development environment can still be started.${NC}"
-            echo "If you need AIO sandbox (container-based execution):"
+            echo "The Docker development environment can still be started with 'make docker-start',"
+            echo "but sandbox runs that need this image will fail until it can be pulled."
+            echo "If you need this sandbox mode:"
             echo "  - Ensure you have network access to the registry"
-            echo "  - Or configure a custom sandbox image in config.yaml"
+            echo "  - Or configure a reachable sandbox image in config.yaml"
             echo ""
-            echo -e "${YELLOW}Next step: make docker-start${NC}"
-            return 0
+            # Fail the command so automation does not mistake this for a ready image.
+            return 1
+        fi
+
+        if ! docker image inspect -- "$SANDBOX_IMAGE" >/dev/null 2>&1; then
+            echo -e "${YELLOW}⚠ Docker reported a successful pull, but $SANDBOX_IMAGE is still not present locally.${NC}" >&2
+            return 1
         fi
     else
         echo -e "${GREEN}Sandbox image already exists locally: $SANDBOX_IMAGE${NC}"
@@ -345,6 +486,9 @@ init() {
 
     echo ""
     echo -e "${GREEN}✓ Sandbox image is ready.${NC}"
+    if [ "$sandbox_mode" = "provisioner" ]; then
+        echo -e "${YELLOW}Note: provisioner Pods use the provisioner's SANDBOX_IMAGE; this local Docker cache check does not guarantee Pod readiness.${NC}"
+    fi
     echo ""
     echo -e "${YELLOW}Next step: make docker-start${NC}"
 }
@@ -606,6 +750,7 @@ start() {
 logs() {
     local service=""
     local is_prod=0
+    local env_file_args=()
 
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -633,6 +778,25 @@ logs() {
         # runs with cwd=$DOCKER_DIR.
         COMPOSE_FILE="docker-compose.yaml"
         COMPOSE_PROJECT="deer-flow"
+        COMPOSE_CMD_OMITS_ENV_FILE=1
+
+        # Match deploy.sh: resolve relative selectors from the checkout root
+        # and let Compose use the same file for interpolation and env_file.
+        local compose_env_file="${DEER_FLOW_COMPOSE_ENV_FILE:-$PROJECT_ROOT/.env}"
+        if command -v cygpath >/dev/null 2>&1; then
+            compose_env_file="$(cd "$PROJECT_ROOT" && cygpath -au -- "$compose_env_file")"
+        elif [[ "$compose_env_file" != /* ]]; then
+            compose_env_file="$PROJECT_ROOT/$compose_env_file"
+        fi
+        if [ -n "${DEER_FLOW_COMPOSE_ENV_FILE:-}" ] && { [ ! -f "$compose_env_file" ] || [ ! -r "$compose_env_file" ]; }; then
+            printf 'DEER_FLOW_COMPOSE_ENV_FILE must name a readable file: %s\n' "$compose_env_file" >&2
+            return 1
+        fi
+        export DEER_FLOW_COMPOSE_ENV_FILE="$compose_env_file"
+        if [ -f "$compose_env_file" ]; then
+            env_file_args=(--env-file "$compose_env_file")
+        fi
+
         # deploy.sh exports these before every compose invocation so the
         # volume specs in docker-compose.yaml interpolate; without them even
         # `logs` fails to parse the file on checkouts without a .env.
@@ -654,21 +818,17 @@ logs() {
 
     compose_preflight
 
-    # The provisioner is profile-gated in docker-compose-dev.yaml. Enable the
-    # profile for dev logs that need to include it; --prod uses a different file.
-    if [ "$is_prod" = 0 ]; then
-        if [ "$service" = "provisioner" ] || { [ -z "$service" ] && [ "$(detect_sandbox_mode)" = "provisioner" ]; }; then
-            COMPOSE_CMD="$COMPOSE_CMD --profile provisioner"
+    if [ "$is_prod" = 1 ]; then
+        local postgres_mode
+        postgres_mode="$(compose_postgres_mode "$compose_env_file" "${COMPOSE_BIN[@]}")" || return 1
+        if [ "$postgres_mode" = 1 ]; then
+            COMPOSE_CMD="$COMPOSE_CMD -f docker-compose.postgres.yaml"
+            # Logs only parse the service definitions.
+            export DEER_FLOW_POSTGRES_PASSWORD=placeholder
         fi
+    elif [ "$service" = "provisioner" ] || { [ -z "$service" ] && [ "$(detect_sandbox_mode)" = "provisioner" ]; }; then
+        COMPOSE_CMD="$COMPOSE_CMD --profile provisioner"
     fi
-
-    # No --env-file append here. Upstream added one at this point because its
-    # COMPOSE_CMD carried none and compose_preflight() may rebuild the command;
-    # in this fork _refresh_compose_cmd() is what builds it and always includes
-    # the absolute root .env (never ../.env, which resolves to docker/.env the
-    # moment a caller is not in $DOCKER_DIR), and compose_preflight() calls that
-    # helper — so the flag is already present and appending it again passes it
-    # twice. Pinned by backend/tests/test_docker_dev_tailnet.py.
 
     if [ -n "$service" ]; then
         echo -e "${BLUE}Viewing $service logs...${NC}"
@@ -678,7 +838,7 @@ logs() {
         echo -e "${BLUE}Viewing all logs...${NC}"
     fi
 
-    cd "$DOCKER_DIR" && $COMPOSE_CMD logs -f $service
+    cd "$DOCKER_DIR" && $COMPOSE_CMD "${env_file_args[@]}" logs -f $service
 }
 
 # Stop Docker development environment

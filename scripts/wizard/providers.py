@@ -41,6 +41,9 @@ class LLMProvider:
     # is a complete `models:` entry (already carrying api_key/base_url); the
     # first entry is treated as the primary/default model.
     bundle_models: list[dict] = field(default_factory=list)
+    # Optional host environment variables forwarded into sandbox.environment so
+    # multimodal skills (e.g. Seedream image & Seedance video) work with one key.
+    sandbox_env_vars: tuple[str, ...] = ()
 
     def extra_config_for(self, model_name: str) -> dict:
         """Return extra_config for a selected model, applying per-model overrides.
@@ -188,6 +191,12 @@ def _anthropic_effort_contract(*, max_without_thinking: str | None = None) -> di
     return {"thinking": "optional", "dialect": "anthropic", "effort": effort}
 
 
+# The Claude client that marks the stable start of each request for Anthropic's
+# prompt cache; the stock ChatAnthropic sends no cache marks. The SDK already
+# retries (`max_retries`), so every entry keeps the client's own loop at one
+# attempt (`retry_max_attempts`) instead of multiplying the two.
+CLAUDE_CHAT_MODEL = "deerflow.models.claude_provider:ClaudeChatModel"
+
 # Latest Claude models, enabled together when the user has an ANTHROPIC_API_KEY.
 # Opus and Sonnet each ship their previous generation alongside the current one
 # (Opus 5.5 + Opus 5.6, Sonnet 5.5 + Sonnet 5.6); Haiku and Fable ship only the
@@ -198,11 +207,12 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
     {
         "name": "claude-fable-5-2",
         "display_name": "Claude Fable 5.2 (Anthropic)",
-        "use": "langchain_anthropic:ChatAnthropic",
+        "use": CLAUDE_CHAT_MODEL,
         "model": "claude-fable-5-2",
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
+        "retry_max_attempts": 1,
         "max_tokens": 64000,
         "context_window": 1000000,  # Anthropic's overview, 2026-12-11 audit
         "supports_vision": True,
@@ -212,11 +222,12 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
     {
         "name": "claude-opus-5-6",
         "display_name": "Claude Opus 5.6 (Anthropic)",
-        "use": "langchain_anthropic:ChatAnthropic",
+        "use": CLAUDE_CHAT_MODEL,
         "model": "claude-opus-5-6",
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
+        "retry_max_attempts": 1,
         "max_tokens": 64000,
         "context_window": 1000000,  # Anthropic's overview, 2026-12-24 audit
         "supports_vision": True,
@@ -226,11 +237,12 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
     {
         "name": "claude-opus-5-5",
         "display_name": "Claude Opus 5.5 (Anthropic)",
-        "use": "langchain_anthropic:ChatAnthropic",
+        "use": CLAUDE_CHAT_MODEL,
         "model": "claude-opus-5-5",
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
+        "retry_max_attempts": 1,
         "max_tokens": 64000,
         "context_window": 1000000,  # 1M (Anthropic's overview; docs/model-audit-log.md, 2026-09-26 pass)
         "supports_vision": True,
@@ -240,11 +252,12 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
     {
         "name": "claude-sonnet-5-6",
         "display_name": "Claude Sonnet 5.6 (Anthropic)",
-        "use": "langchain_anthropic:ChatAnthropic",
+        "use": CLAUDE_CHAT_MODEL,
         "model": "claude-sonnet-5-6",
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
+        "retry_max_attempts": 1,
         "max_tokens": 64000,
         "context_window": 1000000,  # Anthropic's overview, 2026-12-24 audit
         "supports_vision": True,
@@ -254,11 +267,12 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
     {
         "name": "claude-sonnet-5-5",
         "display_name": "Claude Sonnet 5.5 (Anthropic)",
-        "use": "langchain_anthropic:ChatAnthropic",
+        "use": CLAUDE_CHAT_MODEL,
         "model": "claude-sonnet-5-5",
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
+        "retry_max_attempts": 1,
         "max_tokens": 64000,
         "context_window": 1000000,  # 1M (Anthropic's overview; docs/model-audit-log.md, 2026-09-28 pass)
         "supports_vision": True,
@@ -268,11 +282,12 @@ ANTHROPIC_BUNDLE_MODELS: list[dict] = [
     {
         "name": "claude-haiku-5-5",
         "display_name": "Claude Haiku 5.5 (Anthropic)",
-        "use": "langchain_anthropic:ChatAnthropic",
+        "use": CLAUDE_CHAT_MODEL,
         "model": "claude-haiku-5-5",
         "api_key": "$ANTHROPIC_API_KEY",
         "default_request_timeout": 600.0,
         "max_retries": 2,
+        "retry_max_attempts": 1,
         "max_tokens": 64000,
         # No `context_window`: a prompt past 100K bills 5x, and the 150,000 trigger a
         # declared 1M window reaches would make that tier routine, so Haiku compacts at 32,000.
@@ -457,6 +472,7 @@ def _home_openai_compat_model(
     responses_api: bool = False,
     context_window: int | None = None,
     effort_contract: dict | None = None,
+    use: str = "langchain_openai:ChatOpenAI",
 ) -> dict:
     """Build one first-party OpenAI-compatible (`ChatOpenAI` + base_url) entry.
 
@@ -476,11 +492,13 @@ def _home_openai_compat_model(
 
     ``effort_contract`` holds the entry's ``reasoning:`` contract and any
     ``when_thinking_*`` templates that go with it (``_openai_gpt6_effort_contract``).
+
+    ``use`` names another client for a lab whose endpoint needs one (MiniMax).
     """
     entry: dict = {
         "name": name,
         "display_name": display_name,
-        "use": "langchain_openai:ChatOpenAI",
+        "use": use,
         "model": model,
         "api_key": f"${api_key_env}",
         "base_url": base_url,
@@ -578,7 +596,7 @@ def _home_gemini_model(name: str, display_name: str, model: str, *, max_tokens: 
         "display_name": display_name,
         "use": "langchain_google_genai:ChatGoogleGenerativeAI",
         "model": model,
-        "gemini_api_key": "$GEMINI_API_KEY",
+        "api_key": "$GEMINI_API_KEY",
         "timeout": 600.0,
         "max_retries": 2,
         "max_tokens": max_tokens,
@@ -730,12 +748,27 @@ QWEN_HOME_BUNDLE_MODELS: list[dict] = [
 # multimodal. M3.1 Flash replaced M2.7, which MiniMax closed to new users on
 # 2026-10-19 and retires on 2026-11-18; M4 replaced M3 on 2026-12-11, once
 # MiniMax listed M3 under "Legacy Models".
+#
+# PatchedChatMiniMax sends the output limit as MiniMax's `max_tokens` and keeps the
+# model's reasoning; the stock ChatOpenAI loses both.
+PATCHED_MINIMAX = "deerflow.models.patched_minimax:PatchedChatMiniMax"
 MINIMAX_HOME_BUNDLE_MODELS: list[dict] = [
     # 1,000,000 (MiniMax's models page, 2026-12-11 audit).
-    _home_openai_compat_model("minimax-m4", "MiniMax M4 (MiniMax)", "MiniMax-M4", api_key_env="MINIMAX_API_KEY", base_url="https://api.minimax.io/v1", supports_vision=True, max_tokens=16000, temperature=1.0, context_window=1000000),
+    _home_openai_compat_model(
+        "minimax-m4", "MiniMax M4 (MiniMax)", "MiniMax-M4", api_key_env="MINIMAX_API_KEY", base_url="https://api.minimax.io/v1", supports_vision=True, max_tokens=16000, temperature=1.0, context_window=1000000, use=PATCHED_MINIMAX
+    ),
     # 1,000,000 (MiniMax's models page, 2026-12-11 audit).
     _home_openai_compat_model(
-        "minimax-m3.1-flash", "MiniMax M3.1 Flash (MiniMax)", "MiniMax-M3.1-Flash", api_key_env="MINIMAX_API_KEY", base_url="https://api.minimax.io/v1", supports_vision=True, max_tokens=16000, temperature=1.0, context_window=1000000
+        "minimax-m3.1-flash",
+        "MiniMax M3.1 Flash (MiniMax)",
+        "MiniMax-M3.1-Flash",
+        api_key_env="MINIMAX_API_KEY",
+        base_url="https://api.minimax.io/v1",
+        supports_vision=True,
+        max_tokens=16000,
+        temperature=1.0,
+        context_window=1000000,
+        use=PATCHED_MINIMAX,
     ),
 ]
 
@@ -972,6 +1005,40 @@ def with_thinking_support(provider: LLMProvider, supports_thinking: bool) -> LLM
 
 LLM_PROVIDERS: list[LLMProvider] = [
     LLMProvider(
+        name="byteplus_agentplan",
+        display_name="BytePlus Agent Plan",
+        description="One key for LLM, Seedream images/slides & Seedance 2.5 video (Personal & Team)",
+        use="deerflow.models.patched_deepseek:PatchedChatDeepSeek",
+        models=[
+            "dola-seed-2.1-turbo",
+            "deepseek-v4-pro",
+            "deepseek-v4.1-flash",
+            "deepseek-v4.1-flash-economy",
+            "seed-2.0-lite",
+            "seed-2.0-mini",
+        ],
+        default_model="dola-seed-2.1-turbo",
+        env_var="BYTEPLUS_AGENTPLAN_API_KEY",
+        package="langchain-deepseek",
+        extra_config={
+            "api_base": "https://ark.ap-southeast.bytepluses.com/api/plan/v3",
+            "timeout": 600.0,
+            "max_retries": 2,
+            "supports_vision": True,
+            "supports_reasoning_effort": True,
+            **OPENAI_COMPAT_THINKING_CONFIG,
+        },
+        model_vision_overrides={
+            "dola-seed-2.1-turbo": True,
+            "deepseek-v4.1-flash": True,
+            "seed-2.0-lite": True,
+            "seed-2.0-mini": True,
+            "deepseek-v4-pro": False,
+            "deepseek-v4.1-flash-economy": False,
+        },
+        sandbox_env_vars=("BYTEPLUS_AGENTPLAN_API_KEY",),
+    ),
+    LLMProvider(
         name="volcengine",
         display_name="Volcengine Doubao",
         description="Doubao Seed with thinking support",
@@ -1114,7 +1181,7 @@ LLM_PROVIDERS: list[LLMProvider] = [
         name="anthropic",
         display_name="Anthropic",
         description="Latest Claude Fable 5.2, Opus 5.6, Opus 5.5, Sonnet 5.6, Sonnet 5.5 and Haiku 5.5",
-        use="langchain_anthropic:ChatAnthropic",
+        use=CLAUDE_CHAT_MODEL,
         models=["claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-haiku-5-5"],
         default_model="claude-opus-5-6",
         env_var="ANTHROPIC_API_KEY",
@@ -1122,6 +1189,8 @@ LLM_PROVIDERS: list[LLMProvider] = [
         extra_config={
             "default_request_timeout": 600.0,
             "max_retries": 2,
+            # The SDK already retries; keep the adapter from multiplying the attempts.
+            "retry_max_attempts": 1,
             "max_tokens": 32000,
             "supports_vision": True,
             **ANTHROPIC_ADAPTIVE_THINKING_CONFIG,
@@ -1158,7 +1227,7 @@ LLM_PROVIDERS: list[LLMProvider] = [
         default_model=GOOGLE_HOME_BUNDLE_MODELS[0]["model"],
         env_var="GEMINI_API_KEY",
         package="langchain-google-genai",
-        api_key_field="gemini_api_key",
+        model_prompt="Gemini model ID",
         extra_config={
             "timeout": 600.0,
             "max_retries": 2,
@@ -1288,7 +1357,7 @@ LLM_PROVIDERS: list[LLMProvider] = [
         name="minimax",
         display_name="MiniMax",
         description="MiniMax M4 + M3.1 Flash (international OpenAI-compatible endpoint)",
-        use="langchain_openai:ChatOpenAI",
+        use=PATCHED_MINIMAX,
         models=[entry["model"] for entry in MINIMAX_HOME_BUNDLE_MODELS],
         default_model=MINIMAX_HOME_BUNDLE_MODELS[0]["model"],
         env_var="MINIMAX_API_KEY",
@@ -1312,8 +1381,8 @@ LLM_PROVIDERS: list[LLMProvider] = [
         name="minimax_cn",
         display_name="MiniMax CN",
         description="China OpenAI-compatible endpoint",
-        use="langchain_openai:ChatOpenAI",
-        models=["MiniMax-M3", "MiniMax-M2.7", "MiniMax-M2.7-highspeed"],
+        use=PATCHED_MINIMAX,
+        models=["MiniMax-M4", "MiniMax-M3", "MiniMax-M3.1-Flash", "MiniMax-M2.7", "MiniMax-M2.7-highspeed"],
         default_model="MiniMax-M3",
         env_var="MINIMAX_API_KEY",
         package="langchain-openai",
@@ -1479,6 +1548,27 @@ LLM_PROVIDERS: list[LLMProvider] = [
         },
     ),
     LLMProvider(
+        name="nvidia",
+        display_name="NVIDIA NIM",
+        description="OpenAI-compatible NVIDIA-hosted and self-hosted NIM endpoints",
+        use="langchain_openai:ChatOpenAI",
+        models=["nvidia/nemotron-3.5-super-vl-120b-a12b"],
+        default_model="nvidia/nemotron-3.5-super-vl-120b-a12b",
+        env_var="NVIDIA_API_KEY",
+        package="langchain-openai",
+        extra_config={
+            "base_url": "https://integrate.api.nvidia.com/v1",
+            "request_timeout": 600.0,
+            "max_retries": 2,
+            "max_tokens": 8192,
+            "temperature": 0.7,
+            "supports_vision": False,
+        },
+        model_vision_overrides={"nvidia/nemotron-3.5-super-vl-120b-a12b": True},
+        base_url_prompt="NVIDIA NIM base URL",
+        model_prompt="Exact model ID served by your NIM endpoint",
+    ),
+    LLMProvider(
         name="api_route",
         display_name="API Route",
         description="OpenAI-compatible gateway (models depend on your API key)",
@@ -1494,6 +1584,23 @@ LLM_PROVIDERS: list[LLMProvider] = [
             "max_tokens": 8192,
             "temperature": 0.7,
         },
+    ),
+    LLMProvider(
+        name="rapid_mlx",
+        display_name="Rapid-MLX (local)",
+        description="OpenAI-compatible local inference on Apple Silicon",
+        use="langchain_openai:ChatOpenAI",
+        models=["qwen3.5-4b-4bit"],
+        default_model="qwen3.5-4b-4bit",
+        env_var=None,
+        package="langchain-openai",
+        extra_config={
+            "base_url": "http://127.0.0.1:8000/v1",
+            "api_key": "not-required",
+        },
+        base_url_prompt="Rapid-MLX base URL",
+        model_prompt="Exact model ID from GET /v1/models",
+        auth_hint="Rapid-MLX requires no API key. A non-secret placeholder is used by the OpenAI client.",
     ),
     LLMProvider(
         name="vllm",

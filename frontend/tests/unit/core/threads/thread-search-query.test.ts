@@ -180,3 +180,13 @@ test("a parent fetched on its own decides its sub-conversations' listing", () =>
     ),
   ).toBe("hidden");
 });
+
+test("ordinary threads with a similar ID remain visible", async () => {
+  const worker = makeThread("coord-worker-managed", {
+    deerflow_origin: { kind: "extension", namespace: "native-coordination" },
+  });
+  const chosen = makeThread("coord-worker-user-chosen");
+  const search = rs.fn().mockResolvedValue([worker, chosen]);
+  const options = buildThreadsSearchQueryOptions({ threads: { search } });
+  await expect(options.queryFn()).resolves.toEqual([chosen]);
+});

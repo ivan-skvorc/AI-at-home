@@ -41,6 +41,11 @@ skipping a waiting large model starves it. A model larger than the card is
 charged the whole card, so it runs alone rather than never. Anything the plan
 lacks numbers for is ungated rather than guessed.
 
+The subagent's time limit starts after this wait, like after the wait for a
+process slot. Whoever waits for a subagent therefore adds
+`configured_local_residency_wait_seconds(model, gate)` to its own patience: the
+task tool's poll budget and the executor's synchronous backstop both do.
+
 Pinned by `tests/test_subagent_local_residency.py`.
 
 ## Double Plus Ultracode suspends run limits (FORK.md §44)
@@ -50,5 +55,7 @@ Context `mode` `double_ultracode` (`run_limits_suspended`, in
 budget skip their hard stops. `task` subagents inherit the mode with no turn or
 time limit: the task tool sets the child's timeout to unlimited and passes
 `limits_suspended` to `SubagentExecutor`, which writes the mode into the child's
-context and lifts its recursion limit. Pinned by `tests/test_ultracode_mode.py`
-and the limit-middleware tests.
+context, lifts its recursion limit and leaves `max_turns` out of the middleware
+build, so `FinalTurnMiddleware` never asks that child for its report. Pinned by
+`tests/test_ultracode_mode.py`, `tests/test_subagent_final_turn.py` and the
+limit-middleware tests.

@@ -24,7 +24,8 @@ Three properties are load-bearing and every one of them is silent when broken:
 
 Scope, stated plainly because the toggle's whole value is that it is honest:
 this removes the tools that *fetch from the internet for the model* — the
-``web`` and ``browser`` groups, every MCP tool (an MCP server is a network
+``web`` and ``browser`` groups, the ``computer_*`` tools (a controlled desktop
+has a browser and its own network), every MCP tool (an MCP server is a network
 endpoint by construction, and a local one still proxies to remote APIs) and the
 ACP agent tool (an external agent with its own uncontrolled network access). It
 does not sever a sandbox shell's own network, which belongs to the container

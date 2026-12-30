@@ -35,7 +35,7 @@ EXTENSION_MESSAGE_ORIGIN_KEY = _EXTENSION_MESSAGE_ORIGIN_KEY
 # parent_thread_id=...)``): the conversation a child works for. Server-owned like
 # the origin; the parent's token-usage overview rolls the children's spend up.
 DEERFLOW_PARENT_THREAD_KEY = "deerflow_parent_thread_id"
-ORIGIN_KINDS: frozenset[str] = frozenset({"schedule", "im_channel", "github", "extension", "mcp_notification", "subagent_batch"})
+ORIGIN_KINDS: frozenset[str] = frozenset({"schedule", "im_channel", "github", "extension", "mcp_notification", "subagent_batch", "coordination_wakeup"})
 
 _PROVIDER_RE = re.compile(r"[a-z0-9_-]{1,32}")
 _MAX_NAMESPACE_CHARS = 96
@@ -98,4 +98,8 @@ def origin_kind_of(metadata: Mapping | None) -> str | None:
     return origin["kind"] if origin is not None else None
 
 
-__all__ = ["DEERFLOW_ORIGIN_KEY", "DEERFLOW_PARENT_THREAD_KEY", "EXTENSION_MESSAGE_ORIGIN_KEY", "ORIGIN_KINDS", "admit_origin", "extension_message_origin", "make_origin", "origin_kind_of"]
+def is_coordination_worker_thread(thread_id: str, metadata: Mapping | None) -> bool:
+    return thread_id.startswith("coord-worker-") and (metadata or {}).get(DEERFLOW_ORIGIN_KEY) == {"kind": "extension", "namespace": "native-coordination"}
+
+
+__all__ = ["DEERFLOW_ORIGIN_KEY", "DEERFLOW_PARENT_THREAD_KEY", "EXTENSION_MESSAGE_ORIGIN_KEY", "ORIGIN_KINDS", "admit_origin", "extension_message_origin", "is_coordination_worker_thread", "make_origin", "origin_kind_of"]

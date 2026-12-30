@@ -107,15 +107,34 @@ def multi_instance_declaration(config: Any) -> MultiInstanceDeclaration | None:
     return None
 
 
+AUTH_DISABLED_ENV_VAR = "DEER_FLOW_AUTH_DISABLED"
+PRODUCTION_ENV_VARS: tuple[str, ...] = ("DEER_FLOW_ENV", "ENVIRONMENT")
+PRODUCTION_ENV_VALUES: frozenset[str] = frozenset({"prod", "production"})
+
 #: ``GATEWAY_WORKERS`` is the documented knob, and ``docker/docker-compose.yaml``
 #: forwards it as ``--workers``. ``backend/Dockerfile`` and ``scripts/serve.sh``
 #: start uvicorn with no worker count, and uvicorn then takes it from
 #: ``WEB_CONCURRENCY``. Every multi-process gate reads both, or it stays inert in
 #: exactly the deployment it exists to refuse.
-WORKER_COUNT_ENV_VARS = ("GATEWAY_WORKERS", "WEB_CONCURRENCY")
+WORKER_COUNT_ENV_VARS: tuple[str, ...] = ("GATEWAY_WORKERS", "WEB_CONCURRENCY")
 
 
-def gateway_worker_count() -> tuple[int, str]:
+def is_explicit_production_environment() -> bool:
+    """Return True when the process declares an explicit production environment."""
+    return any(os.environ.get(name, "").strip().lower() in PRODUCTION_ENV_VALUES for name in PRODUCTION_ENV_VARS)
+
+
+def is_auth_disabled_requested() -> bool:
+    """Return True when ``DEER_FLOW_AUTH_DISABLED=1`` is set."""
+    return os.environ.get(AUTH_DISABLED_ENV_VAR) == "1"
+
+
+def is_auth_disabled() -> bool:
+    """Return True when single-user auth-disabled mode is active outside production."""
+    return is_auth_disabled_requested() and not is_explicit_production_environment()
+
+
+def gateway_worker_count_and_env() -> tuple[int, str]:
     """Return the Gateway worker-process count and the variable that set it.
 
     The startup gate (``app/gateway/deps.py``), the inbound dedupe warning and
@@ -140,3 +159,11 @@ def gateway_worker_count() -> tuple[int, str]:
         except (TypeError, ValueError):
             continue
     return 1, WORKER_COUNT_ENV_VARS[0]
+
+
+def gateway_worker_count() -> int:
+    """Return the configured Gateway worker count from environment variables, defaulting to 1.
+
+    Upstream's name for callers that need no variable name in a message.
+    """
+    return gateway_worker_count_and_env()[0]

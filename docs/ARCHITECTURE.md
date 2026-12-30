@@ -98,9 +98,9 @@ the parent thread view.
   (`present_files`, `ask_clarification`, `view_image`, `review_skill_package`), configured
   tools (`bash`, `read_file`, `write_file`, `str_replace`, `ls`, web search/fetch), and
   MCP tools.
-- **Sandbox** is an abstract `SandboxProvider` with `LocalSandboxProvider` (dev, direct
-  execution) and `AioSandboxProvider` (Docker, production isolation). Agent code executes
-  inside sandbox boundaries with virtual path mapping (`/mnt/user-data/...`).
+- **Sandbox** is an abstract `SandboxProvider` with `LocalSandboxProvider` (file
+  tools only, no shell commands) and `AioSandboxProvider` (Docker isolation, runs `bash`).
+  Agent code executes inside sandbox boundaries with virtual path mapping (`/mnt/user-data/...`).
 
 ---
 
@@ -170,8 +170,8 @@ These span both layers and require reading multiple files to understand:
 
 - **Thread isolation**: each conversation has separate data dirs; uploads are validated
   against path traversal and staged as `.upload-*.part` before atomic replace.
-- **Sandbox isolation**: production should use the Docker `AioSandboxProvider`; local
-  sandbox is dev-only direct execution.
+- **Sandbox isolation**: shell commands need a container provider such as the Docker
+  `AioSandboxProvider`; the local sandbox serves the file tools only.
 - **MCP isolation**: each MCP server runs in its own process with runtime env-var
   resolution; servers toggle independently.
 - **Run-context trust boundary**: run context reaches the agent from two client-writable
