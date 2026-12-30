@@ -1845,15 +1845,16 @@ def resolve_agent_factory(assistant_id: str | None):
 
 # Lead-agent recursion budget bounds. The Gateway must NOT trust a
 # client-supplied ``recursion_limit`` verbatim: an arbitrarily large value lets
-# a single run execute unbounded LangGraph super-steps (each at least one LLM
-# call), enabling runaway API cost / DoS. ``_DEFAULT_RECURSION_LIMIT`` is the
-# fallback when app config cannot be loaded; the normal server default and hard
-# ceiling are configurable via ``AppConfig.recursion_limit`` and
+# a single run execute unbounded LangGraph super-steps (one LLM call per 17 to
+# 20 of them), enabling runaway API cost / DoS. ``_DEFAULT_RECURSION_LIMIT`` is
+# the fallback when app config cannot be loaded; the normal server default and
+# hard ceiling are configurable via ``AppConfig.recursion_limit`` and
 # ``AppConfig.max_recursion_limit``.
 # This fork's value is 250 (not LangGraph's 25, nor upstream's 100): agentic
 # sessions that clone a repo and iterate — many bash / read_file / write_file /
-# str_replace turns, each a super-step — routinely exceed a lower cap and abort
-# with GraphRecursionError mid-task. 250 matches the autonomous github-channel
+# str_replace turns, each 17 to 20 super-steps because every middleware hook is
+# a graph node — routinely exceed a lower cap and abort with
+# GraphRecursionError mid-task. 250 matches the autonomous github-channel
 # budget; the 1000 ceiling still bounds cost. Keep it in lockstep with
 # ``AppConfig.recursion_limit``'s default so a config-load failure does not
 # quietly shorten runs.

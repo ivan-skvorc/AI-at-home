@@ -562,6 +562,54 @@ test("a genuinely discounted replaced turn keeps both figures", () => {
   expect(summary!.supersededPromoCost).toBe(2);
 });
 
+// --- Subagent batches ---------------------------------------------------------
+//
+// Batch items run outside any run, so the Gateway adds their spend to the total
+// and leaves it out of the steps. The row has to make up the difference.
+
+test("the steps, the replaced turns and the batch items add up to the total", () => {
+  const summary = threadTokenUsageToCostSummary({
+    ...BUDGET_BASE,
+    currency: "USD",
+    total_cost: 12,
+    superseded_cost: 7.5,
+    total_batch_items: 4,
+    batch_items_cost: 3,
+    batch_items_promo_cost: 1.25,
+    steps: [{ index: 1, run_id: "r1", tokens: 10, cost: 1.5 }],
+  });
+
+  expect(summary!.batchItems).toBe(4);
+  expect(summary!.batchItemsPromoCost).toBe(1.25);
+  expect(
+    summary!.steps.at(-1)!.cumulativeCost +
+      summary!.supersededCost! +
+      summary!.batchItemsCost!,
+  ).toBeCloseTo(summary!.totalCost!);
+});
+
+test("batch items without a price or a discount add no batch figure", () => {
+  const unpriced = threadTokenUsageToCostSummary({
+    ...BUDGET_BASE,
+    currency: "USD",
+    total_cost: 1.5,
+    total_batch_items: 2,
+    batch_items_cost: null,
+  });
+  // No figure means no row, while the token totals still count the items.
+  expect(unpriced!.batchItemsCost).toBeNull();
+  expect(unpriced!.batchItems).toBe(2);
+
+  const undiscounted = threadTokenUsageToCostSummary({
+    ...BUDGET_BASE,
+    currency: "USD",
+    total_cost: 9,
+    batch_items_cost: 7.5,
+    batch_items_promo_cost: 7.5,
+  });
+  expect(undiscounted!.batchItemsPromoCost).toBeNull();
+});
+
 // --- Workflow agents (Double Plus Ultracode, FORK.md §44) -------------------
 //
 // A workflow's agents run on their own threads. That spend is real but it is no

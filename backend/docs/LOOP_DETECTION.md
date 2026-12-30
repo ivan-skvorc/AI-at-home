@@ -32,11 +32,15 @@ time: counted across edits it reached the hard limit on the fifth fix and forced
 a final answer mid-task. `_credit_new_edit` decides at the next response, when
 the results are known: an edit that wrote nothing, or one already in the window,
 is not progress. A call that has already drawn a warning keeps counting: the
-warning asks the model to save, and that save must not launder the loop.
+warning asks the model to save, and that save must not launder the loop. Varied
+retries of a command are the exception: an edit can change what the command
+prints, so a warning about them does not outlast the edit. One about web
+searches or fetches does.
 
-What still stops a run: the same call repeated with no edit between (reads are
-not progress), the same edit re-applied, and a call that already drew a warning,
-even across a later save. Tool frequency only logs, see below. A run that keeps
+What still stops a run: the same call with the same result repeated with no edit
+between (reads are not progress), the stagnation layers below counting only what
+came after the last new edit, the same edit re-applied, and a call that already
+drew a warning, even across a later save. Tool frequency only logs, see below. A run that keeps
 making distinct edits between identical test runs is treated as progress for as
 long as it lasts; the run's `recursion_limit` is what bounds it. Edits made
 through `bash` (`sed -i`, heredocs) are invisible here, which is one more reason

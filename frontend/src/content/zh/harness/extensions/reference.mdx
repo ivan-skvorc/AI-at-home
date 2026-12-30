@@ -586,6 +586,8 @@ class ReleasePolicyProvider(Protocol):
 
 ## 版本历史
 
+本表使用上游 DeerFlow 的版本号。在本 fork 中，0.2.13 至 0.2.20 新增的是其他内容，见 [Full-stack plugins](https://github.com/ivan-skvorc/AI-at-home/blob/main/docs/full-stack-plugins.md)；上游在 0.2.13 至 0.2.16 中新增的内容（任务停止详情、运行事件存储、可选能力和文档转换器）在 0.2.21 中一并提供。为上游 0.2.16 编写的扩展可以在 0.2.21 宿主上加载；同时需要两部分内容的扩展应声明 `@extension(api="0.2.21")`。
+
 | 版本  | PR | 新增内容 |
 | ----- | -- | -------- |
 | 0.1.0 | [#4636](https://github.com/bytedance/deer-flow/pull/4636) | 基础部分：`install()` 与 `@extension`、`ExtensionRegistry.middlewares`、`MiddlewareContributor`、`MiddlewarePlacement`、`Placement`、`AgentScope`、`AgentBuildContext`、`HostPolicySnapshot`、`ExtensionData`、`task_store_from_runtime`、`EXTENSION_TASK_STORE_KEY`、`API_VERSION` |

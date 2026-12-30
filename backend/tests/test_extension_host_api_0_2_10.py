@@ -169,6 +169,21 @@ async def test_parent_spend_overview_rolls_up_linked_children(monkeypatch):
     assert usage.threads == 2 and usage.runs == 2 and usage.tokens == 600
     assert usage.cost == 1.0 and usage.promo_cost is None
 
+    # A child's subagent batch items ran outside any run: their tokens and cost
+    # count, no run does, and the parent's own items stay out of this line.
+    class Batches:
+        async def list_item_token_usage(self, *, user_id, thread_id):
+            assert user_id == "alice"
+            items = {"child-a": ("m", 40, 10), "child-b": ("unpriced", 7, 3), "parent": ("m", 1000, 1000)}
+            model, tokens_in, tokens_out = items[thread_id]
+            return [{"item_id": f"{thread_id}-i", "model_name": model, "input_tokens": tokens_in, "output_tokens": tokens_out, "total_tokens": tokens_in + tokens_out, "cache_read_tokens": 0}]
+
+    request.app.state.subagent_batch_repo = Batches()
+    monkeypatch.setattr(thread_runs, "lookup_pricing", lambda pricing, model: pricing.get(model))
+    usage = await thread_runs._delegated_usage(request, RunStore(), "parent", {"m": price}, "USD", include_active=False, user_id="alice")
+    assert usage.threads == 2 and usage.runs == 2 and usage.tokens == 660
+    assert usage.cost == 1.5 and usage.promo_cost is None
+
     children.clear()
     assert await thread_runs._delegated_usage(request, RunStore(), "parent", {}, "USD", include_active=False, user_id="alice") is None
 

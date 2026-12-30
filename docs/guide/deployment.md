@@ -330,7 +330,8 @@ launcher runs `make config-upgrade` before it starts, so new configuration field
 arrive on their own; you can also run it yourself first. In this fork it needs only
 a Python with PyYAML, so a Docker-only checkout without `backend/.venv` upgrades too.
 See [Operations and Troubleshooting](../../frontend/src/content/en/application/operations-and-troubleshooting.mdx#upgrading-an-existing-checkout)
-for the commands for each mode.
+for the commands for each mode. Before an update that migrates the database, take a
+backup first: [Updating a self-hosted server](#updating-a-self-hosted-server).
 
 To continue a thread paused at a static `interrupt_before` or `interrupt_after`
 breakpoint, submit `input: null` (or omit `input`) to its `/runs`, `/runs/wait`,
@@ -376,6 +377,59 @@ and remove requests to upgraded Gateways. Only a run owned by a worker that
 supports queued attachments can accept them. Older Gateways handle queue items
 as plain text, so finish or remove items with attachments before rolling back.
 See [queued input](../../backend/docs/API.md#submit-an-input-while-a-web-run-is-active).
+
+### Updating a self-hosted server
+
+An update can migrate the database, and the build you ran before refuses to start
+on a migrated one ("database revision ... is not known to this build"). No command
+migrates it back, so the way back is a backup taken before the update:
+
+```bash
+git rev-parse --short HEAD      # note this commit, you need it to go back
+make backup INCLUDE_SECRETS=1   # prints the archive it wrote under backups/
+make down
+git pull --ff-only
+make up
+```
+
+`make backup` can run while DeerFlow is up. The archive holds `config.yaml`,
+`extensions_config.json`, the data folder `backend/.deer-flow` and
+`skills/custom`; `INCLUDE_SECRETS=1` adds `.env` and the tokens of connected
+accounts, so keep that file private. These cases need more:
+
+- The Docker Gateway writes files as root, some of them (tokens, for example)
+  readable only by root. On a Docker server run `sudo make backup ...`, and to go
+  back `sudo mv ...` and `sudo make restore ...`: as another user the backup stops, names the folders and
+  files it could not read, and writes no archive. The backup before the update runs
+  your old version, and one from before 2026-12-30 can leave them out silently.
+- A data folder that `DEER_FLOW_HOME` puts elsewhere is not in the archive. Copy
+  it yourself while DeerFlow is stopped.
+- Look in `.env` for `DEER_FLOW_HOME`, `DEER_FLOW_CONFIG_PATH` and
+  `DEER_FLOW_EXTENSIONS_CONFIG_PATH`. `make up` used to ignore them there and now
+  follows them, so a forgotten line can start DeerFlow on an empty data folder, as
+  if every conversation were gone. `make up` warns when that folder has no
+  database and `backend/.deer-flow` has one; remove the line to use the old folder.
+- With `database.backend: postgres`, `make backup` stops without an archive: it
+  does not read `database.postgres_url`. Dump the database with `pg_dump` and
+  copy the files listed above yourself while DeerFlow is stopped. To go back,
+  put the files back and load the dump into an empty database with `psql`.
+
+To go back, stop, check out the commit you noted, restore and start again:
+
+```bash
+make down
+git checkout <commit>
+mv backend/.deer-flow backups/deer-flow-after-update
+make restore ARCHIVE=backups/deerflow-backup-YYYYmmdd-HHMMSS.tar.gz
+make up
+```
+
+`make restore` refuses while DeerFlow is running. It writes the archived files
+over what is there and deletes nothing, so the `mv` keeps files of the newer
+version out of the old one's way. What you did after the backup is only in the
+folder you moved. `make up` builds the images of the commit you checked out; run
+`git checkout main` before the next update. Without Docker, use `make stop` and
+`make start` (or `make dev`) in place of `make down` and `make up`.
 
 ### Redis checkpoint history cache upgrade
 
@@ -699,6 +753,12 @@ Pods. To keep writes on one database at a time:
 ```
 
 ### Nightly images
+
+These are the upstream project's images, built without this fork's features. They
+start on the same config and data folder as your own build, and their Gateway
+refuses a database this fork has migrated, so try them in a separate checkout or
+back up first ([Updating a self-hosted server](#updating-a-self-hosted-server)).
+`make up` goes back to this checkout's own build.
 
 To run the upstream nightly images from GitHub Container Registry, configure
 `.env` and `config.yaml` with `make setup`, then run `make docker-start-nightly`.

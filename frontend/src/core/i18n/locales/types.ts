@@ -1179,12 +1179,14 @@ export interface Translations {
     untitledThread: string;
     categories: {
       conversation: string;
+      subagent_batches: string;
       memory: string;
       suggestions: string;
       input_polish: string;
       title: string;
       goal: string;
       agent_generation: string;
+      organize: string;
     };
     /** Suffix on a model row with no configured price. */
     unpriced: string;
@@ -2447,7 +2449,11 @@ export interface Translations {
     replacedTurns: string;
     /** Tooltip explaining why replaced spend is in the total but not the chart. */
     replacedTurnsHint: string;
-    /** Row label for spend by agents that workflows from this chat ran. */
+    /** Row label for spend by the subagent batches this chat submitted. */
+    batchItems: string;
+    /** Tooltip for that row: inside the total, outside the chart. */
+    batchItemsHint: (items: number) => string;
+    /** Row label for spend by workflow agents and background workers of this chat. */
     workflowAgents: string;
     /** Tooltip for that row: separate threads, outside the total and the chart. */
     workflowAgentsHint: (threads: number, runs: number) => string;

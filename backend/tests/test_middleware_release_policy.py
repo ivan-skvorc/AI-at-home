@@ -609,6 +609,7 @@ def test_completion_review_declares_the_reused_stop_vocabulary_and_code_suffixes
     params = module.CompletionReviewMiddleware().release_policy_parameters()
     assert params["run_stop_reasons"] == ["loop_capped", "token_capped", "spend_capped", "deviation_stopped"]
     assert set(params["response_stop_markers"]) == {"safety_capped", "model_length_capped", "model_stream_interrupted"}
+    assert params["todo_terminal_statuses"] == ["blocked", "completed", "waiting"]
     before = params["code_suffixes_hash"]
     monkeypatch.setattr(module, "CODE_SUFFIXES", module.CODE_SUFFIXES | {".md"})
     assert module.CompletionReviewMiddleware().release_policy_parameters()["code_suffixes_hash"] != before

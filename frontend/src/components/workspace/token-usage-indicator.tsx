@@ -309,6 +309,38 @@ export function TokenUsageIndicator({
                   </span>
                 </div>
               )}
+              {cost.batchItemsCost != null && cost.currency && (
+                // Batch items run outside any turn: inside the total above,
+                // outside the chart below, like the replaced turns.
+                <div
+                  data-testid="token-usage-batch-items"
+                  className="mt-1 flex items-center justify-between gap-4"
+                >
+                  <span className="text-muted-foreground flex items-center gap-1">
+                    {t.tokenUsage.batchItems}
+                    <Tooltip
+                      content={
+                        <span className="block max-w-72 text-xs leading-relaxed">
+                          {t.tokenUsage.batchItemsHint(cost.batchItems)}
+                        </span>
+                      }
+                    >
+                      <CircleHelpIcon
+                        className="text-muted-foreground size-3 cursor-help"
+                        aria-label={t.tokenUsage.batchItemsHint(
+                          cost.batchItems,
+                        )}
+                      />
+                    </Tooltip>
+                  </span>
+                  <span className="font-mono">
+                    {formatCost(
+                      cost.batchItemsPromoCost ?? cost.batchItemsCost,
+                      cost.currency,
+                    )}
+                  </span>
+                </div>
+              )}
               {cost.delegated && cost.currency && (
                 // Workflow agents run on their own threads, so their spend is
                 // neither a turn of this chat nor inside its total. Named here so

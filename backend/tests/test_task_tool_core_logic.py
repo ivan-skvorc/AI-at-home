@@ -687,6 +687,36 @@ def test_task_tool_keeps_the_resumed_view_pin_fresh_while_the_task_runs(monkeypa
     assert pin.released is True
 
 
+def test_an_unlimited_task_still_pins_the_view_for_a_bounded_time(monkeypatch):
+    """Fork (FORK.md §44): Double Plus Ultracode lifts the child's time limit. A
+    pin of that length outlived a crashed Gateway for good, and its heartbeat
+    never came to notice a revoked skill."""
+    from deerflow.config.run_limit_overrides import UNLIMITED_SECONDS
+
+    pin = _FakeViewPin(("specialist-skill",))
+    runtime, _ = _resumed_view_pin_runtime(monkeypatch, pin)
+    runtime.context["mode"] = "double_ultracode"
+    refreshes = []
+
+    def fake_pin(_recorded, **kwargs):
+        pin.ttl_seconds = kwargs["ttl_seconds"]
+        return pin
+
+    def fake_keep(_view_pin, *, every, on_lost):
+        refreshes.append(every)
+        return asyncio.Event().wait()
+
+    monkeypatch.setattr("deerflow.subagents.batch_service.pin_parent_sandbox_skill_view", fake_pin)
+    monkeypatch.setattr("deerflow.subagents.batch_service._keep_view_pin", fake_keep)
+    monkeypatch.setattr(task_tool_module, "configured_subagent_queue_timeout_seconds", lambda: 300)
+
+    executor_kwargs = _capture_task_executor_kwargs(monkeypatch, runtime)
+
+    assert executor_kwargs["config"].timeout_seconds == UNLIMITED_SECONDS
+    assert pin.ttl_seconds <= 2 * 60 * 60
+    assert refreshes == [pytest.approx(pin.ttl_seconds / 6)]
+
+
 def test_task_tool_cancels_a_resumed_task_when_its_view_pin_is_lost(monkeypatch):
     """Losing the pin stops the child instead of letting it run on a revoked view."""
     runtime, _pin = _resumed_view_pin_runtime(monkeypatch, _FakeViewPin(("specialist-skill",)))

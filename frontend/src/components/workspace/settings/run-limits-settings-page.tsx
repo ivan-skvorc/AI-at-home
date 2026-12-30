@@ -228,10 +228,11 @@ function RunLimitsForm({ data }: { data: RunLimitsResponse }) {
         <div className="grid gap-4 sm:grid-cols-2">
           {(
             [
-              ["tool_freq_warn", copy.toolPerToolWarn],
-              ["tool_freq_hard_limit", copy.toolPerToolStop],
               ["warn_threshold", copy.toolRepeatWarn],
               ["hard_limit", copy.toolRepeatStop],
+              // These two only write to the server log; they never end a run.
+              ["tool_freq_warn", copy.toolPerToolWarn],
+              ["tool_freq_hard_limit", copy.toolPerToolStop],
             ] as const
           ).map(([field, label]) => (
             <NumberField

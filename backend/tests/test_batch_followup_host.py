@@ -288,6 +288,20 @@ async def test_revoked_original_authority_cannot_launch_followup(batch_host, mon
 
 
 @pytest.mark.asyncio
+async def test_exhausted_spend_cap_stops_the_followup_instead_of_retrying_it(batch_host, monkeypatch):
+    """Fork: a deferred follow-up would start a paid run on its own once the cap allows (FORK.md §10)."""
+    from app.gateway import services
+    from app.gateway.spend_budget import SpendBudgetStatus, SpendLimitStatus
+
+    controller, batch, repo, _, _, _ = batch_host
+    exhausted = AsyncMock(return_value=SpendBudgetStatus(active=True, currency="USD", limits=(SpendLimitStatus("daily", 10.0, 10.0),)))
+    monkeypatch.setattr(services, "resolve_run_spend_budget", exhausted)
+    assert await controller.dispatch(batch) == {"status": "suppressed"}
+    exhausted.assert_awaited_once()
+    assert await repo.continuation_run_id(batch["id"], user_id=batch["user_id"]) is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("repo", "scope"),
     [

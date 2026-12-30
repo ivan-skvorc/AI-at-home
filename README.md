@@ -18,7 +18,7 @@
 >
 > - ➕ **Plus Ultracode — the plan becomes a script** — inspired by Claude Code's *ultracode* (this is the mode that used to be called Double Plus Ultracode). In this composer mode the agent answers a substantive request by writing an inspectable workflow script that many agents run in the background (understand, change, verify, with findings checked by a second agent), and the result **comes back to the same chat on its own**, exactly once. The Script workflows extension it runs on is bundled and on by default. Agent and time limits live under **Settings → Subagents**, one failed agent no longer ends the whole workflow, and the usual **tool-call limits still apply** — a runaway tool loop is still told to wrap up.
 > - 🧬 **Double Plus Ultracode — the same script, with the automatic limits lifted** — the same workflow as Plus Ultracode with **no step limit** (not even the 1,000-step ceiling), **no loop or tool-call limits** (including the number of subtasks per run), **no token budgets and no workflow time limit**, for the lead, every workflow agent, every subagent it delegates to and the turn that receives the result. That is not "nothing stops it": the workflow's **agent count and size limits** still apply (**Settings → Subagents**), a **spend cap applies only if you set one** (Settings → Run limits; it is off by default, and agents running in parallel can overshoot it), a configuration change mid-run ends the workflow, and the model provider's own stops (output length, safety, failed retries) still end a turn. A **warning line stays in the composer** for as long as the mode is selected — **token-risky**, meant for **extremely large tasks** — with the full text on hover or focus. Do not leave this selected for ordinary chat.
-> - 🎚️ **Run limits you can change or switch off in Settings** — the spend cap, the tool-call limits that tell an agent to "wrap up" after 30 calls to one tool, the token budgets, the step limit for background runs and the step ceiling of every run all live under **Settings → Run limits**, so a long merge or refactor — in Plus Ultracode or any other mode — no longer stops halfway because of a number buried in `config.yaml`. Double Plus Ultracode already ignores every limit on that page but the spend cap, for that one run (the workflow's own limits are not on the page and still apply). Each limit shows whether it comes from `config.yaml` or was set on the page, and **one click goes back to `config.yaml`**. Administrators only; changes apply from the next run, with no restart.
+> - 🎚️ **Run limits you can change or switch off in Settings** — the spend cap, the limits that tell an agent to "wrap up" when it keeps repeating the same call, the token budgets, the step limit for background runs and the step ceiling of every run all live under **Settings → Run limits**, so a long merge or refactor — in Plus Ultracode or any other mode — no longer stops halfway because of a number buried in `config.yaml`. Double Plus Ultracode already ignores every limit on that page but the spend cap, for that one run (the workflow's own limits are not on the page and still apply). Each limit shows whether it comes from `config.yaml` or was set on the page, and **one click goes back to `config.yaml`**. Administrators only; changes apply from the next run, with no restart.
 > - 🔀 **Independent model per conversation, remembered by the conversation** — every chat keeps its own model, subagent model, mode and reasoning effort, recorded on the chat itself rather than in one browser. Switching conversations switches the picker to *that* chat's model instead of leaving the last one selected — on your phone and after a site-data clear too — and a brand-new chat no longer forgets its model the moment it is created.
 > - 🚦 **Concurrent chats** — leaving a chat used to cancel its run. Now a chat you leave mid-answer keeps streaming in the background and notifies you when it lands; come back and the answer is already there.
 > - 🗃️ **Folders in the sidebar, with subfolders** — the chat list is a tree. A conversation you file is **inside its folder and gone from the list outside it**, the way a file manager works, and folders nest up to five levels. Drag chats and folders around, or use the **⋯** menus. Deleting a folder never deletes the chats in it. Stored per user on the server; nothing to configure.
@@ -32,7 +32,7 @@
 > - 🏗️ **A design page for CAD parts** — **Designs**, right under *New chat* in the sidebar, opens a page with the conversation on the left and the design's versions on the right; the list of designs shows each one's newest render. The prompt row has the chat's own model picker, mode and reasoning effort, **remembered by each design**: two designs can run side by side on different models, each reopens on the model you last picked for it in this browser, or else on the one its last message ran with (which the server records, so another browser opens it on that one), and **the whole conversation stays**, with *Show earlier messages* paging back past what context compaction trimmed from the model's view. The assistant writes the part as parametric multi-body OpenSCAD (with the BOSL2 library), CadQuery or SolidCraft, **picked on New design and shown by colour on every design**, together with the design's **step limit** (1000 by default, shown as about how many model turns it buys, and changeable later in the design's bar). **A SolidCraft design is also yours to change by hand**: its *Edit* tab is a CAD program in the browser (sketches, a feature history, named sizes), a hand edit is saved as the next checked version or goes along with your next message, and the editor, another project's program, runs apart from your login. **Attach a sketch or photo** to a message (button, paste or drop, up to four; a model that reads images looks at each). The assistant runs the whole loop itself: it renders every body, **checks the bodies for clashes and gaps in every pose and through every swing**, looks at cross-sections and a shaded render, measures each body against your numbered requirements, checks that it does not tip over with your load on it, checks the print (overhangs, bridges, thin walls, a slicer run without supports, and the best way to lay a body down) and works out the loads in the container (beams, snap fits, pins and flexures on the real cross-section, each step shown), then fixes what failed and renders again; a render that OpenSCAD only partly understood fails instead of passing. Each render is a version you can open: the bodies in 3D with one colour each, the view images, the check results, the code and the files. On delivery it writes a print and assembly guide (PDF) and a zip of the files with a manifest, after reading every STEP, 3MF and STL back against the body it came from; it can also try several values of one dimension side by side, cut one joint out as a short test print, and prove a body rebuilt in CadQuery as an editable STEP against the original. **The model's code runs only in the design's own sandbox container, never in the Gateway**, so the page needs Docker and per-thread container mode (`make sandbox-enable MODE=container`, which `make config` and `make setup` offer); **the CAD image it runs on sets itself up**: every start builds it in the background when it is missing or an update changed it (a local build on the pinned AIO sandbox, which is over 13 GB), and an existing container-mode install is moved to it on update. Until container mode is on, the page shows that command. **A detailed log and a Library for knowledge distillation:** switch a design's *Detailed log* on (off by default) and every call of the main model on its runs is recorded as the model received it, with its answer, reasoning, tool calls, tokens and timings, on your server only; the *Library* shows your designs as thumbnails with a tick box each and *Select all*, and exports the ticked designs' logs as Markdown, OpenAI chat JSONL or ShareGPT JSONL (LLaMA-Factory), secrets redacted, for example to fine-tune a small local model on a large model's CAD runs. **DeerFlow trains nothing**: the file is built in your browser. Every figure is a check on the model, not on a print. Ordinary chats pay nothing for it. Bundled and on; `make extension-disable NAME=cad-design` turns it off.
 > - 🕯️ **Gaslight mode** — edit **either half of a turn**. Edit your own message and it replays from there; edit the assistant's answer and your text simply *becomes* what it said. Both versions are kept behind a `‹ 2/2 ›` switcher, and one conversation stays **one** sidebar entry however many times you edit it.
 > - 🌐 **An internet switch on the composer** — a globe takes *this* conversation offline: search, fetching, browser control, MCP and external agents are left out of the run, and subagents inherit it. Per chat, not a global setting.
-> - 📄 **PDF / Office uploads that just work** — `pymupdf4llm` is bundled, so PDF / DOCX / PPTX / XLSX uploads are reliably readable by the agent (`uploads.auto_convert_documents: true`).
+> - 📄 **PDF / Office uploads that just work** — `pymupdf4llm` is bundled, so PDF / DOCX / PPTX / XLSX uploads are reliably readable by the agent once you set `uploads.auto_convert_documents: true` (off by default).
 > - 📚 **Big documents on small models** — `analyze_document` reads a document in parts sized for whichever model is serving, so a 300-page PDF never has to fit in a 32K local model. A **scanned** PDF is detected and transcribed by a vision model rather than summarised into fiction. An upload too large to read in one window now says so in the prompt — with its real extracted size, not the compressed file size — and every answer names the **pages** it came from, so a read that stopped early hands back a `start_part` to continue from instead of quietly answering about the first 40%.
 > - 📖 **Books in any format, zipped or not** — an HTML, EPUB, plain-text or zipped book (a Project Gutenberg download, say) now states its size in the prompt and, when it is too big for one window, is routed to `analyze_document`, which reads HTML and EPUB as Markdown and reads the documents inside a zip. **Nothing is parsed or unpacked on the host to size an upload**, and a zip that would unpack past 64 MB, holds over 1,000 files, nests another archive or is encrypted is refused with the reason. Nothing to turn on.
 > - 🧱 **No request bigger than the window** — before every model call the whole request (system prompt, tool schemas, conversation) is measured against the serving model's window. If it does not fit, the oldest tool results are dropped from that request — never your messages or the instructions — and if it still does not fit it is **not sent**: the chat says why, instead of Ollama silently cutting off the start of the prompt. On a local model the request is also **built to fit from the first message**: tools are described in short form, skills are listed by name and MCP tools wait behind a search, so a synced 32K Ollama model keeps about 15K tokens for the conversation in Flash mode (it had about 7K). Compaction fires before the window fills, and a refusal states the real limit and what is using it. Nothing to turn on; a model whose window is unknown is left alone.
@@ -366,10 +366,12 @@ Upstream's Docker reference (Compose requirements, development and production co
 
 Gateway runs use the top-level `recursion_limit` in `config.yaml` when an API
 request does not provide one. **This fork's default is `250`, not upstream's
-`100`**: a run's `recursion_limit` caps LangGraph super-steps, and a session that
-clones a repo and then iterates over it — many `bash` / `read_file` /
-`write_file` / `str_replace` turns, each one a super-step — routinely exceeds a
-lower cap and aborts mid-task with `GraphRecursionError`.
+`100`**: a run's `recursion_limit` caps LangGraph super-steps, and one model turn
+with its tool calls costs 17 to 20 of them, so `250` buys about 12 to 14 turns.
+A session that clones a repo and then iterates over it takes many `bash` /
+`read_file` / `write_file` / `str_replace` turns and routinely exceeds a lower
+cap, which ends the run mid-task. Raise it for such work in **Settings → Run
+limits**; the web chat sends its own step limit.
 
 `run_events.backend` defaults to `db` and should stay durable alongside a
 persistent `database.backend`.
@@ -407,6 +409,11 @@ Upstream's upgrade steps (keep `config.yaml`, `.env` and `extensions_config.json
 Every launcher runs `make config-upgrade` before it starts, so new configuration (such as a bundled
 plugin) arrives on its own. A Docker host with neither `backend/.venv` nor PyYAML
 says so instead; install PyYAML (e.g. `python3-yaml`) and run `make config-upgrade`.
+
+An update that migrates the database cannot be undone by checking out the old
+commit, because the previous build refuses a migrated database. Run `make backup`
+first; the steps for the update and for going back are in
+[Updating a self-hosted server](docs/guide/deployment.md#updating-a-self-hosted-server).
 
 #### Option 2: Local Development
 
@@ -939,7 +946,7 @@ runs it in the background across many agents, intermediate results stay in the
 script, and only the final answer comes back to the conversation.
 
 **Two modes, one script.** *Plus Ultracode* is that workflow with the usual
-tool-call limits still on (wrap up after repeated calls to one tool, then a
+tool-call limits still on (wrap up when the same call keeps repeating, then a
 forced stop). *Double Plus Ultracode* is the same run — same brief, same agent
 count and parallelism — with **the automatic limits lifted**: no step limit (the
 1,000-step `max_recursion_limit` ceiling does not apply to it), no loop or
@@ -1052,8 +1059,9 @@ falls back to being posted on your next workflow action.
 
 **What it costs.** It is very token-heavy: every agent is a full run. Each agent
 runs in its own conversation linked to yours, so the chat header's cost dropdown
-shows a **Workflow agents** row with their combined spend. It is kept outside the
-chat's own total and chart, because none of it is a turn of this chat. Your
+shows a **Workflow agents and workers** row with their combined spend (background
+workers count there too). It is kept outside the chat's own total and chart,
+because none of it is a turn of this chat. Your
 `spend_budget` caps still apply: when a cap refuses a new agent the workflow fails
 cleanly ("Spend cap reached; no new agents were started") instead of waiting on a
 reconciliation. There is no hard per-workflow money budget, and the cap is not
@@ -1105,11 +1113,14 @@ said it "stopped before" the work you asked for:
 
 - **Spend cap** — the daily / weekly / monthly amounts in your pricing currency.
   Leave a window blank for no cap in it; switch it off to stop enforcing it.
-- **Tool-call limits** — the agent is told to wrap up after 30 calls to one tool
-  and forced to answer after 50, and after 3 and 5 identical calls. Long tasks
-  such as an upstream merge make hundreds of `bash` calls, so raise these or
-  switch them off for that kind of work. **A value set here applies to every
-  tool**, including any tool `config.yaml` gives its own limit.
+- **Tool-call limits** — an agent that repeats the same call and gets the same
+  result is told to wrap up the third time and made to answer with what it has
+  the fifth time; variations that get nowhere are stopped too
+  ([details](backend/docs/LOOP_DETECTION.md)). Making many different calls to one
+  tool never ends a run: the numbers for calls to one tool (30 and 50) only write
+  to the server log, so a long merge can make hundreds of `bash` calls. Switch
+  the limits off if they end a long task too early. **A value set here applies to
+  every tool**, including any tool `config.yaml` gives its own numbers.
 - **Token budget per run** and **per subagent** — the subagent one is **on by
   default** (one to two million tokens).
 - **Steps for background runs** — the step limit for runs that do not choose
@@ -1820,7 +1831,8 @@ directory (memory, threads, uploads, folders, runtime settings, the SQLite
 database) and `skills/custom`. Public skills and rebuildable caches are left out.
 On `database.backend: postgres` a `pg_dump` is written into the archive instead,
 and a failed dump aborts the backup rather than handing you a snapshot with no
-database in it.
+database in it. The script does not read `database.postgres_url`, only a plain
+address in a `url:` line under `database:`; without that line it stops.
 
 > **Credentials are excluded by default.** `.env` and the per-user integration
 > credentials under `users/*/integrations/` are **not** in the archive unless you
@@ -2048,6 +2060,8 @@ order:
 2. **Your own server** — the recording is posted to the Gateway, which forwards
    it to a transcription service on your machine. This is the tier that makes
    dictation work on iOS Safari and other browsers with no on-device support.
+   While `voice.stt` is off, a configured
+   [`voice_input` service](docs/guide/knowledge-retrieval.md) takes this place.
 3. **The vendor cloud** — the old behavior, and **off by default**.
 
 **The surprising part: with no local service configured and no cloud opt-in,

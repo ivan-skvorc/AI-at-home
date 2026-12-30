@@ -306,9 +306,11 @@ class AppConfig(BaseModel):
     plugin_outputs: PluginOutputsConfig = Field(default_factory=PluginOutputsConfig, description="Byte caps on files a plugin tool writes into its conversation's outputs (fork feature).")
     recursion_limit: int = Field(
         # 250, not upstream's 100: this fork's agentic sessions (clone a repo,
-        # then many bash / read_file / write_file / str_replace turns, each a
-        # LangGraph super-step) routinely exceed a lower cap and abort with
-        # GraphRecursionError mid-task. Keep in lockstep with
+        # then many bash / read_file / write_file / str_replace turns) routinely
+        # exceed a lower cap and abort with GraphRecursionError mid-task. One
+        # such turn costs 17 to 20 super-steps on the stock lead agent, because
+        # every middleware hook is a graph node; config.example.yaml has the
+        # measurement. Keep in lockstep with
         # ``app.gateway.services._DEFAULT_RECURSION_LIMIT``.
         default=250,
         ge=1,

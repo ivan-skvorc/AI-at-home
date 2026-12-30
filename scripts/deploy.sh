@@ -254,6 +254,17 @@ fi
 
 # ── DEER_FLOW_HOME ────────────────────────────────────────────────────────────
 
+# Fork: this script used to ignore a DEER_FLOW_HOME line in the env file, so an
+# update can move an install that has one to a data folder without its
+# conversations. Say so, because the result looks like data loss.
+default_database="$REPO_ROOT/backend/.deer-flow/data/deerflow.db"
+if [ -f "$default_database" ] && [ ! -f "$DEER_FLOW_HOME/data/deerflow.db" ]; then
+    printf '%b⚠ DEER_FLOW_HOME (from the shell or %s) points to a folder without a database:%b\n' "$YELLOW" "$ENV_FILE" "$NC"
+    printf '    %s\n' "$DEER_FLOW_HOME"
+    echo "  With the default SQLite database, your conversations are still in $REPO_ROOT/backend/.deer-flow and DeerFlow will not show them."
+    echo "  To use them, run 'make down', remove the DEER_FLOW_HOME setting and run 'make up' again."
+fi
+
 mkdir -p "$DEER_FLOW_HOME"
 
 # ── DEER_FLOW_HOME writability preflight ─────────────────────────────────────

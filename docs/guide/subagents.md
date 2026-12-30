@@ -260,7 +260,9 @@ it on its first sandbox tool call. This requires a provider that can isolate
 skill files and share the thread's workspace, uploads, and outputs across
 sandboxes. Local file-tool sandboxes and AIO with shared thread mounts support
 separate views. Copy-based providers such as OpenSandbox, Boxd, E2B, and veFaaS
-return a sandbox tool error when a separate view is required.
+return a sandbox tool error when a separate view is required. The built-in
+`reader` has no skills but works in the lead's sandbox on every provider, unless
+you give it a `skills` list or skill authorization limits the run.
 
 On these copy-based providers, a live `task` can share the lead's sandbox when
 both agents use the default shared skill catalog and the lead has an explicit

@@ -132,7 +132,9 @@ directories whose spelling and owner match the thread records. It logs and prese
 unmatched or shared files under `users/<owner>/threads/.attachment-recovery/` for
 manual recovery. The check uses the source filesystem’s case behavior, so perform
 the upgrade before transferring old data to a volume with different case behavior.
-Restart sandboxes after migration to refresh their mounts.
+Restart sandboxes after migration to refresh their mounts. Restoring a `make backup`
+archive from before this upgrade makes it run again on the next start; an existing
+recovery folder is kept as `.attachment-recovery.before-restore-<time>`.
 
 With `database.backend: memory`, the Gateway skips the upgrade because it has no
 persisted ownership records. To migrate these files offline, or for standalone deployments, run the helpers in `deerflow.persistence.thread_meta.directory_upgrade`

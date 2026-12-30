@@ -257,7 +257,10 @@ def test_real_http_create_agent_lands_in_authenticated_user_dir(
                     }
                 ]
             },
-            "config": {"recursion_limit": 50},
+            # Fork: every middleware hook is a graph step, and the merged chain
+            # costs about 20 of them per model turn. The tool call and the
+            # closing answer no longer fit in upstream's 50.
+            "config": {"recursion_limit": 100},
             "context": {
                 "agent_name": agent_name,
                 "is_bootstrap": True,

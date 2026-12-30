@@ -33,7 +33,12 @@ WORKER_CANCEL_PERMISSIONS = frozenset({"runs:read", "runs:cancel"})
 WORKER_PERMISSIONS = WORKER_RUN_PERMISSIONS | WORKER_CANCEL_PERMISSIONS
 GRANT_REVOKED_ERROR = "Task authorization was revoked"
 COORDINATOR_GRANT_STALE_ERROR = "Coordinator authorization is no longer current"
-WORKER_CONTEXT_KEYS = ("model_name", "thinking_enabled", "is_plan_mode", "locale")
+# Fork: the last two are the conversation's internet switch (FORK.md §27) and the
+# user's memory opt-out. An absent key means "on", so a worker started without them
+# could reach the web or memory for a conversation that may not. The deviation
+# monitor stays out on purpose: as with a subagent, only what a worker returns is
+# judged, in the parent's update run, which keeps the whole context (FORK.md §57).
+WORKER_CONTEXT_KEYS = ("model_name", "thinking_enabled", "is_plan_mode", "locale", "internet_enabled", "memory_enabled")
 OPEN_TASK_STATUSES = (TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.CANCELLING)
 
 
@@ -461,7 +466,12 @@ class CoordinationWorkers:
                         except AgentRunError as exc:
                             if exc.status_code == 403 and (await self.repo.get(owner, task_id))["status"] in OPEN_TASK_STATUSES:
                                 continue
-                            if exc.status_code in (400, 401, 403, 404, 422):
+                            # Fork: 402 is an exhausted spend cap (FORK.md §10). The task card already
+                            # shows the outcome; a deferred update would retry every recovery pass and
+                            # then start a paid run on its own when the window rolls over.
+                            if exc.status_code == 402:
+                                logger.warning("Background task update for task %s dropped: %s", task_id, exc)
+                            if exc.status_code in (400, 401, 402, 403, 404, 422):
                                 await self.repo.suppress_wakeup(owner, task_id, event_key, attempt)
                             elif exc.status_code != 409:
                                 logger.warning("Background task update deferred for task %s (%s)", task_id, exc.status_code)
@@ -533,15 +543,20 @@ class CoordinationWorkers:
         thread = worker["thread_id"]
         if execution["run_id"] is None:
             is_resume = is_interrupt_resume(execution)
+            # Fork: the parent link adds the worker's cost to its conversation (FORK.md §7).
+            parent = (await self.repo.get(owner, task_id))["parent_thread_id"]
             try:
-                await runs.create_thread(thread_id=thread, assistant_id=worker["assistant_id"], project_id=project)
+                await runs.create_thread(thread_id=thread, assistant_id=worker["assistant_id"], project_id=project, parent_thread_id=parent)
                 admitted = await runs.start_coordination_worker(task_id=task_id, execution_id=execution["id"], grant_id=grant_id)
                 return admitted.run_id
             except AgentRunError as exc:
-                if exc.status_code in (400, 404, 422) or (exc.status_code == 409 and str(exc) == "Worker thread binding changed"):
+                # Fork: 402 is an exhausted spend cap (FORK.md §10). Settled, the task shows the reason and
+                # waits for a follow-up; left open, recovery would start it on its own once the cap allows.
+                # A tool approval rolls back instead, below, so the user can answer it again.
+                if exc.status_code in (400, 404, 422) or (exc.status_code == 402 and not is_resume) or (exc.status_code == 409 and str(exc) == "Worker thread binding changed"):
                     await self.repo.settle(owner, task_id, execution["id"], None, "admission_failed", [], result_text=str(exc)[:2000])
                     self._recovery_wakeup.set()
-                elif is_resume and exc.status_code == 409:
+                elif is_resume and exc.status_code in (402, 409):
                     # Recovery keeps an accepted reply across a temporary delete reservation or grant
                     # rotation. Direct rejections and stale replies roll back for an explicit retry.
                     if not (recovering and (str(exc) == PARENT_DELETING or await self._refresh_rotated_authority(owner, task_id, grant_id) is not None)):

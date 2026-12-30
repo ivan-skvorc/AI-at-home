@@ -10,18 +10,25 @@ The load-bearing behaviors, in rough order of how badly getting them wrong hurts
 5. File modes survive the round trip (0700/0600 credential dirs stay that way).
 6. A SQLite database is archived as one consistent snapshot, even while the
    Gateway writes to it.
+7. A backup is complete or it does not exist: an unreadable path stops it.
+8. Thread files stay reachable when an archive from before the Gateway's
+   one-time thread-folder rename is restored after it.
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sqlite3
 import stat
 import tarfile
 from pathlib import Path
 
 import pytest
+
+from deerflow.config.paths import thread_directory_name
+from deerflow.persistence.thread_meta.directory_upgrade import upgrade_thread_bucket, upgrade_user_thread_root
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "backup.py"
@@ -99,6 +106,14 @@ class TestCreate:
         archive = backup.create_backup(instance, tmp_path / "out")
         assert not any("skills/public" in n for n in _members(archive))
 
+    def test_rebuildable_skill_copies_are_not_backed_up(self, instance, tmp_path):
+        thread = instance / "backend" / ".deer-flow" / "users" / "default" / "threads" / "t1"
+        for view in ("skills_view", "subagent_skills_views/skill.x"):
+            (thread / view / "public" / "s").mkdir(parents=True)
+            (thread / view / "public" / "s" / "SKILL.md").write_text("---\nname: s\n---\n", encoding="utf-8")
+        names = _members(backup.create_backup(instance, tmp_path / "out"))
+        assert not any("skills_view" in n for n in names)
+
     def test_credentials_are_excluded_by_default(self, instance, tmp_path):
         archive = backup.create_backup(instance, tmp_path / "out")
         names = _members(archive)
@@ -113,6 +128,13 @@ class TestCreate:
         assert manifest["version"] == backup.MANIFEST_VERSION
         assert "excluded" in manifest
         assert any("integrations" in entry for entry in manifest["excluded"])
+
+    def test_a_missing_env_file_is_not_reported_as_excluded(self, instance, tmp_path):
+        (instance / ".env").unlink()
+        archive = backup.create_backup(instance, tmp_path / "out")
+        with tarfile.open(archive, "r:gz") as tar:
+            manifest = json.loads(tar.extractfile(f"{backup.ARCHIVE_ROOT}/{backup.MANIFEST_NAME}").read())
+        assert ".env" not in manifest["excluded"]
 
     def test_include_secrets_opts_in_explicitly(self, instance, tmp_path):
         archive = backup.create_backup(instance, tmp_path / "out", include_secrets=True)
@@ -140,6 +162,82 @@ class TestCreate:
         with tarfile.open(archive, "r:gz") as tar:
             member = next(m for m in tar.getmembers() if m.name.endswith("integrations/lark/config/app.json"))
             assert stat.S_IMODE(member.mode) == 0o600
+
+
+# ---------------------------------------------------------------------------
+# Complete or not at all
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def deny(monkeypatch):
+    """Make paths unreadable the way root-owned ones are, also for a test run as root."""
+    denied: set[Path] = set()
+    real_open, real_scandir = Path.open, os.scandir
+
+    def checked_open(self, *args, **kwargs):
+        if self in denied:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_open(self, *args, **kwargs)
+
+    def checked_scandir(path="."):
+        if not isinstance(path, int) and Path(path) in denied:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(Path, "open", checked_open)
+    monkeypatch.setattr(os, "scandir", checked_scandir)
+    return denied.add
+
+
+class TestCompleteOrNothing:
+    def test_unreadable_paths_stop_the_backup_and_are_all_named(self, instance, tmp_path, deny, capsys):
+        home = instance / "backend" / ".deer-flow"
+        deny(home / "users" / "default" / "threads")
+        deny(home / "runtime_settings.json")
+
+        assert backup.main(["create", "--project-root", str(instance), "--output-dir", str(tmp_path / "out")]) == 1
+
+        error = capsys.readouterr().err
+        assert "backend/.deer-flow/users/default/threads/ (Permission denied)" in error
+        assert "backend/.deer-flow/runtime_settings.json (Permission denied)" in error
+        assert "sudo" in error
+        assert list((tmp_path / "out").iterdir()) == []
+
+    def test_an_unreadable_credential_folder_stops_only_a_backup_that_carries_it(self, instance, tmp_path, deny):
+        deny(instance / "backend" / ".deer-flow" / "users" / "default" / "integrations")
+
+        manifest = backup.inspect_backup(backup.create_backup(instance, tmp_path / "out"))
+        assert "backend/.deer-flow/users/default/integrations/" in manifest["excluded"]
+        with pytest.raises(backup.BackupError, match="integrations"):
+            backup.create_backup(instance, tmp_path / "secret", include_secrets=True)
+
+    def test_a_failure_while_writing_leaves_no_archive_behind(self, instance, tmp_path, monkeypatch):
+        real_add = tarfile.TarFile.add
+
+        def add_or_fail(self, name, arcname=None, recursive=True, **kwargs):
+            if arcname.endswith("/note.md"):
+                raise OSError("unexpected end of data")
+            real_add(self, name, arcname=arcname, recursive=recursive, **kwargs)
+
+        monkeypatch.setattr(tarfile.TarFile, "add", add_or_fail)
+        with pytest.raises(backup.BackupError, match="note.md"):
+            backup.create_backup(instance, tmp_path / "out")
+        assert list((tmp_path / "out").iterdir()) == []
+
+    def test_a_file_deleted_during_the_backup_does_not_stop_it(self, instance, tmp_path, monkeypatch):
+        # The Gateway keeps running and removes its temporary files.
+        note = instance / "backend" / ".deer-flow" / "users" / "default" / "threads" / "t1" / "user-data" / "workspace" / "note.md"
+        real_open = tarfile.open
+
+        def open_after_delete(*args, **kwargs):
+            note.unlink(missing_ok=True)
+            return real_open(*args, **kwargs)
+
+        monkeypatch.setattr(tarfile, "open", open_after_delete)
+        names = _members(backup.create_backup(instance, tmp_path / "out"))
+        assert any("memory.json" in n for n in names)
+        assert not any("note.md" in n for n in names)
 
 
 # ---------------------------------------------------------------------------
@@ -176,11 +274,9 @@ class TestDatabaseBackend:
         # are gone from the archive.
         db_path = instance / "backend" / ".deer-flow" / "deerflow.sqlite3"
         live = _live_wal_db(db_path, rows=50)
+        # The script reads a folder in sorted order, so the main file comes
+        # before its -wal, the order that loses data.
         real_add = tarfile.TarFile.add
-        # Directory order decides whether the main file or its -wal is read
-        # first; sorted puts the main file first, the order that loses data.
-        real_rglob = Path.rglob
-        monkeypatch.setattr(Path, "rglob", lambda self, pattern: sorted(real_rglob(self, pattern)))
 
         def add_then_write(self, name, arcname=None, recursive=True, **kwargs):
             real_add(self, name, arcname=arcname, recursive=recursive, **kwargs)
@@ -215,6 +311,14 @@ class TestDatabaseBackend:
             assert wal.read_bytes() == before  # no checkpoint forced by the backup
         finally:
             live.close()
+
+    def test_a_backup_run_as_root_keeps_the_owner_of_the_database(self, instance, tmp_path, monkeypatch):
+        changed = []
+        monkeypatch.setattr(backup.os, "geteuid", lambda: 0, raising=False)
+        monkeypatch.setattr(backup.os, "chown", lambda path, uid, gid: changed.append((Path(path).name, uid, gid)), raising=False)
+        backup.create_backup(instance, tmp_path / "out")
+        source = (instance / "backend" / ".deer-flow" / "deerflow.sqlite3").stat()
+        assert ("deerflow.sqlite3", source.st_uid, source.st_gid) in changed
 
     def test_restore_drops_a_stale_wal_beside_the_restored_snapshot(self, instance, tmp_path):
         archive = backup.create_backup(instance, tmp_path / "out")
@@ -255,6 +359,23 @@ class TestDatabaseBackend:
         manifest = backup.inspect_backup(archive)
         assert manifest["sqlite_copied_raw"] == ["backend/.deer-flow/broken.sqlite3"]
         assert "broken.sqlite3" in capsys.readouterr().err
+
+    def test_a_database_copied_as_is_keeps_its_wal(self, instance, tmp_path, monkeypatch, capsys):
+        # A user who may read a root-owned folder but not write to it: SQLite
+        # needs a -shm there to open a WAL database after a crash.
+        db_path = instance / "backend" / ".deer-flow" / "deerflow.sqlite3"
+        live = _live_wal_db(db_path, rows=50)
+
+        def cannot_open(source, destination):
+            raise sqlite3.OperationalError("unable to open database file")
+
+        monkeypatch.setattr(backup, "_snapshot_sqlite", cannot_open)
+        archive = backup.create_backup(instance, tmp_path / "out")
+        live.close()
+        assert "deerflow.sqlite3" in capsys.readouterr().err
+
+        backup.restore_backup(archive, tmp_path / "restored", is_running=lambda: [])
+        assert _count(tmp_path / "restored" / "backend" / ".deer-flow" / "deerflow.sqlite3") == ("ok", 50)
 
     def test_postgres_is_dumped_explicitly(self, instance, tmp_path):
         (instance / "config.yaml").write_text(
@@ -393,6 +514,85 @@ class TestRoundTrip:
         creds = instance / "backend" / ".deer-flow" / "users" / "default" / "integrations" / "lark" / "config" / "app.json"
         backup.restore_backup(archive, instance, is_running=lambda: [])
         assert creds.exists()
+
+    @pytest.mark.parametrize("cleared", [True, False], ids=["cleared", "over-the-upgraded-files"])
+    def test_an_archive_from_before_the_thread_folder_rename_stays_readable(self, instance, tmp_path, cleared):
+        # The Gateway renames the folders of IDs with capital letters once, and
+        # its marker used to survive the restore: the old names came back and
+        # were never renamed again.
+        home = instance / "backend" / ".deer-flow"
+        threads = home / "users" / "default" / "threads"
+        for thread_id in ("MyThread-A", "unrecorded"):
+            (threads / thread_id / "user-data").mkdir(parents=True)
+            (threads / thread_id / "user-data" / "file.txt").write_text("backed up", encoding="utf-8")
+        records = [("MyThread-A", "default"), ("t1", "default")]
+        archive = backup.create_backup(instance, tmp_path / "out")
+
+        upgrade_user_thread_root(home, records)
+        current = threads / thread_directory_name("MyThread-A") / "user-data" / "file.txt"
+        current.write_text("changed after the update", encoding="utf-8")
+        recovered = threads / ".attachment-recovery" / "unrecorded" / "user-data" / "file.txt"
+        assert recovered.is_file()
+        if cleared:
+            for path in sorted(threads.rglob("*"), reverse=True):
+                path.rmdir() if path.is_dir() else path.unlink()
+
+        backup.restore_backup(archive, instance, is_running=lambda: [])
+        upgrade_user_thread_root(home, records)
+
+        assert current.read_text(encoding="utf-8") == "backed up"
+        assert recovered.read_text(encoding="utf-8") == "backed up"
+        assert (threads / "t1" / "user-data" / "workspace" / "note.md").is_file()
+
+    def test_an_archive_from_before_the_host_path_rename_stays_readable(self, instance, tmp_path):
+        bucket = instance / "backend" / ".deer-flow" / "threads"
+        (bucket / "MyThread-A" / "user-data").mkdir(parents=True)
+        (bucket / "MyThread-A" / "user-data" / "file.txt").write_text("backed up", encoding="utf-8")
+        archive = backup.create_backup(instance, tmp_path / "out")
+
+        upgrade_thread_bucket(bucket, ["MyThread-A"], user_data_only=True)
+        current = bucket / thread_directory_name("MyThread-A") / "user-data" / "file.txt"
+        current.write_text("changed after the update", encoding="utf-8")
+
+        backup.restore_backup(archive, instance, is_running=lambda: [])
+        upgrade_thread_bucket(bucket, ["MyThread-A"], user_data_only=True)
+        assert current.read_text(encoding="utf-8") == "backed up"
+
+    def test_a_restore_that_stops_halfway_leaves_every_thread_reachable(self, instance, tmp_path, monkeypatch):
+        home = instance / "backend" / ".deer-flow"
+        threads = home / "users" / "default" / "threads"
+        ids = ["MyThread-A", "XYZ"]
+        for thread_id in ids:
+            (threads / thread_id / "user-data").mkdir(parents=True)
+            (threads / thread_id / "user-data" / "file.txt").write_text(thread_id, encoding="utf-8")
+        archive = backup.create_backup(instance, tmp_path / "out")
+        records = [(thread_id, "default") for thread_id in [*ids, "t1"]]
+        upgrade_user_thread_root(home, records)
+
+        real_rename = Path.rename
+        renames = []
+
+        def rename(path, target):
+            renames.append(path)
+            if len(renames) == 2:
+                raise PermissionError(13, "Permission denied")
+            return real_rename(path, target)
+
+        monkeypatch.setattr(backup.Path, "rename", rename)
+        with pytest.raises(PermissionError):
+            backup.restore_backup(archive, instance, is_running=lambda: [])
+        monkeypatch.undo()
+
+        upgrade_user_thread_root(home, records)
+        for thread_id in ids:
+            assert (threads / thread_directory_name(thread_id) / "user-data" / "file.txt").read_text(encoding="utf-8") == thread_id
+
+    def test_an_archive_from_after_the_thread_folder_rename_keeps_its_marker(self, instance, tmp_path):
+        home = instance / "backend" / ".deer-flow"
+        upgrade_user_thread_root(home, [("t1", "default")])
+        archive = backup.create_backup(instance, tmp_path / "out")
+        backup.restore_backup(archive, instance, is_running=lambda: [])
+        assert (home / ".user-thread-directories-v1").is_file()
 
     def test_inspect_reports_the_manifest_without_extracting(self, instance, tmp_path):
         archive = backup.create_backup(instance, tmp_path / "out")

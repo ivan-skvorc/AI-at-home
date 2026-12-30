@@ -113,5 +113,6 @@ Read the matching contract before you change an area:
   seeds its feed from the parent's visible feed up to the branch point, the
   checkpoint copy winning, and `POST /compact` seeds an empty feed first
   (FORK.md §28).
-- **`GET /token-usage` prices every step.** `sum(steps) + superseded_cost ==
-  total_cost` holds, so spend on replaced turns stays in the total (FORK.md §7).
+- **`GET /token-usage` prices every step.** `sum(steps) + superseded_cost +
+  batch_items_cost == total_cost` holds, so replaced turns and batch items stay in
+  the total (FORK.md §7).

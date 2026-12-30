@@ -222,6 +222,17 @@ def short_tool_schema(tool: Any) -> Any:
     return {**schema, "function": function}
 
 
+def tool_schemas_for_window(tools: list[Any], budget: ContextBudget | None) -> list[Any]:
+    """*tools* as every request on this window carries them: in short form when it is small.
+
+    Shared with ``ContextUsageMiddleware``, which counts the tools before they
+    reach this guard.
+    """
+    if budget is None or not budget.is_small or not tools:
+        return tools
+    return [short_tool_schema(tool) for tool in tools]
+
+
 def _model_label(model: Any) -> str:
     for attr in _MODEL_LABEL_ATTRS:
         value = getattr(model, attr, None)
@@ -301,9 +312,7 @@ class ContextWindowGuardMiddleware(AgentMiddleware):
         window = budget.prompt_tokens
         limit = int(window * _SAFETY_MARGIN)
         original_tools = list(request.tools or ())
-        tools = original_tools
-        if budget.is_small and tools:
-            tools = [short_tool_schema(tool) for tool in tools]
+        tools = tool_schemas_for_window(original_tools, budget)
         messages = list(request.messages)
         costs = [_message_tokens(message) for message in messages]
         fixed = estimate_request_tokens(request.override(messages=[], tools=tools))

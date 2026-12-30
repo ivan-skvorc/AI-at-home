@@ -17,9 +17,9 @@ each version's bodies in 3D, its view images, its checks and its files.
   then the page shows that command, and a design run is told to give the user
   the same command and stop. That holds
   whenever the host runs no per-thread containers, even with a `bash` tool:
-  host bash would run the CAD code beside the Gateway, and the AIO provider's
-  external mode shares one container, and so one design folder, between every
-  thread. Large STEP exports may need `DEER_FLOW_SANDBOX_MEMORY=4g` in the
+  another sandbox provider's shell is not this container, and the AIO
+  provider's external mode shares one container, and so one design folder,
+  between every thread. Large STEP exports may need `DEER_FLOW_SANDBOX_MEMORY=4g` in the
   Gateway's environment (the container's cap is 2 GiB).
 - **The Gateway runs no model-written code.** The backend actions store designs
   and start runs; cadkit runs in the design thread's own container.

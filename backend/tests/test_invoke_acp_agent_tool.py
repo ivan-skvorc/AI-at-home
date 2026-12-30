@@ -1265,7 +1265,8 @@ def acp_subprocess_tool(monkeypatch, tmp_path):
     ],
 )
 async def test_invoke_acp_agent_selects_model_before_prompt(acp_subprocess_tool, model_api, model, rejected_phase):
-    tool = acp_subprocess_tool.build_tool(model=model, model_api=model_api)
+    # The default 2 seconds can pass before a busy machine has started the agent.
+    tool = acp_subprocess_tool.build_tool(model=model, model_api=model_api, timeout_seconds=60)
     result = await asyncio.wait_for(tool.ainvoke({"agent": "test", "prompt": "do work"}), timeout=15)
     if rejected_phase:
         assert result.startswith("Error invoking ACP agent")

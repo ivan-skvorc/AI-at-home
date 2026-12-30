@@ -410,6 +410,25 @@ def test_deploy_roots_a_relative_env_file_path_at_the_checkout(tmp_path):
         assert Path(mounted).is_absolute(), mounted
 
 
+@pytest.mark.parametrize("moved", [False, True], ids=["left-behind", "moved"])
+def test_deploy_warns_when_the_env_file_leaves_the_database_behind(tmp_path, moved):
+    """The script once ignored DEER_FLOW_HOME in the env file, so such an install can lose sight of its data."""
+    worktree = _worktree(tmp_path)
+    locations = _operator_locations(tmp_path / "operator")
+    (worktree / ".env").write_text(_dotenv_lines(locations, "plain"), encoding="utf-8")
+    homes = [worktree / "backend" / ".deer-flow", *([locations["DEER_FLOW_HOME"]] if moved else [])]
+    for home in homes:
+        (home / "data").mkdir(parents=True)
+        (home / "data" / "deerflow.db").touch()
+
+    result, rendered, _, _ = _run_rendering_deploy(tmp_path, worktree)
+
+    assert result.returncode == 0, result.stderr
+    assert rendered.is_file()  # A warning only: the stack still starts.
+    assert ("points to a folder without a database" in result.stdout) is not moved
+    assert (f"still in {homes[0]}" in result.stdout) is not moved
+
+
 def test_deploy_keeps_a_shell_path_ahead_of_the_env_file(tmp_path):
     worktree = _worktree(tmp_path)
     (worktree / ".env").write_text(_dotenv_lines(_operator_locations(tmp_path / "dotenv"), "plain"), encoding="utf-8")

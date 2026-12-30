@@ -213,9 +213,9 @@ model_routing:
 # Recursion Limits — the server default and the ceiling values are clamped to
 # ============================================================================
 # A run's recursion_limit caps the number of LangGraph super-steps: one per
-# graph node run, so one model turn with its tool calls costs 16 to 19 of them
-# on the stock lead agent and 1000 buy about 51 to 61 turns (measured
-# 2026-12-08). Clients may override this default per request; invalid or
+# graph node run, so one model turn with its tool calls costs 17 to 20 of them
+# on the stock lead agent and 1000 buy about 49 to 58 turns (measured
+# 2026-12-30). Clients may override this default per request; invalid or
 # non-positive client values fall back to it. It is the default for Lead Agent
 # runs as long as `lead_agent.max_turns` below is null, as this fork ships it.
 #
@@ -3502,6 +3502,8 @@ tool_artifacts:
 # ============================================================================
 # Show one editable next-message suggestion in the empty composer when a
 # successful reply has a clear next step.
+# Each browser turns suggestions on under Settings → Suggestions (off until then,
+# because each one costs a model call). false here turns them off for everyone.
 suggestions:
   enabled: true
 
@@ -3523,7 +3525,10 @@ input_polish:
 # ============================================================================
 # Optional Voice Input (Speech-to-Text)
 # ============================================================================
-# Omit this block (or set voice_input: null) to hide the microphone in the UI.
+# This fork has one microphone button, driven by `voice:` above. While voice.stt
+# is off, the button uses this service when recognition on the device is not
+# ready. Omitting this block (or voice_input: null) turns the route off; it does
+# not hide the button.
 # Requires an OpenAI-compatible POST /audio/transcriptions endpoint and a model
 # that accepts the browser's recording format (WebM/Opus, MP4 or Ogg/Opus).
 # The base URL and key stay on the Gateway; audio is sent only after recording.
@@ -5366,8 +5371,8 @@ agent_storage:
 # min_once_delay_seconds) are restart-required.
 # recursion_limit is read at dispatch and applies to the next scheduled run
 # without a Gateway restart. It is passed as an explicit request value, so it
-# overrides lead_agent.max_turns, the turn budget interactive runs use by
-# default. Values above max_recursion_limit are clamped.
+# overrides lead_agent.max_turns, the optional turn budget (null above). Values
+# above max_recursion_limit are clamped.
 #
 # Execution slots are shared fairly between task owners. Each owner may hold at
 # most max_concurrent_runs_per_user launching/running scheduled runs (manual

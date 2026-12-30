@@ -95,9 +95,18 @@ jobs:
         with:
           node-version: '24'
       - name: Enable pinned pnpm
+        # Fork: a transient registry abort would fail the job before it does any
+        # work; frontend-unit-tests.yml explains the retry.
         run: |
           corepack enable
-          corepack prepare pnpm@10.26.2 --activate
+          for attempt in 1 2 3; do
+            if corepack prepare pnpm@10.26.2 --activate; then
+              exit 0
+            fi
+            echo "::warning::corepack prepare failed (attempt ${attempt}/3); retrying" >&2
+            sleep $((attempt * 5))
+          done
+          exit 1
       - name: Install locked frontend dependencies
         working-directory: frontend
         run: pnpm install --frozen-lockfile

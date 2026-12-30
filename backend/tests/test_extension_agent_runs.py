@@ -6095,7 +6095,8 @@ async def test_background_worker_keeps_parent_context_and_wakes_only_latest_turn
             tools=[ToolConfig.model_validate({"name": "knowledge_search", "group": "knowledge", "use": GENERIC_KNOWLEDGE_TOOL, "provider": "fixture"})],
         )
     )
-    parent_context = {"model_name": "custom-model", "thinking_enabled": True, "is_plan_mode": False, "locale": "zh-CN"}
+    # Fork: the internet switch and the memory opt-out follow the work (FORK.md §27).
+    parent_context = {"model_name": "custom-model", "thinking_enabled": True, "is_plan_mode": False, "locale": "zh-CN", "internet_enabled": False, "memory_enabled": False}
     observed = []
 
     async def capture(prompt, runtime):
@@ -6329,6 +6330,146 @@ async def test_worker_admission_settles_binding_conflict_but_retries_busy_confli
     failed = await _wait_for_worker(client, task_id, "task", "status", "failed")
     assert failed["execution"]["status"] == "admission_failed"
     assert failed["execution"]["error"] == "Worker thread binding changed"
+
+
+@pytest.fixture
+def spend_cap(monkeypatch):
+    """Fork: a spend cap that a test opens and exhausts (FORK.md §10), counting its checks."""
+    from app.gateway import services
+    from app.gateway.spend_budget import SpendBudgetStatus, SpendLimitStatus
+
+    async def resolve(_request, **_):
+        cap.checks += 1
+        return SpendBudgetStatus(active=True, currency="USD", limits=(SpendLimitStatus("daily", 10.0, 10.0 if cap.exhausted else 1.0),))
+
+    cap = SimpleNamespace(exhausted=False, checks=0)
+    monkeypatch.setattr(services, "resolve_run_spend_budget", resolve)
+    return cap
+
+
+@pytest.mark.asyncio
+async def test_spend_cap_settles_background_worker_until_a_followup_reopens_it(worker_gateway, spend_cap):
+    import asyncio
+
+    client, runs, state, _, owner = worker_gateway
+    workers = state.coordination_workers
+    spend_cap.exhausted = True
+    created = await workers.create_and_dispatch(runs, owner, "lead_agent", request_id="capped", objective="First turn", background=True)
+    task_id = created["task"]["id"]
+    await workers.recover_once()
+    failed = await _wait_for_worker(client, task_id, "task", "status", "failed")
+    assert failed["execution"]["status"] == "admission_failed"
+    assert failed["execution"]["run_id"] is None
+    assert "Spend budget exhausted" in failed["execution"]["error"]
+    # Neither another recovery pass nor new headroom starts the worker by itself.
+    await workers.recover_once()
+    assert spend_cap.checks == 1
+    spend_cap.exhausted = False
+    await workers.recover_once()
+    assert (await workers.repo.get(owner, task_id))["status"] == "failed"
+
+    # A follow-up reopens the task, meets the same cap and is kept for the next turn.
+    spend_cap.exhausted = True
+    url = f"/api/coordination/tasks/{task_id}/inputs"
+    (await client.post(url, json={"request_id": "again", "content": "Try again"})).raise_for_status()
+    refused = await _wait_for_worker(client, task_id, "task", "status", "failed", after_execution_id=failed["execution"]["id"])
+    assert "Spend budget exhausted" in refused["execution"]["error"]
+    if driver := workers._drivers.get((owner, task_id)):
+        await asyncio.wait({driver})
+    spend_cap.exhausted = False
+    (await client.post(url, json={"request_id": "later", "content": "Later"})).raise_for_status()
+    await _wait_for_worker(client, task_id, "task", "status", "succeeded")
+    history = (await runs.get_state(thread_id=created["assignment"]["thread_id"]))["values"]["messages"]
+    assert [message["content"] for message in history if message["type"] == "human"] == ["First turn", "Try again", "Later"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recovering", [False, True])
+async def test_spend_cap_keeps_a_worker_approval_answerable(worker_gateway, waiting_background_worker, spend_cap, recovering):
+    client, _, state, _, owner = worker_gateway
+    _, waiting = waiting_background_worker
+    workers = state.coordination_workers
+    task_id, paused_id = waiting["task"]["id"], waiting["execution"]["id"]
+    url = f"/api/coordination/tasks/{task_id}"
+    spend_cap.exhausted = True
+    if recovering:
+        # The Gateway stopped after it accepted the reply and before it admitted the run.
+        await workers.repo.resume(owner, task_id, key="accepted", value="yes", expected_execution_id=paused_id)
+        await workers.recover_once()
+        await _wait_for_worker(client, task_id, "execution", "status", "waiting_for_input")
+    else:
+        response = await client.post(f"{url}/resume", json={"request_id": "early", "value": "yes", "expected_execution_id": paused_id})
+        assert response.status_code == 402
+        assert "Spend budget exhausted" in response.json()["detail"]
+    assert spend_cap.checks == 1
+    view = await workers.repo.view(owner, task_id)
+    assert (view["task"]["status"], view["execution"]["id"], view["execution"]["status"]) == ("running", paused_id, "waiting_for_input")
+
+    spend_cap.exhausted = False
+    (await client.post(f"{url}/resume", json={"request_id": "answer", "value": "yes", "expected_execution_id": paused_id})).raise_for_status()
+    await _wait_for_worker(client, task_id, "task", "status", "succeeded")
+
+
+@pytest.mark.asyncio
+async def test_spend_cap_drops_a_background_update_instead_of_retrying_it(worker_gateway, completed_background_worker, spend_cap):
+    client, _, state, _, owner = worker_gateway
+    parent, source_id, finished = completed_background_worker
+    workers = state.coordination_workers
+    spend_cap.exhausted = True
+    await workers.recover_wakeups()
+    assert spend_cap.checks == 1
+    assert await workers.repo.wakeup_page("") == []
+    # The parent run never starts by itself later; the result stays on the task.
+    spend_cap.exhausted = False
+    await workers.recover_wakeups()
+    assert [run.run_id for run in await state.run_manager.list_by_thread(parent, user_id=owner)] == [source_id]
+    listed = (await client.get(f"/api/threads/{parent}/coordination-tasks")).raise_for_status().json()
+    assert [(item["task"]["id"], item["task"]["status"], item["result_summary"]) for item in listed["tasks"]] == [(finished["task"]["id"], "succeeded", "Report is ready")]
+
+
+@pytest.mark.asyncio
+async def test_parent_conversation_reports_background_worker_spend(worker_gateway):
+    """Fork: a worker's cost is the parent's delegated spend, counted once (FORK.md §7)."""
+    import asyncio
+    from uuid import uuid4
+
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+
+    from deerflow.config.app_config import AppConfig, get_app_config, set_app_config
+    from deerflow.coordination_runtime import BackgroundTaskRequest
+    from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
+
+    client, runs, state, entered, owner = worker_gateway
+    workers = state.coordination_workers
+    state.thread_store = ThreadMetaRepository(workers.repo._sessions)
+    model = {"name": "priced", "use": "langchain_openai:ChatOpenAI", "model": "priced", "pricing": {"currency": "USD", "input_per_million": 1.0, "output_per_million": 10.0}}
+    set_app_config(AppConfig.model_validate({"models": [model], "sandbox": get_app_config().sandbox.model_dump()}))
+
+    async def bill(prompt, runtime):
+        if prompt == "Build report":
+            message = AIMessage(content="Report is ready", usage_metadata={"input_tokens": 200_000, "output_tokens": 30_000, "total_tokens": 230_000}, response_metadata={"model_name": "priced"})
+            runtime.context["__run_journal"].on_llm_end(LLMResult(generations=[[ChatGeneration(message=message)]]), run_id=uuid4())
+
+    state.present_worker_report = bill
+    parent = await runs.create_thread(thread_id="billed-parent")
+    source = await runs.start(thread_id=parent, input={"messages": [{"role": "user", "content": "wait"}]})
+    try:
+        await asyncio.wait_for(entered.wait(), 5)
+        incarnation = (await state.thread_store.get(parent, user_id=owner))["incarnation"]
+        view = await workers.start_background(BackgroundTaskRequest(owner, parent, source.run_id, "child", "assistant-child", "Report", "Build report", "lead_agent", runs, incarnation, {}, {}, None))
+        await workers.recover_once()
+        await _wait_for_worker(client, view["task"]["id"], "task", "status", "succeeded")
+    finally:
+        state.release_worker.set()
+    await runs.wait(thread_id=parent, run_id=source.run_id, timeout=5)
+
+    usage = (await client.get(f"/api/threads/{parent}/token-usage")).raise_for_status().json()
+    assert usage["delegated"] == {"threads": 1, "runs": 1, "tokens": 230_000, "cost": 0.5, "promo_cost": None}
+    assert (usage["total_tokens"], usage["total_cost"], usage["total_batch_items"]) == (0, None, 0)
+    # The link must not bring the worker's own thread into the conversation lists.
+    listed = (await client.post("/api/threads/search", json={})).raise_for_status().json()
+    assert [thread["thread_id"] for thread in listed] == [parent]
 
 
 @pytest.mark.asyncio

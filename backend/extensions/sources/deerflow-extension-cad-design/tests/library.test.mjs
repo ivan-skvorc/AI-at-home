@@ -829,17 +829,18 @@ test("a later segment's outcome and Markdown start at the previous answer's resu
   );
 });
 
-/** The host's durable-context message: a hidden user message rebuilt for every request. */
+/** The host's durable-context message: a hidden user message built from the run's state. */
 const durable = (...versions) => ({
   role: "user",
   content: `<durable_context_data>\nActive skills: cad-modeling${versions.map((n) => `\n- artifact: v${n}`).join("")}\n</durable_context_data>`,
 });
 
 /**
- * A real design run as export.py cuts it: the brief's first step reads the
- * skill, so from call 2 on the host's durable-context message heads every
- * request (`durable_context`), and the system text gains the tool-result note
- * (C) and the host's authority contract (A) at once; here the render adds a
+ * A design run logged before the host kept that message after the turn that
+ * added it, as export.py cuts it: the brief's first step reads the skill, so
+ * from call 2 on the durable-context message heads every request
+ * (`durable_context`), and the system text gains the tool-result note (C) and
+ * the host's authority contract (A) at once; here the render adds a
  * handle to that message, as the host did before it listed only handles out of
  * view (roadmap item 79, B1), and a delegation or a used handle still can.
  * Every later segment continues the one before.

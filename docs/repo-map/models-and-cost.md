@@ -117,12 +117,12 @@ External: none
 Tests: frontend/tests/unit/core/models/sorting.test.ts, frontend/tests/unit/components/workspace/model-select.dom.test.tsx, frontend/tests/unit/components/workspace/model-picker-sites.test.ts, backend/tests/test_model_picker_metadata.py, frontend/tests/e2e/model-catalog.spec.ts
 
 ### Model fallback chains
-What: a retryable failure (daemon down, context overflow, no tool support, provider 5xx) degrades to the next model listed under fallback; cancels, spend caps and guardrail refusals never fall back.
-Entry points: fallback: on a model entry in config.yaml
-Files: backend/packages/harness/deerflow/models/fallback.py, backend/packages/harness/deerflow/config/model_fallback_config.py, backend/packages/harness/deerflow/models/factory.py, backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py
+What: a retryable failure (daemon down, context overflow, no tool support, provider 5xx) degrades to the next model listed under fallback (upstream's `fallbacks` list is read too, and `fallback` wins when both are set); cancels, spend caps and guardrail refusals never fall back.
+Entry points: fallback: (or fallbacks:) on a model entry in config.yaml
+Files: backend/packages/harness/deerflow/models/fallback.py, backend/packages/harness/deerflow/config/model_fallback_config.py, backend/packages/harness/deerflow/models/factory.py, backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py, backend/packages/harness/deerflow/models/fallbacks.py
 Data: none
 External: LLM providers
-Tests: backend/tests/test_model_fallback.py, backend/tests/test_llm_error_handling_middleware.py
+Tests: backend/tests/test_model_fallback.py, backend/tests/test_llm_error_handling_middleware.py, backend/tests/test_model_fallbacks.py
 
 ### Cost-aware subagent routing
 What: a policy sends delegated subtasks to the cheapest model that can do them, never one lacking the tools, vision or context window; off until you write a policy.
@@ -141,20 +141,20 @@ External: none
 Tests: backend/tests/test_pricing.py, backend/tests/test_thread_token_usage.py, backend/tests/test_thread_step_costs.py, backend/tests/test_run_pricing_snapshot.py, backend/tests/test_thread_cost_robustness.py, backend/tests/test_model_price_fields.py, backend/tests/test_aux_usage.py, frontend/tests/unit/core/threads/token-usage.test.ts, frontend/tests/unit/components/workspace/cost-per-step-chart.dom.test.tsx
 
 ### Spend caps and run limits
-What: a daily, weekly or monthly spend cap in your currency (warn, then refuse), plus the tool-call loop limits, token budgets, background step limit and the step ceiling every run is clamped to (which also bounds the Designs page's step limits), all editable under Settings: Run limits.
+What: a daily, weekly or monthly spend cap in your currency (warn, then refuse), plus the tool-call loop limits, token budgets, background step limit and the step ceiling every run is clamped to (which also bounds the Designs page's step limits), all editable under Settings: Run limits. `lead_agent.max_turns` in config.yaml can count model turns instead of steps and is unset here.
 Entry points: Settings: Run limits, spend_budget: in config.yaml, HTTP 402 at run admission
-Files: backend/packages/harness/deerflow/agents/middlewares/spend_budget_middleware.py, backend/packages/harness/deerflow/config/spend_budget_config.py, backend/packages/harness/deerflow/config/run_limit_overrides.py, backend/packages/harness/deerflow/runtime/spend_window.py, backend/app/gateway/spend_budget.py, backend/packages/harness/deerflow/agents/middlewares/loop_detection_middleware.py, backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py, frontend/src/components/workspace/settings/run-limits-settings-page.tsx, frontend/src/core/settings/run-limits.ts
+Files: backend/packages/harness/deerflow/agents/middlewares/spend_budget_middleware.py, backend/packages/harness/deerflow/config/spend_budget_config.py, backend/packages/harness/deerflow/config/run_limit_overrides.py, backend/packages/harness/deerflow/runtime/spend_window.py, backend/app/gateway/spend_budget.py, backend/packages/harness/deerflow/agents/middlewares/loop_detection_middleware.py, backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py, frontend/src/components/workspace/settings/run-limits-settings-page.tsx, frontend/src/core/settings/run-limits.ts, backend/packages/harness/deerflow/agents/middlewares/turn_budget_middleware.py, backend/packages/harness/deerflow/config/lead_agent_config.py
 Data: runs table and auxiliary counters (window aggregation), run limit overrides file
 External: none
-Tests: backend/tests/test_spend_budget.py, backend/tests/test_spend_budget_config.py, backend/tests/test_spend_budget_middleware.py, backend/tests/test_run_limit_overrides.py, backend/tests/test_loop_detection_middleware.py, frontend/tests/unit/components/workspace/settings/run-limits-settings-page.dom.test.tsx, frontend/tests/unit/core/settings/run-limits.test.ts
+Tests: backend/tests/test_spend_budget.py, backend/tests/test_spend_budget_config.py, backend/tests/test_spend_budget_middleware.py, backend/tests/test_run_limit_overrides.py, backend/tests/test_loop_detection_middleware.py, frontend/tests/unit/components/workspace/settings/run-limits-settings-page.dom.test.tsx, frontend/tests/unit/core/settings/run-limits.test.ts, backend/tests/test_run_recursion_capped.py, backend/tests/test_loop_detection_result_progress.py
 
 ### Spend page
 What: where the money went over 7, 30 or 90 days, broken down by model, conversation and feature, unpriced models named and sorted last.
 Entry points: /workspace/spend, GET /api/console/spend
-Files: frontend/src/app/workspace/spend/page.tsx, frontend/src/core/spend/**, backend/app/gateway/routers/console.py, backend/packages/harness/deerflow/runtime/spend_window.py
+Files: frontend/src/app/workspace/spend/page.tsx, frontend/src/core/spend/**, backend/app/gateway/routers/console.py, backend/packages/harness/deerflow/runtime/spend_window.py, frontend/src/components/workspace/nav-registry.ts, frontend/src/core/settings/nav-layout.ts
 Data: runs table, auxiliary usage counters
 External: none
-Tests: backend/tests/test_console_router.py
+Tests: backend/tests/test_console_router.py, frontend/tests/unit/components/workspace/nav-registry.test.ts
 
 ### Token usage page
 What: token totals by day, model and run, each split into input and output with the cache-hit part of input marked.

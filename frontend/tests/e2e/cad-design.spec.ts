@@ -251,7 +251,7 @@ test("New design takes a step limit within the host's ceiling, and the design's 
   const newSteps = picker(page).getByRole("spinbutton", { name: "Step limit" });
   await expect(newSteps).toHaveValue("1000");
   await expect(
-    picker(page).getByText(/^About 60 model turns per message\./),
+    picker(page).getByText(/^About 57 model turns per message\./),
   ).toBeVisible();
   await newSteps.fill("6000");
   await expect(
@@ -263,7 +263,7 @@ test("New design takes a step limit within the host's ceiling, and the design's 
     .click();
   expect(backend.calledWith("create_design")).toHaveLength(0);
   await newSteps.fill("4000");
-  await expect(picker(page).getByText(/^About 242 model turns/)).toBeVisible();
+  await expect(picker(page).getByText(/^About 228 model turns/)).toBeVisible();
   await picker(page)
     .getByRole("button", { name: /^OpenSCAD / })
     .click();

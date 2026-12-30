@@ -25,6 +25,11 @@ admission and extension contributions) can still shrink the request, so the
 counts describe the request at the coalescing boundary rather than the exact
 provider payload.
 
+Fork: the context-window guard is one of those. What it does on every request to
+a small window, sending tool schemas in short form, is counted here through the
+same function. Tool results and turns it leaves out of an oversized request are
+still counted.
+
 Counts are LangChain's network-free approximation, consistent with the existing
 percentage. Exact provider tokenization is deliberately out of scope.
 """
@@ -44,11 +49,13 @@ from langchain.agents.middleware.types import ModelCallResult, ModelRequest, Mod
 from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
 from langchain_core.messages.utils import count_tokens_approximately
 
+from deerflow.agents.middlewares.context_window_guard_middleware import tool_schemas_for_window
 from deerflow.agents.middlewares.skill_context import (
     SKILL_CONTEXT_DENIED_KEY,
     read_skill_entry_metadata,
 )
 from deerflow.tools.mcp_metadata import is_mcp_tool
+from deerflow.utils.context_budget import resolve_context_budget
 
 logger = logging.getLogger(__name__)
 
@@ -237,8 +244,10 @@ class ContextUsageMiddleware(AgentMiddleware[AgentState]):
         model_name: str | None = None,
         context_window: int | None = None,
         token_counter: Callable[..., int] = count_tokens_approximately,
+        app_config: Any | None = None,
     ) -> None:
         super().__init__()
+        self._app_config = app_config
         self._model_name = model_name
         self._context_window = int(context_window) if context_window else None
         self._token_counter = token_counter
@@ -268,14 +277,18 @@ class ContextUsageMiddleware(AgentMiddleware[AgentState]):
         system_message = request.system_message
         system_text = system_message.text if system_message is not None else ""
         tools = list(request.tools or [])
-        fingerprint = (len(system_text), tuple(getattr(tool, "name", None) for tool in tools))
+        # Fork: on a small window the context guard further in always sends the
+        # schemas in short form (FORK.md §47), so count that form. A model
+        # fallback can change the window between two calls.
+        budget = resolve_context_budget(request.model, self._app_config)
+        fingerprint = (len(system_text), tuple(getattr(tool, "name", None) for tool in tools), budget is not None and budget.is_small)
         if self._static_fingerprint == fingerprint:
             return self._static_counts
 
         system_tokens = int(self._token_counter([system_message])) if system_message is not None else 0
         builtin = [tool for tool in tools if not is_mcp_tool(tool)]
         mcp = [tool for tool in tools if is_mcp_tool(tool)]
-        self._static_counts = (system_tokens, self._count_tools(builtin), self._count_tools(mcp))
+        self._static_counts = (system_tokens, self._count_tools(tool_schemas_for_window(builtin, budget)), self._count_tools(tool_schemas_for_window(mcp, budget)))
         self._static_fingerprint = fingerprint
         return self._static_counts
 

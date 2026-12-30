@@ -22,7 +22,9 @@ It mirrors ``TodoMiddleware``'s completion reminder and honors the same stops:
 a loop, token or spend cap, a safety or length-capped response, an error
 fallback, or tool-call intent all mean "do not resume". Outstanding to-dos
 belong to ``TodoMiddleware`` (registered after this one, so its reverse-order
-``after_model`` runs first); this gate stands aside while any are open.
+``after_model`` runs first); this gate stands aside while any are open. An item
+marked ``blocked`` or ``waiting`` is not open: a run may end on it, so the
+review still applies.
 
 Skill loads are counted where they happen (``skill_usage.record_skill_usage``).
 After the agent finishes (``after_agent``), and only while skill evolution is
@@ -53,7 +55,9 @@ from deerflow.agents.middlewares.skill_usage import SKILL_USAGE_KEY, SKILL_USAGE
 from deerflow.agents.middlewares.todo_middleware import (
     _COMPLETION_REMINDER_RESPONSE_STOP_MARKERS,
     _COMPLETION_REMINDER_RUN_STOP_REASONS,
+    _TODO_TERMINAL_STATUSES,
     _has_tool_call_intent_or_error,
+    _stored_todo_status,
 )
 from deerflow.utils.run_scope import context_scope
 
@@ -307,6 +311,7 @@ class CompletionReviewMiddleware(AgentMiddleware):
             # Reused from TodoMiddleware: a change there changes this gate too.
             "run_stop_reasons": list(_COMPLETION_REMINDER_RUN_STOP_REASONS),
             "response_stop_markers": dict(_COMPLETION_REMINDER_RESPONSE_STOP_MARKERS),
+            "todo_terminal_statuses": sorted(_TODO_TERMINAL_STATUSES),
             "code_suffixes_hash": canonical_hash(sorted(CODE_SUFFIXES)),
             "curator_role": _CURATOR_ROLE,
             "curate_without_role": True,
@@ -335,7 +340,7 @@ class CompletionReviewMiddleware(AgentMiddleware):
         if metadata.get("deerflow_error_fallback") or any(metadata.get(marker) for marker in _COMPLETION_REMINDER_RESPONSE_STOP_MARKERS.values()):
             return None
         todos = state.get("todos") or []
-        if any(isinstance(todo, dict) and todo.get("status") != "completed" for todo in todos):
+        if any(isinstance(todo, dict) and _stored_todo_status(todo) not in _TODO_TERMINAL_STATUSES for todo in todos):
             return None
 
         key = self._key(runtime)

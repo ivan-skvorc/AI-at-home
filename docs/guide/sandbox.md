@@ -447,21 +447,16 @@ On sandboxes without an attested broker mode, lark-cli
 commands fail with an explicit unverified-mode error instead of running
 against an unauthenticated profile.
 
-On POSIX, the Gateway requests owner-only permissions (`0600`) when it saves
-tool outputs on the host or restores them from shared blob storage. A stricter
-umask can remove owner permissions. Existing files reused without a rewrite
-keep their current permissions. Windows uses the filesystem ACL.
-
-On Linux shared storage that enforces POSIX permissions, the AIO file API
-needs to see files owned by its effective UID. The recommended AIO 1.11.0
-image runs that API as UID 1000. If your deployment previously relied on group
-access, configure the Gateway that publishes the output and every Gateway
-that can restore it to write under the same UID as the reader on the mount.
-Prepare existing thread storage for that identity, including directory
-traversal and write access. For Docker-outside-of-Docker deployments, preserve
-the Gateway's access to its runtime configuration and the Docker socket when
-changing its service UID. Verify the mapping by reading a newly externalized
-output with the sandbox's `read_file` tool, then repeat after a blob restore.
+On POSIX, the Gateway creates tool outputs that it saves on the host, or
+restores from shared blob storage, with owner-only permissions (`0600`). With
+the local sandbox they stay that way. A container sandbox that mounts the
+thread folder reads them under a user id of its own (1000 in the AIO image, while
+the Docker stack's Gateway writes as root), so for such a sandbox this fork adds
+read permission for group and others (`0644`), as it does for uploads. Upstream
+asks you to run the Gateway under the sandbox's user id instead; here saved
+tool outputs need no such change. A stricter umask can remove owner
+permissions. Existing files reused without a rewrite keep their current
+permissions. Windows uses the filesystem ACL.
 
 Host and sandbox outputs use deterministic filenames hashed from the raw tool
 call ID and output content. Missing, colliding, or oversized IDs cannot overwrite
@@ -497,8 +492,10 @@ truncated; if no change can be established, no summary is recorded.
 
 Output-delivery verification uses these same snapshots. When the pre-run scan
 is truncated, genuinely new outputs can be omitted even if the post-run scan
-sees them. If no output changes can be established, the run does not fail with
-"Artifact delivery incomplete". If the pre-run scan was truncated, its persisted
+sees them. Only a run that takes part in a goal fails with "Artifact delivery
+incomplete" for an output it never presented; any other run records it in its
+receipt and stays successful. If no output changes can be established, no run
+fails for this. If the pre-run scan was truncated, its persisted
 `run.delivery` receipt records `verification_skipped: "truncated_pre_run_snapshot"`
 instead of an output-verification verdict. This distinguishes an incomplete scan
 from a complete scan with no produced outputs; it does not prove that no outputs

@@ -21,7 +21,8 @@ cd ../frontend && pnpm exec playwright test cad-design
   boundary. `HostPolicySnapshot.sandbox_container` says whether the host runs
   such containers: `get_design` hands it to the page, which then shows the setup
   commands, and the middleware gives the model the setup line, because a `bash`
-  tool alone may be host bash or the one external container every thread shares.
+  tool alone may belong to another sandbox provider or to the one external
+  container every thread shares.
 - **The version folders are the versions.** The store keeps designs, each
   design's last run choice, its last run and its language, in the added
   `design_choices`, `design_runs` and `design_languages` tables. A design

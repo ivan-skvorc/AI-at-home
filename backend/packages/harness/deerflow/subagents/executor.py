@@ -1539,7 +1539,11 @@ class SubagentExecutor:
         # A restricted view can share the parent sandbox only when both
         # assembled policies select exactly the same skill files.
         restricted = self.config.skills is not None or skill_authorization is not None
-        if restricted and self._available_skill_names != self._parent_sandbox_skills:
+        # Fork (FORK.md §60): the shipped reader has no skills but stays in the
+        # parent's sandbox. It has no shell or write tool, and its file tools
+        # reach nothing there that the parent's do not.
+        keeps_parent_sandbox = self.config.keeps_parent_sandbox and not self.config.skills and skill_authorization is None
+        if restricted and not keeps_parent_sandbox and self._available_skill_names != self._parent_sandbox_skills:
             middleware_kwargs["isolate_skill_files"] = True
         # Whether this agent reuses the parent sandbox only because its view
         # matches the parent's; a durable batch worker keeps that view pinned.

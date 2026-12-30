@@ -14,10 +14,12 @@ is exactly what a run enforces:
 
 * ``spend_budget``: on/off plus the three window amounts (an absent amount
   clears that window). Window kind, time zone and thresholds stay in YAML.
-* ``loop_detection``: on/off plus the identical-repeat and per-tool limits.
-  The per-tool limit then applies to **every** tool: YAML
-  ``tool_freq_overrides`` are ignored while this section is set, otherwise a
-  raised limit would still stop ``bash`` at an override the page never showed.
+* ``loop_detection``: on/off plus the identical-repeat limits and the two
+  per-tool call counts. The counts (``tool_freq_warn``,
+  ``tool_freq_hard_limit``) only log how often a tool was called; despite the
+  second one's name, neither warns the model nor stops a run. They then apply to
+  **every** tool: YAML ``tool_freq_overrides`` are ignored while this section is
+  set, otherwise ``bash`` would log at a count the page never showed.
 * ``token_budget`` / ``subagent_token_budget``: on/off plus ``max_tokens``.
   The separate input/output budgets and per-subagent YAML budgets are ignored
   while set, for the same reason.

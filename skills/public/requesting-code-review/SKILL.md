@@ -30,7 +30,7 @@ This skill is the bug and security hunt. The `simplify-code` skill is the separa
 
 ## Working in the DeerFlow sandbox
 
-Every step runs through the `bash` tool inside the repository, usually under /mnt/user-data/workspace/. Each `bash` call starts fresh in the workspace, so prefix commands with `cd <repo> &&`. Without the `bash` tool (host bash disabled under the local sandbox) this pipeline cannot run; tell the user instead of reviewing from memory.
+Every step runs through the `bash` tool inside the repository, usually under /mnt/user-data/workspace/. Each `bash` call starts fresh in the workspace, so prefix commands with `cd <repo> &&`. Without a `bash` tool (the local sandbox has none) this pipeline cannot run; tell the user instead of reviewing from memory.
 
 ## Step 1 — Get the diff
 

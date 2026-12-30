@@ -259,11 +259,18 @@ export interface ThreadTokenUsageResponse {
   // replaced, an answer a regeneration superseded, failed edit attempts. It
   // stays inside `total_cost` — the money was spent — but it is not a step of
   // the visible conversation, so `steps` excludes it and it is reported here.
-  // The relation the header states: sum(steps) + superseded_cost = total_cost.
+  // The relation the header states: sum(steps) + superseded_cost +
+  // batch_items_cost = total_cost.
   superseded_cost?: number | null;
   superseded_promo_cost?: number | null;
   superseded_tokens?: number;
   superseded_runs?: number;
+  // Subagent batch items run outside any run, so their spend is inside
+  // `total_cost` and outside `steps`. Both costs are null when there are none
+  // or nothing in them is priced (the promo one also when nothing is discounted).
+  total_batch_items?: number;
+  batch_items_cost?: number | null;
+  batch_items_promo_cost?: number | null;
   aux?: Record<string, ThreadTokenUsageAuxBreakdown>;
   // Real-time context window usage (upstream #3125/#3183).
   context_usage?: ThreadContextUsage | null;

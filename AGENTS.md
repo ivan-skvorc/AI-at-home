@@ -42,8 +42,8 @@ Humans start at [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 | Provisioner | 8002 | Optional; only for provisioner or Kubernetes sandboxes |
 
 Nginx serves the frontend, proxies `/api/*` to the Gateway and rewrites
-`/api/langgraph/*` to the Gateway's native routes. Keep the browser-stream
-WebSocket location before the generic threads regex in every nginx config
+`/api/langgraph/*` to its native routes. Keep both WebSocket stream locations
+(browser and computer) before the generic threads regex in every nginx config
 (`test_nginx_browser_websocket.py`).
 
 The published nginx port is the whole external surface and is **loopback by

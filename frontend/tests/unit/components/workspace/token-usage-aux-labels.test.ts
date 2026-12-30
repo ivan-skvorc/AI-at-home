@@ -60,6 +60,22 @@ describe("aux spend labels", () => {
     }
   });
 
+  // The Spend page lists the same sinks beside the two categories
+  // `routers/console.py` names itself, with the same raw-key fallback.
+  test.each([
+    ["en-US", enUS],
+    ["zh-CN", zhCN],
+  ] as const)("every spend category has a %s label", (_locale, t) => {
+    const labels = t.spend.categories as Record<string, string>;
+    for (const category of [
+      "conversation",
+      "subagent_batches",
+      ...categories,
+    ]) {
+      expect(labels[category]?.trim(), category).toBeTruthy();
+    }
+  });
+
   test("the clean-up pass reads as clean-up, and an unknown sink keeps its name", () => {
     expect(auxCategoryLabel("organize", enUS)).toBe("Chat clean-up");
     expect(auxCategoryLabel("brand_new_sink", enUS)).toBe("brand_new_sink");

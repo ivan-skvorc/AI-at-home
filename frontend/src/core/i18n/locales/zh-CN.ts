@@ -1336,12 +1336,14 @@ export const zhCN: Translations = {
     untitledThread: "未命名会话",
     categories: {
       conversation: "对话",
+      subagent_batches: "子智能体批处理",
       memory: "记忆",
       suggestions: "建议",
       input_polish: "提示词润色",
       title: "对话重命名",
       goal: "目标检查",
       agent_generation: "智能体生成",
+      organize: "对话整理",
     },
     unpriced: "未配置价格",
     unpricedNote: (models: string) =>
@@ -2699,9 +2701,12 @@ export const zhCN: Translations = {
     replacedTurns: "已替换的轮次",
     replacedTurnsHint:
       "通过编辑消息或重新生成回答而被替换掉的轮次。这些花费已经产生，因此仍计入总额；但它们已不属于当前对话，所以图表中不再显示。",
-    workflowAgents: "工作流智能体",
+    batchItems: "子智能体批处理",
+    batchItemsHint: (items: number) =>
+      `在后台运行的 ${items} 个批处理条目产生的花费，不属于任何一轮对话。已计入总额，但不是本对话的步骤，所以图表中不显示。`,
+    workflowAgents: "工作流智能体和后台任务",
     workflowAgentsHint: (threads: number, runs: number) =>
-      `由本对话启动的工作流中的智能体在各自的对话里产生的花费（${threads} 个对话，${runs} 次运行）。不计入上方总额和图表。`,
+      `由本对话启动的工作流智能体和后台任务在各自的对话里产生的花费（${threads} 个对话，${runs} 次运行）。不计入上方总额和图表。`,
     budgetLeft: "预算余额",
     budgetPeriod: (period: string) =>
       period === "daily"
@@ -3229,15 +3234,15 @@ export const zhCN: Translations = {
         "没有任何模型设置价格，因此上限无从计量，即使开启也不会生效。",
       toolTitle: "工具调用限制",
       toolDescription:
-        "先提醒智能体收尾，再强制它用已有结果作答。处理合并、大型重构等长任务时可以关闭。",
+        "当智能体不断重复同样的调用而没有进展时，先提醒它收尾，再强制它用已有结果作答。多次调用同一个工具只会记录在服务器日志中，不会停止运行。如果长任务因此提前结束，可以关闭它。",
       toolRepeatWarn: "相同调用达到多少次时提醒",
       toolRepeatStop: "相同调用达到多少次时停止",
-      toolPerToolWarn: "同一工具调用多少次时提醒",
-      toolPerToolStop: "同一工具调用多少次时停止",
+      toolPerToolWarn: "同一工具调用多少次时记录第一条日志",
+      toolPerToolStop: "同一工具调用多少次时记录第二条日志",
       toolAppliesToAll:
-        "在这里保存后，这些限制适用于所有工具，包括 config.yaml 单独设置了限制的工具。",
+        "在这里保存后，这些数值适用于所有工具，包括 config.yaml 单独设置了日志阈值的工具。",
       toolYamlOverrides: (list: string) =>
-        `config.yaml 为这些工具单独设置了限制：${list}。`,
+        `config.yaml 为这些工具单独设置了日志阈值：${list}。`,
       leadTokensTitle: "每次运行的令牌预算",
       leadTokensDescription: "一次运行用掉这么多令牌后，让主智能体作答。",
       subagentTokensTitle: "每个子智能体的令牌预算",
@@ -3258,7 +3263,7 @@ export const zhCN: Translations = {
         spendNeedsAmount: "至少填写一个金额才能开启上限。",
         notPositiveNumber: "请输入大于 0 的数字。",
         notWholeNumber: "请输入不小于 1 的整数。",
-        stopBeforeWarn: "停止限制必须不小于对应的提醒限制。",
+        stopBeforeWarn: "每对数字中，第二个不能小于第一个。",
         tooFewTokens: "请至少输入 1,000 个令牌。",
         tooLarge: "这个数字太大了。",
       },
@@ -3812,10 +3817,10 @@ export const zhCN: Translations = {
     suggestions: {
       title: "后续建议",
       description:
-        "在每条回答后显示可点击的后续问题。默认关闭，因为每次生成都会额外调用一次模型（产生费用）——需要时再开启。",
+        "在每条回答后，在空输入框中建议一条后续消息。默认关闭，因为每次生成都会额外调用一次模型（产生费用）——需要时再开启。",
       modelLabel: "建议模型",
       modelHint:
-        "用于生成后续问题的模型。选择更便宜的模型可降低成本；“跟随工作流选择”会复用当前会话正在使用的模型。",
+        "用于生成建议的模型。选择更便宜的模型可降低成本；“跟随工作流选择”会复用当前会话正在使用的模型。",
       followWorkflow: "跟随工作流选择",
       serverDisabledHint:
         "后续建议已被服务器配置禁用（config.yaml 中的 suggestions.enabled）。请在那里启用后再使用此开关。",

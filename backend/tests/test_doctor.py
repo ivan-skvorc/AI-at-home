@@ -1487,8 +1487,16 @@ class TestCheckSandbox:
         cfg = tmp_path / "config.yaml"
         cfg.write_text(f"config_version: 5\nsandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n  allow_host_bash: {legacy_setting}\ntools:\n  - name: bash\n    use: deerflow.sandbox.tools:bash_tool\n", encoding="utf-8")
         results = doctor.check_sandbox(cfg)
-        [warning] = [result for result in results if result.status == "warn"]
+        [warning] = [result for result in results if result.label == "bash compatibility"]
+        assert warning.status == "warn"
         assert "isolated sandbox provider" in warning.fix
+
+    def test_allow_host_bash_is_reported_as_ignored_and_not_as_a_bash_tool(self, tmp_path):
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("config_version: 5\nsandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n  allow_host_bash: true\ntools:\n  - name: read_file\n    use: deerflow.sandbox.tools:read_file_tool\n", encoding="utf-8")
+        [warning] = [result for result in doctor.check_sandbox(cfg) if result.status == "warn"]
+        assert warning.label == "sandbox.allow_host_bash"
+        assert "ignored" in warning.detail
 
     def test_container_sandbox_without_runtime_warns(self, tmp_path, monkeypatch):
         cfg = tmp_path / "config.yaml"

@@ -7,9 +7,9 @@ in `deploy/helm/` carries the same nginx routes.
 cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
 ```
 
-- **Place the browser-stream WebSocket location before the generic threads
-  location** in the Docker, local and Helm nginx configs. nginx takes the first
-  matching regex.
+- **Place the browser-stream and computer-stream WebSocket locations before the
+  generic threads location** in the Docker, local and Helm nginx configs. nginx
+  takes the first matching regex.
 - **Publish a port with an explicit bind address.** A bare `"${PORT}:2026"`
   binds `0.0.0.0`. Both Compose files default the host to `127.0.0.1`. Only the
   published nginx port is external.
@@ -21,10 +21,10 @@ cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
   another project's app at the origin that holds the login; `allow-same-origin`,
   or a lost sandbox header, lets its script act as the user and changes nothing
   you can see. Its image and `solidcraft-cli` in `sandbox-cad/` are one version.
-- **A dev `environment:` entry outranks `env_file`.** `make docker-start` runs
-  Compose from `docker/` without `--env-file`, so `${VAR:-}` sees only the
-  shell. Add a `.env` key that such an entry passes through to the dotenv export
-  list in `scripts/docker.sh`, or the container gets an empty value.
+- **A dev `environment:` entry outranks `env_file`.** `scripts/docker.sh` passes
+  the root `.env` with `--env-file`, so `${VAR:-}` resolves from it. A Compose
+  call from `docker/` without that flag sees only the shell, and the entry's
+  empty default replaces the value from `env_file`.
 - **The root `PORT` controls Docker ingress only.** Local Next.js stays on
   `3000`, so a value in `.env` cannot redirect the wait for the dev port.
 - **Production starts the Gateway with the image's Python and `exec`**, and

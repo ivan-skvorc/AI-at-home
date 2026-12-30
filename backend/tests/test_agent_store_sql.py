@@ -8,6 +8,7 @@ signature the GitHub registry keys its cache off.
 
 from __future__ import annotations
 
+import importlib
 import os
 import threading
 import uuid
@@ -401,7 +402,11 @@ def sharing(tmp_path, request, monkeypatch):
         session.flush()
         session.add_all([UserGroupRow(user_id="member", provider="keycloak", group_name="/team"), UserGroupRow(user_id="outsider", provider="other-idp", group_name="/team")])
     store.create("reviewer", {"description": "shared"}, "Shared soul", user_id="owner")
-    monkeypatch.setattr("deerflow.persistence.agents.get_agent_store", lambda: store)
+    # Imported before the patch: setup_agent binds get_agent_store at import, so a
+    # first import below would keep this fixture's store for the whole process.
+    importlib.import_module("deerflow.tools.builtins.setup_agent_tool")
+    # Fork: load_agent_soul hands the caller's app config to the store lookup.
+    monkeypatch.setattr("deerflow.persistence.agents.get_agent_store", lambda app_config=None: store)
     yield store
     if schema:
         store._Session.kw["bind"].dispose()

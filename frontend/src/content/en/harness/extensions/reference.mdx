@@ -637,6 +637,8 @@ Do not remove or silently change the existing registry methods to adopt this pat
 
 ## Version history
 
+The numbers in this table are upstream DeerFlow's. In this fork, 0.2.13 to 0.2.20 added other things, described in [Full-stack plugins](https://github.com/ivan-skvorc/AI-at-home/blob/main/docs/full-stack-plugins.md), and what upstream added in 0.2.13 to 0.2.16 (task-stop details, run-event stores, optional capabilities and document converters) arrived together in 0.2.21. An extension written for upstream's 0.2.16 loads on a 0.2.21 host. One that needs both sets declares `@extension(api="0.2.21")`.
+
 | Version | PR | Added |
 | ------- | -- | ----- |
 | 0.1.0 | [#4636](https://github.com/bytedance/deer-flow/pull/4636) | The foundation: `install()` and `@extension`, `ExtensionRegistry.middlewares`, `MiddlewareContributor`, `MiddlewarePlacement`, `Placement`, `AgentScope`, `AgentBuildContext`, `HostPolicySnapshot`, `ExtensionData`, `task_store_from_runtime`, `EXTENSION_TASK_STORE_KEY`, `API_VERSION` |

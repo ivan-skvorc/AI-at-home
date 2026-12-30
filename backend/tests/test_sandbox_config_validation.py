@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 import logging
 import os
 import subprocess
 import sys
 import threading
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -375,6 +377,18 @@ def test_unknown_option_error_unknown_extra_warning_and_custom_option_policies(c
 
     open_desc = _make_mapped_descriptor(accepted_option_keys=None)
     assert resolve_and_validate_sandbox_config(SandboxConfig(use="acme", options={"anything": "ok"}), descriptor=open_desc).effective_options == {"anything": "ok"}
+
+
+def test_config_models_declare_each_field_once():
+    """Python keeps the last declaration, so an edit to an earlier one does nothing."""
+    config_dir = Path(sys.modules[SandboxConfig.__module__].__file__).parent
+    repeated = []
+    for module in sorted(config_dir.glob("*.py")):
+        for cls in ast.walk(ast.parse(module.read_text(encoding="utf-8"))):
+            if isinstance(cls, ast.ClassDef):
+                names = Counter(node.target.id for node in cls.body if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name))
+                repeated += [f"{module.name}: {cls.name}.{name}" for name, count in names.items() if count > 1]
+    assert repeated == []
 
 
 def test_builtin_legacy_extra_keys_overlap_and_drift_guards():

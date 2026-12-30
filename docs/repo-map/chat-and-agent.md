@@ -20,6 +20,10 @@ flowchart LR
   subgraph suba [Delegate to subagents]
     taskTool["task tool"]
   end
+  subgraph workers [Background workers]
+    workerPanel["worker-thread-panel.tsx"]
+    workerTool["start_background_task tool"]
+  end
   subgraph demo [Democracy panels]
     demoPage["/workspace/democracy/new"]
   end
@@ -68,6 +72,7 @@ flowchart LR
   servicesPy[["gateway/services.py (ALL)"]]
   llm{{"LLM providers"}}
   runDb[("runs + run_events tables")]
+  coordDb[("coordination tables")]
   checkpoints[("LangGraph checkpoints")]
   memStore[("memory store")]
   chat --> inputBox
@@ -91,6 +96,11 @@ flowchart LR
   servicesPy --> worker
   worker --> leadAgent
   suba --> taskToolPy
+  workerTool --> worker
+  workerPanel --> coordDb
+  workerTool --> coordDb
+  refs --> workers
+  gasl --> workers
   demo --> taskToolPy
   net --> taskToolPy
   leadAgent --> llm
@@ -144,12 +154,12 @@ External: none
 Tests: backend/tests/test_concurrent_thread_runs.py, frontend/tests/unit/core/threads/live-chat-slots.test.ts, frontend/tests/unit/core/threads/live-chat-slots-busy.dom.test.tsx, frontend/tests/unit/core/threads/run-disconnect.test.ts, frontend/tests/e2e/concurrent-chats.spec.ts
 
 ### Gaslight mode
-What: edit either half of a turn; an edited user message replays from there, an edited answer becomes what the assistant said, and both versions stay behind a version switcher.
+What: edit either half of a turn; an edited user message replays from there, an edited answer becomes what the assistant said, and both versions stay behind a version switcher; a mention of a worker keeps pointing at that worker in the edited message.
 Entry points: message edit button, POST /api/threads/{thread_id}/branches, POST /api/threads/{thread_id}/runs/edit-regenerate/prepare
-Files: frontend/src/components/workspace/messages/message-version-switcher.tsx, frontend/src/components/workspace/chats/use-edit-versions.ts, frontend/src/core/threads/edit-versions.ts, frontend/src/core/threads/pending-edit-send.ts, frontend/src/core/threads/thread-branch-tree.ts, backend/app/gateway/edit_version_family.py, backend/app/gateway/history_seed.py, backend/app/gateway/routers/threads.py
+Files: frontend/src/components/workspace/messages/message-version-switcher.tsx, frontend/src/components/workspace/chats/use-edit-versions.ts, frontend/src/core/threads/edit-versions.ts, frontend/src/core/threads/pending-edit-send.ts, frontend/src/core/threads/thread-branch-tree.ts, backend/app/gateway/edit_version_family.py, backend/app/gateway/history_seed.py, backend/app/gateway/routers/threads.py, backend/app/gateway/mention_edits.py, backend/app/gateway/worker_reference_edits.py
 Data: branch threads in thread_meta, seeded run_events, checkpoints
 External: none
-Tests: backend/tests/test_threads_router.py, frontend/tests/unit/core/threads/edit-version-answer.dom.test.tsx, frontend/tests/e2e/edit-message-versions.spec.ts
+Tests: backend/tests/test_threads_router.py, frontend/tests/unit/core/threads/edit-version-answer.dom.test.tsx, frontend/tests/e2e/edit-message-versions.spec.ts, backend/tests/test_thread_regenerate_prepare.py
 
 ### Delegate to subagents
 What: the lead agent hands subtasks to subagents (task tool, batches, external ACP agents) of six built-in kinds (general-purpose, bash, and the read-only reader and planner, a reviewer without write tools and a coder, which yield their names to an install's own definitions); Ultra mode can route them to a cheaper per-thread subagent model, local dispatch only runs as many as the GPU can hold, and acceptance criteria are judged in code, including on a plugin tool's own recorded answer (tool_result), never on files the subagent could write. The shipped config allows 6 at once and 18 per run (upstream 3 and 6), raised on update by config migration 83.
@@ -158,6 +168,14 @@ Files: backend/packages/harness/deerflow/subagents/**, backend/packages/harness/
 Data: subagent_batches and managed_subagents tables
 External: LLM providers, ACP agents when configured
 Tests: backend/tests/test_task_tool_core_logic.py, backend/tests/test_shipped_subagent_kinds.py, backend/tests/test_managed_subagent_registry.py, backend/tests/test_subagents_router.py, backend/tests/test_subagent_executor.py, backend/tests/test_subagent_local_residency.py, backend/tests/test_subagent_batch_service.py, backend/tests/test_invoke_acp_agent_tool.py, backend/tests/test_acceptance_tool_result.py, frontend/tests/unit/components/workspace/messages/subtask-card.dom.test.tsx, frontend/tests/e2e/subagent-dropdown.spec.ts
+
+### Background workers
+What: the agent starts a long-running task in its own conversation and keeps talking to you; the parent conversation is woken when the worker finishes, fails or needs an answer. The worker panel follows, answers, resumes and cancels a worker and lists its files, @ mentions a worker, and an expired authorization is renewed from the panel. The API can also start a task under a coordinator agent, and a private Feishu chat can start workers.
+Entry points: start_background_task, send_task_followup, get_background_task and cancel_background_task tools, /api/coordination/tasks, GET /api/threads/{thread_id}/coordination-tasks, the worker panel
+Files: backend/app/gateway/routers/coordination.py, backend/app/gateway/coordination_workers.py, backend/app/gateway/coordinator_agent.py, backend/app/gateway/worker_reference_edits.py, backend/packages/harness/deerflow/coordination_runtime.py, backend/packages/harness/deerflow/coordination_references.py, backend/packages/harness/deerflow/persistence/coordination/**, backend/packages/harness/deerflow/tools/builtins/background_task_tool.py, frontend/src/core/coordination/**, frontend/src/components/workspace/coordination/**, frontend/src/components/workspace/chats/chat-instance.tsx
+Data: coordination task, execution, input and grant tables; each worker is a thread with its own runs
+External: LLM providers, Feishu when a private chat starts the task
+Tests: backend/tests/test_coordination_task_repository.py, backend/tests/test_worker_references.py, backend/tests/test_extension_agent_runs.py, frontend/tests/unit/core/coordination/api.test.ts, frontend/tests/unit/core/coordination/references.test.ts, frontend/tests/unit/components/workspace/coordination/worker-panel.dom.test.tsx, frontend/tests/unit/components/workspace/chats/chat-page-worker.dom.test.tsx, frontend/tests/unit/components/workspace/messages/message-list-background-tasks.dom.test.tsx
 
 ### Democracy panels
 What: pick an organizer and panelists; the organizer researches once, the panel answers and reviews each other anonymously, and the organizer synthesizes one answer that reports the split.
@@ -184,7 +202,7 @@ External: LLM providers (extraction), mem0/Honcho/OpenViking when configured
 Tests: backend/tests/test_memory_router.py, backend/tests/test_memory_middleware.py, backend/tests/test_lead_agent_memory_toggle.py, frontend/tests/e2e/memory-settings.spec.ts, frontend/tests/unit/app/api/memory-route.test.ts
 
 ### Follow-up suggestions and prompt polish
-What: opt-in follow-up chips after an answer on a model you pick, and a one-click polish of the prompt you are typing.
+What: an opt-in follow-up on a model you pick, shown as one suggested message in the empty composer (Tab takes it, Esc drops it), and a one-click polish of the prompt you are typing.
 Entry points: Settings: Suggestions, POST /api/threads/{thread_id}/suggestions, POST /api/input-polish
 Files: backend/app/gateway/routers/suggestions.py, backend/app/gateway/routers/input_polish.py, backend/packages/harness/deerflow/config/suggestions_config.py, backend/packages/harness/deerflow/config/input_polish_config.py, frontend/src/core/suggestions/**, frontend/src/core/input-polish/**, frontend/src/components/workspace/settings/suggestions-settings-page.tsx, backend/packages/harness/deerflow/utils/oneshot_llm.py
 Data: auxiliary usage counters
@@ -200,15 +218,15 @@ External: none
 Tests: backend/tests/test_system_prompt_store.py, backend/tests/test_system_prompt_router.py, backend/tests/test_lead_agent_prompt.py, frontend/tests/unit/core/system-prompt/api.test.ts
 
 ### No request bigger than the window
-What: every model call is measured against the serving model's window; the oldest tool results are dropped, long histories summarized or compacted (from half the prompt space up to 150,000 tokens, at 32,000 at most when the window is unknown, keeping at most half the trigger), the summary shown whole up to 32,000 characters on a large window, the skills and skill pages read named again after compaction, and tool output budgeted so a local 32K model still answers.
-Entry points: every model call, manual context compaction, the context usage badge
-Files: backend/packages/harness/deerflow/agents/middlewares/context_window_guard_middleware.py, backend/packages/harness/deerflow/agents/middlewares/summarization_middleware.py, backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py, backend/packages/harness/deerflow/agents/middlewares/tool_output_budget_middleware.py, backend/packages/harness/deerflow/runtime/context_compaction.py, backend/packages/harness/deerflow/utils/context_budget.py, backend/app/gateway/context_usage.py, frontend/src/components/workspace/context-usage-badge.tsx
+What: every model call is measured against the serving model's window; the oldest tool results are dropped, long histories summarized or compacted (from half the prompt space up to 150,000 tokens, at 32,000 at most when the window is unknown, keeping at most half the trigger), the summary shown whole up to 32,000 characters on a large window, the skills and skill pages read named again after compaction, and tool output budgeted so a local 32K model still answers. The ring on the composer breaks the last request down into instructions, tools, messages and so on; the header badge counts the messages alone.
+Entry points: every model call, manual context compaction, the context usage badge and ring
+Files: backend/packages/harness/deerflow/agents/middlewares/context_window_guard_middleware.py, backend/packages/harness/deerflow/agents/middlewares/summarization_middleware.py, backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py, backend/packages/harness/deerflow/agents/middlewares/tool_output_budget_middleware.py, backend/packages/harness/deerflow/runtime/context_compaction.py, backend/packages/harness/deerflow/utils/context_budget.py, backend/app/gateway/context_usage.py, frontend/src/components/workspace/context-usage-badge.tsx, backend/packages/harness/deerflow/agents/middlewares/context_budget_middleware.py, backend/packages/harness/deerflow/agents/middlewares/context_usage_middleware.py, backend/packages/harness/deerflow/agents/middlewares/context_window.py, frontend/src/components/workspace/context-usage-ring.tsx
 Data: checkpoints (summaries)
 External: LLM providers (summarization)
-Tests: backend/tests/test_context_fit_critical.py, backend/tests/test_context_overflow_guard.py, backend/tests/test_summarization_middleware.py, backend/tests/test_durable_context_middleware.py, backend/tests/test_context_compaction.py, backend/tests/test_tool_output_budget_middleware.py, frontend/tests/unit/components/workspace/context-usage-badge.test.ts
+Tests: backend/tests/test_context_fit_critical.py, backend/tests/test_context_overflow_guard.py, backend/tests/test_summarization_middleware.py, backend/tests/test_durable_context_middleware.py, backend/tests/test_context_compaction.py, backend/tests/test_tool_output_budget_middleware.py, frontend/tests/unit/components/workspace/context-usage-badge.test.ts, backend/tests/test_context_budget_middleware.py, backend/tests/test_context_usage_middleware.py, backend/tests/test_context_usage_chain.py, frontend/tests/unit/components/workspace/context-usage-ring.dom.test.tsx, frontend/tests/e2e/context-usage.spec.ts
 
 ### Internet switch
-What: a globe on the composer takes this conversation offline: search, fetch, browser control, MCP and external agents are left out of the run, and subagents inherit it.
+What: a globe on the composer takes this conversation offline: search, fetch, browser control, computer use, MCP and external agents are left out of the run, and subagents inherit it.
 Entry points: composer globe toggle, run context internet_enabled
 Files: backend/packages/harness/deerflow/tools/internet_access.py, backend/packages/harness/deerflow/tools/tools.py, backend/app/gateway/services.py, frontend/src/components/workspace/input-box.tsx, frontend/src/core/threads/run-context.ts, frontend/src/core/settings/local.ts
 Data: per-thread setting in local settings
@@ -221,7 +239,7 @@ Entry points: human input card, tool approval mode menu, POST /api/threads/{thre
 Files: backend/packages/harness/deerflow/approvals/**, backend/packages/harness/deerflow/tools/builtins/clarification_tool.py, backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py, backend/packages/harness/deerflow/agents/human_input.py, backend/app/gateway/hitl_approval.py, backend/app/gateway/tool_approvals.py, frontend/src/components/workspace/messages/human-input-card.tsx, frontend/src/components/workspace/tool-approval-mode.tsx, frontend/src/core/threads/tool-approvals.ts
 Data: tool_approvals table
 External: none
-Tests: backend/tests/test_clarification_middleware.py, backend/tests/test_tool_approval_runtime.py, backend/tests/test_hitl_approval_api.py, frontend/tests/unit/components/workspace/messages/human-input-card.dom.test.tsx, frontend/tests/e2e/tool-approval.spec.ts
+Tests: backend/tests/test_clarification_middleware.py, backend/tests/test_tool_approval.py, backend/tests/test_hitl_approval_api.py, frontend/tests/unit/components/workspace/messages/human-input-card.dom.test.tsx, frontend/tests/e2e/tool-approval.spec.ts
 
 ### Session goals and todos
 What: set a goal for the conversation that is checked each turn, keep a todo list in plan mode (whose completion reminder lets a run with someone to answer stop on an ask_clarification question), and carry task notes and history recall between runs.
@@ -240,12 +258,12 @@ External: OpenAI moderation decisions or TypeSafe when configured
 Tests: backend/tests/test_guardrail_middleware.py, backend/tests/test_pii_redaction_middleware.py, backend/tests/test_input_sanitization_middleware.py, backend/tests/test_safety_finish_reason_middleware.py, backend/tests/test_typesafe_guardrail_provider.py
 
 ### Mentions and conversation references
-What: @-mention skills, files and extensions in the composer, attach up to three earlier conversations for the agent to read, or ask about a message in a side chat (sidecar).
+What: @-mention skills, files, extensions and background workers in the composer, attach up to three earlier conversations for the agent to read, or ask about a message in a side chat (sidecar), which can also rewrite a selected part of an artifact after you review the change.
 Entry points: @ in the composer, sidecar panel
-Files: frontend/src/components/workspace/mentions/**, frontend/src/components/workspace/conversation-references/**, frontend/src/components/workspace/sidecar/**, frontend/src/core/sidecar/**, frontend/src/core/conversation-references/**, backend/packages/harness/deerflow/tools/conversation.py, backend/app/gateway/conversation_access.py, backend/app/gateway/conversation_reader.py
+Files: frontend/src/components/workspace/mentions/**, frontend/src/components/workspace/conversation-references/**, frontend/src/components/workspace/sidecar/**, frontend/src/core/sidecar/**, frontend/src/core/conversation-references/**, backend/packages/harness/deerflow/tools/conversation.py, backend/app/gateway/conversation_access.py, backend/app/gateway/conversation_reader.py, backend/packages/harness/deerflow/runtime/visible_conversation.py
 Data: reads other threads' visible messages for the length of the run
 External: none
-Tests: backend/tests/test_read_conversation_tool.py, backend/tests/test_conversation_references_context_channel.py, frontend/tests/unit/components/workspace/conversation-references-flow.dom.test.tsx, frontend/tests/unit/core/sidecar/context.test.ts, frontend/tests/e2e/mentions.spec.ts, frontend/tests/e2e/sidecar-chat.spec.ts
+Tests: backend/tests/test_read_conversation_tool.py, backend/tests/test_conversation_references_context_channel.py, frontend/tests/unit/components/workspace/conversation-references-flow.dom.test.tsx, frontend/tests/unit/core/sidecar/context.test.ts, frontend/tests/e2e/mentions.spec.ts, frontend/tests/e2e/sidecar-chat.spec.ts, backend/tests/test_visible_conversation.py
 
 ### Coding gates
 What: checks that keep coding runs honest: a read of the file's current version before it is changed (the agent's own overwrite or str_replace counts as one, an append never does), a syntax check after every file write, an ambiguous str_replace refused instead of guessed, a harness guard on risky edits, and a completion review before the agent says it is done.

@@ -61,10 +61,9 @@ start the same mode again:
 Do not run `make docker-init` after every `git pull`; it is for first-time
 sandbox image setup. If the new version needs configuration fields, run
 `make config-upgrade` before restarting. It preserves existing values and writes
-`config.yaml.bak` before changing the file. Note that `make config-upgrade`
-runs against the host backend environment (`uv run --no-sync`), so on a
-Docker-only checkout without `backend/.venv`, run `cd backend && uv sync --locked`
-once before `make config-upgrade`.
+`config.yaml.bak` before changing the file. The command uses the backend
+environment when `make install` built one and the host's `python3` otherwise, so
+a Docker-only checkout needs no extra step.
 
 ## Common problems
 

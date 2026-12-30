@@ -98,6 +98,13 @@ _TERMINAL_USAGE_TAIL_POLLS = 12
 # execution time alone.
 _POLL_COMPLETION_MARGIN_SECONDS = 60
 
+# Fork: longest execution one skill view pin covers without a refresh. Double
+# Plus Ultracode lifts the child's timeout (FORK.md §44); a pin of that length
+# would outlive a crashed Gateway for good, and its heartbeat, whose cadence
+# follows the pin, would never notice a revoked skill. A longer task keeps the
+# pin through that heartbeat.
+_TASK_VIEW_PIN_MAX_EXECUTION_SECONDS = 3600
+
 # Sentinel returned by ``_peek_subagent_result`` when the registry entry exists
 # but cannot be read (persistent status-lookup / status-object failure).
 _STATUS_UNREADABLE = object()
@@ -324,11 +331,12 @@ async def _await_subagent_terminal(execution_id: str, max_polls: int, *, trace_i
 
 
 def _task_view_pin_ttl_seconds(config: SubagentConfig, capacity: SubagentExecutionCapacity | None) -> float:
-    """Cover queue wait plus execution, like the poller's own budget."""
+    """Cover queue wait plus execution, like the poller's own budget, up to a bound the heartbeat extends."""
     queue_timeout_seconds = getattr(capacity, "queue_timeout_seconds", None)
     if queue_timeout_seconds is None:
         queue_timeout_seconds = configured_subagent_queue_timeout_seconds()
-    return float(queue_timeout_seconds + config.timeout_seconds + _POLL_COMPLETION_MARGIN_SECONDS * 2)
+    execution_seconds = min(config.timeout_seconds, _TASK_VIEW_PIN_MAX_EXECUTION_SECONDS)
+    return float(queue_timeout_seconds + execution_seconds + _POLL_COMPLETION_MARGIN_SECONDS * 2)
 
 
 async def _pin_resumed_shared_skill_view(

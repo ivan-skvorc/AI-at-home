@@ -59,7 +59,10 @@ what matters. Cannot write files or run commands.""",
 """,
     tools=[*_READ_TOOLS, "web_search", "web_fetch"],
     disallowed_tools=_NO_NESTING,
+    # No skills in its prompt. Its files are the lead's: a second sandbox would
+    # cost a container start and hide what exists only in the first one.
     skills=[],
+    keeps_parent_sandbox=True,
     model="inherit",
     max_turns=40,
 )

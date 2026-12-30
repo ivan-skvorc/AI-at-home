@@ -114,7 +114,7 @@ original. A custom `image:` is never touched.
    for OpenSCAD, blue for CadQuery and green for SolidCraft.
    Designs made before the choice are OpenSCAD. Under the languages,
    **Step limit** sets how many steps each of the design's runs may take:
-   1000 by default, about 60 model turns, from 20 up to the server's ceiling,
+   1000 by default, about 57 model turns, from 20 up to the server's ceiling,
    with the number of turns shown under it
    ([below](#each-design-keeps-its-model)). Describe the part
    with its sizes in millimetres, what moves and what it must fit. To show
@@ -307,9 +307,9 @@ files.
   recorded as not delivered unless the assistant presents one of them. Only a
   run that takes part in a goal fails for that.
 - **A failed run says why.** Under "The run failed." the page shows
-  DeerFlow's reason as plain text, the message the chat shows for that run,
-  such as "Artifact delivery incomplete: no produced output artifact was
-  presented".
+  DeerFlow's reason as plain text, the message the chat shows for that run.
+  For a run that takes part in a goal this can be "Artifact delivery
+  incomplete: no produced output artifact was presented".
 - **A step-limit stop is not a failure.** A run the step limit stopped keeps
   what it rendered, so its notice opens with one line, "The run reached its
   step limit (1000 steps) before it finished.", which takes the limit from
@@ -368,11 +368,11 @@ on the model you picked for another one.
   **Step limit** in the design's bar changes it for its next runs; setting it
   back to the default stores nothing, so the design follows the default. The
   field offers 20, below which one turn cannot finish, up to the server's
-  step ceiling, and shows the number as about steps / 16.5 model
+  step ceiling, and shows the number as about steps / 17.5 model
   turns. Each message's run gets the whole limit again. A step is one stage of the agent's
-  graph, and one model turn with its tool calls passes through 16 or 17 of
-  them, so 1000 steps buy at most about 61 turns in Flash, Reasoning and Pro
-  and 58 in Ultra and Plus Ultracode (counted on the stock agent, 2026-12-08;
+  graph, and one model turn with its tool calls passes through 17 or 18 of
+  them, so 1000 steps buy at most about 58 turns in Flash, Reasoning and Pro
+  and 54 in Ultra and Plus Ultracode (counted on the stock agent, 2026-12-30;
   a check that sends the model back costs more). A fix takes about four turns
   with `cycle`, so one message buys about 14 fix cycles. Design runs used to
   get 250, the default for runs that do not ask for a number, so a complex
@@ -570,20 +570,20 @@ will run without it), and shows an image as `[image]`.
   call with its raw `arguments`, so its error result still has its call, and
   carries `"weight": 0` too. A new stretch, so a new line
   (`metadata.segment` of `metadata.segments`), starts wherever the model's
-  context changed other than by its answers and their results: DeerFlow adds
-  a note on tool results to the system prompt once a request holds a tool
-  result (from a design's first run's second call on); once the model has read
-  a skill (the design brief's first step), it puts its durable-context message
-  at the head of every request, a hidden user message listing the skills read
-  and the files named by tool output no longer in the request (a render's
-  result shows its own folder, so a render leaves the message as it was), and
-  adds a passage about it at the end of the system prompt; it adds a loop or
-  budget warning for one request only, and the images a `view_image` call
-  loaded for one request on a window of 64K or less, while on a larger one they
-  stay after that call until newer looks push them out of the four-image limit;
-  and compaction rewrites the context. So every trained
-  turn of a line comes after the line's last user message, where Qwen-style
-  chat templates write the reasoning. `metadata` has the same keys on every
+  context changed other than by its answers and their results: once the model
+  has read a skill (the design brief's first step), DeerFlow adds its
+  durable-context message after that turn and keeps it there, a hidden user
+  message listing the skills read and the files named by tool output no longer
+  in the request (a render's result shows its own folder, so a render adds
+  none; a later change adds another such message instead of rewriting the
+  first); its notes on tool results and on that message are in the system
+  prompt from the first call, so a tool call leaves the system prompt as it
+  was; it adds a loop or budget warning for one request only, and the images a
+  `view_image` call loaded for one request on a window of 64K or less, while on
+  a larger one they stay after that call until newer looks push them out of the
+  four-image limit; and compaction rewrites the context. So every trained turn
+  of a line comes after the line's last user message, where Qwen-style chat
+  templates write the reasoning. `metadata` has the same keys on every
   line: the design, the run, the requested model, mode and effort,
   `effective_model` (the configured model), `provider_models` (the names the
   provider answered with), `status`, `stop_reason` (why one of DeerFlow's caps
@@ -603,9 +603,9 @@ will run without it), and shows an image as `[image]`.
   turn and reads no weight, so a line is one whole run from its prompt on,
   each step a structured turn: what came before (earlier runs) is text in
   `system` after "Earlier in this conversation:". DeerFlow's durable-context
-  message is no turn either: it rides in `system` after the system prompt, as
-  the run's last call had it, and neither it, the passages DeerFlow adds to
-  the system prompt, nor a look's images leaving a later request split a run.
+  messages are no turns either: they ride in `system` after the system prompt,
+  as the run's last call had them, and neither they nor a look's images leaving
+  a later request split a run.
   A run whose context was
   compacted gives one line per context; after the compaction the prompt is
   followed, as text after "Since then:", by the turns the previous line

@@ -156,6 +156,8 @@ jobs:
         env:
           SKIP_ENV_VALIDATION: "1"
           DEER_FLOW_AUTH_DISABLED: "1"
+          # NEXT_PUBLIC_* is baked in at build time; the specs mock this address.
+          NEXT_PUBLIC_EXTENSION_REGISTRY_URL: https://extension-registry.e2e.invalid/catalog.json
 
       - name: Run E2E tests
         working-directory: frontend

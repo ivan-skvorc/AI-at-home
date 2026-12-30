@@ -312,10 +312,11 @@ def grew(before: str, after: str) -> bool:
     """Whether ``after`` is ``before`` with passages added.
 
     One passage added anywhere, or whole paragraphs added between ``before``'s
-    paragraphs. The host adds its tool-result note once a request holds a
-    tool result, before the date reminder that closes the system text, and the
-    durable-context authority contract at its end at the same call, once the
-    model has read a skill.
+    paragraphs. The host now sends its tool-result note and the durable-context
+    authority contract from a design run's first call. In logs from before that,
+    the note came once a request held a tool result, before the date reminder
+    that closes the system text, and the contract at its end at the same call,
+    once the model had read a skill.
     """
     if len(after) < len(before):
         return False

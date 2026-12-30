@@ -513,11 +513,11 @@ class ThreadContextUsage(BaseModel):
 
 
 class ThreadDelegatedUsage(BaseModel):
-    """Spend in child threads an extension ran for this conversation.
+    """Spend in child threads that ran for this conversation.
 
-    A workflow's agents run on their own threads, linked back to the
-    conversation that launched them (``deerflow_parent_thread_id``, extension
-    API 0.2.10). That money left the account because of this conversation, but
+    A workflow's agents and background workers run on their own threads, linked
+    back to the conversation that launched them (``deerflow_parent_thread_id``,
+    extension API 0.2.10). That money left the account because of this conversation, but
     none of it is a step of it, so it stays out of ``total_cost`` (whose identity
     with ``steps`` + ``superseded_cost`` the header states) and is reported here.
     """
@@ -2740,6 +2740,22 @@ async def _batch_item_usage(request: Request, thread_ids: Sequence[str], user_id
     return items
 
 
+def _batch_item_cost(item: dict[str, Any], pricing: dict) -> tuple[float, float, bool] | None:
+    """One batch item entry's cost, its cost at live promotional rates, and whether it has any.
+
+    None when nothing about it can be priced. Batch items ran outside any run,
+    so they have no recorded rates: they are priced at the live ones.
+    """
+    price = lookup_pricing(pricing, item["model_name"] or "unknown")
+    if price is None or not (item["input_tokens"] or item["output_tokens"]):
+        return None
+    cost = token_cost(item["input_tokens"], item["output_tokens"], price, item["cache_read_tokens"])
+    promo_price = price.promo()
+    if promo_price is None:
+        return cost, cost, False
+    return cost, token_cost(item["input_tokens"], item["output_tokens"], promo_price, item["cache_read_tokens"]), True
+
+
 def _add_batch_item_usage(agg: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, Any]:
     """Add the thread's subagent batch items to a run-based token aggregate.
 
@@ -2871,24 +2887,21 @@ async def thread_token_usage(
                 models_with_promo.add(model)
             model_promo_costs[model] = model_promo_costs.get(model, 0.0) + (token_cost(legacy_input, legacy_output, promo_price, legacy_cache_read) if promo_price is not None else model_cost)
 
-    # Subagent batch items ran outside any run, so they have no recorded rates:
-    # they are priced at the live ones. Added only now, after the loop above,
-    # which would otherwise price their tokens a second time.
+    # Added only now, after the loop above, which would otherwise price the
+    # batch items' tokens a second time.
     batch_items_cost: float | None = None
     batch_items_promo_cost: float | None = None
     batch_items_have_promo = False
     for item in batch_items:
-        model = item["model_name"] or "unknown"
-        price = lookup_pricing(pricing, model)
-        if price is None or not (item["input_tokens"] or item["output_tokens"]):
+        priced_item = _batch_item_cost(item, pricing)
+        if priced_item is None:
             continue
+        item_cost, item_promo_cost, item_has_promo = priced_item
+        model = item["model_name"] or "unknown"
         priced_models.add(model)
-        item_cost = token_cost(item["input_tokens"], item["output_tokens"], price, item["cache_read_tokens"])
-        promo_price = price.promo()
-        if promo_price is not None:
+        if item_has_promo:
             models_with_promo.add(model)
             batch_items_have_promo = True
-        item_promo_cost = token_cost(item["input_tokens"], item["output_tokens"], promo_price, item["cache_read_tokens"]) if promo_price is not None else item_cost
         model_costs[model] = model_costs.get(model, 0.0) + item_cost
         model_promo_costs[model] = model_promo_costs.get(model, 0.0) + item_promo_cost
         batch_items_cost = round((batch_items_cost or 0.0) + item_cost, 6)
@@ -3046,8 +3059,9 @@ async def _delegated_usage(request: Request, run_store, thread_id: str, pricing:
 
     Children are found by the server-owned parent link, within the caller's own
     threads only; each child run is priced from its own recorded rates, exactly
-    like the parent's runs. Failures degrade to no line rather than breaking
-    the header's own figures.
+    like the parent's runs, and a child's subagent batch items add their tokens
+    and live-rate cost without counting as runs. Failures degrade to no line
+    rather than breaking the header's own figures.
     """
     thread_store = getattr(request.app.state, "thread_store", None)
     if thread_store is None:
@@ -3084,6 +3098,15 @@ async def _delegated_usage(request: Request, run_store, thread_id: str, pricing:
                     has_promo = has_promo or promo_price is not None
                     usage.cost = round((usage.cost or 0.0) + model_cost, 6)
                     usage.promo_cost = round((usage.promo_cost or 0.0) + (token_cost(run_input, run_output, promo_price, run_cache_read) if promo_price is not None else model_cost), 6)
+            for item in await _batch_item_usage(request, [child_id], user_id):
+                usage.tokens += item["total_tokens"]
+                priced_item = _batch_item_cost(item, pricing)
+                if priced_item is None:
+                    continue
+                item_cost, item_promo_cost, item_has_promo = priced_item
+                has_promo = has_promo or item_has_promo
+                usage.cost = round((usage.cost or 0.0) + item_cost, 6)
+                usage.promo_cost = round((usage.promo_cost or 0.0) + item_promo_cost, 6)
         if not has_promo:
             usage.promo_cost = None
         return usage

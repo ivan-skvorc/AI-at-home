@@ -152,7 +152,8 @@ export interface ThreadCostSummary {
    * kept out of `steps` because those runs are not turns of the conversation on
    * screen: charting them would show more steps than the thread has turns and
    * make "step 3" something other than the third thing the user asked. So
-   * `sum(steps) + supersededCost === totalCost`, and the header says so.
+   * `sum(steps) + supersededCost + batchItemsCost === totalCost`, and the
+   * header says so.
    *
    * Null when nothing has been replaced, which is the signal to drop the row
    * rather than print "$0.00 replaced" on every unedited conversation.
@@ -162,6 +163,16 @@ export interface ThreadCostSummary {
   supersededPromoCost: number | null;
   supersededTokens: number;
   supersededRuns: number;
+  /**
+   * Spend by subagent batch items this conversation submitted. They run outside
+   * any run, so like replaced turns they are inside `totalCost` and outside
+   * `steps`. Null when there are none or none of their models has a price.
+   */
+  batchItemsCost: number | null;
+  /** The batch spend at live promo rates; null when none of it is discounted. */
+  batchItemsPromoCost: number | null;
+  /** How many batch items the token totals include, priced or not. */
+  batchItems: number;
   /** Remaining currency spend cap, when one is configured and enforceable. */
   spendBudget: SpendBudgetSummary | null;
   /**
@@ -249,6 +260,8 @@ export function threadTokenUsageToCostSummary(
   const promoTotalCost = usage.promo_total_cost ?? null;
   const supersededCost = usage.superseded_cost ?? null;
   const supersededPromoCost = usage.superseded_promo_cost ?? null;
+  const batchItemsCost = usage.batch_items_cost ?? null;
+  const batchItemsPromoCost = usage.batch_items_promo_cost ?? null;
   return {
     totalCost,
     // A promo total that matches the standard one carries no information, so
@@ -271,6 +284,12 @@ export function threadTokenUsageToCostSummary(
         : null,
     supersededTokens: usage.superseded_tokens ?? 0,
     supersededRuns: usage.superseded_runs ?? 0,
+    batchItemsCost,
+    batchItemsPromoCost:
+      batchItemsPromoCost != null && batchItemsPromoCost !== batchItemsCost
+        ? batchItemsPromoCost
+        : null,
+    batchItems: usage.total_batch_items ?? 0,
     spendBudget: threadTokenUsageToSpendBudget(usage),
     delegated:
       usage.delegated?.cost != null

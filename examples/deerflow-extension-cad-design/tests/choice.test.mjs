@@ -115,7 +115,7 @@ test("a step limit is offered inside the server's range and read as a whole numb
 });
 
 test("a step limit reads as about this many model turns", () => {
-  assert.equal(turnsFor(1000), 60);
+  assert.equal(turnsFor(1000), 57);
   assert.equal(turnsFor(20), 1);
-  assert.equal(turnsFor(4000), 242);
+  assert.equal(turnsFor(4000), 228);
 });

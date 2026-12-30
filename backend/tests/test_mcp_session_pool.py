@@ -3770,9 +3770,13 @@ def test_close_all_sync_cross_loop_timeout_tracks_detached_owner_teardown():
             assert not pool._entries
             assert not pool._inflight
 
+            # Collect on this thread, once the loop has run its ready callbacks. With
+            # a whole shard's objects on the heap, a full collection alone can take
+            # longer than the bound on the state check below.
+            asyncio.run_coroutine_threadsafe(asyncio.sleep(0), foreign_loop).result(timeout=2.0)
+            gc.collect()
+
             async def _check_state() -> tuple[int, int, bool, bool]:
-                await asyncio.sleep(0)
-                gc.collect()
                 reaper_name = f"mcp-session-owner-reap:{cm.owner_name}"
                 pool_reaper_count = sum(1 for t in pool._teardown_tasks if t.get_name() == reaper_name)
                 loop_reaper_count = sum(1 for t in asyncio.all_tasks() if t.get_name() == reaper_name)

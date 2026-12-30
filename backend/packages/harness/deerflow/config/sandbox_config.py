@@ -496,10 +496,6 @@ class SandboxConfig(BaseModel):
             "so this governs the RPCs that budget does not reach: session creation and the file/list calls."
         ),
     )
-    provisioner_url: str | None = Field(
-        default=None,
-        description=("URL of the provisioner service for remote/K8s sandbox mode (e.g. http://provisioner:8002). The provisioner dynamically creates per-sandbox Pods + Services. Takes precedence over base_url."),
-    )
     expose_ports: list[int] = Field(
         default_factory=list,
         description=(
@@ -581,7 +577,7 @@ class SandboxConfig(BaseModel):
         description=(
             "Base URL of the sandbox provisioner (e.g. http://provisioner:8002). "
             "A non-empty value selects AioSandboxProvider's remote provisioner mode; "
-            "empty, null or absent selects local Docker containers. The URL is not "
+            "empty, null or absent selects local Docker containers. Takes precedence over base_url. The URL is not "
             "validated here: the documented mode detection treats any non-empty "
             "string as provisioner mode."
         ),

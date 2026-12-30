@@ -122,7 +122,11 @@ and records the run ID. A follow-up that arrives during a turn advances
 the input sequence. When that run completes, the worker continues on its own
 thread with the outstanding inputs. If admission failed before a Run was
 created, reopening the task sends the undelivered messages before the new
-follow-up. Each task has one assignee per epoch.
+follow-up. An exhausted spend cap (HTTP 402) is such a failure: the execution
+records the cap message, and the task does not start again by itself when the
+cap allows it. A refused interrupt reply rolls back, so the pause can be
+answered again. A refused text answer to a clarification ends the task instead,
+and is delivered with the next follow-up. Each task has one assignee per epoch.
 Workers can use the agent's allowed subagents for local delegation.
 The Gateway verifies the assignment before identifying the run as a managed
 worker. Managed workers cannot start background batches or other persistent
@@ -215,8 +219,9 @@ consumes the update as the Run starts, or interrupts an obsolete Run without
 invoking the parent agent. Recovery can admit a new attempt after a failure
 or Gateway shutdown before that transition, while the update is current and the
 previous attempt is still the latest Run on the parent conversation. A live
-attempt holds its place. User cancellation and the delivery transition both
-retire the update.
+attempt holds its place. User cancellation, the delivery transition and a
+spend cap that refuses the Run each retire the update; the task view keeps the
+result.
 
 While an interrupt reply awaits Run admission, the Gateway defers any
 undelivered pause update. Admission retires that update. If the reply rolls

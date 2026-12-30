@@ -1433,12 +1433,14 @@ export const enUS: Translations = {
     untitledThread: "Untitled conversation",
     categories: {
       conversation: "Conversation",
+      subagent_batches: "Subagent batches",
       memory: "Memory",
       suggestions: "Suggestions",
       input_polish: "Prompt polish",
       title: "Chat rename",
       goal: "Goal check",
       agent_generation: "Agent generation",
+      organize: "Chat clean-up",
     },
     unpriced: "no price configured",
     unpricedNote: (models: string) =>
@@ -2892,9 +2894,12 @@ export const enUS: Translations = {
     replacedTurns: "Replaced turns",
     replacedTurnsHint:
       "Turns you replaced by editing a message or regenerating an answer. They already cost money, so they stay in the total — but they are not part of the conversation any more, so the chart leaves them out.",
-    workflowAgents: "Workflow agents",
+    batchItems: "Subagent batches",
+    batchItemsHint: (items: number) =>
+      `Spent by ${items} ${items === 1 ? "batch item" : "batch items"} that ran in the background, outside any turn. Included in the total, but not a step of this conversation, so the chart leaves it out.`,
+    workflowAgents: "Workflow agents and workers",
     workflowAgentsHint: (threads: number, runs: number) =>
-      `Spent by agents that workflows launched from this chat ran in their own conversations (${threads} ${threads === 1 ? "conversation" : "conversations"}, ${runs} ${runs === 1 ? "run" : "runs"}). Not included in the total or the chart above.`,
+      `Spent by workflow agents and background workers started from this chat, in their own conversations (${threads} ${threads === 1 ? "conversation" : "conversations"}, ${runs} ${runs === 1 ? "run" : "runs"}). Not included in the total or the chart above.`,
     budgetLeft: "Budget left",
     budgetPeriod: (period: string) =>
       period === "daily"
@@ -3487,15 +3492,15 @@ export const enUS: Translations = {
         "No model has a price, so the cap has nothing to measure and stays off even when switched on.",
       toolTitle: "Tool-call limits",
       toolDescription:
-        "First the agent is told to wrap up, then it is made to answer with what it has. Turn this off for long tasks such as merges or big refactors.",
+        "When the agent keeps repeating the same call without getting anywhere, it is first told to wrap up, then made to answer with what it has. Calling one tool many times is only noted in the server log and never stops a run. Turn this off if it ends a long task too early.",
       toolRepeatWarn: "Identical calls before a warning",
       toolRepeatStop: "Identical calls before a stop",
-      toolPerToolWarn: "Calls to one tool before a warning",
-      toolPerToolStop: "Calls to one tool before a stop",
+      toolPerToolWarn: "Calls to one tool before a first log entry",
+      toolPerToolStop: "Calls to one tool before a second log entry",
       toolAppliesToAll:
-        "Saving here applies these limits to every tool, including any tool config.yaml gives its own limit.",
+        "Saving here applies these numbers to every tool, including any tool config.yaml gives its own log thresholds.",
       toolYamlOverrides: (list: string) =>
-        `config.yaml gives these tools their own limits: ${list}.`,
+        `config.yaml gives these tools their own log thresholds: ${list}.`,
       leadTokensTitle: "Token budget per run",
       leadTokensDescription:
         "Makes the main agent answer once one run has used this many tokens.",
@@ -3518,7 +3523,8 @@ export const enUS: Translations = {
         spendNeedsAmount: "Enter at least one amount to turn the cap on.",
         notPositiveNumber: "Enter a number greater than 0.",
         notWholeNumber: "Enter a whole number of at least 1.",
-        stopBeforeWarn: "A stop limit must be at least its warning limit.",
+        stopBeforeWarn:
+          "The second number of a pair must be at least the first.",
         tooFewTokens: "Enter at least 1,000 tokens.",
         tooLarge: "That number is too large.",
       },
@@ -4111,10 +4117,10 @@ export const enUS: Translations = {
     suggestions: {
       title: "Follow-up suggestions",
       description:
-        "Show clickable follow-up questions after each answer. Off by default because each set costs an extra model call — turn it on only when you want it.",
+        "Suggest one next message in the empty message box after each answer. Off by default because each suggestion costs an extra model call — turn it on only when you want it.",
       modelLabel: "Suggestion model",
       modelHint:
-        "Which model writes the follow-up questions. Pick a cheap model to keep costs low; “Follow workflow selection” reuses whichever model the current thread is running.",
+        "Which model writes the suggestion. Pick a cheap model to keep costs low; “Follow workflow selection” reuses whichever model the current thread is running.",
       followWorkflow: "Follow workflow selection",
       serverDisabledHint:
         "Follow-up suggestions are disabled by the server configuration (suggestions.enabled in config.yaml). Enable it there to use this toggle.",

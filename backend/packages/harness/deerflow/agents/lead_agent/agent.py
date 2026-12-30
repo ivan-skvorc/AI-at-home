@@ -738,11 +738,15 @@ def build_middlewares(
     # AIMessage for GET /api/threads/{id}/token-usage.
     if resolved_app_config.token_usage.enabled:
         from deerflow.agents.middlewares.context_usage_middleware import ContextUsageMiddleware
+        from deerflow.utils.context_budget import configured_model_budget
 
+        # Fork: the guard's own window, which an Ollama entry declares as `num_ctx`.
+        usage_budget = configured_model_budget(resolved_app_config, model_name)
         middlewares.append(
             ContextUsageMiddleware(
                 model_name=model_name,
-                context_window=getattr(model_config, "context_window", None),
+                context_window=usage_budget.context_window if usage_budget is not None else None,
+                app_config=resolved_app_config,
             )
         )
 

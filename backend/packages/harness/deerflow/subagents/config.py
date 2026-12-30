@@ -44,6 +44,11 @@ class SubagentConfig:
             1800 = 30 min), layered on by the registry; this 900 only applies
             when no differing global value exists.
         prompt_overlay: Operator instructions around the complete system message.
+        keeps_parent_sandbox: Fork (FORK.md §60). Keep working in the parent's
+            sandbox although ``skills`` is empty, instead of a separate one with
+            its own skill files. Only the shipped ``reader`` sets it. No config
+            or managed definition can, and a non-empty skill list or a skill
+            authorization limit still gets the separate sandbox.
     """
 
     name: str
@@ -58,6 +63,7 @@ class SubagentConfig:
     max_turns: int = 50
     timeout_seconds: int = 900
     prompt_overlay: PromptOverlay = field(default_factory=PromptOverlay)
+    keeps_parent_sandbox: bool = False
 
 
 def _default_model_name(app_config: "AppConfig") -> str:

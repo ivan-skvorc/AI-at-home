@@ -71,11 +71,11 @@ export function recordsNoReasoning(runContext) {
 }
 
 /**
- * One model turn with its tool calls passes through 16 or 17 of the agent's
+ * One model turn with its tool calls passes through 17 or 18 of the agent's
  * steps (docs/guide/cad-design.md, counted on the stock agent), so a step
  * limit is shown as about this many turns.
  */
-export const STEPS_PER_TURN = 16.5;
+export const STEPS_PER_TURN = 17.5;
 
 /**
  * The step range the server offers (`default_steps`, `min_steps`,

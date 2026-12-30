@@ -122,7 +122,9 @@ class BatchContinuations:
         except AgentRunError as exc:
             if exc.status_code == 409:
                 return None
-            if exc.status_code in (400, 401, 403, 404, 422):
+            # Fork: 402 is an exhausted spend cap (FORK.md §10). The batch card shows the
+            # stopped follow-up; retrying would start a paid run on its own later.
+            if exc.status_code in (400, 401, 402, 403, 404, 422):
                 return {"status": "suppressed"}
             raise
 

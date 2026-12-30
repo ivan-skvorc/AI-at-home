@@ -57,7 +57,7 @@ STREAM_MODE = ["values", "messages-tuple"]
 #: The host clamps it to its max_recursion_limit; Double Plus Ultracode has no limit.
 DESIGN_RUN_STEPS = 1000
 #: The smallest step limit a design may choose: one model turn with its tool calls
-#: passes through 16 or 17 steps, so fewer could not finish a single turn.
+#: passes through 17 or 18 steps, so fewer could not finish a single turn.
 MIN_DESIGN_STEPS = 20
 #: Images a message may carry, as the page stores them in the thread's uploads.
 MAX_ATTACHMENTS = 4

@@ -1832,9 +1832,9 @@ describe("multi-part content with bare-string continuations", () => {
 
 describe("orphan tool messages", () => {
   // LangGraph stream-mode "messages-tuple" can emit tool-result events out of order or
-  // replayed from subagent state (e.g. bash subagent under LocalSandboxProvider with
-  // allow_host_bash). When that happens, the tool message arrives after a terminal
-  // assistant/human group, so getMessageGroups' lastOpenGroup() returns null.
+  // replayed from subagent state (e.g. a bash subagent). When that happens, the tool
+  // message arrives after a terminal assistant/human group, so getMessageGroups'
+  // lastOpenGroup() returns null.
   //
   // The previous behaviour was console.error + drop, which silently hid the tool
   // result from the UI. The fix falls back to attaching the orphan tool to the most

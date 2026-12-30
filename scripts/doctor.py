@@ -1389,7 +1389,9 @@ def check_sandbox(config_path: Path) -> list[CheckResult]:
 
         if "LocalSandboxProvider" in sandbox_use:
             results.append(CheckResult("sandbox configured", "ok", "Local sandbox"))
-            if "bash" in tool_names or sandbox.get("allow_host_bash"):
+            # Fork: a configured bash tool alone decides. sandbox.allow_host_bash no
+            # longer gives the local sandbox one, so it gets its own line below.
+            if "bash" in tool_names:
                 results.append(
                     CheckResult(
                         "bash compatibility",
@@ -1397,6 +1399,15 @@ def check_sandbox(config_path: Path) -> list[CheckResult]:
                         "local sandbox supports workspace file tools",
                         # Fork: the toggle that writes such a provider for you.
                         fix="Select an isolated sandbox provider to use Bash: run 'make sandbox-enable MODE=container'",
+                    )
+                )
+            if sandbox.get("allow_host_bash"):
+                results.append(
+                    CheckResult(
+                        "sandbox.allow_host_bash",
+                        "warn",
+                        "ignored: the local sandbox no longer runs commands on the host",
+                        fix="Remove the key from config.yaml",
                     )
                 )
         elif "AioSandboxProvider" in sandbox_use:

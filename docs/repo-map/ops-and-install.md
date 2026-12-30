@@ -72,12 +72,12 @@ External: none
 Tests: backend/tests/test_setup_wizard.py, backend/tests/test_configure_script.py, backend/tests/test_config_upgrade_script.py, backend/tests/test_config_version.py, backend/tests/test_serve_config_seed.py, backend/tests/test_detect_uv_extras.py
 
 ### Run the stack
-What: start the Gateway, frontend and nginx locally or in Docker (dev with hot reload, or production images), loopback-only by default, with the Arch/CachyOS nginx and Ollama fixes built in.
-Entry points: make dev, make start, make up, make docker-start, http://localhost:2026
-Files: scripts/serve.sh, scripts/docker.sh, scripts/deploy.sh, scripts/nginx.sh, scripts/backend-python.sh, docker/docker-compose.yaml, docker/docker-compose-dev.yaml, docker/dev-entrypoint.sh, docker/nginx/**, backend/Dockerfile, frontend/Dockerfile, frontend/scripts/dev.mjs, backend/app/gateway/health.py, scripts/docker_launch_lib.sh
+What: start the Gateway, frontend and nginx locally or in Docker (dev with hot reload, production images, or upstream's nightly images), with an optional bundled PostgreSQL, loopback-only by default, with the Arch/CachyOS nginx and Ollama fixes built in.
+Entry points: make dev, make start, make up, make docker-start, make docker-start-nightly, http://localhost:2026
+Files: scripts/serve.sh, scripts/docker.sh, scripts/deploy.sh, scripts/nginx.sh, scripts/backend-python.sh, docker/docker-compose.yaml, docker/docker-compose-dev.yaml, docker/dev-entrypoint.sh, docker/nginx/**, backend/Dockerfile, frontend/Dockerfile, frontend/scripts/dev.mjs, backend/app/gateway/health.py, scripts/docker_launch_lib.sh, scripts/compose-dotenv.sh, docker/docker-compose.nightly.yaml, docker/docker-compose.postgres.yaml
 Data: .deer-flow runtime home, logs/
 External: Docker
-Tests: backend/tests/test_compose_mounted_config.py, backend/tests/test_serve_gateway_startup_timeout.py, backend/tests/test_compose_default_bind_host.py, backend/tests/test_nginx_browser_websocket.py, backend/tests/test_nginx_local_temp_paths.py, backend/tests/test_dev_stack_host_user.py, frontend/tests/unit/scripts/dev.test.ts, backend/tests/test_nginx_route_parity.py, backend/tests/test_serve_preflight_config.py
+Tests: backend/tests/test_compose_mounted_config.py, backend/tests/test_serve_gateway_startup_timeout.py, backend/tests/test_compose_default_bind_host.py, backend/tests/test_nginx_browser_websocket.py, backend/tests/test_dev_stack_host_user.py, frontend/tests/unit/scripts/dev.test.ts, backend/tests/test_nginx_route_parity.py, backend/tests/test_serve_preflight_config.py, backend/tests/test_compose_contracts.py, backend/tests/test_deploy_env_file.py
 
 ### Deploy with Helm
 What: deploy the Gateway, frontend, nginx, provisioner, Postgres and Redis to Kubernetes from the bundled chart.
@@ -85,7 +85,7 @@ Entry points: helm install deploy/helm/deer-flow
 Files: deploy/helm/**
 Data: Postgres and Redis stateful sets, the home PVC
 External: Kubernetes
-Tests: backend/tests/test_helm_credentials_key.py, backend/tests/test_helm_init_containers.py, backend/tests/test_helm_image_pull_secrets.py
+Tests: backend/tests/test_helm_contracts.py, backend/tests/test_helm_deployment_strategy.py, backend/tests/test_helm_image_tags.py, backend/tests/test_helm_provisioner_replicas.py
 
 ### Passwordless on your own network
 What: make dev and make start come up with no login wall so phones and laptops reach it over the LAN or Tailscale, with private-LAN and tailnet dev origins allowed and tailnet reach detected rather than configured.

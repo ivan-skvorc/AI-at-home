@@ -96,6 +96,13 @@ async function dragByHandle(
 }
 
 test.describe("sidebar customization", () => {
+  // Fork: Spend makes the menu one row (52px) longer than upstream's. The drags
+  // below aim at positions measured before the drag starts, which holds only
+  // while the grabbed row is inside the dialog's 80vh list and clear of the
+  // edge zone where dnd-kit scrolls it. 80px more viewport gives the list that
+  // row back, so upstream's coordinates stay valid.
+  test.use({ viewport: { width: 1280, height: 800 } });
+
   test("keeps the shipped order and puts More last by default", async ({
     page,
   }) => {
@@ -1162,7 +1169,7 @@ test.describe("sidebar customization", () => {
         rail.locator(
           '[data-workspace-nav="true"] [data-sidebar="menu-button"]',
         ),
-      ).toHaveCount(7);
+      ).toHaveCount(8);
       await expect(moreButton).toBeAttached();
 
       // At 740x360 with the default menu, the icon rail overflows vertically
