@@ -56,7 +56,7 @@
 > - 🧾 **Spend page** — where the money went this month, broken down by model, conversation and feature over 7, 30 or 90 days.
 > - 📈 **Price graph** — the cost of every step of a conversation, as columns or a running total. A turn on an unpriced local model draws **no** column rather than a zero-height one.
 > - 📊 **Input and output apart on the Token usage page** — every total on **Token usage** in the sidebar (the headline, each day's bar, each model, each run) is split into input and output, with the cache-hit part of input marked. A provider that reported only a total shows the gap as **unattributed** instead of quietly counting it as input, so the parts always add up. Nothing to turn on.
-> - 🧾 **A reply keeps the price it was billed at** — costs used to be recomputed from today's `config.yaml`, so re-pricing a model rewrote what last month's conversation cost and a retired model made it *cheaper*. Rates are now stamped on each run.
+> - 🧾 **A reply keeps the price it was billed at** — costs used to be recomputed from today's `config.yaml`, so re-pricing a model rewrote what last month's conversation cost and a retired model made it *cheaper*. Rates are now stamped on each run, and every figure for a run uses them: the chat header, the run list, the per-model tables and the spend caps.
 > - 🧮 **A cost estimate that survives a restart and an edit** — interrupted runs count (they spent the tokens), and turns replaced by an edit stay in the total as a **Replaced turns** row instead of quietly vanishing. Editing a message branches the conversation into a second thread, so the total now covers **every** thread of it while the graph shows only the turns you can still see: the number stops dropping when you edit, and the chart stops losing the turns you kept.
 > - 🧭 **Cost-aware subagent routing** — a policy that sends delegated subtasks to the cheapest model that can actually do them, never one that lacks the tools, vision or context window. Off until you write a policy.
 > - 🧠 **Long-term memory off by default** — the agent no longer learns from or injects your saved memory until you opt in per browser under **Settings → Memory**. When off, the backend skips memory injection, extraction and memory tools entirely.
@@ -1242,7 +1242,8 @@ about is changed; everything else survives verbatim, and the agent is not rename
 Transcripts are digested before they are sent: tool-result bodies are dropped (the calling
 turn still names the tools), only the most recent turns of each conversation are kept, and
 per-message / per-source character caps apply. Every source is ownership-checked against
-the caller, so the analysis can only read your own history. The call is billed to the
+the caller, so the analysis can only read your own history. A model you pick that is not
+in `config.yaml`, or any model your role may not use, is refused before anything is read. The call is billed to the
 `agent_generation` category on the Spend page.
 
 It is **on by default** in this fork, together with `agents_api.enabled` (which it
@@ -1763,6 +1764,8 @@ In Ultra mode the **subagent** model is remembered alongside the lead model, so 
 
 A conversation an extension started for you (a workflow step, say) has no selection of its own, so it shows the model its run actually used, read from the run, instead of whatever your browser would pick for a new chat — and that browser default is never written onto it.
 
+You can change to a model of another provider in the middle of a chat, for example from Claude to a local Ollama model, and back again. The new model gets the earlier replies as their text and tool calls; the private parts of another provider, such as its signed thinking, stay in the stored chat, so its own model can use them again after you switch back.
+
 Nothing to configure, and changing a model never reorders your sidebar — the recency-ordered list treats a model change as what it is, not as activity in the conversation.
 
 ### Automatic Conversation Titles
@@ -1802,7 +1805,8 @@ as its title. **Auto rename** in the chat header renames it from what is in it
 now: pick a model, press **Run**. It reads the first two exchanges as you saw
 them (an Ultra or Democracy panel's deliberation is left out), spends one call
 counted in the header's cost under **Chat rename**, and is refused while a run is
-in flight. The model you pick is remembered in your account and shared with
+in flight or for a model your role may not use. With `pii_redaction.enabled`
+personal data is redacted before the model sees it. The model you pick is remembered in your account and shared with
 **Settings → Conversation titles**. With automatic renaming switched off the
 button still renames this one conversation; with `title.enabled: false` in
 `config.yaml` it is not shown. No new configuration keys. Details:
@@ -2287,8 +2291,14 @@ tailscale serve --bg --https=443 http://127.0.0.1:2026
 
 Then open `https://<machine>.<tailnet>.ts.net` from your phone and install it.
 
-Notifications fire only for runs that took longer than 30 seconds — a ping for
-a two-second question is noise, and noise is how notifications get turned off.
+Notifications fire only for runs you started yourself that took longer than 30
+seconds and that you did not stop — a ping for a two-second question is noise,
+and noise is how notifications get turned off. Tapping one opens that
+conversation. A phone that is asleep or offline gets it when it is back, for up
+to a day. A scheduled run does not use this notification: it reports to a
+connected messaging app that accepts proactive messages, if you have one (see
+[Scheduled Tasks](docs/guide/scheduled-tasks.md)). A chat from a messaging app
+answers there.
 
 **Check the effective exposure, not the individual settings.** Who can reach
 this instance — and as whom — is decided by `BIND_HOST` *together with*

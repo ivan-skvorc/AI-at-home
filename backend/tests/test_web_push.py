@@ -6,23 +6,32 @@ is why this exists at all.
 
 The behaviors worth pinning are the ones that are silent when wrong: VAPID keys
 that get regenerated (invalidating every subscription), a private key that lands
-world-readable, a dead subscription that is never pruned, and a notification
-failure that takes a successful run down with it.
+world-readable, a dead subscription that is never pruned, a notification
+failure that takes a successful run down with it, and a run record the
+notification cannot read, so that nothing is ever sent.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import stat
+import sys
+import threading
 import tomllib
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from app.gateway import web_push
+from app.gateway.deps import _build_run_completion_hook
 from app.gateway.run_notifications import MIN_RUN_SECONDS, build_run_notification, notify_run_completed
 from deerflow.config import user_ui_state
+from deerflow.runtime import RunManager, RunRecord, RunStatus, ThreadOperationKind
+from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY, ORIGIN_KINDS, make_origin
+from deerflow.runtime.runs import manager as run_manager_module
 
 
 @pytest.fixture(autouse=True)
@@ -155,6 +164,14 @@ class TestNotifyUser:
         monkeypatch.setattr(web_push, "send_push", lambda *a, **k: (True, False))
         assert web_push.notify_user("default", {"title": "x"}) == 2
 
+    def test_the_push_service_keeps_a_notification_for_a_sleeping_phone(self, monkeypatch):
+        """``pywebpush`` defaults to a TTL of 0: deliver now or drop it."""
+        user_ui_state.add_push_subscription("default", SUBSCRIPTION)
+        sent = []
+        monkeypatch.setitem(sys.modules, "pywebpush", SimpleNamespace(WebPushException=RuntimeError, webpush=lambda **kwargs: sent.append(kwargs)))
+        assert web_push.notify_user("default", {"title": "x"}) == 1
+        assert sent[0]["ttl"] == 24 * 60 * 60
+
     def test_a_dead_subscription_is_pruned(self, monkeypatch):
         user_ui_state.add_push_subscription("default", SUBSCRIPTION)
         # A push service 410s a subscription the browser discarded; nothing else
@@ -214,50 +231,131 @@ class TestNotifyUser:
 # ---------------------------------------------------------------------------
 
 
-class _Record:
-    def __init__(self, seconds: float, status: str = "success", thread_id: str = "t1", user_id: str = "default"):
-        self.created_at = datetime(2026, 1, 1, 12, 0, 0)
-        self.updated_at = self.created_at + timedelta(seconds=seconds)
-        self.status = type("S", (), {"value": status})()
-        self.thread_id = thread_id
-        self.user_id = user_id
+@pytest.fixture
+def finish_run(monkeypatch):
+    """Take a run through the real ``RunManager``; only its clock is a stub.
+
+    A hand-written record hid that the manager keeps its times as ISO text.
+    """
+
+    def finish(seconds: float, *, status: RunStatus = RunStatus.success, cancel: str | None = None, thread_id: str = "t1", user_id: str = "default", agent: str | None = "lead_agent", metadata: dict | None = None) -> RunRecord:
+        now = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+
+        async def drive() -> RunRecord:
+            nonlocal now
+            manager = RunManager()
+            record = await manager.create_or_reject(thread_id, user_id=user_id, evidence_agent_id=agent, metadata=metadata)
+            await manager.set_status(record.run_id, RunStatus.running)
+            now += timedelta(seconds=seconds)
+            if cancel is not None:
+                await manager.cancel(record.run_id, action=cancel)
+            await manager.set_status(record.run_id, status)
+            return record
+
+        monkeypatch.setattr(run_manager_module, "_now_iso", lambda: now.isoformat())
+        return asyncio.run(drive())
+
+    return finish
 
 
 class TestRunNotification:
-    def test_a_short_run_is_not_worth_interrupting_for(self):
-        assert build_run_notification(_Record(2)) is None
+    def test_a_short_run_is_not_worth_interrupting_for(self, finish_run):
+        assert build_run_notification(finish_run(2)) is None
 
-    def test_a_long_run_produces_a_payload(self):
-        payload = build_run_notification(_Record(MIN_RUN_SECONDS + 90))
+    def test_a_long_run_produces_a_payload(self, finish_run):
+        payload = build_run_notification(finish_run(MIN_RUN_SECONDS + 90))
         assert payload is not None
         assert payload["title"] == "Run finished"
-        assert "min" in payload["body"]
+        assert payload["body"] == "Your conversation finished after 2 min."
 
-    def test_the_payload_deep_links_to_the_conversation(self):
-        payload = build_run_notification(_Record(120, thread_id="abc"))
-        assert payload["url"] == "/chat/abc"
+    @pytest.mark.parametrize(
+        ("agent", "url"),
+        [
+            ("lead_agent", "/workspace/chats/a%2Fb"),
+            # No agent is recorded for a run that is creating one.
+            (None, "/workspace/chats/a%2Fb"),
+            ("report-writer", "/workspace/agents/report-writer/chats/a%2Fb"),
+        ],
+    )
+    def test_the_payload_deep_links_to_the_conversation(self, finish_run, agent, url):
+        # The two pages `pathOfThread` in frontend/src/core/threads/utils.ts opens.
+        payload = build_run_notification(finish_run(120, thread_id="a/b", agent=agent))
+        assert payload["url"] == url
         # One notification per thread — a re-run replaces rather than stacks.
-        assert payload["tag"] == "deerflow-run-abc"
+        assert payload["tag"] == "deerflow-run-a/b"
 
-    def test_a_failed_run_says_so(self):
-        payload = build_run_notification(_Record(120, status="error"))
+    def test_a_failed_run_says_so(self, finish_run):
+        payload = build_run_notification(finish_run(120, status=RunStatus.error))
         assert "error" in payload["body"]
         assert payload["title"] != "Run finished"
 
-    def test_an_unknown_duration_is_treated_as_short(self):
-        # A missed notification costs less than a stream of unwanted ones.
-        record = _Record(120)
-        record.updated_at = None
+    @pytest.mark.parametrize("updated_at", ["", "yesterday", None])
+    def test_an_unreadable_duration_is_treated_as_short_and_logged(self, finish_run, caplog, updated_at):
+        # A missed notification costs less than a stream of unwanted ones, but a
+        # silent one is how this feature once sent nothing at all.
+        record = finish_run(120)
+        record.updated_at = updated_at
+        with caplog.at_level("WARNING", logger="app.gateway.run_notifications"):
+            assert build_run_notification(record) is None
+        assert record.run_id in caplog.text
+
+    @pytest.mark.parametrize("kind", sorted(ORIGIN_KINDS))
+    def test_a_run_the_server_started_is_not_announced(self, finish_run, kind):
+        # A schedule and an IM chat already report through their own channel.
+        assert build_run_notification(finish_run(120, metadata={DEERFLOW_ORIGIN_KEY: make_origin(kind)})) is None
+
+    def test_an_operation_that_only_reserves_the_thread_is_not_announced(self, finish_run):
+        record = finish_run(120)
+        record.operation_kind = ThreadOperationKind.checkpoint_write
         assert build_run_notification(record) is None
 
-    def test_delivery_never_raises_out_of_the_completion_path(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("cancel", "status"),
+        [
+            ("interrupt", RunStatus.interrupted),
+            # Stop with undo ends as an error, not as an interrupted run.
+            ("rollback", RunStatus.error),
+            # A Gateway shutdown cancels the task without a stop request.
+            (None, RunStatus.interrupted),
+        ],
+    )
+    def test_a_run_that_was_stopped_is_not_announced(self, finish_run, cancel, status):
+        assert build_run_notification(finish_run(120, cancel=cancel, status=status)) is None
+
+    def test_delivery_never_raises_out_of_the_completion_path(self, finish_run, monkeypatch):
         def explode(*args, **kwargs):
             raise RuntimeError("push service down")
 
         monkeypatch.setattr(web_push, "notify_user", explode)
-        assert notify_run_completed(_Record(120)) == 0
+        assert notify_run_completed(finish_run(120)) == 0
 
-    def test_a_run_with_no_owner_is_skipped(self):
-        record = _Record(120)
+    def test_a_run_with_no_owner_is_skipped(self, finish_run):
+        record = finish_run(120)
         record.user_id = None
         assert notify_run_completed(record) == 0
+
+    def test_the_completion_hook_delivers_without_holding_up_the_run(self, finish_run, monkeypatch):
+        """The worker ends the run's stream only after the hook returns."""
+        user_ui_state.add_push_subscription("default", SUBSCRIPTION)
+        record = finish_run(120)
+        release, delivered, sent = threading.Event(), threading.Event(), []
+
+        def slow_push(subscription, payload, keys):
+            release.wait(10)
+            sent.append((subscription["endpoint"], payload["url"]))
+            delivered.set()
+            return True, False
+
+        monkeypatch.setattr(web_push, "send_push", slow_push)
+
+        async def complete() -> None:
+            try:
+                await asyncio.wait_for(_build_run_completion_hook(scheduled_task_service=None)(record), timeout=5)
+                assert sent == []
+            finally:
+                release.set()
+            assert await asyncio.to_thread(delivered.wait, 10)
+
+        asyncio.run(complete())
+
+        assert sent == [(SUBSCRIPTION["endpoint"], "/workspace/chats/t1")]

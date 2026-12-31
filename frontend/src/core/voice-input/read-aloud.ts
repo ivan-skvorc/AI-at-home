@@ -8,6 +8,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 
+import { fetch } from "@/core/api/fetcher";
+
 import {
   DEFAULT_VOICE_SERVER_CONFIG,
   fetchVoiceServerConfig,
@@ -49,7 +51,6 @@ export async function speakText(
   const fetchImpl = options.fetchImpl ?? fetch;
   const response = await fetchImpl(VOICE_SPEAK_ENDPOINT, {
     method: "POST",
-    credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text }),
     signal: options.signal,

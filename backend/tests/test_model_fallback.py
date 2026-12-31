@@ -18,7 +18,8 @@ import asyncio
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_ollama import ChatOllama
 
 from deerflow.models import fallback as fallback_module
 from deerflow.models.fallback import FallbackChatModel, resolve_fallback_chain, should_fall_back
@@ -290,6 +291,52 @@ class TestFallbackChatModel:
 # ---------------------------------------------------------------------------
 # Factory wiring
 # ---------------------------------------------------------------------------
+
+
+class _OfflineOllama(ChatOllama):
+    """Runs the adapter's own conversion of the history and answers without a server."""
+
+    sent: list = []
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.sent.append(self._convert_messages_to_ollama_messages(messages))
+        return answering("from the local model")._generate(messages)
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        return self._generate(messages)
+
+
+class TestHistoryOfAnotherProvider:
+    """A member gets the history without the blocks that only another provider takes back."""
+
+    @staticmethod
+    def _history():
+        reply = AIMessage(
+            content=[
+                {"type": "thinking", "thinking": "Read it first.", "signature": "c2ln"},
+                {"type": "text", "text": "Reading the file."},
+                {"type": "tool_use", "id": "toolu_1", "name": "read_file", "input": {}},
+            ],
+            tool_calls=[{"name": "read_file", "args": {}, "id": "toolu_1"}],
+            response_metadata={"model_provider": "anthropic"},
+        )
+        return [HumanMessage("Read a.txt"), reply, ToolMessage("file text", tool_call_id="toolu_1"), HumanMessage("Go on")]
+
+    @pytest.mark.parametrize("mode", ["sync", "async"])
+    @pytest.mark.parametrize("bound", [False, True])
+    def test_the_local_backup_of_a_claude_model_can_go_on(self, mode, bound):
+        claude = failing(ConnectionError("down"))
+        local = _OfflineOllama(model="qwen3")
+        local.sent = []
+        model = FallbackChatModel(primary=claude, fallbacks=[local.bind_tools([]) if bound else local], model_names=["claude", "local"])
+        history = self._history()
+
+        result = model.invoke(history) if mode == "sync" else asyncio.run(model.ainvoke(history))
+
+        assert result.content == "from the local model"
+        assert claude.calls[0][1].content == history[1].content
+        assert local.sent[0][1]["content"] == "Reading the file."
+        assert [call["function"]["name"] for call in local.sent[0][1]["tool_calls"]] == ["read_file"]
 
 
 class TestFactoryWiring:

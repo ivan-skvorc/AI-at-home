@@ -15,9 +15,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
+from app.gateway import authz
+from app.gateway.auth_disabled import get_auth_disabled_user
 from app.gateway.routers import agent_generation
 from deerflow.config.agent_generation_config import AgentGenerationConfig
+from deerflow.config.authorization_config import AuthorizationConfig
 from deerflow.utils import oneshot_llm
 
 PROPOSE_REPLY = '{"verdict": "propose", "rationale": "recurring weekly reporting", "proposal": {"name": "Report Writer", "description": "writes the weekly report", "soul": "**Identity**\\nA report writer."}}'
@@ -59,6 +63,10 @@ class FakeTaskRunRepo:
         return [{"status": "succeeded", "started_at": "2026-01-05T09:00:00Z"}]
 
 
+def _user(role: str) -> SimpleNamespace:
+    return SimpleNamespace(id="u1", system_role=role, oauth_provider=None, oauth_id=None)
+
+
 @pytest.fixture
 def wiring(monkeypatch):
     """Stub every collaborator the route reaches for, and hand the fakes back."""
@@ -71,7 +79,10 @@ def wiring(monkeypatch):
     monkeypatch.setattr(agent_generation, "get_run_event_store", lambda request: event_store)
     monkeypatch.setattr(agent_generation, "get_scheduled_task_repo", lambda request: task_repo)
     monkeypatch.setattr(agent_generation, "get_scheduled_task_run_repo", lambda request: task_run_repo)
-    monkeypatch.setattr(agent_generation, "get_optional_user_from_request", AsyncMock(return_value=SimpleNamespace(id="u1")))
+    monkeypatch.setattr(agent_generation, "get_optional_user_from_request", AsyncMock(return_value=_user("user")))
+    # Authorization is off by default; never read the developer's own config.yaml.
+    monkeypatch.setattr(authz, "_get_route_authorization_config", AuthorizationConfig)
+    monkeypatch.setattr(authz, "_route_provider_entry", None)
     monkeypatch.setattr(agent_generation, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
     monkeypatch.setattr(agent_generation, "list_custom_agents", lambda user_id=None: [SimpleNamespace(name="researcher", description="digs into papers")])
     # Aux accounting writes to a durable store; keep the unit tests off the disk.
@@ -80,8 +91,8 @@ def wiring(monkeypatch):
     return SimpleNamespace(thread_store=thread_store, event_store=event_store, task_repo=task_repo, task_run_repo=task_run_repo)
 
 
-def _config(**overrides):
-    return SimpleNamespace(agent_generation=AgentGenerationConfig(enabled=True, **overrides))
+def _config(*, models=("default-model", "picked-model"), **overrides):
+    return SimpleNamespace(agent_generation=AgentGenerationConfig(enabled=True, **overrides), models=[SimpleNamespace(name=name) for name in models], authorization=AuthorizationConfig())
 
 
 def _stub_model(monkeypatch, content: str):
@@ -294,6 +305,76 @@ def test_analyze_falls_back_to_the_configured_model(wiring, monkeypatch):
     monkeypatch.setattr(oneshot_llm, "create_chat_model", _create)
     _analyze(_thread_request("t1"), config=_config(model_name="configured-model"))
     assert captured["name"] == "configured-model"
+
+
+def test_analyze_refuses_a_model_that_is_not_configured(wiring, monkeypatch):
+    """The same 400 as the manual rename and the clean-up pass, before any conversation is read."""
+    factory = MagicMock()
+    monkeypatch.setattr(oneshot_llm, "create_chat_model", factory)
+    body = agent_generation.AnalyzeRequest(sources=[agent_generation.GenerationSource(kind="thread", id="t1")], model_name="model-nobody-configured")
+
+    with pytest.raises(HTTPException) as exc:
+        _analyze(body)
+
+    assert (exc.value.status_code, exc.value.detail) == (400, "Model model-nobody-configured is not configured")
+    assert wiring.event_store.calls == []
+    factory.assert_not_called()
+
+
+def test_the_echoed_model_name_is_length_bounded():
+    # It comes back in the 400, so a client must not size its own error.
+    sources = [agent_generation.GenerationSource(kind="thread", id="t1")]
+    with pytest.raises(ValidationError):
+        agent_generation.AnalyzeRequest(sources=sources, model_name="x" * 201)
+
+
+# ---------------------------------------------------------------------------
+# model:use permission
+# ---------------------------------------------------------------------------
+
+
+def _restrict_models(monkeypatch) -> None:
+    """Real RBAC: a user may use picked-model only, an admin every model."""
+    roles = {"admin": {"models": {"allow": "*"}}, "user": {"models": {"allow": ["picked-model"]}}}
+    config = AuthorizationConfig(enabled=True, provider={"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": roles}})
+    monkeypatch.setattr(authz, "_get_route_authorization_config", lambda: config)
+
+
+@pytest.mark.parametrize(
+    ("picked", "config"),
+    [("default-model", {}), (None, {"model_name": "default-model"}), (None, {})],
+    ids=["picked", "configured default", "first configured"],
+)
+def test_a_denied_model_is_a_403_before_any_conversation_is_read(wiring, monkeypatch, picked, config):
+    _restrict_models(monkeypatch)
+    factory = MagicMock()
+    monkeypatch.setattr(oneshot_llm, "create_chat_model", factory)
+    body = agent_generation.AnalyzeRequest(sources=[agent_generation.GenerationSource(kind="thread", id="t1")], model_name=picked)
+
+    with pytest.raises(HTTPException) as exc:
+        _analyze(body, config=_config(**config))
+
+    assert exc.value.status_code == 403
+    assert "default-model" in exc.value.detail
+    assert wiring.event_store.calls == []
+    factory.assert_not_called()
+
+
+@pytest.mark.parametrize(("role", "picked"), [("user", "picked-model"), ("admin", "default-model"), ("admin", None)])
+def test_an_allowed_role_is_not_held_up(wiring, monkeypatch, role, picked):
+    _restrict_models(monkeypatch)
+    monkeypatch.setattr(agent_generation, "get_optional_user_from_request", AsyncMock(return_value=_user(role)))
+    _stub_model(monkeypatch, NO_GAP_REPLY)
+    body = agent_generation.AnalyzeRequest(sources=[agent_generation.GenerationSource(kind="thread", id="t1")], model_name=picked)
+    assert _analyze(body).verdict == "no_gap"
+
+
+@pytest.mark.parametrize("picked", [None, "picked-model"])
+def test_a_home_install_with_login_off_is_not_held_up(wiring, monkeypatch, picked):
+    monkeypatch.setattr(agent_generation, "get_optional_user_from_request", AsyncMock(return_value=get_auth_disabled_user()))
+    _stub_model(monkeypatch, NO_GAP_REPLY)
+    body = agent_generation.AnalyzeRequest(sources=[agent_generation.GenerationSource(kind="thread", id="t1")], model_name=picked)
+    assert _analyze(body).verdict == "no_gap"
 
 
 # ---------------------------------------------------------------------------

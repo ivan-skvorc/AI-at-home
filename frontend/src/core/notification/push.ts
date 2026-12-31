@@ -20,6 +20,8 @@
  * over `localhost` on the machine itself).
  */
 
+import { fetch } from "@/core/api/fetcher";
+
 export type PushSupport =
   | { supported: true }
   | { supported: false; reason: PushUnsupportedReason };
@@ -123,7 +125,9 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
 
 export async function fetchPushConfig(): Promise<PushConfig | null> {
   try {
-    const response = await fetch("/api/push/config", {
+    // The browser's own fetch: the shared one sends an expired session to the
+    // login page, and this read runs because a page opened, not on a click.
+    const response = await globalThis.fetch("/api/push/config", {
       credentials: "include",
     });
     if (!response.ok) {
@@ -169,13 +173,21 @@ export async function subscribeToPush(publicKey: string): Promise<boolean> {
   };
   const response = await fetch("/api/push/subscribe", {
     method: "POST",
-    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
   return response.ok;
 }
 
+/**
+ * Stop notifications on this device. `false` means the server still has it.
+ *
+ * Server first, browser second, and nothing in the browser when the server
+ * fails. Only the browser's subscription knows this device's endpoint, so
+ * dropping it first and then failing would leave the server an endpoint nobody
+ * can name again. Stopping here leaves both sides as they were: the same button
+ * can try again, and a server that cannot be reached sends nothing meanwhile.
+ */
 export async function unsubscribeFromPush(): Promise<boolean> {
   const support = detectPushSupport();
   if (!support.supported) {
@@ -186,16 +198,26 @@ export async function unsubscribeFromPush(): Promise<boolean> {
   if (!subscription) {
     return true;
   }
-  // Tell the server first: if the browser-side unsubscribe succeeds and the
-  // server call then fails, the server keeps pushing to a dead endpoint until
-  // a 410 prunes it.
-  await fetch("/api/push/unsubscribe", {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ endpoint: subscription.endpoint }),
-  });
-  return subscription.unsubscribe();
+  try {
+    const response = await fetch("/api/push/unsubscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint: subscription.endpoint }),
+    });
+    if (!response.ok) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  try {
+    await subscription.unsubscribe();
+  } catch (error) {
+    // Still off: the server no longer sends to this device. The browser's half
+    // is reused when the user turns notifications on again.
+    console.warn("Browser push unsubscribe failed", error);
+  }
+  return true;
 }
 
 export async function sendTestPush(): Promise<{
@@ -203,10 +225,7 @@ export async function sendTestPush(): Promise<{
   subscriptions: number;
 } | null> {
   try {
-    const response = await fetch("/api/push/test", {
-      method: "POST",
-      credentials: "include",
-    });
+    const response = await fetch("/api/push/test", { method: "POST" });
     if (!response.ok) {
       return null;
     }

@@ -2025,6 +2025,9 @@ export interface Translations {
       limitReached: (max: number) => string;
       depthLimitReached: (max: number) => string;
       moveFailed: string;
+      /** An edit was refused because the folder list has never loaded. */
+      notLoaded: string;
+      saveFailed: string;
     };
     /** Multi-select in the sidebar: bulk move, archive, delete, clean-up. */
     selection: {
@@ -3336,6 +3339,7 @@ export interface Translations {
         test: string;
         testSent: string;
         testFailed: string;
+        disableFailed: string;
         registered: string;
         insecureContext: string;
         unsupported: string;

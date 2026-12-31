@@ -102,13 +102,28 @@ class TestKeyDetection:
     def test_env_file_parsing(self, tmp_path):
         env = tmp_path / ".env"
         env.write_text('ANTHROPIC_API_KEY=sk-ant-xyz\nexport OPENROUTER_API_KEY="or-abc"\n# comment\nSERPER_API_KEY=your-serper-api-key\n')
-        values = sync_api.parse_env_file(env)
+        values = sync_api.read_dotenv(env)
         assert values["ANTHROPIC_API_KEY"] == "sk-ant-xyz"
         assert values["OPENROUTER_API_KEY"] == "or-abc"
         assert values["SERPER_API_KEY"] == "your-serper-api-key"
 
-    def test_missing_env_file_is_empty(self, tmp_path):
-        assert sync_api.parse_env_file(tmp_path / "nope.env") == {}
+    @pytest.mark.parametrize(
+        ("line", "present"),
+        [
+            ('OPENAI_API_KEY="sk-abc" # mine', True),
+            ("MINE=sk-abc\nOPENAI_API_KEY=$MINE", True),
+            ("OPENAI_API_KEY=$NOT_SET_ANYWHERE", False),
+            # Compose and python-dotenv both read the note as the value here.
+            ("OPENAI_API_KEY= # paste your key", False),
+            ("OPENAI_API_KEY=your-openai-api-key # GPT", False),
+        ],
+    )
+    def test_a_key_line_is_read_like_compose(self, tmp_path, monkeypatch, line, present):
+        for name in ("OPENAI_API_KEY", "MINE", "NOT_SET_ANYWHERE"):
+            monkeypatch.delenv(name, raising=False)
+        env = tmp_path / ".env"
+        env.write_text(line + "\n", encoding="utf-8")
+        assert sync_api.key_present("OPENAI_API_KEY", sync_api.read_dotenv(env)) is present
 
 
 class TestUncomment:

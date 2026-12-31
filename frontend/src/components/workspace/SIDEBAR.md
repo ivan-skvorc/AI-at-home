@@ -82,7 +82,7 @@ HTML5 DnD is unreachable by keyboard. Tests:
 
 **Multi-select (FORK.md §52)** — `components/workspace/sidebar-selection.tsx`
 (store, provider, hosted dialogs) over the pure model in
-`core/threads/thread-selection.ts`. Six rules, each silent when broken:
+`core/threads/thread-selection.ts`. Eight rules, each silent when broken:
 
 - **The checkbox is a sibling of the link, never its parent.** It sits in the
   `<li>` beside the `Link`, absolutely positioned, and the link gets `pl-7`. On
@@ -118,15 +118,19 @@ HTML5 DnD is unreachable by keyboard. Tests:
   including Side Chat ids, and not at all when nothing was deleted. Bulk delete
   calls it once for the batch and must not loop over `useDeleteThread`, which
   notifies on each call; the folder ledger's deletion offer (§54) keys on it.
-- **Folder creation is one fold.** New folder from selection, and any code that
-  creates several folders, goes through `createFolders(names, parentId)` in
-  `core/threads/use-chat-folders.ts`, which reads the latest list from the query
-  cache and saves under `scope: {id: CHAT_FOLDERS_MUTATION_SCOPE}`. Two
-  `createFolder` calls from a render closure each start from the same stale
-  list and keep only the last folder. A save's response is applied only for the
-  latest edit, by an edit counter: `setQueryData` structurally shares, so the
-  cache never holds the very array an edit sent. Each edit cancels a folder
-  read in flight, which would otherwise land the old list on top of it.
+- **A folder edit is a change, never a finished list.** The Gateway replaces the
+  whole list on a write, so a write that starts from an incomplete list deletes
+  folders. Every edit in `core/threads/use-chat-folders.ts` runs under
+  `scope: {id: CHAT_FOLDERS_MUTATION_SCOPE}`, one at a time, and applies its
+  change to a list read just before the write; any other writer does the same.
+  A read that fails throws, so it never becomes an empty list, and edits are
+  refused with a message until a list has loaded once.
+- **The query cache holds the server's list only.** Unsaved edits are laid on
+  top of it for the screen (`useMutationState`), so a failed save undoes itself.
+  Writing an optimistic list into the cache brings the unsaved folder back.
+- **What depends on a folder edit waits for `onSaved`.** Filing chats into a new
+  folder, or clearing them out of a deleted one, before the save lands takes
+  them out of their folder for an edit that may fail.
 
 Tests: `tests/unit/core/threads/thread-selection.test.ts`,
 `tests/unit/core/threads/bulk-thread-actions.dom.test.tsx`,

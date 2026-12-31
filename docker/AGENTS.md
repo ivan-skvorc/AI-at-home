@@ -24,7 +24,9 @@ cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
 - **A dev `environment:` entry outranks `env_file`.** `scripts/docker.sh` passes
   the root `.env` with `--env-file`, so `${VAR:-}` resolves from it. A Compose
   call from `docker/` without that flag sees only the shell, and the entry's
-  empty default replaces the value from `env_file`.
+  empty default replaces the value from `env_file`. Where that would lose an
+  address the owner set, write the entry like `DEER_FLOW_COMFYUI_BASE_URL`,
+  which takes another name while there is no value.
 - **The root `PORT` controls Docker ingress only.** Local Next.js stays on
   `3000`, so a value in `.env` cannot redirect the wait for the dev port.
 - **Production starts the Gateway with the image's Python and `exec`**, and

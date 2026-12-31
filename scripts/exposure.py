@@ -38,6 +38,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Literal
 
+# Loaded by path, the script's own directory is not on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dotenv_exports import parse_dotenv, read_dotenv_text, read_last_line  # noqa: E402 - path bootstrap above
+
 Reach = Literal["loopback", "tailscale", "private", "public", "wildcard", "unknown"]
 Tier = Literal["local-only", "trusted-network", "open-network"]
 Surface = Literal["docker", "local"]
@@ -93,23 +97,6 @@ def classify_bind_host(value: str | None) -> Reach:
     if addr.is_private or addr.is_link_local:
         return "private"
     return "public"
-
-
-def _read_dotenv(path: Path) -> dict[str, str]:
-    """Parse the handful of plain ``KEY=value`` lines we care about."""
-    values: dict[str, str] = {}
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return values
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        value = value.strip().strip('"').strip("'")
-        values[key.strip()] = value
-    return values
 
 
 def _resolve(name: str, env: Mapping[str, str], dotenv: Mapping[str, str]) -> tuple[str | None, str]:
@@ -195,13 +182,19 @@ def resolve_facts(
     # deploy.sh passes the file DEER_FLOW_COMPOSE_ENV_FILE selected; the
     # repo-root .env is only the default, and summarising it instead of the
     # file the stack started with understates a network-bound deployment.
-    dotenv = _read_dotenv(env_file if env_file is not None else project_root / ".env")
+    dotenv_text = read_dotenv_text(env_file if env_file is not None else project_root / ".env")
+    dotenv = dict(parse_dotenv(dotenv_text, env))
 
     if surface == "local":
         # nginx.local.conf listens without an address; BIND_HOST is not consulted.
         bind_host, bind_source, reach = "0.0.0.0", LOCAL_BIND_SOURCE, "wildcard"
     else:
         raw, source = _resolve("BIND_HOST", env, dotenv)
+        # Compose reads some lines that the parser skips. Reporting the loopback
+        # default for one of them would be the guess in the wrong direction.
+        line = read_last_line(dotenv_text, "BIND_HOST", {**env, **dotenv})
+        if source != "environment" and line and classify_bind_host(line) != "loopback":
+            raw, source = line, ".env"
         bind_host = raw or DEFAULT_DOCKER_BIND_HOST
         bind_source = source
         reach = classify_bind_host(bind_host)

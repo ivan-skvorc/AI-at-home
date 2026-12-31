@@ -231,7 +231,8 @@ Folder names, their order and which chat is in which folder are stored per user
 on the server and follow you to other browsers and devices; only which folders
 are expanded is per browser. There are at most 50 folders. Filing a chat does not
 count as activity, so it keeps its place in the recency order. Nothing to
-configure.
+configure. A folder change the server could not save is undone with a message,
+and until your folders have loaded once, changes to them are refused.
 
 ## Sub-conversations
 
@@ -387,8 +388,9 @@ is in it now, on a model you pick per press; **Server default** uses the model
 `config.yaml` names, and the choice is remembered in your account and shared with
 the settings page. It reads the first two exchanges as you saw them: tool
 results, hidden scaffolding and an Ultra or Democracy panel's deliberation are
-left out, and a turn's answer is the final reply. It spends one call, counted in
-the conversation's cost under **Chat rename**, and is refused while a run is in
-flight or for a model removed from `config.yaml`. With the switch off it still
-renames one conversation on request and says so; with `title.enabled: false` it
-is not shown.
+left out, and a turn's answer is the final reply. With `pii_redaction.enabled`
+personal data is redacted first. It spends one call, counted in the
+conversation's cost under **Chat rename**, and is refused while a run is in
+flight, for a model removed from `config.yaml` and for a model your role may not
+use. With the switch off it still renames one conversation on request and says
+so; with `title.enabled: false` it is not shown.

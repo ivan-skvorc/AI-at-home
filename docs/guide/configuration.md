@@ -239,6 +239,11 @@ fences, including unclosed fences, in complete and streamed replies.
    its own pricing.
    For older runs without a per-model usage breakdown, Console attributes the
    recorded total and input token counts to the run's model.
+   Each run keeps the prices it was billed at. Changing a price or removing a
+   model later does not change what earlier runs cost, in Console, on the Spend
+   page or against a spend cap. Subagent batch items and background calls such
+   as memory and suggestions record no price, so they always count at the
+   current one.
 
    Administrators can open **Settings → Models** to select a provider and enter
    only its **API Key** and **model ID**. Endpoints, authentication and adapters are

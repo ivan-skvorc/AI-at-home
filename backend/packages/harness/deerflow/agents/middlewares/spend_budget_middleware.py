@@ -52,6 +52,7 @@ from langgraph.runtime import Runtime
 
 from deerflow.agents.middlewares._bounded_dict import BoundedDict
 from deerflow.agents.middlewares.token_budget_middleware import TokenBudgetMiddleware
+from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
 from deerflow.config.spend_budget_config import SpendBudgetConfig
 from deerflow.model_ids import normalize_reported_model_name
 from deerflow.pricing import ModelPricing, lookup_pricing, token_cost
@@ -246,20 +247,10 @@ class SpendBudgetMiddleware(AgentMiddleware[AgentState]):
     # -- enforcement -------------------------------------------------------
 
     def _build_hard_stop_update(self, msg: AIMessage, stop_msg: str) -> dict[str, Any]:
-        kwargs = dict(msg.additional_kwargs) if msg.additional_kwargs else {}
-        kwargs.pop("tool_calls", None)
-        kwargs.pop("function_call", None)
-        response_metadata = dict(getattr(msg, "response_metadata", {}) or {})
-        if response_metadata.get("finish_reason") == "tool_calls":
-            response_metadata["finish_reason"] = "stop"
-        stopped = msg.model_copy(
-            update={
-                "content": TokenBudgetMiddleware._append_text(msg.content, stop_msg),
-                "tool_calls": [],
-                "additional_kwargs": kwargs,
-                "response_metadata": response_metadata,
-            }
-        )
+        # The provider's own tool-call blocks in list content go with the calls.
+        # One left behind has no result, and Anthropic and the Responses API
+        # then reject every later request of the chat.
+        stopped = clone_ai_message_with_tool_calls(msg, [], content=TokenBudgetMiddleware._append_text(msg.content, stop_msg))
         return {"messages": [stopped]}
 
     def _apply(self, state: AgentState, runtime: Runtime) -> dict | None:

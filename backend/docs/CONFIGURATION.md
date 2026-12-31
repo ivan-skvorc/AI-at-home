@@ -474,6 +474,12 @@ This fork has two fallback keys, and one model never gets both:
 - `fallbacks:` (plural, from upstream) moves the whole run to another model once
   the primary's retries are used up. The rest of this section is about it.
 
+A chat can continue on a model of another provider, through either key or
+because the user picks one. Some replies hold parts that only their own provider
+accepts, such as Claude's signed thinking or the reasoning items of the OpenAI
+Responses API. The other model gets such a reply as its text and its tool calls.
+The stored chat keeps the parts, so switching back restores them.
+
 A model profile may name an ordered list of other configured models to switch
 to when its provider stays unavailable:
 

@@ -572,10 +572,9 @@ def test_cancelled_conversion_drains_write_and_removes_partial(tmp_path, monkeyp
 def test_cancel_during_the_dual_name_write_removes_both_companions(tmp_path, monkeypatch):
     """Fork: the dual-name companion is a second write, and a second window.
 
-    The fork also writes ``<name.ext>.md`` beside the stem companion. A cancel
-    that lands while that second write runs must still remove the first one:
-    it is the hidden staging file (``output_path``) the upload flow would
-    otherwise leave behind on every cancelled conversion.
+    Without an output path the fork also writes ``<name.ext>.md`` beside the
+    stem companion. A cancel that lands while that second write runs must still
+    remove the first one, or a cancelled conversion leaves a companion behind.
     """
     import threading
     from pathlib import Path
@@ -591,13 +590,13 @@ def test_cancel_during_the_dual_name_write_removes_both_companions(tmp_path, mon
         return real_write_text(self, data, encoding=encoding)
 
     src = tmp_path / "doc.txt"
-    staging = tmp_path / ".doc.staging.md"
+    companion = tmp_path / "doc.md"
     dual = tmp_path / "doc.txt.md"
     src.write_text("hello")
     monkeypatch.setattr(Path, "write_text", _block_on_dual)
 
     async def _scenario():
-        task = asyncio.create_task(convert_file_to_markdown(src, output_path=staging))
+        task = asyncio.create_task(convert_file_to_markdown(src))
         await asyncio.to_thread(started.wait, 10)
         task.cancel()
         release.set()
@@ -610,8 +609,39 @@ def test_cancel_during_the_dual_name_write_removes_both_companions(tmp_path, mon
         release.set()
 
     assert started.is_set(), "the dual-name write never ran"
-    assert not staging.exists(), "the staging companion survived a cancel during the dual-name write"
+    assert not companion.exists(), "the companion survived a cancel during the dual-name write"
     assert not dual.exists(), "the dual-name companion survived a cancelled conversion"
+
+
+def test_conversion_without_an_output_path_writes_both_names(tmp_path, monkeypatch):
+    """Fork: an agent guesses ``report.md`` or ``report.pdf.md``; both exist."""
+    monkeypatch.setattr("deerflow.utils.file_conversion._do_convert", lambda _path, _converter: "# Converted")
+    source = tmp_path / "report.pdf"
+    source.write_bytes(b"%PDF-1.4")
+
+    assert asyncio.run(convert_file_to_markdown(source)) == tmp_path / "report.md"
+
+    assert (tmp_path / "report.md").read_text(encoding="utf-8") == "# Converted"
+    assert (tmp_path / "report.pdf.md").read_text(encoding="utf-8") == "# Converted"
+
+
+@pytest.mark.parametrize("stem", ["report", "r" * 250], ids=["short-name", "longest-name"])
+def test_conversion_with_an_output_path_writes_only_that_file(tmp_path, monkeypatch, stem):
+    """The caller that names the output cleans up that one file and no other.
+
+    A second copy beside the source outlived the purge of a project document,
+    and a name near the 255-byte limit had no room for it, so the conversion failed.
+    """
+    monkeypatch.setattr("deerflow.utils.file_conversion._do_convert", lambda _path, _converter: "# Converted")
+    source = tmp_path / "source" / f"{stem}.pdf"
+    source.parent.mkdir()
+    source.write_bytes(b"%PDF-1.4")
+    output = tmp_path / "converted.md"
+
+    assert asyncio.run(convert_file_to_markdown(source, output_path=output)) == output
+
+    assert output.read_text(encoding="utf-8") == "# Converted"
+    assert list(source.parent.iterdir()) == [source]
 
 
 def test_conversion_inside_file_io_worker_runs_nested_offload_inline(tmp_path, monkeypatch):

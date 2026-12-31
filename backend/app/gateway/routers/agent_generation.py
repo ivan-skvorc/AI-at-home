@@ -17,7 +17,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.gateway.authz import require_permission
+from app.gateway.authz import _is_internal_caller, authorize_model_use, require_permission
 from app.gateway.deps import (
     get_config,
     get_optional_user_from_request,
@@ -26,6 +26,7 @@ from app.gateway.deps import (
     get_scheduled_task_run_repo,
     get_thread_store,
 )
+from app.gateway.oneshot_requests import resolve_requested_model_name
 from deerflow.agents.generation import (
     AgentAnalysisError,
     AgentProposal,
@@ -79,7 +80,9 @@ class AnalyzeRequest(BaseModel):
     """Request body for an agent-generation analysis."""
 
     sources: list[GenerationSource] = Field(..., min_length=1, max_length=MAX_SOURCES_LIMIT, description="Conversations / scheduled tasks the new agent should be shaped around")
-    model_name: str | None = Field(default=None, description="Model to run the analysis with. Null uses the configured default.")
+    # Bounded because the name is echoed back in the 400; an unbounded string
+    # would let a client choose the size of its own error response.
+    model_name: str | None = Field(default=None, max_length=200, description="Model to run the analysis with. Null uses the configured default.")
     goal: str | None = Field(default=None, description="Optional: what the user wants the agent for, or — when revising — what to change about the draft.")
     force_proposal: bool = Field(default=False, description="Draft an agent even if an existing one overlaps. Set after the user has seen a no_gap verdict and asked anyway.")
     revise_from: DraftInput | None = Field(default=None, description="Revise this draft instead of analyzing afresh. Implies force_proposal.")
@@ -291,6 +294,11 @@ async def analyze_sources(
             raise HTTPException(status_code=422, detail="Revising a draft requires guidance describing what to change.")
     force_proposal = body.force_proposal or revise_from is not None
 
+    # Before any source is read: a caller denied the model must not have their
+    # conversations collected for it.
+    model_name = resolve_requested_model_name(config, body.model_name, default=config.agent_generation.model_name)
+    await asyncio.to_thread(authorize_model_use, user, model_name, is_internal=_is_internal_caller(request, user), app_config=config)
+
     transcripts: list[SourceTranscript] = []
     for source in sources:
         if source.kind == "thread":
@@ -307,8 +315,6 @@ async def analyze_sources(
     # off the event loop like every other caller of list_custom_agents.
     existing = await asyncio.to_thread(list_custom_agents, user_id=user_id)
     existing_agents = [{"name": agent.name, "description": agent.description} for agent in existing]
-
-    model_name = body.model_name or config.agent_generation.model_name
 
     try:
         result = await run_oneshot_llm_with_usage(

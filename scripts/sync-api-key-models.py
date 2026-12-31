@@ -59,6 +59,10 @@ import re
 import sys
 from pathlib import Path
 
+# Loaded by path, the script's own directory is not on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dotenv_exports import read_dotenv  # noqa: E402 - path bootstrap above
+
 # Provider slug (used in the config markers) -> environment variable that gates it.
 # The two aggregator keys (Anthropic direct, OpenRouter routed) plus a first-party
 # "home" block for every big-name lab that ships its own API — enabled when THAT
@@ -83,9 +87,10 @@ BEGIN_MARKER = "BEGIN auto-model-config: {slug}"
 END_MARKER = "END auto-model-config: {slug}"
 
 # Values that are obviously not real keys: the .env.example placeholders, empty
-# strings, and unresolved "$VAR" references. Matched case-insensitively on the
-# stripped value.
-_PLACEHOLDER_PREFIXES = ("your-", "your_", "changeme", "replace-me", "replace_me", "<")
+# strings, unresolved "$VAR" references, and a note after an empty `KEY=`, which
+# Compose and python-dotenv both read as the value. Matched case-insensitively on
+# the stripped value.
+_PLACEHOLDER_PREFIXES = ("your-", "your_", "changeme", "replace-me", "replace_me", "<", "#")
 
 
 def looks_like_real_key(value: str | None) -> bool:
@@ -101,40 +106,6 @@ def looks_like_real_key(value: str | None) -> bool:
     if any(lowered.startswith(prefix) for prefix in _PLACEHOLDER_PREFIXES):
         return False
     return True
-
-
-def parse_env_file(path: Path) -> dict[str, str]:
-    """Parse a dotenv file into a plain dict; missing/unreadable file -> {}.
-
-    Deliberately small (no python-dotenv dependency, mirroring the no-PyYAML rule
-    of sync-ollama-models.py): handles ``KEY=VALUE``, an optional ``export``
-    prefix, surrounding quotes, and ``#`` comment lines.
-    """
-    values: dict[str, str] = {}
-    try:
-        text = path.read_text()
-    except (OSError, UnicodeDecodeError):
-        return values
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("export "):
-            line = line[len("export ") :].lstrip()
-        if "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key = key.strip()
-        if not key:
-            continue
-        # Drop an inline comment on unquoted values, then strip matching quotes.
-        value = value.strip()
-        if value[:1] not in {'"', "'"} and "#" in value:
-            value = value.split("#", 1)[0].strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
-            value = value[1:-1]
-        values[key] = value
-    return values
 
 
 def key_present(env_var: str, env_file: dict[str, str]) -> bool:
@@ -269,7 +240,7 @@ def main() -> int:
     original = config_path.read_text()
     check_duplicate_top_level_keys(original, config_path)
 
-    env_file = parse_env_file(Path(args.env_file))
+    env_file = read_dotenv(Path(args.env_file))
     present = {slug for slug, env_var in PROVIDERS if key_present(env_var, env_file)}
     if args.verbose:
         detected = ", ".join(sorted(env_var for slug, env_var in PROVIDERS if slug in present)) or "none"

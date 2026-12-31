@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   DEFAULT_VOICE_SERVER_CONFIG,
@@ -199,6 +199,10 @@ describe("recording support and formats", () => {
 });
 
 describe("server-side transcription", () => {
+  afterEach(() => {
+    rs.unstubAllGlobals();
+  });
+
   function jsonResponse(body: unknown, status = 200): Response {
     return {
       ok: status < 400,
@@ -227,6 +231,23 @@ describe("server-side transcription", () => {
     });
     expect(seenUrl).toBe("/api/voice/transcribe");
     expect(seenMethod).toBe("POST");
+  });
+
+  it("sends the CSRF token, and leaves the multipart type to the browser", async () => {
+    const calls: RequestInit[] = [];
+    rs.stubGlobal("document", { cookie: "csrf_token=cookie-token" });
+    rs.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      calls.push(init);
+      return Response.json({ text: "ok" });
+    });
+    await transcribeRecording(new Blob(["audio"], { type: "audio/webm" }));
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.method).toBe("POST");
+    expect(calls[0]?.body).toBeInstanceOf(FormData);
+    const headers = new Headers(calls[0]?.headers);
+    expect(headers.get("X-CSRF-Token")).toBe("cookie-token");
+    // Set by hand it would lack the boundary, and the Gateway reads no file.
+    expect(headers.has("Content-Type")).toBe(false);
   });
 
   it("marks a 503 as unconfigured so the caller can try the next tier", async () => {
@@ -259,6 +280,20 @@ describe("server-side transcription", () => {
 });
 
 describe("voice capability report", () => {
+  it("reads the report without sending an expired session to the login page", async () => {
+    const location = { href: "https://deerflow.test/workspace", pathname: "/" };
+    rs.stubGlobal("window", { location });
+    rs.stubGlobal("fetch", async () => new Response("", { status: 401 }));
+    try {
+      expect(await fetchVoiceServerConfig()).toEqual(
+        DEFAULT_VOICE_SERVER_CONFIG,
+      );
+      expect(location.href).toBe("https://deerflow.test/workspace");
+    } finally {
+      rs.unstubAllGlobals();
+    }
+  });
+
   it("fails closed when the Gateway does not answer", async () => {
     const config = await fetchVoiceServerConfig((async () => {
       throw new Error("network down");

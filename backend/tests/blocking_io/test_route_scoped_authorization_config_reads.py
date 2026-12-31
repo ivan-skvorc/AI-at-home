@@ -1,7 +1,7 @@
 """Regression anchors: route-scoped authorization must read the config off the loop.
 
-The model, skill, suggestion, input-polish and sandbox gates re-read the hot-reloaded
-``authorization`` section through ``get_app_config()``, which stats and hashes
+The model, skill, suggestion, input-polish, agent-generation and sandbox gates re-read
+the hot-reloaded ``authorization`` section through ``get_app_config()``, which stats and hashes
 ``config.yaml`` and ``extensions_config.json`` on every call and reparses them
 after an edit. Async routes therefore call those synchronous helpers in a
 worker, as ``/api/models/resolve`` already did.
@@ -28,7 +28,7 @@ from fastapi import FastAPI, Request
 from langchain_core.messages import AIMessage
 
 from app.gateway import authz
-from app.gateway.routers import input_polish, models, skills, suggestions
+from app.gateway.routers import agent_generation, input_polish, models, skills, suggestions
 from deerflow.config.app_config import get_app_config, reset_app_config
 from deerflow.config.extensions_config import reset_extensions_config
 from deerflow.utils import oneshot_llm
@@ -44,6 +44,10 @@ models:
   - name: restricted
     use: langchain_openai:ChatOpenAI
     model: restricted
+agents_api:
+  enabled: true
+agent_generation:
+  enabled: true
 authorization:
   enabled: true
   fail_closed: true
@@ -105,6 +109,7 @@ async def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[
     application.include_router(skills.router)
     application.include_router(suggestions.router)
     application.include_router(input_polish.router)
+    application.include_router(agent_generation.router)
     try:
         yield application
     finally:
@@ -159,6 +164,16 @@ async def test_input_polish_reads_model_authorization_off_the_loop(
     assert response.status_code == 200
     assert response.json() == {"rewritten_text": "Polished draft", "changed": True}
     model.ainvoke.assert_awaited_once()
+
+
+async def test_agent_generation_reads_model_authorization_off_the_loop(client: httpx.AsyncClient) -> None:
+    # The denial comes before any source is read.
+    response = await client.post(
+        "/api/agent-generation/analyze",
+        json={"sources": [{"kind": "thread", "id": "thread-1"}], "model_name": "restricted"},
+    )
+
+    assert response.status_code == 403
 
 
 async def test_sandbox_gate_reads_authorization_off_the_loop(app: FastAPI) -> None:

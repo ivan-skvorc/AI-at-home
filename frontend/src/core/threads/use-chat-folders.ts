@@ -4,20 +4,28 @@
  * React state for the sidebar's chat folders (fork feature: a folder *tree* —
  * folders nest, see `chat-folders.ts` for the rules that keep it a forest).
  *
- * The server list is the source of truth (see `chat-folders-api.ts`); this hook
- * owns the optimistic edit, the write-back, and the per-browser expanded set.
- * Every mutation replaces the whole list — it is at most
- * {@link MAX_CHAT_FOLDERS} short records, so a diffing protocol would buy
- * nothing and cost a merge conflict.
+ * The server list is the source of truth (see `chat-folders-api.ts`), and the
+ * query cache holds that list and nothing else. An edit that is not saved yet
+ * is laid on top of it for the screen, so a save that fails leaves nothing
+ * behind to undo, and nothing unsaved for the next edit to build on.
+ *
+ * The Gateway replaces the whole list on a write (it is at most
+ * {@link MAX_CHAT_FOLDERS} short records), so a write that starts from an
+ * incomplete list deletes folders. Every edit is therefore a change applied to
+ * a list read just before the write, never a finished list from this browser.
  */
 
 import {
   type QueryClient,
   useMutation,
+  useMutationState,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+
+import { useI18n } from "@/core/i18n/hooks";
 
 import {
   addFolder,
@@ -25,6 +33,7 @@ import {
   deserializeExpandedFolderIds,
   folderSubtreeIds,
   moveFolder,
+  parentIdOfFolder,
   removeFolder,
   renameFolder,
   type ChatFolder,
@@ -43,19 +52,65 @@ export const CHAT_FOLDERS_MUTATION_SCOPE = "chat-folders";
 
 const EMPTY_FOLDERS: readonly ChatFolder[] = [];
 
-/**
- * The number of the latest folder edit, per query client, shared by every
- * mounted `useChatFolders`. A write's response is applied only while its edit
- * is still the latest one. The cache cannot answer that by identity: React
- * Query structurally shares `setQueryData`, so the cache holds a copy of the
- * list an edit wrote, never the array itself.
- */
-const latestFolderEdit = new WeakMap<QueryClient, number>();
+/** A change to the folder list, not the list it leads to. */
+type FolderEdit = {
+  /** Safe to run twice: the screen may show an edit the list already holds. */
+  apply: (folders: readonly ChatFolder[]) => readonly ChatFolder[];
+  /**
+   * Whether a list holds this edit. False after `apply` when the server's list
+   * no longer takes it, because another tab deleted the folder, for example.
+   */
+  holds: (folders: readonly ChatFolder[]) => boolean;
+  /** Runs once the server holds the edit. */
+  onSaved?: () => void;
+};
 
-function nextFolderEdit(queryClient: QueryClient): number {
-  const edit = (latestFolderEdit.get(queryClient) ?? 0) + 1;
-  latestFolderEdit.set(queryClient, edit);
-  return edit;
+const PENDING_EDITS = {
+  mutationKey: CHAT_FOLDERS_QUERY_KEY,
+  status: "pending",
+} as const;
+
+function applyEdits(
+  folders: readonly ChatFolder[],
+  edits: readonly FolderEdit[],
+): readonly ChatFolder[] {
+  return edits.reduce((list, edit) => edit.apply(list), folders);
+}
+
+/** The edits not saved yet, oldest first, from every `useChatFolders`. */
+function pendingEdits(queryClient: QueryClient): FolderEdit[] {
+  return queryClient
+    .getMutationCache()
+    .findAll(PENDING_EDITS)
+    .map((mutation) => mutation.state.variables as FolderEdit);
+}
+
+/**
+ * The list the server holds. Throws when it cannot be read: an empty list here
+ * would say "this user has no folders", and the next write would make it true.
+ */
+async function readStoredFolders(): Promise<ChatFolder[]> {
+  const stored = await fetchChatFolders();
+  if (!stored) {
+    throw new Error("The chat folders could not be read.");
+  }
+  return stored;
+}
+
+async function saveEdit(edit: FolderEdit): Promise<ChatFolder[]> {
+  const current = await readStoredFolders();
+  const next = edit.apply(current);
+  if (!edit.holds(next)) {
+    throw new Error("The chat folders changed, and the edit no longer fits.");
+  }
+  if (next === current) {
+    return current;
+  }
+  const stored = await saveChatFolders(next);
+  if (!stored) {
+    throw new Error("The chat folders could not be saved.");
+  }
+  return stored;
 }
 
 /** A random, collision-free folder id, with a fallback for insecure origins. */
@@ -83,74 +138,81 @@ function readExpandedFolderIds(): Set<string> {
 
 export function useChatFolders() {
   const queryClient = useQueryClient();
-  const { data } = useQuery({
+  const { t } = useI18n();
+  const copy = t.chats.folders;
+  const { data, refetch } = useQuery({
     queryKey: CHAT_FOLDERS_QUERY_KEY,
-    // `fetchChatFolders` answers `null` for "unknown" (gateway unreachable).
-    // Treat that as "no folders known yet" for rendering, but never write it
-    // back — the mutations below always start from the last good list.
-    queryFn: async () => (await fetchChatFolders()) ?? [],
+    // A read that fails leaves the last good list in the cache.
+    queryFn: readStoredFolders,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
-  const folders = data ?? EMPTY_FOLDERS;
-
-  // Every edit starts from the list in the query cache, not from `folders`:
-  // the render closure goes stale the moment one handler makes a second edit,
-  // so two folders created in one go used to compute the second from the old
-  // list and overwrite the first. The cache already holds the first one.
-  const readFolders = useCallback(
-    (): readonly ChatFolder[] =>
-      queryClient.getQueryData<readonly ChatFolder[]>(CHAT_FOLDERS_QUERY_KEY) ??
-      EMPTY_FOLDERS,
-    [queryClient],
+  const unsaved = useMutationState({
+    filters: PENDING_EDITS,
+    select: (mutation) => mutation.state.variables as FolderEdit,
+  });
+  const folders = useMemo(
+    () => (data ? applyEdits(data, unsaved) : EMPTY_FOLDERS),
+    [data, unsaved],
   );
 
+  // Every edit starts from the caches, not from `folders`: the render closure
+  // goes stale the moment one handler makes a second edit, so a subfolder made
+  // right after its parent would not find the parent. Answers `null`, and says
+  // so, while the list has never loaded: nothing can be checked against it.
+  const readFoldersForEdit = useCallback((): readonly ChatFolder[] | null => {
+    const stored = queryClient.getQueryData<readonly ChatFolder[]>(
+      CHAT_FOLDERS_QUERY_KEY,
+    );
+    if (!stored) {
+      toast.error(copy.notLoaded);
+      // Nothing else asks again once the first read has given up, and the
+      // message tells the user to retry.
+      void refetch();
+      return null;
+    }
+    return applyEdits(stored, pendingEdits(queryClient));
+  }, [copy.notLoaded, queryClient, refetch]);
+
   const { mutate: persist } = useMutation({
-    mutationFn: async ({
-      next,
-    }: {
-      next: readonly ChatFolder[];
-      edit: number;
-    }) => saveChatFolders(next),
-    // One write at a time, in order. Two whole-list PUTs racing could resolve
-    // out of order, and the older response would then overwrite the newer
-    // list in `onSuccess` below.
+    mutationKey: CHAT_FOLDERS_QUERY_KEY,
+    mutationFn: saveEdit,
+    // One edit at a time, in order, so each reads the list the one before it
+    // left. Two at once would read the same list, and the later write would
+    // delete what the earlier one added.
     scope: { id: CHAT_FOLDERS_MUTATION_SCOPE },
-    onSuccess(stored, { edit }) {
-      // The server's normalized value is authoritative, and it also repairs
-      // the cache when a list read landed on top of the optimistic edit. A
-      // failed write (`null`) leaves the optimistic list in place so the
-      // user's edit is not yanked back on a transient error. Applied only for
-      // the latest edit: after a newer one, the response describes an older
-      // list, and showing it would make the newer folder blink out until its
-      // own write lands.
-      if (stored && edit === latestFolderEdit.get(queryClient)) {
-        queryClient.setQueryData(CHAT_FOLDERS_QUERY_KEY, stored);
-      }
+    async onSuccess(stored, { onSaved }) {
+      // A list read already in flight may have left the server before this
+      // write; landing after it, it would take the new folder off the screen.
+      await queryClient.cancelQueries({ queryKey: CHAT_FOLDERS_QUERY_KEY });
+      queryClient.setQueryData(CHAT_FOLDERS_QUERY_KEY, stored);
+      onSaved?.();
+    },
+    onError() {
+      // The edit leaves the screen by itself, because it is no longer pending.
+      toast.error(copy.saveFailed);
+      // The cached list may be old: another tab may have changed it, or the
+      // write may have landed and only its answer was lost.
+      void queryClient.invalidateQueries({ queryKey: CHAT_FOLDERS_QUERY_KEY });
     },
   });
 
+  /** Save an edit; false when it changes nothing in `current`. */
   const commit = useCallback(
-    (current: readonly ChatFolder[], next: readonly ChatFolder[]) => {
-      if (next === current) {
-        return;
+    (current: readonly ChatFolder[], edit: FolderEdit): boolean => {
+      if (edit.apply(current) === current) {
+        return false;
       }
-      const edit = nextFolderEdit(queryClient);
-      // A list read already in flight answers with the list before this edit;
-      // landing after it, it would drop the new folder, and the next edit
-      // would then save the list without it. Cancelling reverts that read at
-      // once, so the optimistic write below is the last word.
-      void queryClient.cancelQueries({ queryKey: CHAT_FOLDERS_QUERY_KEY });
-      queryClient.setQueryData(CHAT_FOLDERS_QUERY_KEY, next);
-      persist({ next, edit });
+      persist(edit);
+      return true;
     },
-    [persist, queryClient],
+    [persist],
   );
 
   // Expanded/collapsed is per browser, not per account: hydrate after mount so
   // SSR and the first client render agree, then mirror every change back. The
-  // ref is the same fix as `readFolders`: a handler that creates a folder and
-  // then expands its target must see the first write.
+  // ref is the same fix as `readFoldersForEdit`: a handler that creates a
+  // folder and then expands its target must see the first write.
   const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -201,37 +263,53 @@ export function useChatFolders() {
    * entry per name: the new id, or `null` for a name the model refused (blank,
    * over the {@link MAX_CHAT_FOLDERS} cap, or nested too deep). A refusal does
    * not stop the names after it — a blank one in the middle still lets the
-   * rest through.
+   * rest through. While the list has never loaded, every entry is `null`.
+   *
+   * Anything that names a new folder, such as filing a chat into it, belongs in
+   * `onSaved`: when the save fails, the folder never existed.
    */
   const createFolders = useCallback(
     (
       names: readonly string[],
       parentId: string | null = null,
+      onSaved?: (ids: Array<string | null>) => void,
     ): Array<string | null> => {
-      const current = readFolders();
+      const current = readFoldersForEdit();
+      if (!current) {
+        return names.map(() => null);
+      }
       let next = current;
+      const created: ChatFolder[] = [];
       const ids = names.map((name) => {
-        const id = newFolderId();
-        const added = addFolder(next, { id, name, parentId });
+        const folder = { id: newFolderId(), name, parentId };
+        const added = addFolder(next, folder);
         if (added === next) {
           return null;
         }
         next = added;
-        return id;
+        created.push(folder);
+        return folder.id;
       });
-      if (next === current) {
+      const committed = commit(current, {
+        apply: (list) =>
+          created.reduce<readonly ChatFolder[]>(
+            (result, folder) => addFolder(result, folder),
+            list,
+          ),
+        holds: (list) =>
+          created.every(({ id }) => list.some((folder) => folder.id === id)),
+        onSaved: () => onSaved?.(ids),
+      });
+      if (!committed) {
         return ids;
       }
-      commit(current, next);
       // A brand-new folder opens, so the drop the user is about to make has a
       // visible target — and so does the folder it was created inside, or the
       // new subfolder would be created into a collapsed row and look like
       // nothing happened.
       const expanded = new Set(expandedRef.current);
-      for (const id of ids) {
-        if (id) {
-          expanded.add(id);
-        }
+      for (const { id } of created) {
+        expanded.add(id);
       }
       if (parentId) {
         expanded.add(parentId);
@@ -239,59 +317,85 @@ export function useChatFolders() {
       writeExpanded(expanded);
       return ids;
     },
-    [commit, readFolders, writeExpanded],
+    [commit, readFoldersForEdit, writeExpanded],
   );
 
   const createFolder = useCallback(
-    (name: string, parentId: string | null = null) =>
-      createFolders([name], parentId)[0] ?? null,
+    (
+      name: string,
+      parentId: string | null = null,
+      onSaved?: (folderId: string) => void,
+    ) =>
+      createFolders([name], parentId, ([id]) => {
+        if (id) {
+          onSaved?.(id);
+        }
+      })[0] ?? null,
     [createFolders],
   );
 
   const rename = useCallback(
     (folderId: string, name: string) => {
-      const current = readFolders();
-      commit(current, renameFolder(current, folderId, name));
+      const current = readFoldersForEdit();
+      if (current) {
+        commit(current, {
+          apply: (list) => renameFolder(list, folderId, name),
+          holds: (list) => list.some((folder) => folder.id === folderId),
+        });
+      }
     },
-    [commit, readFolders],
+    [commit, readFoldersForEdit],
   );
 
   /**
-   * Delete a folder and the folders inside it, answering with every id that
+   * Delete a folder and the folders inside it. `onSaved` gets every id that
    * went — the caller clears `deerflow_folder` on the conversations that named
    * any of them, so a chat two levels down comes back to the root list rather
-   * than pointing at a folder nobody can see.
+   * than pointing at a folder nobody can see. Only then: a folder whose
+   * deletion was not saved comes back, and its chats must still be in it.
    */
   const remove = useCallback(
-    (folderId: string) => {
-      const current = readFolders();
-      const removedIds = folderSubtreeIds(current, folderId);
-      commit(current, removeFolder(current, folderId));
-      return removedIds;
+    (folderId: string, onSaved?: (removedIds: string[]) => void) => {
+      const current = readFoldersForEdit();
+      if (current) {
+        const removedIds = folderSubtreeIds(current, folderId);
+        commit(current, {
+          apply: (list) => removeFolder(list, folderId),
+          holds: (list) => !list.some((folder) => folder.id === folderId),
+          onSaved: () => onSaved?.(removedIds),
+        });
+      }
     },
-    [commit, readFolders],
+    [commit, readFoldersForEdit],
   );
 
   const move = useCallback(
     (folderId: string, parentId: string | null) => {
-      const current = readFolders();
-      const next = moveFolder(current, folderId, parentId);
-      if (next === current) {
-        return false;
-      }
-      commit(current, next);
-      if (parentId) {
+      const current = readFoldersForEdit();
+      const moved =
+        current !== null &&
+        commit(current, {
+          apply: (list) => moveFolder(list, folderId, parentId),
+          holds: (list) =>
+            list.some(
+              (folder) =>
+                folder.id === folderId && parentIdOfFolder(folder) === parentId,
+            ),
+        });
+      if (moved && parentId) {
         // Same reason a new subfolder opens its parent: a folder dragged into a
         // collapsed row would simply vanish from the tree.
         writeExpanded(new Set(expandedRef.current).add(parentId));
       }
-      return true;
+      return moved;
     },
-    [commit, readFolders, writeExpanded],
+    [commit, readFoldersForEdit, writeExpanded],
   );
 
   return {
     folders,
+    /** False until a list has loaded; edits are refused with a message. */
+    foldersLoaded: data !== undefined,
     expandedFolderIds,
     createFolder,
     createFolders,

@@ -7,11 +7,11 @@ Run from repo root:
 from __future__ import annotations
 
 import detect_searxng
+import pytest
 from detect_searxng import (
     ENV_VAR,
     IN_NETWORK_URL,
     config_uses_searxng,
-    parse_env_file,
     resolve,
     translate_for_docker,
 )
@@ -86,26 +86,6 @@ class TestConfigUsesSearxng:
 
     def test_absent_provider(self):
         assert config_uses_searxng("tools: []\n") is False
-
-
-# ---------------------------------------------------------------------------
-# parse_env_file
-# ---------------------------------------------------------------------------
-
-
-class TestParseEnvFile:
-    def test_basic_quotes_export_and_comments(self, tmp_path):
-        env_file = tmp_path / ".env"
-        env_file.write_text("# comment\nPLAIN=value\nQUOTED=\"http://localhost:9999\"\nexport EXPORTED='single'\nnot a kv line\n")
-        parsed = parse_env_file(env_file)
-        assert parsed == {
-            "PLAIN": "value",
-            "QUOTED": "http://localhost:9999",
-            "EXPORTED": "single",
-        }
-
-    def test_missing_file(self, tmp_path):
-        assert parse_env_file(tmp_path / "nope.env") == {}
 
 
 # ---------------------------------------------------------------------------
@@ -328,11 +308,12 @@ class TestMainOutput:
         assert rc == 0
         assert captured.out.strip() == "skip"
 
-    def test_env_file_feeds_explicit_override(self, tmp_path, capsys, monkeypatch):
+    @pytest.mark.parametrize("line", ["{key}=http://my-searxng:8080", "{key}=http://my-searxng:8080 # the NAS", "export\t{key}='http://my-searxng:8080'"])
+    def test_env_file_feeds_explicit_override(self, tmp_path, capsys, monkeypatch, line):
         config = tmp_path / "config.yaml"
         config.write_text(SEARXNG_CONFIG)
         env_file = tmp_path / ".env"
-        env_file.write_text(f"{ENV_VAR}=http://my-searxng:8080\n")
+        env_file.write_text(line.format(key=ENV_VAR) + "\n")
         monkeypatch.delenv(ENV_VAR, raising=False)
         # Keep the test hermetic: no real network probing or docker calls.
         monkeypatch.setattr(detect_searxng, "probe_searxng", make_probe(set()))

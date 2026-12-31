@@ -241,10 +241,12 @@ async def convert_file_to_markdown(file_path: Path, output_path: Path | None = N
 
     Args:
         file_path: Path to the file to convert.
-        output_path: Optional destination for the generated ``.md`` file.
-            When omitted, writes to ``file_path`` with a ``.md`` suffix.
-            Callers that track per-request filename uniqueness should pass a
+        output_path: Optional destination for the generated ``.md`` file, and
+            then the only file written: the caller owns its cleanup. Callers
+            that track per-request filename uniqueness should pass a
             pre-claimed path so companion markdown cannot clobber other uploads.
+            When omitted, writes ``<stem>.md`` and ``<name>.<ext>.md`` beside
+            ``file_path``, replacing files with those names.
 
     Returns:
         Path to the generated .md file, or None if conversion failed.
@@ -286,10 +288,15 @@ async def convert_file_to_markdown_reported(file_path: Path, output_path: Path |
         text = await await_drained(asyncio.to_thread(convert_source))
 
         md_path = output_path if output_path is not None else file_path.with_suffix(".md")
-        # Belt-and-suspenders: also write <original_filename_with_extension>.md
-        # so agents that hallucinate either naming convention find the file.
-        dual_path = file_path.with_name(file_path.name + ".md")
-        written = [md_path] if dual_path == md_path else [md_path, dual_path]
+        written = [md_path]
+        if output_path is None:
+            # Belt-and-suspenders: also write <original_filename_with_extension>.md
+            # so agents that hallucinate either naming convention find the file.
+            # A caller that names the output cleans up that file only, so a
+            # second one would outlive it.
+            dual_path = file_path.with_name(file_path.name + ".md")
+            if dual_path != md_path:
+                written.append(dual_path)
         # Drain the write-back across caller cancellation: run_file_io awaits
         # run_in_executor, so a plain await would unwind while the worker is
         # still writing and leave the partial output behind for the caller's

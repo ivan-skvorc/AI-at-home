@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-31, level 3, "quality review of the whole repo"
+Synced by change cycle: 2026-12-31, level 2, "fix the logged bugs and switching a chat between providers"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -190,7 +190,7 @@ flowchart LR
 | `backend/app/gateway/*mcp*.py` | MCP servers |
 | `backend/app/gateway/mention_edits.py` | Gaslight mode, Mentions and conversation references, Background workers |
 | `backend/app/gateway/model_discovery.py` | Model providers, Subscription models |
-| `backend/app/gateway/oneshot_requests.py` | Conversation titles, Clean-up mode |
+| `backend/app/gateway/oneshot_requests.py` | Conversation titles, Clean-up mode, Generate an agent from history |
 | `backend/app/gateway/pricing.py` | Live cost overview, Spend caps and run limits, Spend page, Token usage page |
 | `backend/app/gateway/project_rules.py` | Projects |
 | `backend/app/gateway/run_*.py` | Chat with the agent, Concurrent chats |
@@ -401,6 +401,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/models/factory.py` | Model providers, Model fallback chains, Auto-populated Ollama models, Subscription models |
 | `backend/packages/harness/deerflow/models/fallback.py` | Model fallback chains |
 | `backend/packages/harness/deerflow/models/fallbacks.py` | Model fallback chains |
+| `backend/packages/harness/deerflow/models/foreign_content.py` | Model providers, Model fallback chains |
 | `backend/packages/harness/deerflow/models/openai_codex_provider.py` | Subscription models |
 | `backend/packages/harness/deerflow/models/selection.py` | Per-conversation model and mode |
 | `backend/packages/harness/deerflow/models/patched_grok.py` | Model providers, Subscription models |
@@ -830,7 +831,7 @@ flowchart LR
 | `scripts/nginx*.sh` | Run the stack |
 | `scripts/wait-for-port.sh` | Run the stack |
 | `scripts/run-with-git-bash.cmd` | Run the stack |
-| `scripts/dotenv_exports.py` | Run the stack |
+| `scripts/dotenv_exports.py` | Run the stack, Passwordless on your own network, Web search, Local image and video generation, API-key model auto-config, Exposure check and doctor |
 | `scripts/pnpm.py` | Run the stack |
 | `scripts/detect_searxng.py` | Web search |
 | `scripts/searxng.sh` | Web search, Self-updating browser and search |

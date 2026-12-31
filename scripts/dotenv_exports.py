@@ -25,12 +25,16 @@ skipped with a warning on stderr naming only the line or key, never a value.
 An unreadable or non-UTF-8 file exits 1 before anything is printed.
 
 Intentionally implemented with the standard library only: `serve.sh` runs this
-with the host Python before `uv sync` has populated the venv.
+with the host Python before `uv sync` has populated the venv. The other scripts
+that look a key up in `.env` import `read_dotenv` or `parse_dotenv` from here,
+so a comment or a quote means the same in each of them.
 """
 
 from __future__ import annotations
 
 import codecs
+import contextlib
+import io
 import os
 import re
 import shlex
@@ -143,6 +147,41 @@ def parse_dotenv(text: str, environment: Mapping[str, str]) -> list[tuple[str, s
         scope[key] = value
         assignments.append((key, value))
     return assignments
+
+
+def read_dotenv_text(path: Path) -> str:
+    """Return the text of a `.env` for a script that must not fail over the file.
+
+    A missing or unreadable file is empty, and a byte that is not UTF-8 spoils
+    only the value that holds it.
+    """
+    try:
+        return path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return ""
+
+
+def read_dotenv(path: Path) -> dict[str, str]:
+    """Return the last value of each key; see `read_dotenv_text` for a bad file."""
+    return dict(parse_dotenv(read_dotenv_text(path), os.environ))
+
+
+def read_last_line(text: str, key: str, environment: Mapping[str, str]) -> str | None:
+    """Return what the last `key=` line says when it is read alone, or None without one.
+
+    For a security setting, which must not get lost without a notice. In the
+    whole text, a quote opened further up makes the line part of another value,
+    and text behind the closing quote makes `parse_dotenv` skip it. A line that
+    does not parse alone either is returned as written.
+    """
+    assigns = re.compile(rf"\s*(?:export\s+)?{re.escape(key)}\s*=")
+    lines = [line for line in text.splitlines() if assigns.match(line)]
+    if not lines:
+        return None
+    # Reading the whole text already warned, with the right line number.
+    with contextlib.redirect_stderr(io.StringIO()):
+        values = dict(parse_dotenv(lines[-1], environment))
+    return values.get(key, lines[-1].partition("=")[2].strip())
 
 
 def main(argv: list[str] | None = None) -> int:

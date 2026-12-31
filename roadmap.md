@@ -421,6 +421,11 @@ webhook.
 **Depends on** — nothing shipped. The payload is untrusted text, so item 36's approval should
 be on first.
 
+**Where it stands (2026-12-31)** — A finished run you start yourself now reaches the phone
+(FORK.md §16), but a scheduled run does not: it reports only to a linked messaging app that
+takes proactive messages. The notification in *Done when* needs a push for scheduled runs or
+such an app.
+
 **Scope**
 
 - One trigger address per scheduled task, with its own secret, dispatched through the same

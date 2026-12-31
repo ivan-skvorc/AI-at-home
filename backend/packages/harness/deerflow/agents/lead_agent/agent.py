@@ -445,7 +445,7 @@ Update the list at meaningful milestones and group related changes in one call.
 # MemoryMiddleware queues conversation for memory update (after TitleMiddleware)
 # ViewImageMiddleware should be before ClarificationMiddleware to inject image details before LLM
 # ToolErrorHandlingMiddleware should be before ClarificationMiddleware to convert tool exceptions to ToolMessages
-# ModelContentCompatibilityMiddleware sanitizes model-incompatible URL content blocks in the request view; register near the end so it sees the near-final message list
+# ModelContentCompatibilityMiddleware rewrites content blocks the called model cannot take (URL files, another provider's private blocks) in the request view; register near the end so it sees the near-final message list
 # ClarificationMiddleware should be last to intercept clarification requests after model calls
 def build_middlewares(
     config: RunnableConfig,

@@ -14,11 +14,11 @@
 # `deer-flow-comfyui`. It is intentionally NOT part of the main stack's project:
 # `deploy.sh` runs `up --remove-orphans`, which deletes containers the compose
 # files it was given do not mention — that would take the GPU service down as a
-# side effect of an unrelated restart. In the Docker paths the container is
-# attached to the stack network afterwards, so the gateway resolves it by
-# container name at http://deer-flow-comfyui:8188.
+# side effect of an unrelated restart. The container is attached to the network
+# of a Docker stack instead, so that gateway resolves it by container name at
+# http://deer-flow-comfyui:8188.
 #
-# The Gateway reaches it at http://localhost:8188 by default; set
+# A Gateway from `make dev` reaches it at http://localhost:8188 by default; set
 # DEER_FLOW_COMFYUI_BASE_URL (or media.comfyui.base_url in config.yaml) to
 # point at an instance you already run. `scripts/detect_comfyui.py` prefers an
 # existing instance precisely so two ComfyUIs never fight over one card, and

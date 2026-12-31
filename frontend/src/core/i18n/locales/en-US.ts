@@ -2413,6 +2413,9 @@ export const enUS: Translations = {
       depthLimitReached: (max) =>
         `Folders can be nested ${max} levels deep at most.`,
       moveFailed: "Failed to move the chat",
+      notLoaded:
+        "Your folders have not loaded yet, so nothing was changed. Try again in a moment.",
+      saveFailed: "The folder change could not be saved, so it was undone.",
     },
     selection: {
       select: "Select",
@@ -4069,6 +4072,8 @@ export const enUS: Translations = {
         testSent: "Test push sent to {count} device(s).",
         testFailed:
           "The test push could not be delivered. Check that this device is still subscribed.",
+        disableFailed:
+          "Background notifications are still on, because the server did not remove this device. Try again.",
         registered:
           "{count} device(s) registered for background notifications.",
         insecureContext:

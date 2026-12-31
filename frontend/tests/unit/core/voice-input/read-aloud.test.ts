@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@rstest/core";
+import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   speakText,
@@ -36,6 +36,25 @@ describe("toSpeakableText", () => {
 });
 
 describe("speakText", () => {
+  afterEach(() => {
+    rs.unstubAllGlobals();
+  });
+
+  it("sends the CSRF token the Gateway checks on a POST", async () => {
+    const calls: RequestInit[] = [];
+    rs.stubGlobal("document", { cookie: "csrf_token=cookie-token" });
+    rs.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      calls.push(init);
+      return new Response("mp3");
+    });
+    await speakText("Hello");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.method).toBe("POST");
+    const headers = new Headers(calls[0]?.headers);
+    expect(headers.get("X-CSRF-Token")).toBe("cookie-token");
+    expect(headers.get("Content-Type")).toBe("application/json");
+  });
+
   it("posts the text and fails loudly on a refusal", async () => {
     const calls: [string, RequestInit][] = [];
     const audio = new Blob(["mp3"], { type: "audio/mpeg" });

@@ -22,6 +22,11 @@ auxiliary counters (memory extraction / follow-up suggestions, via
 ``aux_usage_store``). All go through :mod:`deerflow.pricing`, so there is no
 second cost formula to drift.
 
+**A run counts at the price it recorded** (``runs.pricing_snapshot``), so
+editing or removing a model in ``config.yaml`` cannot change what a window has
+already cost. A model the run recorded no price for takes the live price. Batch
+items and auxiliary calls store no price, so they always take the live one.
+
 **Unpriced models contribute zero**, which is deliberate and load-bearing: a
 fully local Ollama run costs nothing, so a spend cap must never block it.
 
@@ -29,7 +34,8 @@ fully local Ollama run costs nothing, so a spend cap must never block it.
 currency nothing is priced in cannot mean anything, so rather than silently
 enforcing a cap against a permanent 0 (which would never trigger) or against
 nothing (which would block everything), the feature reports itself off with a
-reason. ``make doctor`` surfaces that reason.
+reason. ``make doctor`` surfaces that reason. Prices recorded on earlier runs do
+not turn it back on, because the new run itself has no price to count.
 """
 
 from __future__ import annotations
@@ -173,6 +179,7 @@ def _aux_spend_rows(thread_ids: list[str] | None, since: float) -> list[tuple[st
 
 
 def _price_aux_rows(rows: list[tuple[str, dict[str, int]]], pricing: dict[str, ModelPricing]) -> float:
+    """Spend at today's prices: an auxiliary call records tokens, not a price."""
     total = 0.0
     for model, totals in rows:
         price = lookup_pricing(pricing, model)
@@ -233,6 +240,7 @@ async def resolve_spend_budget_status(
                     RunRow.total_input_tokens,
                     RunRow.total_output_tokens,
                     RunRow.token_usage_by_model,
+                    RunRow.pricing_snapshot,
                 ).where(*run_where)
             )
         ).all()
@@ -240,9 +248,26 @@ async def resolve_spend_budget_status(
         if user_id:
             thread_ids = list((await session.execute(select(ThreadMetaRow.thread_id).where(ThreadMetaRow.user_id == user_id))).scalars().all())
 
+    # Priced once per run and then summed per window: each run rebuilds its own
+    # price map, and this runs at every run start.
+    run_spend: list[tuple[datetime, float]] = []
+    for created_at, model_name, input_tokens, output_tokens, usage_map, snapshot in rows:
+        created = _as_utc(created_at)
+        cost = run_cost(
+            pricing,
+            model_name=model_name,
+            total_input_tokens=input_tokens,
+            total_output_tokens=output_tokens,
+            token_usage_by_model=usage_map,
+            pricing_snapshot=snapshot,
+        )
+        if created is not None and cost is not None:
+            run_spend.append((created, cost))
+
     # Batch items are not runs, so the query above misses them. Each entry is one
     # model's tokens of one item attempt, dated when that attempt's usage was
-    # written: a batch can outlive the window its run started in.
+    # written: a batch can outlive the window its run started in. Items record no
+    # price, so today's applies.
     batch_spend: list[tuple[datetime, float]] = []
     for item in await SubagentBatchRepository(session_factory).list_item_token_usage(user_id=user_id or None, updated_since=earliest):
         price = lookup_pricing(pricing, item["model_name"])
@@ -260,20 +285,7 @@ async def resolve_spend_budget_status(
     statuses: list[SpendLimitStatus] = []
     for limit in limits:
         start = window_starts[limit.period]
-        spent = aux_by_start.get(start, 0.0) + sum(cost for at, cost in batch_spend if at >= start)
-        for created_at, model_name, input_tokens, output_tokens, usage_map in rows:
-            created = _as_utc(created_at)
-            if created is None or created < start:
-                continue
-            cost = run_cost(
-                pricing,
-                model_name=model_name,
-                total_input_tokens=input_tokens,
-                total_output_tokens=output_tokens,
-                token_usage_by_model=usage_map,
-            )
-            if cost is not None:
-                spent += cost
+        spent = aux_by_start.get(start, 0.0) + sum(cost for at, cost in (*run_spend, *batch_spend) if at >= start)
         statuses.append(SpendLimitStatus(limit.period, limit.amount, round(spent, 6)))
 
     return SpendBudgetStatus(

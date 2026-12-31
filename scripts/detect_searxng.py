@@ -44,7 +44,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 import urllib.error
@@ -52,6 +51,10 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
+
+# Loaded by path, the script's own directory is not on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dotenv_exports import read_dotenv  # noqa: E402 - path bootstrap above
 
 ENV_VAR = "DEER_FLOW_SEARXNG_BASE_URL"
 IN_NETWORK_URL = "http://searxng:8080"
@@ -133,30 +136,6 @@ def config_uses_searxng(config_text: str) -> bool:
     backend = _scalar(block, "backend") or DISPATCHER_DEFAULT_BACKEND
     fallback = _scalar(block, "fallback")
     return DISPATCHER_DEFAULT_BACKEND in (backend, fallback)
-
-
-def parse_env_file(path: Path) -> dict[str, str]:
-    """Minimal KEY=VALUE parser for .env files (comments, `export `, quotes)."""
-    values: dict[str, str] = {}
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return values
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        if line.startswith("export "):
-            line = line[len("export ") :].lstrip()
-        key, _, value = line.partition("=")
-        key = key.strip()
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
-            continue
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
-            value = value[1:-1]
-        values[key] = value
-    return values
 
 
 # Probes target loopback / docker-bridge addresses; a configured HTTP(S)
@@ -316,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
 
     env: dict[str, str] = {}
     if args.env_file is not None:
-        env.update(parse_env_file(args.env_file))
+        env.update(read_dotenv(args.env_file))
     if os.environ.get(ENV_VAR, "").strip():
         env[ENV_VAR] = os.environ[ENV_VAR]
 

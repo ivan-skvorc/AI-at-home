@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from langchain_core.messages import AIMessage
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage
 
 from deerflow.agents.middlewares.spend_budget_middleware import (
     SPEND_BUDGET_BASELINE_KEY,
@@ -18,6 +19,8 @@ from deerflow.agents.middlewares.spend_budget_middleware import (
     price_usage_by_model,
 )
 from deerflow.config.spend_budget_config import SpendBudgetConfig
+from deerflow.models.claude_provider import ClaudeChatModel
+from deerflow.models.openai_response import GuardedChatOpenAI
 from deerflow.pricing import build_pricing_map
 
 # $10/M in, $50/M out on `premium-1`; `cheap-1` at a tenth; `qwen3:8b` unpriced.
@@ -102,6 +105,37 @@ class TestHardStop:
         runtime = _journal_runtime({"premium-1": {"input_tokens": 2_000_000, "output_tokens": 0, "total_tokens": 2_000_000}}, _baseline(0.0))
         result = mw._apply({"messages": [message]}, runtime)
         assert result["messages"][0].response_metadata["finish_reason"] == "stop"
+
+    @pytest.mark.parametrize("provider", ["anthropic", "responses"])
+    def test_a_stopped_message_with_content_blocks_leaves_the_next_turn_well_formed(self, provider):
+        """The stopped message is stored and sent again, so its unpaired call must be gone from the content too."""
+        if provider == "anthropic":
+            content = [
+                {"type": "thinking", "thinking": "List them first.", "signature": "c2ln"},
+                {"type": "text", "text": "Listing files."},
+                {"type": "tool_use", "id": "call_ls", "name": "bash", "input": {"command": "ls"}},
+            ]
+        else:
+            content = [
+                {"type": "reasoning", "id": "rs_1", "summary": []},
+                {"type": "text", "text": "Listing files.", "annotations": [], "id": "msg_1"},
+                {"type": "function_call", "id": "fc_1", "call_id": "call_ls", "name": "bash", "arguments": '{"command": "ls"}'},
+            ]
+        message = _ai(content, tool_calls=[{"name": "bash", "args": {"command": "ls"}, "id": "call_ls"}])
+        runtime = _journal_runtime({"premium-1": {"input_tokens": 2_000_000, "output_tokens": 0, "total_tokens": 2_000_000}}, _baseline(0.0))
+
+        (stopped,) = _mw()._apply({"messages": [message]}, runtime)["messages"]
+
+        # Everything but the call stays, in order, and the notice closes the reply.
+        assert stopped.content[:-1] == content[:-1]
+        assert "SPEND BUDGET EXCEEDED" in stopped.content[-1]["text"]
+        history = [HumanMessage("list files"), stopped, HumanMessage("continue")]
+        if provider == "anthropic":
+            payload = ClaudeChatModel(model="claude-sonnet-4-5", anthropic_api_key="sk-ant-offline")._get_request_payload(history)
+            assert [block["type"] for block in payload["messages"][1]["content"]] == ["thinking", "text", "text"]
+        else:
+            payload = GuardedChatOpenAI(model="gpt-4.1", api_key="sk-offline", use_responses_api=True)._get_request_payload(history)
+            assert [item["type"] for item in payload["input"]] == ["message", "reasoning", "message", "message", "message"]
 
 
 class TestWarning:

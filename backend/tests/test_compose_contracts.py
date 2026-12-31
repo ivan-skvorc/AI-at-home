@@ -137,8 +137,8 @@ def test_gateway_trusts_the_bundled_nginx_service_by_default(variant: str):
     assert set(services["nginx"]["networks"]) & set(services["gateway"]["networks"])
 
 
-def _render(tmp_path: Path, variant: str, env_file: str | None, *, overlay: str | None = None) -> dict:
-    """Render the compose file the way deploy.sh calls it (``--env-file ../.env``)."""
+def _render(tmp_path: Path, variant: str, env_file: str | None, *, overlay: str | None = None, by_hand: bool = False, shell: dict[str, str] | None = None) -> dict:
+    """Render the compose file the way deploy.sh calls it (``--env-file ../.env``), or ``by_hand`` without that option."""
     docker_dir = tmp_path / "docker"
     shutil.copytree(REPO_ROOT / "docker", docker_dir)
     (tmp_path / "frontend").mkdir(exist_ok=True)
@@ -151,11 +151,13 @@ def _render(tmp_path: Path, variant: str, env_file: str | None, *, overlay: str 
         DEER_FLOW_EXTENSIONS_CONFIG_PATH=str(tmp_path / "extensions_config.json"),
         BETTER_AUTH_SECRET="test-secret",
         DEER_FLOW_INTERNAL_AUTH_TOKEN="test-token",
+        **(shell or {}),
     )
     command = [DOCKER, "compose"]
     if env_file is not None:
         (tmp_path / ".env").write_text(env_file, encoding="utf-8")
-        command += ["--env-file", str(tmp_path / ".env")]
+        if not by_hand:
+            command += ["--env-file", str(tmp_path / ".env")]
     command += ["-p", "deer-flow-compose-test", "-f", str(docker_dir / COMPOSE_PATHS[variant].name)]
     if overlay is not None:
         command += ["-f", str(docker_dir / overlay)]
@@ -187,6 +189,29 @@ def test_nightly_overlay_selects_published_amd64_images(tmp_path, tag):
 )
 def test_real_compose_renders_the_default_and_keeps_an_operator_override(tmp_path, variant: str, env_file: str | None, expected: str):
     assert _render(tmp_path, variant, env_file)["gateway"]["environment"]["AUTH_TRUSTED_PROXIES"] == expected
+
+
+@requires_docker_compose
+@pytest.mark.parametrize("variant", sorted(COMPOSE_PATHS))
+@pytest.mark.parametrize("by_hand", [False, True], ids=["env-file-option", "by-hand"])
+@pytest.mark.parametrize(
+    ("env_file", "shell_value", "expected"),
+    [
+        (None, None, None),
+        ("DEER_FLOW_COMFYUI_BASE_URL=http://gpu-box:8188 # the NAS\n", None, "http://gpu-box:8188"),
+        ("DEER_FLOW_COMFYUI_BASE_URL=http://localhost:8188\n", "http://deer-flow-comfyui:8188", "http://deer-flow-comfyui:8188"),
+    ],
+    ids=["unset", "dotenv", "launcher-wins"],
+)
+def test_gateway_receives_the_comfyui_address(tmp_path, variant: str, by_hand: bool, env_file: str | None, shell_value: str | None, expected: str | None):
+    """An empty entry would win over the ``.env`` that ``env_file`` loads, so without a value there is no entry."""
+    shell = {"DEER_FLOW_COMFYUI_BASE_URL": shell_value} if shell_value else None
+    environment = _render(tmp_path, variant, env_file, by_hand=by_hand, shell=shell)["gateway"]["environment"]
+
+    assert environment.get("DEER_FLOW_COMFYUI_BASE_URL") == expected
+    # httpx would hand a request for the container's name to a configured proxy.
+    for name in ("NO_PROXY", "no_proxy"):
+        assert "deer-flow-comfyui" in environment[name].split(",")
 
 
 @requires_docker_compose

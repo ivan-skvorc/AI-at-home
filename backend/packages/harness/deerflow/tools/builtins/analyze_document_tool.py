@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -35,9 +37,11 @@ from deerflow.documents.formats import CONTAINER_SUFFIXES, UnreadableDocument, r
 from deerflow.documents.ocr import ocr_pdf_to_markdown
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.tools.types import Runtime
+from deerflow.uploads.companions import register_companion, resolve_companion
+from deerflow.uploads.manager import copy_upload_file_no_replace, publish_upload_copy, upload_copy_lock
 from deerflow.utils.context_budget import resolve_context_budget
 from deerflow.utils.file_conversion import CONVERTIBLE_EXTENSIONS, convert_file_to_markdown
-from deerflow.utils.file_io import await_drained
+from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.thread_id import runtime_thread_id
 
 logger = logging.getLogger(__name__)
@@ -73,12 +77,40 @@ def _filename_from(path: str) -> str | None:
     return name
 
 
-def _companion_markdown(source: Path) -> Path | None:
-    """Return the converted Markdown companion for *source*, if one exists."""
-    for candidate in (source.with_name(source.name + ".md"), source.with_suffix(".md")):
-        if candidate.is_file():
-            return candidate
-    return None
+def _file_version(path: Path) -> tuple[int, ...]:
+    """What tells one version of a file from the next; any write changes it."""
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _convert_upload(source: Path) -> str | None:
+    """Worker-thread: convert *source*, keep the Markdown beside it, return the text.
+
+    A file that already has the companion's name can be the user's own. So the
+    conversion is written to a private directory first and published from there
+    without replacing anything; the record then names the file it became.
+    """
+    converted_version = _file_version(source)
+    with tempfile.TemporaryDirectory(prefix="deerflow-analyze-") as private_dir:
+        output = Path(private_dir) / source.with_suffix(".md").name
+        if asyncio.run(convert_file_to_markdown(source, output_path=output)) is None:
+            return None
+        try:
+            with upload_copy_lock(source.parent):
+                # A conversion can take minutes. The record holds the file as it is
+                # now, so a document replaced in the meantime would keep the old
+                # text. A second question asked at the same time keeps nothing
+                # either, or each one would leave its own copy.
+                if _file_version(source) == converted_version and resolve_companion(source) is None:
+                    companion = publish_upload_copy(source.parent, output.name, output, claim_seed=output.name, seen_names=set())
+                    register_companion(source, companion)
+                    # The second name convert_file_to_markdown gives a conversion,
+                    # left out when it is taken or too long.
+                    with suppress(FileExistsError, ValueError):
+                        copy_upload_file_no_replace(source.parent, f"{source.name}.md", output)
+        except (OSError, ValueError):
+            logger.warning("Could not keep the conversion of %s; the next question converts it again", source.name, exc_info=True)
+        return output.read_text(encoding="utf-8")
 
 
 def _model_for(name: str | None, app_config: Any):
@@ -200,7 +232,10 @@ async def _analyze_document_impl(
 
 async def _load_text(source: Path, settings: Any) -> tuple[str, str]:
     """Return the document's Markdown and a short description of where it came from."""
-    companion = _companion_markdown(source)
+    # The ownership record, never a file name: report.md beside report.pdf can
+    # be the user's own. An upload converted before the record existed has none
+    # and is converted once more.
+    companion = await run_file_io(resolve_companion, source)
     if companion is not None:
         return companion.read_text(encoding="utf-8", errors="replace"), "converted Markdown"
 
@@ -211,10 +246,8 @@ async def _load_text(source: Path, settings: Any) -> tuple[str, str]:
         return await await_drained(asyncio.to_thread(read_container_text, source))
 
     if source.suffix.lower() in CONVERTIBLE_EXTENSIONS:
-        converted = await convert_file_to_markdown(source)
-        if converted is not None and converted.is_file():
-            return converted.read_text(encoding="utf-8", errors="replace"), "converted Markdown"
-        return "", "conversion failed"
+        converted = await await_drained(asyncio.to_thread(_convert_upload, source))
+        return (converted, "converted Markdown") if converted is not None else ("", "conversion failed")
 
     try:
         return source.read_text(encoding="utf-8", errors="replace"), "plain text"

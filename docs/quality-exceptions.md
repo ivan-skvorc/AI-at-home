@@ -73,13 +73,6 @@ Why kept: Different shape from the folded helper. Several validate the dialect o
 Fix when: `grep -rn 'def _dialect(session' backend/packages/harness/deerflow/persistence --include='*.py'` finds a third validator, or the owner approves one rule for unsupported dialects. Then fold the sites onto dialect_insert.
 Added: 2026-11-21, [#171](https://github.com/ivan-skvorc/AI-at-home/pull/171)
 
-### Web Push calls skip the CSRF header and ignore a failed unsubscribe
-Where: frontend/src/core/notification/push.ts:170,192,206
-What: subscribeToPush, unsubscribeFromPush and sendTestPush send POST with the global fetch, not core/api/fetcher, so no X-CSRF-Token header is sent. When auth is enabled, the Gateway's CSRFMiddleware (should_check_csrf; /api/push/* is not exempt) answers 403. unsubscribeFromPush also ignores res.ok and unsubscribes in the browser anyway, so the server keeps a dead endpoint. Verified: push.ts has no imports.
-Why kept: Fixing it changes behavior: push subscription starts working with auth on, and unsubscribe must handle the failure. That is a bug fix that needs its own PR and tests (push.test.ts), not a quality refactor.
-Fix when: A bug-fix PR switches push.ts to core/api/fetcher fetch (or adds the CSRF header) and checks the unsubscribe response, with a push.test.ts case asserting the X-CSRF-Token header on POST.
-Added: 2026-11-21, [#171](https://github.com/ivan-skvorc/AI-at-home/pull/171)
-
 ### useAgentsApiEnabled still sends its own /api/features request
 Where: frontend/src/core/agents/hooks.ts:21-27 (queryKey ["features","agents_api"]), frontend/src/core/agents/api.ts:3
 What: The feature hooks share the ["features"] query (core/features/query.ts). useAgentsApiEnabled still queries through fetchAgentsApiEnabled under its own key, and the merged useVoiceInputCapability (core/voice-input/capability.ts:12, keyed by viewer) sends a third request when the microphone asks for it.
@@ -220,20 +213,6 @@ Why kept: needs owner decision: removing one takes a choice out of the setup men
 Fix when: The owner picks one entry. If upstream's goes, the three tests above move to the flash block in ZAI_HOME_BUNDLE_MODELS.
 Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
 
-### A failed chat-folder read can overwrite the stored folders, and a failed save is silent
-Where: frontend/src/core/threads/use-chat-folders.ts (queryFn, readFolders, persist), frontend/src/core/threads/chat-folders-api.ts (fetchChatFolders, saveChatFolders)
-What: fetchChatFolders returns null when the Gateway does not answer. The query turns that null into an empty list, which replaces the last good list in the cache. Every folder edit starts from that cached list and saves the whole list, and the Gateway replaces what it stored. One failed refetch followed by "new folder" therefore saves a list holding only the new folder. Verified with a probe test: folders A and B loaded, a refetch failed, creating C sent only C. A failed save also shows nothing: onSuccess ignores the null, and the unsaved folder stays on screen until a reload.
-Why kept: needs owner decision: this is a data-loss bug, and the fix changes behavior (edits are refused while the list has never loaded, and a failed save shows a toast). It needs its own bug-fix PR.
-Fix when: A bug-fix PR makes the queryFn throw on null so React Query keeps the last good list, refuses edits before the first successful load, and reports a failed save, with a failed-refetch-then-create case in the chat folders suite.
-Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
-
-### Dictation and read-aloud requests skip the CSRF header
-Where: frontend/src/core/voice-input/server-transcription.ts (fetchVoiceServerConfig, transcribeRecording), frontend/src/core/voice-input/read-aloud.ts (speakText)
-What: Both POSTs (/api/voice/transcribe and /api/voice/speak) default to the browser's global fetch, not core/api/fetcher, so no X-CSRF-Token header is sent. Verified with a probe test. When auth is enabled, the Gateway's should_check_csrf does not exempt these paths, so it should answer 403 (read from the code, not run against a Gateway). The upstream client in the same folder, voice-input/api.ts, uses the shared fetcher and is correct.
-Why kept: Fixing it changes behavior: dictation through the own server and read-aloud start working with auth on, and a 401 redirects to the login page. That is a bug fix that needs its own PR and tests. It is the same defect as "Web Push calls skip the CSRF header", so one PR can fix both.
-Fix when: A bug-fix PR defaults fetchImpl to the fetch of core/api/fetcher in both files and asserts the X-CSRF-Token header on both POSTs in tests/unit/core/voice-input.
-Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
-
 ### Dead upstream landing components, their two npm packages and one voice helper
 Where: frontend/src/components/ui/{galaxy.jsx,galaxy.css,magic-bento.tsx,magic-bento.css,terminal.tsx}; frontend/package.json (gsap, ogl); frontend/src/core/voice-input/api.ts appendVoiceTranscript
 What: Nothing imports the three components (1,553 lines with their CSS). gsap is used only by magic-bento.tsx and ogl only by galaxy.jsx. appendVoiceTranscript is used only by its own test, because the fork's composer uses appendSpeechTranscript.
@@ -267,62 +246,6 @@ Where: isRecord in core/computer/api.ts, core/computer/protocol.ts, core/message
 What: Private copies with identical bodies. isRecord in core/messages/human-input.ts and core/tasks/lifecycle.ts is not a copy: it accepts arrays on purpose.
 Why kept: Every copy is upstream's own code, most of it in files the fork has not changed, and together they touch more than 10 files. Each edit costs merge conflicts to save a few lines. The copies the fork had added were removed in this change.
 Fix when: Upstream shares one of them, or one of these files is changed in the fork for another reason (fold that copy then). Done when `grep -rnE "^(const BADGE_TONE|const TERMINAL:|function (isNotFound|escapeXmlAttribute|extractDomain|errorToastMessage)\()" frontend/src --include=*.ts --include=*.tsx` finds no name twice, and `grep -rn "function isRecord(" frontend/src` finds only lib/utils.ts, human-input.ts and lifecycle.ts.
-Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
-
-### The spend cap's hard stop leaves tool_use blocks in list content
-Where: backend/packages/harness/deerflow/agents/middlewares/spend_budget_middleware.py `_build_hard_stop_update`; compare `clone_ai_message_with_tool_calls` in tool_call_metadata.py
-What: The hard stop empties tool_calls but keeps the tool_use or function_call blocks of a message whose content is a list. Upstream's helper removes both, and middlewares/AGENTS.md asks for it. Anthropic and OpenAI Responses reject such a message on every later request, so the chat stays blocked.
-Why kept: needs owner decision: it is a behaviour bug, and the fix changes the stored message for list content.
-Fix when: The owner agrees. Then build the message with clone_ai_message_with_tool_calls(msg, [], content=TokenBudgetMiddleware._append_text(...)) and add a list-content case to test_spend_budget_middleware.py.
-Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
-
-### A second Markdown copy of a converted project document survives its purge
-Where: backend/packages/harness/deerflow/utils/file_conversion.py:286-303; projects/documents.py:317-325; projects/trash.py:81-95
-What: The conversion writes `<name>.<ext>.md` beside the source even when the caller names an output path. A project document is converted from its stored original, and the purge removes only the original and derived/converted.md, so the text of a deleted document stays on disk. A name of about 250 characters also makes the conversion fail.
-Why kept: needs owner decision: it is a behaviour bug that changes which files are written and purged, and FORK.md describes the second name as a feature.
-Fix when: The owner agrees. Then write only the given path when output_path is set, let the purge also remove original/<name>.md left by earlier versions, and correct FORK.md "PDF and Office document support".
-Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
-
-### analyze_document and the uploads notice guess the converted file by name
-Where: backend/packages/harness/deerflow/tools/builtins/analyze_document_tool.py:76-81, 201-217; agents/middlewares/uploads_middleware.py `_document_quality`; the record is in uploads/companions.py `resolve_companion`
-What: Both look for `<name>.md` beside the upload instead of asking the ownership record which Markdown belongs to it. A user's own report.md next to report.pdf is then read as the conversion of the PDF.
-Why kept: needs owner decision: it is a behaviour bug, and tests pin the guess (test_analyze_document_tool.py, test_document_extraction.py).
-Fix when: The owner agrees. Then both call resolve_companion, and a test covers an upload with an unrelated Markdown file of the same name.
-Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
-
-### The Auto rename button sends text without redaction
-Where: backend/app/gateway/routers/threads.py `_title_suggest_prompt` and `suggest_thread_title`; compare title_middleware.py and utils/chat_organize.py
-What: With pii_redaction on, automatic titles and the clean-up mode redact the conversation before they send it to a model. The manual rename route sends the same text unredacted.
-Why kept: needs owner decision: it is a behaviour bug, found in a review that changes no behaviour.
-Fix when: The owner agrees. Then pass the exchanges through redact_texts(..., config.pii_redaction) before render_exchanges and cover it in test_thread_title_suggest.py.
-Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
-
-### Run-finished push notifications are never sent
-Where: backend/app/gateway/run_notifications.py:36-43; RunRecord times in runtime/runs/manager.py; backend/tests/test_web_push.py
-What: The run's created_at and updated_at are ISO strings. Subtracting them raises TypeError, which is swallowed, so no notification goes out. The link is /chat/<id>, but the page is /workspace/chats/<id>. The test's fake record uses datetimes and pins the wrong link.
-Why kept: needs owner decision: fixing it starts notifications that no user receives today.
-Fix when: The owner agrees. Then parse the ISO times, correct the link, and let the test use a real RunRecord.
-Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
-
-### Two model-calling routes skip the model:use permission check
-Where: backend/app/gateway/routers/threads.py `suggest_thread_title`; backend/app/gateway/routers/agent_generation.py `analyze_sources`
-What: Their sibling routes call authorize_model_use before a model call, these two do not. analyze_sources also does not check the model name against the configured models.
-Why kept: needs owner decision: the check makes requests fail with 403 or 400 that work today.
-Fix when: The owner agrees. Then call authorize_model_use after resolve_title_model_name (app/gateway/oneshot_requests.py) in both routes and test a user without the permission.
-Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
-
-### Four scripts parse .env with their own code
-Where: scripts/detect_tailscale.py:93-114, scripts/exposure.py:98-112, scripts/detect_searxng.py:138-160 (also used by detect_comfyui.py and comfyui_models.py), scripts/sync-api-key-models.py:106-137; the complete parser is `parse_dotenv` in scripts/dotenv_exports.py
-What: Each copy treats comments, quotes or `export` differently. `DEER_FLOW_TAILSCALE_PUBLISH=0 # comment` is not read as off, so the stack still publishes on the tailnet.
-Why kept: needs owner decision: one parser changes what some existing .env files mean, including whether the port is published.
-Fix when: The owner agrees. Then all four import parse_dotenv, and test_detect_tailscale.py covers a commented opt-out.
-Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
-
-### The spend cap and per-model figures use live prices, not the recorded ones
-Where: backend/app/gateway/spend_budget.py:230-237 and 268-274; backend/app/gateway/routers/console.py (/spend by model, /usage)
-What: Each run stores the price it ran at (RunRow.pricing_snapshot). The cap and the per-model tables multiply tokens by today's price instead. A re-priced model counts differently afterwards, and a model removed from the config counts zero, which loosens the cap.
-Why kept: needs owner decision: it changes the figures shown and when the cap stops a run.
-Fix when: The owner agrees. Then both read pricing_snapshot first and the live price only when a run has none, with a test for a removed model.
 Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
 
 ### The dev stack ignores DEER_FLOW_DEV_ALLOWED_ORIGINS from .env on a tailnet
@@ -388,16 +311,58 @@ Why kept: needs owner decision: the warning tier of the local stack would drop f
 Fix when: The owner agrees. Then the local surface resolves BIND_HOST as the docker surface does, and the README sentence about the known error goes.
 Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
 
-### The ComfyUI address the launchers pick never reaches the Gateway container
-Where: scripts/docker_launch_lib.sh `resolve_comfyui_service`; docker/docker-compose.yaml and docker/docker-compose-dev.yaml, gateway `environment`
-What: `make up` and `make docker-start` export DEER_FLOW_COMFYUI_BASE_URL for a detected or a bundled ComfyUI, but no compose file passes it on. Unless `.env` or `media.comfyui.base_url` names an address, the Gateway container calls http://localhost:8188, which is itself, while the banner says that an instance is used.
-Why kept: needs owner decision: it is a behaviour bug, and passing the variable starts to override `media.comfyui.base_url` in config.yaml.
-Fix when: The owner agrees. Then both compose files pass the variable, and test_launch_uses_the_detected_searxng_and_comfyui reads the gateway's rendered environment.
-Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
-
 ### The login and setup pages animate although reduced motion is asked for
 Where: frontend/src/app/(auth)/login/page.tsx:260; frontend/src/app/(auth)/setup/page.tsx:238 and :313; frontend/src/components/ui/flickering-grid.tsx
 What: FlickeringGrid draws on a canvas, which the reduced-motion rules in globals.css cannot stop, and no caller checks useReducedMotion().
 Why kept: The pages are upstream's, and the fix changes what a visitor sees.
 Fix when: Upstream adds the check, or one of the two pages is changed in the fork for another reason.
 Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
+
+### Prompt caching drops Claude's earlier thinking during a run
+Where: backend/packages/harness/deerflow/models/preserved_thinking.py `_canonical`; claude_provider.py `_apply_prompt_caching`
+What: Caching turns the text of the newest messages into a block list, and the fingerprint that decides which thinking is still valid does not treat the two forms as equal. On an Anthropic API key, where caching is on by default, the thinking of earlier tool steps is therefore left out of most later requests. Verified offline for four tool steps: with caching the blocks sent per step are 1, 0 0, 0 0 1; without it 1, 1 1, 1 1 1. A subscription sign-in switches caching off and is not affected. No error is shown.
+Why kept: needs owner decision: it is a behaviour bug found while the logged ones were fixed, and the fix changes what is sent to Claude and what it costs.
+Fix when: The owner agrees. Then `_canonical` treats a string and a list with one text block of the same text as equal, and test_preserved_thinking.py covers a tool loop with caching on.
+Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
+
+### A used-up spend cap also refuses runs on free local models
+Where: backend/app/gateway/services.py `start_run` (the 402); FORK.md §10 and the README bullet "Spend caps in real money"
+What: The admission check does not look at the model. Once paid runs have used up a window, a new run on an unpriced local model is refused too, although both documents say that a local model is never blocked.
+Why kept: needs owner decision: it is a behaviour bug found while the logged ones were fixed, and letting a local run start needs a rule for a lead model that is free while a subagent or a fallback is not.
+Fix when: The owner agrees. Then a run whose lead model has no price is admitted, the in-run middleware stays on for priced subagents, and test_spend_budget.py covers a full window with a local model.
+Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
+
+### An unreadable settings file counts as empty and is then overwritten
+Where: backend/packages/harness/deerflow/config/json_file_store.py `_load` and `update` (ui_state.json, runtime settings, system prompt)
+What: A file that exists but cannot be read or parsed is treated as `{}`. The next change writes a file with that one change, so the folders, push devices and settings it held are lost. The chat-folder fix in the browser cannot see this, because the Gateway answers "no folders" as a success.
+Why kept: needs owner decision: it is a behaviour bug found while the logged ones were fixed. The rule is older than the shared store.
+Fix when: The owner agrees. Then `update` refuses to write, or first keeps the damaged file under another name, and test_runtime_settings.py covers a damaged file.
+Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
+
+### analyze_document follows a link in the uploads folder
+Where: backend/packages/harness/deerflow/tools/builtins/analyze_document_tool.py (the `source.is_file()` check)
+What: Uploaded names are checked, but a symbolic link that was created inside the sandbox is followed by the Gateway. `resolve_companion` already refuses links.
+Why kept: needs owner decision: it is a behaviour bug found while the logged ones were fixed.
+Fix when: The owner agrees. Then the tool refuses a link the way resolve_companion does, with a test.
+Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
+
+### Generate from history sends text without redaction
+Where: backend/app/gateway/routers/agent_generation.py; backend/packages/harness/deerflow/agents/generation/
+What: With pii_redaction on, titles, Auto rename and the clean-up mode redact text before a model sees it. The digests of the chosen conversations are sent as they are.
+Why kept: needs owner decision: it is a behaviour bug found while the logged ones were fixed.
+Fix when: The owner agrees. Then the digests pass through redact_texts before the prompt is built, with a test in test_agent_generation_router.py.
+Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
+
+### In Docker the GPU arbiter looks for Ollama inside the Gateway container
+Where: backend/packages/harness/deerflow/config/media_config.py:129; config.example.yaml `media.gpu` tenant `ollama`; community/comfyui/arbiter.py
+What: The default address http://localhost:11434 is the container itself, so Ollama models are probably not unloaded before ComfyUI makes a picture. Found by reading the code, not reproduced.
+Why kept: needs owner decision: it is a behaviour bug found while the logged ones were fixed and needs a host with a GPU to confirm.
+Fix when: Someone confirms it on a Docker install. Then the launchers or the arbiter translate the address as they do for ComfyUI.
+Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
+
+### Smaller bugs found while the logged ones were fixed
+Where: frontend/public/sw.js (notification click); docker/docker-compose.yaml and docker-compose-dev.yaml `DEER_FLOW_SEARXNG_BASE_URL`; scripts/doctor.py `check_spend_budget`; scripts/deploy.sh `UV_EXTRAS`; backend/packages/harness/deerflow/pricing.py `run_cost`; backend/app/gateway/routers/threads.py `suggest_thread_title` and routers/agent_generation.py; tools/builtins/analyze_document_tool.py `_ocr_text`; models/gemini.py; the completion hook in backend/app/gateway/deps.py
+What: (1) Tapping a notification always reloads the open tab, because an absolute address is compared with a relative one. (2) `docker compose` run by hand without --env-file replaces a SearXNG address from .env with the default. (3) `make doctor` does not see a `price:` field and warns that the spend cap has no price. (4) A comment behind UV_EXTRAS in .env becomes part of the value. (5) When a priced model falls back to a free one for a whole run, the run is charged at the priced model's rate. (6) Auto rename and Generate from history do not check the spend cap, and Auto rename reads config.yaml on the event loop. (7) The OCR text of a scan is found by its name, without an ownership record. (8) langchain-google-genai leaves out the text of a turn that also calls a tool, so Gemini does not see it. (9) A run that waits for an approval, and a scheduled run, send no push notification.
+Why kept: Each is small, and none was part of the approved list. Together they touch more than 10 files.
+Fix when: One of these files is changed for another reason, or the owner asks for a batch. Remove each number here when it is fixed.
+Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)

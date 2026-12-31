@@ -14,6 +14,8 @@
  * two tiers feel the same.
  */
 
+import { fetch } from "@/core/api/fetcher";
+
 /** Candidate container formats, best first. */
 const PREFERRED_MIME_TYPES = [
   "audio/webm;codecs=opus",
@@ -116,9 +118,14 @@ export class VoiceTranscriptionError extends Error {
   }
 }
 
-/** Read the capability report, falling back to a closed default. */
+/**
+ * Read the capability report, falling back to a closed default.
+ *
+ * With the browser's own fetch: the shared one sends an expired session to the
+ * login page, and this read runs whenever a workspace page opens.
+ */
 export async function fetchVoiceServerConfig(
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl: typeof globalThis.fetch = globalThis.fetch,
 ): Promise<VoiceServerConfig> {
   try {
     const response = await fetchImpl(VOICE_CONFIG_ENDPOINT, {
@@ -173,7 +180,6 @@ export async function transcribeRecording(
     response = await fetchImpl(VOICE_TRANSCRIBE_ENDPOINT, {
       method: "POST",
       body: form,
-      credentials: "same-origin",
       signal: options.signal,
     });
   } catch (error) {

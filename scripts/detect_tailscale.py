@@ -37,13 +37,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess  # noqa: S404 - invoking the local `tailscale` CLI is the point
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from ipaddress import AddressValueError, IPv4Address
 from pathlib import Path
+
+# Loaded by path, the script's own directory is not on sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from dotenv_exports import parse_dotenv, read_dotenv_text, read_last_line  # noqa: E402 - path bootstrap above
 
 # `tailscale status --json` is a local, unauthenticated read of the daemon's own
 # view. Two seconds is generous for that and keeps a wedged daemon from stalling
@@ -88,31 +92,20 @@ class Detection:
         return self.identity is not None
 
 
-def read_env_file_value(path: str | os.PathLike[str] | None, key: str) -> str | None:
-    """``key``'s value in a ``.env`` file, read the way Compose's --env-file does.
-
-    Mirrors ``read_dotenv_value`` in scripts/docker_launch_lib.sh:
-    the last assignment wins, an ``export`` prefix and matching quotes are
-    dropped, and a missing or unreadable file means unset.
-    """
-    if not path:
-        return None
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-    pattern = re.compile(rf"^\s*(?:export\s+)?{re.escape(key)}\s*=(.*)$")
-    value = None
-    for line in text.splitlines():
-        match = pattern.match(line)
-        if match:
-            value = match.group(1).strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-                value = value[1:-1]
-    return value
+def _is_off(value: str | None) -> bool:
+    return (value or "").strip().lower() in _FALSEY
 
 
-def publish_enabled(env: dict[str, str] | None = None, *, env_file: str | os.PathLike[str] | None = None) -> bool:
+def _dotenv_opts_out(path: str | os.PathLike[str], environ: Mapping[str, str]) -> bool:
+    """Whether the ``.env`` at ``path`` switches the publish off; a missing file does not."""
+    text = read_dotenv_text(Path(path))
+    values = dict(parse_dotenv(text, environ))
+    # The line also counts when a quote opened above it makes it part of another
+    # value: nothing would tell the owner that the stack is published after all.
+    return _is_off(values.get(ENV_PUBLISH_TOGGLE)) or _is_off(read_last_line(text, ENV_PUBLISH_TOGGLE, {**environ, **values}))
+
+
+def publish_enabled(env: Mapping[str, str] | None = None, *, env_file: str | os.PathLike[str] | None = None) -> bool:
     """Whether the tailnet publish is wanted at all.
 
     An exported variable wins, then ``env_file`` (the repo-root ``.env``, where
@@ -121,10 +114,10 @@ def publish_enabled(env: dict[str, str] | None = None, *, env_file: str | os.Pat
     finds a live tailnet, so a host without Tailscale is unaffected either way.
     """
     environ = env if env is not None else os.environ
-    raw = environ.get(ENV_PUBLISH_TOGGLE)
-    if raw is None:
-        raw = read_env_file_value(env_file, ENV_PUBLISH_TOGGLE) or ""
-    return raw.strip().lower() not in _FALSEY
+    exported = environ.get(ENV_PUBLISH_TOGGLE)
+    if exported is not None:
+        return not _is_off(exported)
+    return not (env_file and _dotenv_opts_out(env_file, environ))
 
 
 def _is_ipv4(value: str) -> bool:

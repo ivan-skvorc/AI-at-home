@@ -132,7 +132,12 @@ function BackgroundNotifications() {
   const push = t.settings.notification.push;
 
   const refresh = useCallback(async () => {
-    setConfig(await fetchPushConfig());
+    const next = await fetchPushConfig();
+    // No answer says nothing about this device. Dropping the last one would
+    // show "off" while the server still sends.
+    if (next) {
+      setConfig(next);
+    }
   }, []);
 
   useEffect(() => {
@@ -232,7 +237,9 @@ function BackgroundNotifications() {
               disabled={busy}
               onClick={() =>
                 run(async () => {
-                  await unsubscribeFromPush();
+                  if (!(await unsubscribeFromPush())) {
+                    setMessage(push.disableFailed);
+                  }
                 })
               }
             >

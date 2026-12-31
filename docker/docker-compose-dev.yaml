@@ -278,6 +278,10 @@ services:
       # Point the SearXNG web_search provider at the in-network service; the
       # same config.yaml keeps http://localhost:8088 for host-run `make dev`.
       - DEER_FLOW_SEARXNG_BASE_URL=${DEER_FLOW_SEARXNG_BASE_URL:-http://searxng:8080}
+      # The ComfyUI address that the launch scripts picked. An entry here wins over
+      # env_file even when it is empty, so without a value it takes another name:
+      # a plain `:-` would hide the .env value from a `docker compose` run by hand.
+      - ${DEER_FLOW_COMFYUI_BASE_URL:+DEER_FLOW_COMFYUI_BASE_URL=}${DEER_FLOW_COMFYUI_BASE_URL:-DEER_FLOW_COMFYUI_BASE_URL_UNSET=1}
       - DEER_FLOW_INTERNAL_AUTH_TOKEN=${DEER_FLOW_INTERNAL_AUTH_TOKEN:-}
       # At-rest key for stored credentials; empty falls back to .credentials_key in DEER_FLOW_HOME.
       - DEER_FLOW_CREDENTIALS_KEY=${DEER_FLOW_CREDENTIALS_KEY:-}
@@ -296,8 +300,8 @@ services:
       - PROVISIONER_API_KEY=${PROVISIONER_API_KEY:-}
       # Proxy values (HTTP_PROXY/HTTPS_PROXY/ALL_PROXY) are inherited from ../.env via env_file.
       # Only NO_PROXY is declared here so internal service hostnames are always exempt from the proxy.
-      - NO_PROXY=${NO_PROXY:-}${NO_PROXY:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,provisioner,searxng,openviking,host.docker.internal
-      - no_proxy=${no_proxy:-}${no_proxy:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,provisioner,searxng,openviking,host.docker.internal
+      - NO_PROXY=${NO_PROXY:-}${NO_PROXY:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,provisioner,searxng,openviking,deer-flow-comfyui,host.docker.internal
+      - no_proxy=${no_proxy:-}${no_proxy:+,}localhost,127.0.0.1,::1,gateway,frontend,nginx,provisioner,searxng,openviking,deer-flow-comfyui,host.docker.internal
     env_file:
       # Optional: fresh clones have no .env yet; compose must still parse.
       - path: ../.env

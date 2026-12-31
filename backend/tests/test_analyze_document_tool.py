@@ -7,6 +7,8 @@ through OCR, and only then runs the map-reduce pass.
 The properties under test:
 - containment — the tool reads uploads and nothing else, whatever path it is
   handed;
+- the text of a document comes from the document: a Markdown file beside it is
+  read only when the ownership record says it is its conversion;
 - a scanned PDF is transcribed rather than summarised into nothing, and a
   missing prerequisite is reported as an actionable message instead of an
   empty answer;
@@ -17,13 +19,17 @@ The properties under test:
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from support.symlinks import symlink_or_skip
 
 from deerflow.config.documents_config import DocumentsConfig
 from deerflow.tools.builtins.analyze_document_tool import _analyze_document_impl, _filename_from
+from deerflow.uploads.companions import register_companion, resolve_companion
 
 THREAD = "thread-1"
 
@@ -110,10 +116,11 @@ class TestReadingTheDocument:
         assert "not in this thread's uploads" in out
 
     @pytest.mark.anyio
-    async def test_a_markdown_companion_is_used_when_present(self, uploads, monkeypatch):
+    async def test_a_recorded_companion_is_used_when_present(self, uploads, monkeypatch):
         up = uploads.sandbox_uploads_dir(THREAD)
         (up / "report.pdf").write_bytes(b"%PDF-1.4")
-        (up / "report.pdf.md").write_text("# Report\n\n" + ("finding " * 500), encoding="utf-8")
+        (up / "report_1.md").write_text("# Report\n\n" + ("finding " * 500), encoding="utf-8")
+        register_companion(up / "report.pdf", up / "report_1.md")
         model = _Model()
         monkeypatch.setattr("deerflow.tools.builtins.analyze_document_tool._model_for", lambda name, cfg: model)
         out = await _analyze_document_impl("report.pdf", "what is here?", runtime=_runtime(), _paths=uploads, _app_config=_app_config())
@@ -155,6 +162,116 @@ class TestReadingTheDocument:
         runtime = SimpleNamespace(context={}, config={}, state={})
         out = await _analyze_document_impl("x.pdf", "q", runtime=runtime, _paths=uploads, _app_config=_app_config())
         assert "no thread context" in out
+
+
+class TestConvertingAnUpload:
+    """A document without a recorded conversion is converted, and nothing beside it is touched."""
+
+    PDF_TEXT = "# From the PDF\n\n" + ("figures " * 100)
+
+    @pytest.fixture
+    def conversions(self, monkeypatch) -> list[str]:
+        """Names of the documents converted; only the third-party parser is replaced."""
+        seen: list[str] = []
+
+        def parse(path, _converter):
+            seen.append(path.name)
+            return self.PDF_TEXT
+
+        monkeypatch.setattr("deerflow.utils.file_conversion._do_convert", parse)
+        return seen
+
+    @staticmethod
+    async def _ask(uploads, monkeypatch) -> tuple[str, str]:
+        """Ask one question about report.pdf; returns the answer and what the model read."""
+        model = _Model()
+        monkeypatch.setattr("deerflow.tools.builtins.analyze_document_tool._model_for", lambda name, cfg: model)
+        out = await _analyze_document_impl("report.pdf", "what is here?", runtime=_runtime(), _paths=uploads, _app_config=_app_config())
+        return out, "\n".join(model.prompts)
+
+    @pytest.mark.anyio
+    async def test_the_conversion_is_kept_under_both_names_and_reused(self, uploads, monkeypatch, conversions):
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "report.pdf").write_bytes(b"%PDF-1.4")
+        for _ in range(2):
+            _, read = await self._ask(uploads, monkeypatch)
+            assert "# From the PDF" in read
+        assert conversions == ["report.pdf"]
+        assert resolve_companion(up / "report.pdf") == up / "report.md"
+        assert {p.name: p.read_text(encoding="utf-8") for p in up.glob("*.md")} == {"report.md": self.PDF_TEXT, "report.pdf.md": self.PDF_TEXT}
+
+    @pytest.mark.anyio
+    async def test_a_users_markdown_of_the_same_name_is_neither_read_nor_replaced(self, uploads, monkeypatch, conversions):
+        # Also what an upload converted before the ownership record existed looks
+        # like: the two cannot be told apart, so it is converted once more.
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "report.pdf").write_bytes(b"%PDF-1.4")
+        for name in ("report.md", "report.pdf.md"):
+            (up / name).write_text("# My own notes", encoding="utf-8")
+        for _ in range(2):
+            _, read = await self._ask(uploads, monkeypatch)
+            assert "# From the PDF" in read and "My own notes" not in read
+        assert conversions == ["report.pdf"]
+        assert resolve_companion(up / "report.pdf") == up / "report_1.md"
+        assert (up / "report.md").read_text(encoding="utf-8") == "# My own notes"
+        assert (up / "report.pdf.md").read_text(encoding="utf-8") == "# My own notes"
+
+    @pytest.mark.anyio
+    async def test_a_link_planted_under_the_companion_name_is_not_written_through(self, uploads, monkeypatch, conversions, tmp_path):
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "report.pdf").write_bytes(b"%PDF-1.4")
+        symlink_or_skip(up / "report.md", tmp_path / "host-file")
+        out, read = await self._ask(uploads, monkeypatch)
+        assert "a finding" in out and "# From the PDF" in read
+        assert not (tmp_path / "host-file").exists()
+
+    @pytest.mark.anyio
+    async def test_a_document_replaced_while_it_is_converted_is_converted_again(self, uploads, monkeypatch):
+        """The record would otherwise tie the old text to the new file for good."""
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "report.pdf").write_bytes(b"old report")
+
+        def parse(path, _converter):
+            text = f"# {path.read_text(encoding='utf-8')}\n\n" + ("figures " * 100)
+            if "old report" in text:
+                path.write_bytes(b"new report from a second upload")
+            return text
+
+        monkeypatch.setattr("deerflow.utils.file_conversion._do_convert", parse)
+        await self._ask(uploads, monkeypatch)
+        _, read = await self._ask(uploads, monkeypatch)
+        assert "# new report" in read and "# old report" not in read
+
+    @pytest.mark.anyio
+    async def test_two_first_questions_at_once_keep_one_conversion(self, uploads, monkeypatch):
+        """A model can ask several questions about a document in one step."""
+        both_converting = threading.Barrier(2, timeout=10)
+
+        def parse(_path, _converter):
+            both_converting.wait()
+            return self.PDF_TEXT
+
+        monkeypatch.setattr("deerflow.utils.file_conversion._do_convert", parse)
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "report.pdf").write_bytes(b"%PDF-1.4")
+        model = _Model()
+        monkeypatch.setattr("deerflow.tools.builtins.analyze_document_tool._model_for", lambda name, cfg: model)
+        ask = [_analyze_document_impl("report.pdf", q, runtime=_runtime(), _paths=uploads, _app_config=_app_config()) for q in ("who?", "when?")]
+        assert all("a finding" in out for out in await asyncio.gather(*ask))
+        assert sorted(p.name for p in up.iterdir()) == ["report.md", "report.pdf", "report.pdf.md"]
+        assert resolve_companion(up / "report.pdf") == up / "report.md"
+
+    @pytest.mark.anyio
+    async def test_a_failed_conversion_leaves_no_file_behind(self, uploads, monkeypatch):
+        def broken(_path, _converter):
+            raise RuntimeError("damaged document")
+
+        monkeypatch.setattr("deerflow.utils.file_conversion._do_convert", broken)
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "report.docx").write_bytes(b"PK")
+        out = await _analyze_document_impl("report.docx", "q", runtime=_runtime(), _paths=uploads, _app_config=_app_config())
+        assert "contains no readable text" in out
+        assert [p.name for p in up.iterdir()] == ["report.docx"]
 
 
 class TestBooksThatAreNotPdfs:
@@ -220,7 +337,8 @@ class TestScannedDocuments:
         up = uploads.sandbox_uploads_dir(THREAD)
         (up / "scan.pdf").write_bytes(b"%PDF-1.4")
         # A converted scan: page anchors, no text.
-        (up / "scan.pdf.md").write_text("\n".join(f"<!-- page: {n} -->" for n in range(1, 41)), encoding="utf-8")
+        (up / "scan.md").write_text("\n".join(f"<!-- page: {n} -->" for n in range(1, 41)), encoding="utf-8")
+        register_companion(up / "scan.pdf", up / "scan.md")
         return up
 
     @pytest.mark.anyio

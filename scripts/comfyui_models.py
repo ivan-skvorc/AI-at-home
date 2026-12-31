@@ -54,7 +54,8 @@ from detect_comfyui import (  # noqa: E402 - path bootstrap above
     bundled_container_publishes,
     probe_comfyui,
 )
-from detect_searxng import parse_env_file, run_docker  # noqa: E402 - path bootstrap above
+from detect_searxng import run_docker  # noqa: E402 - path bootstrap above
+from dotenv_exports import read_dotenv  # noqa: E402 - path bootstrap above
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BASE_URL = "http://localhost:8188"
@@ -125,10 +126,7 @@ def log(message: str) -> None:
 
 def load_env(env_file: Path | None = None) -> dict[str, str]:
     """Repo `.env` values, overridden by the process environment."""
-    values: dict[str, str] = {}
-    path = env_file if env_file is not None else REPO_ROOT / ".env"
-    if path.exists():
-        values.update(parse_env_file(path))
+    values = read_dotenv(env_file if env_file is not None else REPO_ROOT / ".env")
     for key in (ENV_VAR, BUNDLED_MODELS_ENV, EXTERNAL_MODELS_ENV):
         if os.environ.get(key, "").strip():
             values[key] = os.environ[key].strip()

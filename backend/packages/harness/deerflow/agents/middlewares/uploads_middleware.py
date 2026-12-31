@@ -21,6 +21,7 @@ from deerflow.config.paths import Paths, get_paths
 from deerflow.documents.extraction import ExtractionQuality
 from deerflow.documents.formats import estimate_extent
 from deerflow.runtime.user_context import resolve_runtime_user_id
+from deerflow.uploads.companions import resolve_companion
 from deerflow.uploads.manager import is_upload_staging_file
 from deerflow.utils.file_conversion import assess_converted_markdown
 from deerflow.utils.file_outline import extract_outline_for_file
@@ -48,12 +49,11 @@ def _document_quality(source: Path) -> ExtractionQuality | None:
 
     One read of the companion Markdown answers both questions the agent needs
     settled before it touches the file: was there a text layer at all, and how
-    much text is there.
+    much text is there. The ownership record names the companion: a file that
+    only shares the upload's name can be the user's own.
     """
-    for candidate in (source.with_name(source.name + ".md"), source.with_suffix(".md")):
-        if candidate.is_file():
-            return assess_converted_markdown(candidate, source)
-    return None
+    companion = resolve_companion(source)
+    return assess_converted_markdown(companion, source) if companion is not None else None
 
 
 def _document_signals(source: Path, large_document_chars: int) -> dict:

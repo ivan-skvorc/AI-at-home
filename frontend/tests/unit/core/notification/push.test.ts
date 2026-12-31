@@ -1,8 +1,12 @@
-import { describe, expect, it } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import {
   describeDevice,
   detectPushSupport,
+  fetchPushConfig,
+  sendTestPush,
+  subscribeToPush,
+  unsubscribeFromPush,
   urlBase64ToUint8Array,
 } from "@/core/notification/push";
 
@@ -140,5 +144,101 @@ describe("describeDevice", () => {
 
   it("degrades to a generic label rather than throwing on an unknown agent", () => {
     expect(describeDevice("")).toBe("browser on device");
+  });
+});
+
+describe("requests to the Gateway", () => {
+  const endpoint = "https://push.example.test/device-1";
+  const unsubscribe = rs.fn<() => Promise<boolean>>();
+  const location = { href: "https://deerflow.test/workspace", pathname: "/" };
+  let sent: Array<{ path: string; init: RequestInit | undefined }>;
+  let answer: () => Promise<Response>;
+
+  beforeEach(() => {
+    sent = [];
+    answer = async () => Response.json({ delivered: 1, subscriptions: 1 });
+    unsubscribe.mockReset().mockResolvedValue(true);
+    location.href = "https://deerflow.test/workspace";
+    const subscription = {
+      endpoint,
+      unsubscribe,
+      toJSON: () => ({ endpoint, keys: { p256dh: "p", auth: "a" } }),
+    };
+    const registration = {
+      pushManager: { getSubscription: async () => subscription },
+    };
+    class GrantedNotification {
+      static permission = "granted";
+    }
+    rs.stubGlobal("document", { cookie: "csrf_token=cookie-token" });
+    rs.stubGlobal("window", {
+      isSecureContext: true,
+      PushManager: class {},
+      Notification: GrantedNotification,
+      location,
+    });
+    rs.stubGlobal("Notification", GrantedNotification);
+    rs.stubGlobal("navigator", {
+      userAgent: "",
+      serviceWorker: {
+        register: async () => registration,
+        getRegistration: async () => registration,
+      },
+    });
+    rs.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      sent.push({ path, init });
+      return answer();
+    });
+  });
+
+  afterEach(() => {
+    rs.unstubAllGlobals();
+  });
+
+  it("sends the CSRF token with every POST", async () => {
+    expect(await subscribeToPush("aGVsbG8")).toBe(true);
+    expect(await sendTestPush()).toEqual({ delivered: 1, subscriptions: 1 });
+    expect(await unsubscribeFromPush()).toBe(true);
+    expect(
+      sent.map(({ path, init }) => [
+        path,
+        init?.method,
+        new Headers(init?.headers).get("X-CSRF-Token"),
+      ]),
+    ).toEqual([
+      ["/api/push/subscribe", "POST", "cookie-token"],
+      ["/api/push/test", "POST", "cookie-token"],
+      ["/api/push/unsubscribe", "POST", "cookie-token"],
+    ]);
+  });
+
+  it.each([
+    ["refuses", async () => new Response("", { status: 403 })],
+    [
+      "does not answer",
+      async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+  ])(
+    "keeps the device subscribed when the server %s",
+    async (_what, failure) => {
+      answer = failure;
+      expect(await unsubscribeFromPush()).toBe(false);
+      // Still there, so the same button can try the same endpoint again.
+      expect(unsubscribe).not.toHaveBeenCalled();
+    },
+  );
+
+  it("is off once the server has forgotten the device, whatever the browser says", async () => {
+    unsubscribe.mockRejectedValue(new Error("push service unreachable"));
+    expect(await unsubscribeFromPush()).toBe(true);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("reads the config without sending an expired session to the login page", async () => {
+    answer = async () => new Response("", { status: 401 });
+    expect(await fetchPushConfig()).toBeNull();
+    expect(location.href).toBe("https://deerflow.test/workspace");
   });
 });

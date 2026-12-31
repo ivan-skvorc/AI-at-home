@@ -12,10 +12,10 @@ LangChain's own Responses settings are not enough, for three reasons:
   item, and DeerFlow streams every run (``_complete_responses_stream_reading``).
 * It also skips the events that report a failure inside a stream, so half a
   reply passed as a whole one.
-* LangChain keeps a Responses reply as OpenAI-only content blocks. ``ChatOllama``
-  and Gemini raise on them, so a thread could no longer move from Grok to a local
-  model. Here a reply is plain text and tool calls, as on Chat Completions, and
-  the reasoning items wait in ``additional_kwargs``, which only Grok reads.
+* LangChain keeps a Responses reply as OpenAI-only content blocks, which other
+  adapters cannot take. Here a reply is plain text and tool calls, as on Chat
+  Completions, and the reasoning items wait in ``additional_kwargs``, which only
+  Grok reads.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_openai.chat_models import base as langchain_openai_base
 
+from deerflow.models.foreign_content import reply_text
 from deerflow.models.openai_response import GuardedChatOpenAI
 
 logger = logging.getLogger(__name__)
@@ -134,7 +135,7 @@ def _as_grok_history(message: BaseMessage) -> BaseMessage:
     if not isinstance(message, AIMessage):
         return message
     content = _reasoning_to_send(message)
-    if text := str(message.text):
+    if text := reply_text(message.content):
         content.append({"type": "text", "text": text})
     return AIMessage(content=content, tool_calls=message.tool_calls, invalid_tool_calls=message.invalid_tool_calls)
 

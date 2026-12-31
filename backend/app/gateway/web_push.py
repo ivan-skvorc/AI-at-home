@@ -41,6 +41,10 @@ DEFAULT_VAPID_SUBJECT = "mailto:deerflow@localhost"
 # Push services reject oversized payloads (4 KB after encryption is the common
 # limit); a notification is a nudge, not a transcript.
 MAX_PAYLOAD_BYTES = 3000
+# How long the push service keeps a notification for a device it cannot reach.
+# pywebpush sends 0 by default, which tells the service to drop it at once: a
+# phone asleep in a pocket would never hear that its run finished.
+PUSH_TTL_SECONDS = 24 * 60 * 60
 
 
 class WebPushUnavailable(RuntimeError):
@@ -153,6 +157,7 @@ def send_push(subscription: dict[str, Any], payload: dict[str, Any], keys: Vapid
             vapid_private_key=keys.private_key,
             vapid_claims={"sub": keys.subject},
             timeout=timeout,
+            ttl=PUSH_TTL_SECONDS,
         )
         return True, False
     except WebPushException as exc:

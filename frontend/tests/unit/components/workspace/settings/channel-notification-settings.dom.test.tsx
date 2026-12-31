@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  rs,
+} from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
@@ -444,5 +451,74 @@ test("renders default-off task & goal event switches and saves an event toggle",
     .mock.calls.find(([, init]) => init?.method === "PATCH")!;
   expect(JSON.parse(request!.body as string)).toEqual({
     human_input_requested: true,
+  });
+});
+
+describe("turning off background notifications", () => {
+  const unsubscribe = rs.fn<() => Promise<boolean>>();
+
+  beforeEach(() => {
+    unsubscribe.mockReset().mockResolvedValue(true);
+    rs.mocked(useNotification).mockReturnValue({
+      isSupported: true,
+      permission: "granted",
+      requestPermission: rs.fn(),
+      showNotification: rs.fn(),
+    });
+    rs.stubGlobal("isSecureContext", true);
+    rs.stubGlobal("PushManager", class {});
+    rs.stubGlobal("Notification", class {});
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        getRegistration: async () => ({
+          pushManager: {
+            getSubscription: async () => ({
+              endpoint: "https://push.example.test/device-1",
+              unsubscribe,
+            }),
+          },
+        }),
+      },
+    });
+  });
+  afterEach(() => {
+    rs.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, "serviceWorker");
+  });
+
+  test("a server that stopped answering is reported, and the page still says it is on", async () => {
+    let gatewayUp = true;
+    rs.stubGlobal("fetch", async () =>
+      gatewayUp
+        ? json({
+            available: true,
+            reason: "",
+            public_key: "key",
+            subscriptions: 1,
+          })
+        : new Response("", { status: 502 }),
+    );
+    const original = rs.mocked(fetcher).getMockImplementation()!;
+    rs.mocked(fetcher).mockImplementation((url, init) =>
+      url === "/api/push/unsubscribe"
+        ? Promise.resolve(new Response("", { status: 502 }))
+        : original(url, init),
+    );
+    const copy = enUS.settings.notification.push;
+    mount();
+    const button = await screen.findByRole("button", { name: copy.disable });
+    gatewayUp = false;
+    fireEvent.click(button);
+
+    expect(await screen.findByText(copy.disableFailed)).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: copy.disable })
+          .disabled,
+      ).toBe(false),
+    );
+    expect(screen.queryByRole("button", { name: copy.enable })).toBeNull();
+    expect(unsubscribe).not.toHaveBeenCalled();
   });
 });
