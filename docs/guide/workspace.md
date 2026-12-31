@@ -388,7 +388,8 @@ is in it now, on a model you pick per press; **Server default** uses the model
 `config.yaml` names, and the choice is remembered in your account and shared with
 the settings page. It reads the first two exchanges as you saw them: tool
 results, hidden scaffolding and an Ultra or Democracy panel's deliberation are
-left out, and a turn's answer is the final reply. It spends one call, counted in
+left out, and a turn's answer is the final reply. With `pii_redaction.enabled`
+personal data is redacted first. It spends one call, counted in
 the conversation's cost under **Chat rename**, and is refused while a run is in
 flight or for a model removed from `config.yaml`. With the switch off it still
 renames one conversation on request and says so; with `title.enabled: false` it

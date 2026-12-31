@@ -74,6 +74,7 @@ from app.gateway.services import (
 from app.gateway.share_fork import SHARE_IMPORT_COMPLETE_KEY, SHARE_IMPORT_HISTORY_MARKED_KEY, branch_share_provenance, mark_imported, prepare_share_copy_compaction
 from app.gateway.utils import sanitize_log_param
 from deerflow.agents.human_input import extract_unanswered_human_input_request
+from deerflow.agents.middlewares.pii_redaction_middleware import redact_texts
 from deerflow.agents.thread_state import THREAD_STATE_REDUCER_FIELDS
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.deviation_monitor_config import DEVIATION_MONITOR_CONTEXT_KEY
@@ -2535,7 +2536,11 @@ class ThreadTitleSuggestResponse(BaseModel):
 
 
 def _title_suggest_prompt(config: AppConfig, exchanges: list[VisibleExchange]) -> str:
-    return f"Generate a concise title (max {config.title.max_words} words) for this conversation.\n\n{render_exchanges(exchanges)}\n\nReturn ONLY the title, no quotes, no explanation."
+    # Redact each text whole: render_exchanges cuts it, and a cut identifier no
+    # longer matches a detector. The automatic title does the same.
+    texts = redact_texts([text for exchange in exchanges for text in (exchange.user_text, exchange.assistant_text)], config.pii_redaction)
+    redacted = [VisibleExchange(user_text=user, assistant_text=assistant) for user, assistant in zip(texts[::2], texts[1::2], strict=True)]
+    return f"Generate a concise title (max {config.title.max_words} words) for this conversation.\n\n{render_exchanges(redacted)}\n\nReturn ONLY the title, no quotes, no explanation."
 
 
 @router.post("/{thread_id}/title/suggest", response_model=ThreadTitleSuggestResponse)
@@ -2572,7 +2577,8 @@ async def suggest_thread_title(thread_id: ThreadId, body: ThreadTitleSuggestRequ
     try:
         result = await run_oneshot_llm_with_usage(
             system_instruction="You name conversations. You reply with a title and nothing else.",
-            user_content=_title_suggest_prompt(config, exchanges),
+            # Off the loop: redaction is a regex pass over every whole message.
+            user_content=await asyncio.to_thread(_title_suggest_prompt, config, exchanges),
             run_name="title_suggest",
             app_config=config,
             model_name=model_name,

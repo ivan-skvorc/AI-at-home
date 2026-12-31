@@ -1,6 +1,6 @@
 """Manual "Auto rename" from the chat header (fork feature, FORK.md §38).
 
-Four properties, each silent when broken:
+Five properties, each silent when broken:
 
 * an Ultra turn's subagent transcript lives in ``ToolMessage`` results, and a
   title written from those describes the models' deliberation instead of the
@@ -10,7 +10,9 @@ Four properties, each silent when broken:
 * the model name arrives from a browser and picks what spends money, so an
   unconfigured one is **refused**, not silently swapped for another model;
 * the call is billed to the conversation, or the chat header understates the
-  thread by exactly what the user chose to spend on renaming it.
+  thread by exactly what the user chose to spend on renaming it;
+* with ``pii_redaction`` on, the model gets placeholders, as it does from the
+  automatic rename and the clean-up pass.
 """
 
 import asyncio
@@ -23,6 +25,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.gateway import oneshot_requests
 from app.gateway.routers import threads
+from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.config.title_config import TitleConfig
 from deerflow.runtime import aux_usage
 from deerflow.utils import oneshot_llm
@@ -34,7 +37,13 @@ from deerflow.utils.title_transcript import (
 )
 
 
-def _config(*, model_name: str | None = "title-model", models: list[str] | None = ("title-model", "big-model"), enabled: bool = True) -> SimpleNamespace:
+def _config(
+    *,
+    model_name: str | None = "title-model",
+    models: list[str] | None = ("title-model", "big-model"),
+    enabled: bool = True,
+    pii: PiiRedactionConfig | None = None,
+) -> SimpleNamespace:
     """A minimal config-shaped stub.
 
     Deliberately not ``AppConfig.from_file()``: ``config.yaml`` is gitignored
@@ -44,6 +53,7 @@ def _config(*, model_name: str | None = "title-model", models: list[str] | None 
     return SimpleNamespace(
         title=TitleConfig(model_name=model_name, enabled=enabled),
         models=None if models is None else [SimpleNamespace(name=name) for name in models],
+        pii_redaction=pii,
     )
 
 
@@ -241,6 +251,43 @@ class TestTheEndpoint:
         args, kwargs = recorded[0]
         assert args == ("t-1", aux_usage.AUX_CATEGORY_TITLE)
         assert kwargs["usage"]["total_tokens"] == 95
+
+    def test_the_model_gets_placeholders_when_pii_redaction_is_on(self, monkeypatch):
+        """Both sides of every exchange, redacted whole before each is cut to 500 characters.
+
+        The second prompt carries an address across that cut: redacting the cut
+        text instead would send the fragment in front of it.
+        """
+        fake_model, _ = _install_route_stubs(
+            monkeypatch,
+            messages=[
+                HumanMessage(content="Write to alice@example.com"),
+                AIMessage(content="Done, copied bob@example.com."),
+                HumanMessage(content="x" * 490 + " carol.long.name@example.com"),
+                AIMessage(content="Sent."),
+            ],
+            config=_config(pii=PiiRedactionConfig(enabled=True, token_secret="unit-test-secret-key")),
+        )
+
+        _call(threads.ThreadTitleSuggestRequest())
+
+        _, human = fake_model.ainvoke.await_args.args[0]
+        assert human.content.count("[EMAIL_") == 3
+        for fragment in ("alice", "bob", "carol", "example.com"):
+            assert fragment not in human.content
+
+    def test_the_conversation_is_sent_as_typed_when_pii_redaction_is_off(self, monkeypatch):
+        """Off is the default, and an install that never set it keeps its prompts."""
+        fake_model, _ = _install_route_stubs(
+            monkeypatch,
+            messages=[HumanMessage(content="Write to alice@example.com"), AIMessage(content="Done.")],
+            config=_config(pii=PiiRedactionConfig()),
+        )
+
+        _call(threads.ThreadTitleSuggestRequest())
+
+        _, human = fake_model.ainvoke.await_args.args[0]
+        assert "User: Write to alice@example.com\nAssistant: Done." in human.content
 
     def test_the_operators_master_switch_covers_this_button_too(self, monkeypatch):
         """``title.enabled: false`` is how an operator stops paying for names.
