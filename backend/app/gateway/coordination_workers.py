@@ -42,6 +42,12 @@ WORKER_CONTEXT_KEYS = ("model_name", "thinking_enabled", "is_plan_mode", "locale
 OPEN_TASK_STATUSES = (TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.CANCELLING)
 
 
+def _raise_driver_error(driver: asyncio.Task) -> None:
+    if driver.cancelled():  # Fork: stopped because its conversation is being deleted.
+        raise HTTPException(409, "The background task was stopped")
+    driver.result()
+
+
 class CoordinationWorkers:
     def __init__(self, repository, host, connections=None):
         self.repo = repository
@@ -442,6 +448,8 @@ class CoordinationWorkers:
                     continue
                 try:
                     runs, grant_id = await self.authority(owner, task_id, cancelling=status == TaskStatus.CANCELLING)
+                except TaskNotFound:
+                    continue  # Fork: deleted with its conversation since this page was read.
                 except AgentRunError as exc:
                     if exc.status_code != 403:
                         raise
@@ -716,6 +724,11 @@ class CoordinationWorkers:
                 for batch in await self.repo.active_batches(owner, task_id):
                     await batch_service.cancel_batch(batch_id=batch.id, user_id=owner)
             await self.repo.confirm_cancel(owner, task_id, execution_epoch=epoch)
+            # Fork: the caller deletes the worker's thread next, and a driver that is
+            # still admitting a turn would create it again. Nothing is left to observe.
+            if (driver := self._drivers.get((owner, task_id))) is not None:
+                driver.cancel()
+                await asyncio.wait({driver})
 
         try:
             async with asyncio.timeout(CANCEL_RESPONSE_TIMEOUT), asyncio.TaskGroup() as group:
@@ -742,7 +755,7 @@ class CoordinationWorkers:
                         break
                     await asyncio.sleep(0.25)
                 if driver.done():
-                    driver.result()
+                    _raise_driver_error(driver)
         turn, sequence, reused = await self.repo.accept_chat(owner, task_id, key=key, content=content, question_execution=question_execution, allow_reopen=reopen, reopen_grant=reopen_grant)
         if reopen_grant is not None:
             # Replaying a settled chat returns its run without reopening the task.
@@ -757,7 +770,7 @@ class CoordinationWorkers:
         driver = self.watch(runs, owner, task_id, grant_id)
         while not (run_id := await self.repo.run_for_input(owner, task_id, sequence)):
             if driver.done():
-                driver.result()
+                _raise_driver_error(driver)
                 raise HTTPException(409, "Input queued; the worker is waiting for an explicit response")
             await asyncio.sleep(0.25)
         return run_id, reused

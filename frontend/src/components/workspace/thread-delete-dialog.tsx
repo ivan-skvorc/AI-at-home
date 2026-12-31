@@ -122,16 +122,19 @@ export function ThreadDeleteDialogProvider({
     try {
       await deleteThread({
         threadId: thread.thread_id,
-        onDeleted: isCurrentThread
-          ? () => {
-              resetThreadChatAfterDelete({
-                deletedThreadId: thread.thread_id,
-                nextPath: nextThreadPath,
-                force: true,
-              });
-              void router.replace(nextThreadPath);
-            }
-          : undefined,
+        onDeleted: (cascadedIds) => {
+          // A search hit or the worker panel can open an edit version or a
+          // worker of this chat, and those are deleted with it.
+          if (!isCurrentThread && !cascadedIds.includes(threadIdFromPath)) {
+            return;
+          }
+          resetThreadChatAfterDelete({
+            deletedThreadId: thread.thread_id,
+            nextPath: nextThreadPath,
+            force: true,
+          });
+          void router.replace(nextThreadPath);
+        },
       });
       setTarget(null);
     } catch (error) {

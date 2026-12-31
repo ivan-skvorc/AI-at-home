@@ -5,13 +5,12 @@ import type { PropsWithChildren } from "react";
 
 const mocks = rs.hoisted(() => ({
   remove: rs.fn(),
-  search: rs.fn(),
   fetch: rs.fn(),
   notifyThreadsDeleted: rs.fn(),
 }));
 rs.mock("@/core/api", () => ({
   getAPIClient: () => ({
-    threads: { delete: mocks.remove, search: mocks.search },
+    threads: { delete: mocks.remove },
   }),
 }));
 rs.mock("@/core/api/fetcher", () => ({ fetch: mocks.fetch }));
@@ -23,7 +22,6 @@ import { useDeleteThread } from "@/core/threads/hooks";
 
 beforeEach(() => {
   mocks.remove.mockReset().mockResolvedValue(undefined);
-  mocks.search.mockReset().mockResolvedValue([]);
   mocks.fetch
     .mockReset()
     .mockImplementation(async () => new Response(null, { status: 204 }));
@@ -84,61 +82,24 @@ for (const status of [403, 500]) {
   });
 }
 
-test("already-deleted sidecars still receive local cleanup", async () => {
-  mocks.search.mockResolvedValueOnce([
-    {
-      thread_id: "sidecar",
-      metadata: { deerflow_sidecar: true, parent_thread_id: "parent" },
-    },
-  ]);
-  mocks.remove.mockRejectedValueOnce(
-    Object.assign(new Error("Thread not found"), { response: { status: 404 } }),
-  );
-  const { result } = setup();
-  await act(async () => {
-    await expect(
-      result.current.mutateAsync({ threadId: "parent" }),
-    ).resolves.toEqual(["sidecar"]);
+test("the hidden threads the Gateway deleted reach the folder ledger in one notice", async () => {
+  mocks.remove.mockResolvedValueOnce({
+    success: true,
+    cascaded_thread_ids: ["side-chat", "version", 7],
   });
-  expect(mocks.fetch).toHaveBeenCalledWith(
-    expect.stringContaining("/api/threads/sidecar"),
-    { method: "DELETE" },
-  );
-  expect(mocks.fetch).toHaveBeenCalledWith(
-    expect.stringContaining("/api/threads/parent"),
-    { method: "DELETE" },
-  );
-  // One notification for the conversation and its Side Chat threads.
+  const { result } = setup();
+  const onDeleted = rs.fn();
+  await act(async () => {
+    await result.current.mutateAsync({ threadId: "parent", onDeleted });
+  });
+  expect(onDeleted.mock.calls).toEqual([[["side-chat", "version"]]]);
+  // The Gateway deletes them; the page only asks for the conversation.
+  expect(mocks.remove.mock.calls).toEqual([["parent"]]);
+  expect(mocks.fetch).toHaveBeenCalledTimes(1);
   expect(mocks.notifyThreadsDeleted).toHaveBeenCalledTimes(1);
   expect(mocks.notifyThreadsDeleted).toHaveBeenCalledWith([
     "parent",
-    "sidecar",
+    "side-chat",
+    "version",
   ]);
-});
-
-test("Side Chat threads deleted before a refused parent delete still reach the folder ledger", async () => {
-  mocks.search.mockResolvedValueOnce([
-    {
-      thread_id: "sidecar",
-      metadata: { deerflow_sidecar: true, parent_thread_id: "parent" },
-    },
-  ]);
-  mocks.remove.mockImplementation(async (threadId: string) => {
-    if (threadId === "parent") {
-      throw Object.assign(new Error("Thread has work in flight"), {
-        status: 409,
-      });
-    }
-  });
-  const onDeleted = rs.fn();
-  const { result } = setup();
-  await act(async () => {
-    await expect(
-      result.current.mutateAsync({ threadId: "parent", onDeleted }),
-    ).rejects.toThrow("Thread has work in flight");
-  });
-  expect(onDeleted).not.toHaveBeenCalled();
-  // The retry will not find the sidecar again, so its folders are offered now.
-  expect(mocks.notifyThreadsDeleted).toHaveBeenCalledTimes(1);
-  expect(mocks.notifyThreadsDeleted).toHaveBeenCalledWith(["sidecar"]);
 });

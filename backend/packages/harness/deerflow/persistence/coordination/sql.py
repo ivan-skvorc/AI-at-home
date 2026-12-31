@@ -448,14 +448,6 @@ class CoordinationTaskRepository:
                 cancelling.append((task.id, task.execution_epoch))
             return cancelling
 
-    async def detach_parent_thread(self, owner_id: str, thread_id: str) -> None:
-        async with self._write() as session:
-            query = await self._lock_parent_workers(session, owner_id, thread_id)
-            for task in await session.scalars(query):
-                task.wakeup_state = None
-                task.parent_thread_id = None
-                task.parent_run_id = None
-
     async def request_cancel(self, owner_id: str, task_id: str, *, expected_revision: int) -> dict:
         """Stop accepting work in the ownership subtree before stopping its runs."""
         async with self._write() as session:

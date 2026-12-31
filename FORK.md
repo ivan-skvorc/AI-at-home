@@ -2039,8 +2039,9 @@ and named on its own line (`total_batch_items`, `batch_items_cost`,
 (`test_thread_token_usage.py::test_batch_items_are_priced_once_and_named_apart_from_the_steps`).
 A background worker (`start_background_task`, same sync) runs on its own thread, which
 `coordination_workers.py::_admit` links to its conversation, so its runs are in the
-parent's `delegated` figure (§44) and its thread stays out of the sidebar
-(`test_extension_agent_runs.py::test_parent_conversation_reports_background_worker_spend`).
+parent's `delegated` figure (§44), its thread stays out of the sidebar
+(`test_extension_agent_runs.py::test_parent_conversation_reports_background_worker_spend`)
+and it is deleted with the conversation (§18, *Deleting a conversation*).
 Batch items started inside a linked child conversation count in the `delegated`
 tokens and cost of the parent, not as runs
 (`test_thread_token_usage.py::test_parent_spend_overview_rolls_up_linked_children`). A
@@ -2153,14 +2154,43 @@ it would only add a version identical to the one on screen
 (`message-list-item.dom.test.tsx`). Upstream's own Branch button and its
 edit-and-rerun props stay out.
 
+**Deleting a conversation deletes its hidden threads.** No list shows an edit
+version, a Side Chat or a background worker, so nobody could delete one after its
+conversation is gone. `DELETE /api/threads/{id}` (`routers/threads.py`) finds them
+itself, so a delete from the sidebar, an extension or an API token does the same:
+`_hidden_threads` follows the version and Side Chat links with an owner-scoped
+search and the workers through their task rows, which then go too
+(`CoordinationWorkerRepository.delete_parent_workers`; upstream detached them and
+kept thread, files and rows). The response lists them as `cascaded_thread_ids`,
+which the page passes to the folder ledger (§54) and uses to leave a page that
+showed one of them.
+
+What a refactor must keep. Everything that can refuse comes before the first
+deletion: the `runs:cancel` permission, stopping the workers of the conversation
+and of its versions, and a reservation on every hidden thread (a worker's only
+after its run has ended). A refused delete therefore loses nothing. The
+conversation goes last, because it is the only way back to the rest after a
+failure, and a hidden thread whose row stays behind fails the delete for the same
+reason. A hidden thread is reserved before its goal lock is awaited, because the
+links are client-written and two threads can name each other. `stop_parent_workers`
+ends each worker's driver, which could otherwise create the deleted thread again.
+
+A worker whose conversation an older version already deleted may be deleted
+directly; any other worker still answers 409. Kept on purpose: a branch made
+through the API (it keeps its messages, but a background-task card in it no longer
+opens), a workflow's child conversations (§59) and memory facts. Not covered: a
+Side Chat opened from another tab while the deletion runs or after it, since
+creating a thread does not check its parent. Coverage:
+`test_threads_router.py -k "hidden or busy or edit_versions"` and
+`test_extension_agent_runs.py -k "deleting_parent or parent_delete or recovery_scan or worker_can_be_deleted"`.
+
 Known limits, deliberately: a turn whose predecessor ended in tool calls or a
 clarification has no settled assistant message to fork from, so its **prompt**
 shows no edit button (the first turn is always editable); only a turn's
 **terminal** assistant message is editable, because rewriting an intermediate
 tool-calling message would leave the turn describing work that never happened;
 an answer still streaming is not editable, since there is nothing settled to
-rewrite; deleting the root does not delete its hidden versions, which stay as
-unreferenced threads; and the older latest-turn-only _in-place_ edit
+rewrite; and the older latest-turn-only _in-place_ edit
 (`/runs/edit-regenerate/prepare`) is still implemented on both sides but is no
 longer wired to any button.
 
@@ -6084,7 +6114,7 @@ from selection…** creates a folder and files them into it.
 **Bulk actions are client loops over the existing routes, on purpose.** There is
 no server bulk endpoint: each chat goes through the route its single action
 already uses (the placement-only `PATCH` for a move and an archive, `DELETE
-/api/threads/{id}` with the private Side Chat cascade for a delete), so
+/api/threads/{id}` for a delete, which takes the hidden threads along, §18), so
 ownership, the 409 for a thread with work in flight and the recency exemption
 apply per chat unchanged. `settleWithConcurrency` keeps at most four moves or
 archives in flight (`BULK_THREAD_CONCURRENCY`), each success is written into the
@@ -6130,8 +6160,8 @@ count and up to five titles and says it cannot be undone.
   folder that has since collapsed. The selection is pruned against the loaded
   thread map, but not while the list has no data after a reset.
 - **One deletion notice per user action.** `useDeleteThreads` deletes one chat
-  at a time, reports `{deleted, deletedSidecarIds, failed}`, and calls
-  `notifyThreadsDeleted` **once** with every deleted id, Side Chat ids included,
+  at a time, reports `{deleted, cascadedIds, failed}`, and calls
+  `notifyThreadsDeleted` **once** with every deleted id, hidden threads included,
   and not at all when nothing was deleted. It does not loop over
   `useDeleteThread`, which notifies per call. The folder ledger's orphan offer
   (§54) keys on that notice. Only the open chat, if deleted, gets the forced
@@ -6394,14 +6424,18 @@ per folder, and a dismissal is per (folder, user).
   (`database.backend: memory`) it does nothing and the routes answer
   `available: false` (lists) or 503.
 - **The frontend's offer hangs on one notice per user action.** Every delete path
-  calls `notifyThreadsDeleted(ids)` exactly once, Side Chat ids included
-  (`useDeleteThread` on success, and with the Side Chat ids alone when the
-  parent's delete fails after they went; `useDeleteThreads` per batch, §52);
+  calls `notifyThreadsDeleted(ids)` exactly once, with the hidden threads the
+  Gateway reports in `cascaded_thread_ids` (`useDeleteThread` on success,
+  `useDeleteThreads` per batch, §52);
   `FolderOrphanOfferHost` (mounted in `workspace-content.tsx`) coalesces notices
   for 300 ms, asks `POST /orphans` once (in chunks of 500 ids), and opens the
   dialog only when something comes back. A failed lookup only logs.
 
-**Known gaps.** Changes made outside DeerFlow, MCP filesystem writes and shell
+**Known gaps.** A delete that failed halfway with a 500 or 503 is repeated by the
+SDK on its own, and the last answer no longer names the edit versions and Side
+Chats (§18) that were already gone: folders only they used are not offered, and a
+page that shows one of them stays open.
+Changes made outside DeerFlow, MCP filesystem writes and shell
 paths built at run time are invisible, so a folder can look unused when it is
 not; the delete still requires the creator or an admin and an explicit tick in
 a dialog that starts with nothing ticked (the client sends `confirm_name`; it
@@ -8475,7 +8509,8 @@ extension.
   reachable by URL. `filterThreadSearchResults` drops those within one
   response, transitively, so the Chats page and `useThreads` hide them too when
   the parent is in the same page; across pages only the sidebar's lookup knows.
-- **No cascade.** Deleting or archiving a parent touches nothing else. Rejected:
+- **No cascade.** Deleting or archiving a parent does not touch its
+  sub-conversations (its hidden threads do go with it, §18). Rejected:
   taking the steps along, which deletes conversations the user never saw in the
   confirmation.
 - **The inheritance is computed, never written.** No metadata key joins the

@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-30, level 2, "upstream merge up to 9a5c4d554b48a1fa800bbd31d8bc8f34b6464edb (888 commits)"
+Synced by change cycle: 2026-12-31, level 2, "deleting a conversation deletes its hidden threads"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -243,7 +243,7 @@ flowchart LR
 | `backend/app/gateway/routers/thread_activity.py` | Conversation history and scroll-back |
 | `backend/app/gateway/routers/thread_files.py` | Conversation files and shared folders |
 | `backend/app/gateway/routers/thread_runs.py` | Chat with the agent, Concurrent chats, Per-conversation model and mode |
-| `backend/app/gateway/routers/threads.py` | Chat with the agent, Conversation history and scroll-back, Gaslight mode, Per-conversation model and mode, Sidebar chat folders, Conversation titles, Clean-up mode, Deviation monitor |
+| `backend/app/gateway/routers/threads.py` | Chat with the agent, Conversation history and scroll-back, Gaslight mode, Per-conversation model and mode, Sidebar chat folders, Conversation titles, Clean-up mode, Deviation monitor, Background workers, Archive and trash |
 | `backend/app/gateway/routers/trash.py` | Archive and trash |
 | `backend/app/gateway/routers/uploads.py` | Upload files |
 | `backend/app/gateway/routers/user_preferences.py` | Per-conversation model and mode |

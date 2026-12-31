@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import anyio
+import httpx
 import pytest
 from _router_auth_helpers import make_authed_test_app
 from fastapi import FastAPI, HTTPException
@@ -548,7 +549,7 @@ def test_delete_thread_route_cleans_thread_directory(tmp_path):
             response = client.delete("/api/threads/thread-route")
 
     assert response.status_code == 200
-    assert response.json() == {"success": True, "message": "Deleted local thread data for thread-route"}
+    assert response.json() == {"success": True, "message": "Deleted local thread data for thread-route", "cascaded_thread_ids": []}
     assert not thread_dir.exists()
 
 
@@ -692,7 +693,7 @@ def test_delete_thread_route_isolates_failing_computer_cleanup(tmp_path):
             response = client.delete("/api/threads/thread-computer-fail")
 
     assert response.status_code == 200
-    assert response.json() == {"success": True, "message": "Deleted local thread data for thread-computer-fail"}
+    assert response.json() == {"success": True, "message": "Deleted local thread data for thread-computer-fail", "cascaded_thread_ids": []}
     manager.close_thread.assert_awaited_once()
 
 
@@ -745,7 +746,7 @@ def test_delete_thread_route_isolates_failing_mcp_cleanup(tmp_path):
             response = client.delete("/api/threads/thread-mcp-fail")
 
     assert response.status_code == 200
-    assert response.json() == {"success": True, "message": "Deleted local thread data for thread-mcp-fail"}
+    assert response.json() == {"success": True, "message": "Deleted local thread data for thread-mcp-fail", "cascaded_thread_ids": []}
     pool.close_thread_scope.assert_awaited_once()
 
 
@@ -7450,3 +7451,145 @@ def test_delete_thread_route_keeps_owner_row_when_checkpoint_delete_fails(tmp_pa
         assert retried.status_code == 200, retried.text
         assert anyio.run(lambda: checkpointer.aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})) is None
         assert client.get(f"/api/threads/{thread_id}", headers=other).status_code == 404
+
+
+def _hidden_thread_metadata(*, version_of: str | None = None, side_chat_of: str | None = None) -> dict:
+    """The links the frontend writes (``edit-versions.ts``, ``sidecar/thread.ts``)."""
+    if version_of is not None:
+        return {"deerflow_edit_version": True, "edit_root_thread_id": version_of, "edit_parent_thread_id": version_of, "edit_turn_index": 0}
+    return {"deerflow_sidecar": True, "parent_thread_id": side_chat_of}
+
+
+def _seed_conversation_with_hidden_threads(client, checkpointer, paths, headers) -> dict[str, str]:
+    """A conversation with an edit version, a Side Chat on each of them, and a visible branch."""
+    ids = {}
+
+    def create(name, metadata=None):
+        thread_id = client.post("/api/threads", json={"metadata": metadata or {}}, headers=headers).json()["thread_id"]
+        anyio.run(lambda: _write_checkpoint(checkpointer, thread_id, str(uuid6()), [HumanMessage(id=f"human-{name}", content=name)], step=1))
+        paths.ensure_thread_dirs(thread_id, user_id=headers["x-test-user"])
+        (paths.sandbox_outputs_dir(thread_id, user_id=headers["x-test-user"]) / f"{name}.txt").write_text(name, encoding="utf-8")
+        ids[name] = thread_id
+
+    create("root")
+    create("version", _hidden_thread_metadata(version_of=ids["root"]))
+    create("side", _hidden_thread_metadata(side_chat_of=ids["root"]))
+    create("version-side", _hidden_thread_metadata(side_chat_of=ids["version"]))
+    create("branch", {"branch_parent_thread_id": ids["root"], "edit_root_thread_id": ids["root"], "parent_thread_id": ids["root"]})
+    return ids
+
+
+def _remaining_threads(app, paths, ids, user_id) -> set[str]:
+    """Names of the threads that still have a row, checkpoints or files. The three must agree."""
+
+    async def _stored() -> tuple[set[str], set[str]]:
+        rows, checkpoints = set(), set()
+        for name, thread_id in ids.items():
+            if await app.state.thread_store.get(thread_id, user_id=None) is not None:
+                rows.add(name)
+            if await app.state.checkpointer.aget_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}) is not None:
+                checkpoints.add(name)
+        return rows, checkpoints
+
+    rows, checkpoints = anyio.run(_stored)
+    files = {name for name, thread_id in ids.items() if paths.thread_dir(thread_id, user_id=user_id).exists()}
+    assert rows == checkpoints == files
+    return rows
+
+
+def test_delete_thread_route_deletes_edit_versions_and_side_chats(tmp_path, monkeypatch) -> None:
+    """Threads no list shows go with their conversation; a visible branch and other users' threads stay."""
+    app, paths = _build_project_threads_app(tmp_path), Paths(tmp_path)
+    owner, other = {"x-test-user": "user-a"}, {"x-test-user": "user-b"}
+    monkeypatch.setattr(threads, "_DEPENDENT_PAGE_SIZE", 1)
+    tombstone = AsyncMock(return_value=0)
+    with (
+        patch("app.gateway.routers.threads.get_paths", return_value=paths),
+        patch("app.gateway.routers.folder_ledger.tombstone_thread_touches", tombstone),
+        TestClient(app) as client,
+    ):
+        ids = _seed_conversation_with_hidden_threads(client, app.state.checkpointer, paths, owner)
+        second_version = client.post("/api/threads", json={"metadata": _hidden_thread_metadata(version_of=ids["root"])}, headers=owner).json()["thread_id"]
+        foreign = client.post("/api/threads", json={"metadata": _hidden_thread_metadata(version_of=ids["root"])}, headers=other).json()["thread_id"]
+
+        deleted = client.delete(f"/api/threads/{ids['root']}", headers=owner)
+        assert deleted.status_code == 200, deleted.text
+        assert client.get(f"/api/threads/{foreign}", headers=other).status_code == 200
+
+    gone = {ids["version"], ids["side"], ids["version-side"], second_version}
+    assert set(deleted.json()["cascaded_thread_ids"]) == gone
+    assert _remaining_threads(app, paths, ids, "user-a") == {"branch"}
+    # Each one is released from the folder ledger, the conversation last: it is the way back after a failure.
+    released = [call.args[0] for call in tombstone.await_args_list]
+    assert set(released) == {*gone, ids["root"]} and released[-1] == ids["root"]
+    assert released.index(ids["version-side"]) < released.index(ids["version"])
+
+
+@pytest.mark.parametrize("busy", ["root", "version", "version-side"])
+def test_delete_thread_route_deletes_nothing_while_one_of_its_threads_is_busy(tmp_path, busy) -> None:
+    app, paths = _build_project_threads_app(tmp_path), Paths(tmp_path)
+    owner = {"x-test-user": "user-a"}
+    with patch("app.gateway.routers.threads.get_paths", return_value=paths), TestClient(app) as client:
+        ids = _seed_conversation_with_hidden_threads(client, app.state.checkpointer, paths, owner)
+        run = asyncio.run(app.state.run_manager.create_or_reject(ids[busy], user_id="user-a"))
+
+        refused = client.delete(f"/api/threads/{ids['root']}", headers=owner)
+        assert refused.status_code == 409, refused.text
+        assert ("Side Chat" in refused.json()["detail"]) is (busy != "root")
+        assert _remaining_threads(app, paths, ids, "user-a") == set(ids)
+
+        asyncio.run(app.state.run_manager.cancel(run.run_id))
+        deleted = client.delete(f"/api/threads/{ids['root']}", headers=owner)
+        assert deleted.status_code == 200, deleted.text
+    assert _remaining_threads(app, paths, ids, "user-a") == {"branch"}
+
+
+@pytest.mark.parametrize("failing", ["checkpoints", "row"])
+def test_delete_thread_route_keeps_the_conversation_until_its_hidden_threads_are_gone(tmp_path, monkeypatch, failing) -> None:
+    app, paths = _build_project_threads_app(tmp_path), Paths(tmp_path)
+    owner = {"x-test-user": "user-a"}
+    target, name = (threads, "delete_thread_checkpoints") if failing == "checkpoints" else (app.state.thread_store, "delete")
+    delete = getattr(target, name)
+    with patch("app.gateway.routers.threads.get_paths", return_value=paths), TestClient(app) as client:
+        ids = _seed_conversation_with_hidden_threads(client, app.state.checkpointer, paths, owner)
+
+        async def fail_on_version(*args, **kwargs):
+            if ids["version"] in args:
+                raise OSError("database is locked")
+            return await delete(*args, **kwargs)
+
+        with monkeypatch.context() as broken:
+            broken.setattr(target, name, fail_on_version)
+            assert client.delete(f"/api/threads/{ids['root']}", headers=owner).status_code == 500
+        assert client.get(f"/api/threads/{ids['root']}", headers=owner).json()["values"]["messages"][0]["id"] == "human-root"
+
+        retried = client.delete(f"/api/threads/{ids['root']}", headers=owner)
+        assert retried.status_code == 200, retried.text
+    assert _remaining_threads(app, paths, ids, "user-a") == {"branch"}
+
+
+@pytest.mark.parametrize("both", [False, True], ids=["one", "both-at-once"])
+def test_delete_thread_route_ends_when_hidden_threads_name_each_other(tmp_path, both) -> None:
+    """The links are client-written, so a loop must end, also when both ends are deleted at once."""
+    app, paths = _build_project_threads_app(tmp_path), Paths(tmp_path)
+    owner = {"x-test-user": "user-a"}
+
+    async def scenario() -> None:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers=owner) as client:
+            first = (await client.post("/api/threads", json={})).json()["thread_id"]
+            second = (await client.post("/api/threads", json={"metadata": _hidden_thread_metadata(side_chat_of=first)})).json()["thread_id"]
+            await client.patch(f"/api/threads/{first}", json={"metadata": _hidden_thread_metadata(side_chat_of=second)})
+            deletes = [client.delete(f"/api/threads/{thread_id}") for thread_id in ((first, second) if both else (first,))]
+            statuses = [response.status_code for response in await asyncio.wait_for(asyncio.gather(*deletes), 10)]
+            if both:
+                # Neither waits for the other: at least one is told to come back.
+                assert set(statuses) <= {200, 409} and 409 in statuses
+                if 200 not in statuses:
+                    assert (await client.delete(f"/api/threads/{first}")).status_code == 200
+            else:
+                assert statuses == [200]
+            for thread_id in (first, second):
+                assert (await client.get(f"/api/threads/{thread_id}")).status_code == 404
+
+    with patch("app.gateway.routers.threads.get_paths", return_value=paths):
+        asyncio.run(scenario())

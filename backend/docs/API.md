@@ -1764,9 +1764,17 @@ DELETE /api/threads/{thread_id}
 ```json
 {
   "success": true,
-  "message": "Deleted local thread data for abc123"
+  "message": "Deleted local thread data for abc123",
+  "cascaded_thread_ids": ["def456"]
 }
 ```
+
+`cascaded_thread_ids` lists the hidden threads deleted along with this one: its
+edit versions, its Side Chats and its background workers, followed through each
+other. They are deleted before this thread's record, so after an error the same
+request finishes the job. Branches and the child conversations of a workflow are
+kept; a branch keeps its messages, but a background task that it shows and the
+deleted thread had started no longer opens.
 
 **Error behavior:**
 - `422` for invalid thread IDs
@@ -1779,6 +1787,15 @@ DELETE /api/threads/{thread_id}
   this response until the durable delete reservation is released or reconciled.
   In a single-worker deployment with ownership heartbeats disabled, a stranded
   reservation is reconciled at Gateway startup.
+- `409` with `A Side Chat, an edited version or a background task of this thread
+  has work in flight. Delete it after the work finishes.` when a hidden thread is
+  busy. Active background workers are stopped, which needs `runs:cancel` (`403`
+  without it). Nothing has been deleted after a `403` or a `409`.
+- `500` with `Failed to delete a hidden thread of this conversation.` The
+  conversation is kept for a retry.
+- `409` with `Managed worker threads cannot be deleted directly` for a background
+  worker whose conversation still exists, or that never had one. Once its
+  conversation is gone it can be deleted when its task has ended.
 
 Deleting a thread also removes every user's read marker for it.
 
