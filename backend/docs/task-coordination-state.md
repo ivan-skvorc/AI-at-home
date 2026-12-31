@@ -122,11 +122,12 @@ and records the run ID. A follow-up that arrives during a turn advances
 the input sequence. When that run completes, the worker continues on its own
 thread with the outstanding inputs. If admission failed before a Run was
 created, reopening the task sends the undelivered messages before the new
-follow-up. An exhausted spend cap (HTTP 402) is such a failure: the execution
-records the cap message, and the task does not start again by itself when the
-cap allows it. A refused interrupt reply rolls back, so the pause can be
-answered again. A refused text answer to a clarification ends the task instead,
-and is delivered with the next follow-up. Each task has one assignee per epoch.
+follow-up. An exhausted spend cap (HTTP 402, for a worker on a model with a
+price) is such a failure: the execution records the cap message, and the task
+does not start again by itself when the cap allows it. A refused interrupt reply
+rolls back, so the pause can be answered again. A refused text answer to a
+clarification ends the task instead, and is delivered with the next follow-up.
+Each task has one assignee per epoch.
 Workers can use the agent's allowed subagents for local delegation.
 The Gateway verifies the assignment before identifying the run as a managed
 worker. Managed workers cannot start background batches or other persistent

@@ -1705,12 +1705,12 @@ class _FakeViewPin:
             self.on_release()
 
 
-def _view_pin_service(monkeypatch, *, pin, finish_on_running=True, shares_view=None, on_pin=None, running_after: threading.Event | None = None):
+def _view_pin_service(monkeypatch, *, pin, finish_on_running=True, shares_view=None, on_pin=None, running_after: threading.Event | None = None, spec: dict | None = None):
     """One leased item whose spec records the lead's view; returns (service, state)."""
     result = SimpleNamespace(status=FakeStatus.RUNNING, result=None, error=None, stop_reason=None, token_usage_records=None)
     state = SimpleNamespace(result=result, pins=[], launched=[], executor_kwargs={}, cancelled=[], cancel_requested=False)
     subagent_config = {**_request().execution_spec["subagent_config"], "skills": ["my-skill"]}
-    execution_spec = {**_request().execution_spec, "subagent_config": subagent_config, "parent_sandbox_skill_view": _RECORDED_VIEW}
+    execution_spec = {**_request().execution_spec, "subagent_config": subagent_config, "parent_sandbox_skill_view": _RECORDED_VIEW, **(spec or {})}
 
     class Repository:
         finalized = None
@@ -1815,6 +1815,25 @@ async def test_execute_item_passes_the_pinned_lead_skill_view(monkeypatch, pinne
         assert finalized_at_release == [None]
     else:
         assert "parent_sandbox_skills" not in state.executor_kwargs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("spec", "fallback"), [({}, ["premium"]), ({"free_models_only": True}, [])], ids=["ordinary", "spend-window-used-up"])
+async def test_items_of_a_batch_from_a_used_up_spend_window_cannot_fall_over_to_a_priced_model(monkeypatch, spec, fallback) -> None:
+    from deerflow.config.app_config import AppConfig
+
+    models = [
+        {"name": "model-a", "use": "x:Y", "model": "qwen3:8b", "fallback": ["premium"]},
+        {"name": "premium", "use": "x:Y", "model": "premium-1", "pricing": {"input_per_million": 10.0, "output_per_million": 50.0}},
+    ]
+    config = AppConfig.model_validate({"models": models, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    service, state = _view_pin_service(monkeypatch, pin=None, spec=spec)
+    monkeypatch.setattr(service_module, "get_app_config", lambda: config)
+
+    await _run_items(service)
+
+    assert state.repository.finalized["succeeded"] is True
+    assert state.executor_kwargs["app_config"].get_model_config("model-a").fallback == fallback
 
 
 @pytest.mark.asyncio

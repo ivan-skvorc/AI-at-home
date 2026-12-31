@@ -8,8 +8,9 @@ much is left.**
 
 Three consumers, one answer:
 
-* **Run admission** (``services.py::start_run``) refuses a new run when a limit
-  is already at the hard-stop threshold.
+* **Run admission** (``services.py::start_run``) refuses a new run on a priced
+  model when a limit is already at the hard-stop threshold. The chat clean-up
+  calls (``routers/chat_organize.py``) follow the same rule.
 * **In-run enforcement** — the resolved status is handed to the agent as a
   *baseline*, and ``SpendBudgetMiddleware`` adds the live run's own spend to it,
   so a single long run cannot blow through a cap it started just under.
@@ -28,7 +29,9 @@ already cost. A model the run recorded no price for takes the live price. Batch
 items and auxiliary calls store no price, so they always take the live one.
 
 **Unpriced models contribute zero**, which is deliberate and load-bearing: a
-fully local Ollama run costs nothing, so a spend cap must never block it.
+fully local Ollama run costs nothing, so a spend cap must never block it, not
+even when paid runs have used up the window. A model on a subscription counts as
+unpriced too. ``admit_spend`` is that rule.
 
 **No pricing configured disables the feature.** A budget denominated in a
 currency nothing is priced in cannot mean anything, so rather than silently
@@ -45,16 +48,18 @@ import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from deerflow.config.app_config import AppConfig
 from deerflow.config.run_limit_overrides import effective_spend_budget
 from deerflow.config.spend_budget_config import SpendBudgetConfig
+from deerflow.models.fallback import without_priced_fallbacks
 from deerflow.persistence.engine import get_session_factory
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.subagent_batches import SubagentBatchRepository
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
-from deerflow.pricing import ModelPricing, build_pricing_map, lookup_pricing, pricing_currency, run_cost, token_cost
+from deerflow.pricing import ModelPricing, build_pricing_map, is_priced_model, lookup_pricing, pricing_currency, run_cost, token_cost
 from deerflow.runtime.aux_usage_store import get_aux_usage_store
 from deerflow.runtime.spend_window import resolve_window_start
 
@@ -151,6 +156,7 @@ class SpendBudgetStatus:
             "warn_threshold": self.warn_threshold,
             "hard_stop_threshold": self.hard_stop_threshold,
             "limits": [{"period": limit.period, "limit": limit.limit, "spent": limit.spent} for limit in self.limits],
+            "used_up": self.exceeded is not None,
         }
 
 
@@ -329,4 +335,22 @@ async def resolve_run_spend_budget(request, *, owner_user_id: str | None, app_co
 def exhausted_message(limit: SpendLimitStatus, currency: str | None) -> str:
     """Operator-facing text for a refused run."""
     unit = f" {currency}" if currency else ""
-    return f"Spend budget exhausted: the {limit.period} cap of {limit.limit:g}{unit} is already at {limit.spent:g}{unit}. Raise or turn off the cap in Settings → Run limits, or wait for the window to roll over."
+    return (
+        f"Spend budget exhausted: the {limit.period} cap of {limit.limit:g}{unit} is already at {limit.spent:g}{unit}. "
+        "Pick a model without a price, such as a local one, raise or turn off the cap in Settings → Run limits, or wait for the window to roll over."
+    )
+
+
+def admit_spend(status: SpendBudgetStatus, app_config: AppConfig, model_name: str | None) -> AppConfig:
+    """The config that work on *model_name* may use under *status*, or a 402.
+
+    A used-up window refuses a model that has a price, and one that the caller
+    cannot name. A free model is admitted, with its paid fallbacks removed, so
+    that a failing local model cannot turn into a paid one.
+    """
+    exhausted = status.exceeded
+    if exhausted is None:
+        return app_config
+    if is_priced_model(app_config.models, model_name):
+        raise HTTPException(status_code=402, detail=exhausted_message(exhausted, status.currency))
+    return without_priced_fallbacks(app_config)

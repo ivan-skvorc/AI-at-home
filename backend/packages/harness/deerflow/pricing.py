@@ -593,6 +593,27 @@ def lookup_pricing(pricing: dict[str, ModelPricing], model: str | None) -> Model
     return None
 
 
+def model_price(pricing: dict[str, ModelPricing], model: Any) -> ModelPricing | None:
+    """The price of one configured model, or ``None`` when a call on it is free.
+
+    A model on a subscription is free, whatever its API sibling costs.
+    """
+    if getattr(model, "subscription_provider", None) in {"chatgpt", "grok", "kimi"}:
+        return None
+    return lookup_pricing(pricing, model.name) or lookup_pricing(pricing, getattr(model, "model", None))
+
+
+def is_priced_model(models: Any, name: str | None) -> bool:
+    """Whether a call on the configured model *name* costs money.
+
+    A name that is missing or not configured counts as priced: the spend cap
+    asks this before it lets work start in a used-up window, and it must not
+    wave through a model it knows nothing about.
+    """
+    model = next((entry for entry in models if entry.name == name), None)
+    return model is None or model_price(build_pricing_map(models), model) is not None
+
+
 def token_count(value: object) -> int:
     """Coerce one stored token counter to a non-negative ``int``.
 

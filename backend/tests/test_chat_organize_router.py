@@ -33,6 +33,8 @@ from pydantic import ValidationError
 
 from app.gateway import oneshot_requests
 from app.gateway.routers import chat_organize
+from app.gateway.spend_budget import SpendBudgetStatus, SpendLimitStatus
+from deerflow.config.app_config import AppConfig
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.config.title_config import TitleConfig
 from deerflow.runtime import aux_usage
@@ -41,6 +43,7 @@ from deerflow.utils import oneshot_llm
 from deerflow.utils.context_budget import ContextBudget
 
 USAGE = {"input_tokens": 300, "output_tokens": 20, "total_tokens": 320}
+EXHAUSTED = SpendBudgetStatus(active=True, currency="USD", limits=(SpendLimitStatus("daily", 1.0, 1.25),))
 
 
 def _config(*, enabled: bool = True, title_model: str | None = "title-model", pii: PiiRedactionConfig | None = None) -> SimpleNamespace:
@@ -49,6 +52,20 @@ def _config(*, enabled: bool = True, title_model: str | None = "title-model", pi
         title=TitleConfig(model_name=title_model, enabled=enabled),
         models=[SimpleNamespace(name=name) for name in ("title-model", "big-model")],
         pii_redaction=pii,
+    )
+
+
+def _mixed_config(*, title_model: str | None = None) -> AppConfig:
+    """``premium`` (the default model) has a price; ``local`` is free and would fall back to it."""
+    return AppConfig.model_validate(
+        {
+            "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+            "title": {"model_name": title_model},
+            "models": [
+                {"name": "premium", "use": "x:Y", "model": "premium-1", "pricing": {"input_per_million": 10.0, "output_per_million": 50.0}},
+                {"name": "local", "use": "x:Y", "model": "qwen3:8b", "fallback": ["premium"]},
+            ],
+        }
     )
 
 
@@ -150,16 +167,27 @@ class TestSuggestAdmission:
         stubs.accessor.aget.assert_not_awaited()
         stubs.factory.assert_not_called()
 
-    def test_an_exhausted_spend_cap_refuses_like_run_admission(self, stubs):
-        stubs.spend.return_value = SimpleNamespace(exceeded=SimpleNamespace(period="daily", limit=1.0, spent=1.25), currency="USD")
+    @pytest.mark.parametrize(("title_model", "picked"), [(None, None), ("premium", None), ("local", "premium")], ids=["default-model", "title-model", "picked-model"])
+    def test_an_exhausted_spend_cap_refuses_a_priced_model_like_run_admission(self, stubs, title_model, picked):
+        stubs.spend.return_value = EXHAUSTED
 
         with pytest.raises(HTTPException) as excinfo:
-            _suggest({"mode": "auto"})
+            _suggest({"mode": "auto", "model_name": picked}, config=_mixed_config(title_model=title_model))
 
         assert excinfo.value.status_code == 402
         assert "Spend budget exhausted" in excinfo.value.detail
         stubs.accessor.aget.assert_not_awaited()
         stubs.factory.assert_not_called()
+
+    @pytest.mark.parametrize(("title_model", "picked"), [("local", None), (None, "local")], ids=["title-model", "picked-model"])
+    def test_an_exhausted_spend_cap_lets_a_free_model_work_without_its_paid_fallback(self, stubs, title_model, picked):
+        stubs.spend.return_value = EXHAUSTED
+
+        _suggest({"mode": "auto", "model_name": picked}, config=_mixed_config(title_model=title_model))
+
+        call = stubs.factory.call_args.kwargs
+        assert call["name"] == "local"
+        assert call["app_config"].get_model_config("local").fallback == []
 
     def test_no_model_picked_uses_the_operators_title_model_for_every_check(self, stubs):
         _suggest({"mode": "auto"})
@@ -427,14 +455,24 @@ class TestConsolidate:
         assert result.folders == []
         assert result.unfiled == ["t-1", "t-2", "t-3"]
 
-    def test_an_exhausted_spend_cap_refuses_a_merge_that_needs_the_model(self, stubs):
-        stubs.spend.return_value = SimpleNamespace(exceeded=SimpleNamespace(period="daily", limit=1.0, spent=2.0), currency=None)
+    def test_an_exhausted_spend_cap_refuses_a_merge_that_needs_a_priced_model(self, stubs):
+        stubs.spend.return_value = EXHAUSTED
 
         with pytest.raises(HTTPException) as excinfo:
-            _consolidate({"items": _items(("t-1", "Rust"), ("t-2", "Go"))})
+            _consolidate({"items": _items(("t-1", "Rust"), ("t-2", "Go"))}, config=_mixed_config())
 
         assert excinfo.value.status_code == 402
         stubs.factory.assert_not_called()
+
+    def test_an_exhausted_spend_cap_lets_a_free_model_merge_without_its_paid_fallback(self, stubs):
+        stubs.spend.return_value = EXHAUSTED
+        _reply(stubs, json.dumps({"folders": []}))
+
+        _consolidate({"items": _items(("t-1", "Rust"), ("t-2", "Go")), "model_name": "local"}, config=_mixed_config())
+
+        call = stubs.factory.call_args.kwargs
+        assert call["name"] == "local"
+        assert call["app_config"].get_model_config("local").fallback == []
 
     def test_duplicate_thread_ids_count_once(self, stubs):
         result = _consolidate({"items": _items(("t-1", "Rust"), ("t-1", "Rust"), ("t-2", "Rust"))})

@@ -330,9 +330,9 @@ The model sees the first two and the last visible exchange plus a compacted
 conversation's summary, cut to a few hundred characters per message; with
 `pii_redaction.enabled` personal data is redacted first. Each call is billed to
 its conversation under **Chat clean-up**, and the grouping call is split across
-the conversations it grouped. A spend-cap refusal, an unknown model or a model
-you may not use stops the whole pass; per-conversation failures (empty, timed
-out, unusable reply) are listed. With `title.enabled: false` in `config.yaml`
+the conversations it grouped. A used-up spend cap refuses only a model that has a
+price. That refusal, an unknown model or a model you may not use stops the whole
+pass; per-conversation failures (empty, timed out, unusable reply) are listed. With `title.enabled: false` in `config.yaml`
 renaming is unavailable and filing still works. The routes are documented in
 [API.md](../../backend/docs/API.md#chat-clean-up).
 

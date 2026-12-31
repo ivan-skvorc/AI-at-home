@@ -477,7 +477,7 @@ class ThreadSpendBudget(BaseModel):
     limits: list[ThreadSpendBudgetLimit] = Field(default_factory=list)
     warn_threshold: float = 0.8
     hard_stop_threshold: float = 1.0
-    exceeded: bool = Field(default=False, description="A cap is at or past the hard stop; new runs are refused with HTTP 402")
+    exceeded: bool = Field(default=False, description="A cap is at or past the hard stop; new runs on a model with a price are refused with HTTP 402")
 
 
 class ThreadContextUsageBreakdown(BaseModel):

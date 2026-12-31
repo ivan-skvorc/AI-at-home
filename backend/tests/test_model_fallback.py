@@ -449,3 +449,45 @@ class TestFactoryWiring:
         )
         model = factory.create_chat_model("local", app_config=config, attach_tracing=False)
         assert not isinstance(model, FallbackChatModel)
+
+
+class TestPricedFallbacksLeaveTheChains:
+    """A used-up spend cap still lets a free model work; its fallback must stay free too (FORK.md §10)."""
+
+    def _config(self):
+        from deerflow.config.app_config import AppConfig
+
+        fake = "langchain_core.language_models.fake_chat_models:FakeMessagesListChatModel"
+        priced = {"currency": "USD", "input_per_million": 10.0, "output_per_million": 50.0}
+        return AppConfig.model_validate(
+            {
+                "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                "models": [
+                    {"name": "own", "use": fake, "model": "own", "responses": [], "fallback": ["premium", "spare"]},
+                    {"name": "switched", "use": fake, "model": "switched", "responses": [], "fallbacks": ["premium", "spare"]},
+                    {"name": "global", "use": fake, "model": "global", "responses": []},
+                    {"name": "spare", "use": fake, "model": "spare", "responses": []},
+                    {"name": "premium", "use": fake, "model": "premium-1", "responses": [], "pricing": priced},
+                ],
+                "model_fallback": {"enabled": True, "chain": ["premium", "spare"]},
+            }
+        )
+
+    def test_no_model_can_fall_over_to_a_priced_one(self):
+        from deerflow.models.factory import create_chat_model
+        from deerflow.models.fallback import without_priced_fallbacks
+        from deerflow.models.fallbacks import resolve_model_fallbacks
+
+        config = without_priced_fallbacks(self._config())
+        for name in ("own", "global"):
+            assert create_chat_model(name, app_config=config, attach_tracing=False).model_names == [name, "spare"]
+        assert [entry.name for entry in resolve_model_fallbacks("switched", app_config=config)] == ["spare"]
+
+    def test_the_config_of_other_runs_is_unchanged(self):
+        from deerflow.models.fallback import without_priced_fallbacks
+
+        config = self._config()
+        before = config.model_dump()
+        without_priced_fallbacks(config)
+        assert config.model_dump() == before
+        assert config.get_model_config("own").fallback == ["premium", "spare"]

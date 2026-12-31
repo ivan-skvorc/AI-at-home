@@ -54,7 +54,7 @@ export interface SpendBudgetSummary {
    * one about to bite is the only one worth a line in the header.
    */
   tightest: SpendBudgetLimit | null;
-  /** A cap is spent — new runs are refused (HTTP 402) until the window rolls. */
+  /** A cap is spent — new runs on a priced model are refused (HTTP 402) until the window rolls. */
   exceeded: boolean;
   /** Fraction at which the agent starts getting in-context warnings. */
   warnThreshold: number;

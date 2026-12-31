@@ -43,7 +43,7 @@ from app.gateway.internal_auth import (
 from app.gateway.knowledge_scope_admission import admit_message_knowledge_scope
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.run_origin import resolve_request_origin
-from app.gateway.spend_budget import exhausted_message, resolve_run_spend_budget
+from app.gateway.spend_budget import admit_spend, resolve_run_spend_budget
 from app.gateway.utils import sanitize_log_param
 from app.mcp_tasks.errors import PermanentNotificationError
 from deerflow.agents.human_input import HumanInputResponse, extract_unanswered_human_input_request, read_human_input_response
@@ -2829,6 +2829,21 @@ async def _load_scope_agent_config(
         ) from exc
 
 
+def _run_lead_model(config: dict[str, Any], agent_config: Any | None, app_config: AppConfig) -> str | None:
+    """The model that the lead agent of this run will use; ``None`` when it cannot be resolved."""
+    from deerflow.agents.lead_agent.agent import _get_runtime_config, resolve_lead_model_name
+    from deerflow.runtime.user_context import resolve_config_owner
+
+    cfg = _get_runtime_config(config)
+    cfg["user_id"] = resolve_config_owner(config)
+    try:
+        return resolve_lead_model_name(cfg, agent_config.model if agent_config is not None else None, app_config=app_config)
+    except ValueError as exc:
+        # The run would fail on the same error while it is assembled.
+        logger.warning("spend budget: the lead model is unknown, so the used-up cap refuses the run: %s", exc)
+        return None
+
+
 async def _validate_scope_thread_binding(
     run_ctx: RunContext,
     *,
@@ -3035,18 +3050,15 @@ async def start_run_reporting_reuse(
 
     owner_user_id = get_trusted_internal_owner_user_id(request)
 
-    # Spend cap (fork feature): refuse a new run when a configured currency
-    # budget is already exhausted, and resolve the window baseline the in-run
-    # SpendBudgetMiddleware adds this run's own spend to. Resolved once here so
+    # Spend cap (fork feature): how much of each window is spent. ``admit_spend``
+    # below refuses the run from it once the run's model is known, and the in-run
+    # SpendBudgetMiddleware adds this run's own spend to it. Resolved once here so
     # admission and in-run enforcement agree on the same number. Inactive
     # (feature off / nothing priced / no SQL backend) is always "do not
     # enforce", never "block everything".
     # Fork: pass the run's snapshot so admission checks the config the run
     # executes under and never reloads it on the event loop (FORK.md §10).
     spend_budget_status = await resolve_run_spend_budget(request, owner_user_id=owner_user_id, app_config=app_config)
-    exhausted = spend_budget_status.exceeded
-    if exhausted is not None:
-        raise HTTPException(status_code=402, detail=exhausted_message(exhausted, spend_budget_status.currency))
 
     # Stateless run endpoints carry thread_id in the request *body*, so the
     # @require_permission(owner_check=True) decorator -- which resolves ownership
@@ -3091,6 +3103,9 @@ async def start_run_reporting_reuse(
 
     if thread_id.startswith(THREAD_PREFIX) and not getattr(request.state, "coordination_execution_id", None):
         if task_id := await managed_task(request, thread_id):
+            # Fork: the worker's saved settings name its model, not this request,
+            # so a used-up spend cap refuses it here as it would a priced model.
+            admit_spend(spend_budget_status, app_config, None)
             record, reused = await direct_worker_run(request, task_id, body, idempotency_key)
             return RunStart(record, created=False, reused=reused)
 
@@ -3322,6 +3337,14 @@ async def start_run_reporting_reuse(
         # scheduler, extension child runs), so one read covers the runs that
         # never saw the browser holding the switch.
         await apply_stored_auto_title_preference(config, owner_user_id or (str(user.id) if user is not None else None))
+        # Fork: a used-up spend cap refuses a run whose lead model has a price, and
+        # admits a free one without its paid fallbacks (FORK.md §10). This waits
+        # until the request, the agent and the caller's role are all known,
+        # because together they decide the model. A replaced factory builds
+        # another graph, so its model counts as unknown.
+        if spend_budget_status.exceeded is not None:
+            lead_model = await run_assembly(_run_lead_model, config, agent_config, app_config) if agent_factory_override is None else None
+            run_ctx = replace(run_ctx, app_config=admit_spend(spend_budget_status, app_config, lead_model))
         # Server-owned: ``build_run_config`` strips caller-supplied ``__`` keys,
         # so a client cannot seed a fake low baseline to widen its own cap.
         if spend_budget_status.active:
