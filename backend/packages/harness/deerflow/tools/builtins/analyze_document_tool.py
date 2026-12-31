@@ -38,7 +38,7 @@ from deerflow.documents.ocr import ocr_pdf_to_markdown
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.tools.types import Runtime
 from deerflow.uploads.companions import register_companion, resolve_companion
-from deerflow.uploads.manager import copy_upload_file_no_replace, publish_upload_copy
+from deerflow.uploads.manager import copy_upload_file_no_replace, publish_upload_copy, upload_copy_lock
 from deerflow.utils.context_budget import resolve_context_budget
 from deerflow.utils.file_conversion import CONVERTIBLE_EXTENSIONS, convert_file_to_markdown
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -96,15 +96,18 @@ def _convert_upload(source: Path) -> str | None:
         if asyncio.run(convert_file_to_markdown(source, output_path=output)) is None:
             return None
         try:
-            # A conversion can take minutes. The record holds the file as it is
-            # now, so a document replaced in the meantime would keep the old text.
-            if _file_version(source) == converted_version:
-                companion = publish_upload_copy(source.parent, output.name, output, claim_seed=output.name, seen_names=set())
-                register_companion(source, companion)
-                # The second name convert_file_to_markdown gives a conversion, left
-                # out when it is taken or too long.
-                with suppress(FileExistsError, ValueError):
-                    copy_upload_file_no_replace(source.parent, f"{source.name}.md", output)
+            with upload_copy_lock(source.parent):
+                # A conversion can take minutes. The record holds the file as it is
+                # now, so a document replaced in the meantime would keep the old
+                # text. A second question asked at the same time keeps nothing
+                # either, or each one would leave its own copy.
+                if _file_version(source) == converted_version and resolve_companion(source) is None:
+                    companion = publish_upload_copy(source.parent, output.name, output, claim_seed=output.name, seen_names=set())
+                    register_companion(source, companion)
+                    # The second name convert_file_to_markdown gives a conversion,
+                    # left out when it is taken or too long.
+                    with suppress(FileExistsError, ValueError):
+                        copy_upload_file_no_replace(source.parent, f"{source.name}.md", output)
         except (OSError, ValueError):
             logger.warning("Could not keep the conversion of %s; the next question converts it again", source.name, exc_info=True)
         return output.read_text(encoding="utf-8")

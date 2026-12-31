@@ -19,6 +19,8 @@ The properties under test:
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -239,6 +241,25 @@ class TestConvertingAnUpload:
         await self._ask(uploads, monkeypatch)
         _, read = await self._ask(uploads, monkeypatch)
         assert "# new report" in read and "# old report" not in read
+
+    @pytest.mark.anyio
+    async def test_two_first_questions_at_once_keep_one_conversion(self, uploads, monkeypatch):
+        """A model can ask several questions about a document in one step."""
+        both_converting = threading.Barrier(2, timeout=10)
+
+        def parse(_path, _converter):
+            both_converting.wait()
+            return self.PDF_TEXT
+
+        monkeypatch.setattr("deerflow.utils.file_conversion._do_convert", parse)
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "report.pdf").write_bytes(b"%PDF-1.4")
+        model = _Model()
+        monkeypatch.setattr("deerflow.tools.builtins.analyze_document_tool._model_for", lambda name, cfg: model)
+        ask = [_analyze_document_impl("report.pdf", q, runtime=_runtime(), _paths=uploads, _app_config=_app_config()) for q in ("who?", "when?")]
+        assert all("a finding" in out for out in await asyncio.gather(*ask))
+        assert sorted(p.name for p in up.iterdir()) == ["report.md", "report.pdf", "report.pdf.md"]
+        assert resolve_companion(up / "report.pdf") == up / "report.md"
 
     @pytest.mark.anyio
     async def test_a_failed_conversion_leaves_no_file_behind(self, uploads, monkeypatch):
