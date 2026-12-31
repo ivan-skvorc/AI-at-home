@@ -37,7 +37,7 @@ PRICED = SimpleNamespace(
 LOCAL = SimpleNamespace(name="local", model="qwen3:8b", display_name="Qwen3 8B (Ollama)", pricing=None)
 
 
-def _run(run_id: str, *, created_at: datetime, model: str = "premium-1", input_tokens: int = 100_000, output_tokens: int = 20_000, user_id: str = "user-a", thread_id: str = "t1") -> RunRow:
+def _run(run_id: str, *, created_at: datetime, model: str = "premium-1", input_tokens: int = 100_000, output_tokens: int = 20_000, user_id: str = "user-a", thread_id: str = "t1", pricing_snapshot: dict | None = None) -> RunRow:
     return RunRow(
         run_id=run_id,
         thread_id=thread_id,
@@ -48,6 +48,7 @@ def _run(run_id: str, *, created_at: datetime, model: str = "premium-1", input_t
         total_input_tokens=input_tokens,
         total_output_tokens=output_tokens,
         token_usage_by_model={model: {"input_tokens": input_tokens, "output_tokens": output_tokens, "total_tokens": input_tokens + output_tokens}},
+        pricing_snapshot=pricing_snapshot or {},
         created_at=created_at,
     )
 
@@ -155,6 +156,48 @@ def _seed_aux(thread_id: str, model: str, *, when: datetime, category: str = "me
     )
 
 
+def _recorded(model: str, *, currency: str = "USD") -> dict:
+    """What a run on *model* stored: $5/M in, $25/M out, half of ``PRICED``, so one run is $1.
+
+    The discount was live too. It is stored for display and never billed.
+    """
+    return {
+        model: {
+            "currency": currency,
+            "input_per_million": 5.0,
+            "output_per_million": 25.0,
+            "promo_input_per_million": 1.0,
+            "promo_output_per_million": 5.0,
+            "discount_until": "2026-08-31T23:59:59+00:00",
+        }
+    }
+
+
+class TestRunsCountAtTheirRecordedPrice:
+    """Editing or removing a model must not change what the window already cost."""
+
+    def test_a_model_removed_from_the_config_still_fills_the_cap(self, monkeypatch, session_factory, aux_db):
+        _seed(session_factory, [_run("r1", created_at=NOW - timedelta(hours=1), model="retired-1", pricing_snapshot=_recorded("retired-1"))])
+        status = _resolve(monkeypatch, session_factory, config=SpendBudgetConfig(enabled=True, daily_limit=1))
+        assert status.limits[0].spent == pytest.approx(1.0)
+        # At zero, removing a model would hand back the budget it had used up.
+        assert status.exceeded is not None
+
+    def test_a_repriced_model_keeps_the_old_price_for_old_runs(self, monkeypatch, session_factory, aux_db):
+        # The run without a recorded price predates the column (or never
+        # settled) and takes today's price: $1 recorded plus $2 live.
+        _seed(session_factory, [_run("old", created_at=NOW - timedelta(hours=2), pricing_snapshot=_recorded("premium-1")), _run("unrecorded", created_at=NOW - timedelta(hours=1))])
+        status = _resolve(monkeypatch, session_factory, config=SpendBudgetConfig(enabled=True, daily_limit=10, weekly_limit=50))
+        assert [limit.spent for limit in status.limits] == [pytest.approx(3.0), pytest.approx(3.0)]
+
+    def test_a_price_recorded_in_another_currency_is_replaced_by_todays(self, monkeypatch, session_factory, aux_db):
+        # 1 EUR is not 1 of the cap's USD, so the run counts at the live $2.
+        _seed(session_factory, [_run("r1", created_at=NOW - timedelta(hours=1), pricing_snapshot=_recorded("premium-1", currency="EUR"))])
+        status = _resolve(monkeypatch, session_factory, config=SpendBudgetConfig(enabled=True, daily_limit=10))
+        assert status.currency == "USD"
+        assert status.limits[0].spent == pytest.approx(2.0)
+
+
 class TestLocalModelsAreFree:
     def test_an_unpriced_model_contributes_nothing(self, monkeypatch, session_factory, aux_db):
         _seed(session_factory, [_run("local", created_at=NOW - timedelta(hours=1), model="qwen3:8b", input_tokens=5_000_000, output_tokens=5_000_000)])
@@ -254,6 +297,13 @@ class TestSelfDisabling:
         assert status.active is False
         assert status.disabled_reason == sb.DISABLED_NO_PRICING
         assert "nothing to measure" in sb.disabled_reason_text(status.disabled_reason)
+
+    def test_recorded_prices_do_not_switch_the_cap_back_on(self, monkeypatch, session_factory):
+        # The only model is free now, so a cap could only refuse runs that cost nothing.
+        _seed(session_factory, [_run("r1", created_at=NOW - timedelta(hours=1), pricing_snapshot=_recorded("premium-1"))])
+        status = _resolve(monkeypatch, session_factory, config=SpendBudgetConfig(enabled=True, daily_limit=1), models=(LOCAL,))
+        assert status.active is False
+        assert status.disabled_reason == sb.DISABLED_NO_PRICING
 
     def test_memory_backend_disables_the_feature_with_a_reason(self, monkeypatch):
         monkeypatch.setattr(sb, "get_session_factory", lambda: None)

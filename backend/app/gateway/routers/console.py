@@ -24,7 +24,7 @@ from sqlalchemy import func, or_, select
 
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_current_user
-from app.gateway.pricing import ModelPricing, build_pricing_map, lookup_pricing, pricing_currency, run_cost, token_cost, token_count
+from app.gateway.pricing import ModelPricing, build_pricing_map, lookup_pricing, pricing_currency, resolve_run_pricing, run_cost, token_cost, token_count
 from deerflow.config import get_app_config
 from deerflow.config.agents_config import list_custom_agents
 from deerflow.model_ids import normalize_reported_model_name
@@ -488,6 +488,7 @@ async def console_usage(
         day_buckets[d] = ConsoleUsageDay(date=d)
 
     pricing = await asyncio.to_thread(_build_pricing_map)
+    currency = _pricing_currency(pricing)
     by_model: dict[str, ConsoleUsageModelBreakdown] = {}
     total_tokens = 0
     total_input_tokens = 0
@@ -529,15 +530,16 @@ async def console_usage(
         total_cache_read_tokens += run_cached
         total_runs += 1
 
+        # The rates this run was billed at, so a re-priced or retired model
+        # cannot rewrite what an old run cost. The run and its per-model rows
+        # share this one map, so the rows add up to the run.
+        run_pricing = resolve_run_pricing(pricing, row.pricing_snapshot, currency=currency, logger=logger)
         run_cost = _run_cost(
-            pricing,
+            run_pricing,
             model_name=row.model_name,
             total_input_tokens=row.total_input_tokens,
             total_output_tokens=row.total_output_tokens,
             token_usage_by_model=row.token_usage_by_model,
-            # The rates this run was billed at, so a re-priced or retired model
-            # cannot rewrite what an old run cost.
-            pricing_snapshot=row.pricing_snapshot,
         )
         if _has_missing_usage(row.token_usage_by_model):
             bucket.cost = None
@@ -562,9 +564,11 @@ async def console_usage(
                 entry.input_tokens += _token_count(usage.get("input_tokens"))
                 entry.output_tokens += _token_count(usage.get("output_tokens"))
                 entry.cache_read_tokens += _token_count(usage.get("cache_read_tokens"))
-                price = _lookup_pricing(pricing, model)
                 if _usage_is_missing(usage):
-                    mark_missing_model(model, price)
+                    # The live entry, which aliases share; a recorded price is
+                    # a new object for each run.
+                    mark_missing_model(model, _lookup_pricing(pricing, model))
+                price = _lookup_pricing(run_pricing, model)
                 if price is not None:
                     model_cost = _token_cost(_token_count(usage.get("input_tokens")), _token_count(usage.get("output_tokens")), price, _token_count(usage.get("cache_read_tokens")))
                     entry.cost = round((entry.cost or 0.0) + model_cost, 6)
@@ -580,7 +584,8 @@ async def console_usage(
 
     # Subagent batch items run outside any run. Each entry is one model's
     # tokens of one item attempt, dated by when that attempt's usage was
-    # written and priced at that model's rate with its cache hits.
+    # written and priced at that model's rate with its cache hits. Items record
+    # no price, so the rate is today's.
     batch_items = await SubagentBatchRepository(sf).list_item_token_usage(user_id=user_id or None, updated_since=window_start_utc, include_missing=True)
     window_items: set[str] = set()
     day_items: dict[str, set[str]] = {}
@@ -639,7 +644,7 @@ async def console_usage(
         total_cache_read_tokens=total_cache_read_tokens,
         total_batch_items=total_batch_items,
         total_cost=total_cost,
-        currency=_pricing_currency(pricing),
+        currency=currency,
     )
 
 
@@ -722,18 +727,19 @@ async def console_spend(
         thread_row.runs += 1
         thread_row.tokens += row.total_tokens or 0
 
+        # The rates this run was billed at, so a re-priced or retired model
+        # cannot rewrite what an old run cost. The run and its per-model rows
+        # share this one map, so the groupings agree.
+        run_pricing = resolve_run_pricing(pricing, row.pricing_snapshot, currency=currency, logger=logger)
         # The shared ``run_cost``, not the console's ``_run_cost``: a call that
         # lacks usage must not erase the run's known spend from the page the
         # budget caps are read against.
         cost = run_cost(
-            pricing,
+            run_pricing,
             model_name=row.model_name,
             total_input_tokens=row.total_input_tokens,
             total_output_tokens=row.total_output_tokens,
             token_usage_by_model=row.token_usage_by_model,
-            # The rates this run was billed at, so a re-priced or retired model
-            # cannot rewrite what an old run cost.
-            pricing_snapshot=row.pricing_snapshot,
         )
         if cost is not None:
             conversation_cost = round((conversation_cost or 0.0) + cost, 6)
@@ -758,7 +764,7 @@ async def console_spend(
                 entry.input_tokens += model_input
                 entry.output_tokens += model_output
                 entry.cache_read_tokens += model_cache
-                price = _lookup_pricing(pricing, model)
+                price = _lookup_pricing(run_pricing, model)
                 if price is not None:
                     entry.cost = round((entry.cost or 0.0) + _token_cost(model_input, model_output, price, model_cache), 6)
                 elif pricing and (model_input or model_output):
@@ -777,6 +783,7 @@ async def console_spend(
 
     # Subagent batch items run outside any run and keep their own usage. They are
     # their own category, because the conversation figure is what the runs cost.
+    # Like the auxiliary calls below, they record no price and take today's.
     batch_cost: float | None = None
     batch_tokens = 0
     for item in batch_items:

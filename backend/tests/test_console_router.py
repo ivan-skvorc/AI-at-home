@@ -24,8 +24,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 from support.subagent_batches import create_batch, finalize_item
 
-from app.gateway.routers import console
+from app.gateway.routers import console, thread_runs
 from deerflow.persistence.base import Base
+from deerflow.persistence.run import RunRepository
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.subagent_batches import SubagentBatchRepository
 from deerflow.persistence.subagent_batches.model import SubagentBatchItemRow, SubagentBatchRow
@@ -468,7 +469,8 @@ class TestPricing:
         assert yesterday["cost"] == pytest.approx(50 * 8e-6)
         assert usage["by_model"]["gpt-x"]["cost"] == pytest.approx(50 * 8e-6)
 
-    def test_missing_provider_bucket_keeps_its_legacy_profile_alias_unpriced(self, client, session_factory, monkeypatch):
+    @pytest.mark.parametrize("recorded", [{}, {"minimax-m2": {"currency": "CNY", "input_per_million": 4, "output_per_million": 16}}])
+    def test_missing_provider_bucket_keeps_its_legacy_profile_alias_unpriced(self, client, session_factory, monkeypatch, recorded):
         config = _priced_config()
         config.models[0].name = "profile-alias"
         monkeypatch.setattr(console, "get_app_config", lambda: config)
@@ -476,6 +478,7 @@ class TestPricing:
 
         async def make_legacy_alias():
             async with session_factory() as session:
+                (await session.get(RunRow, "r1")).pricing_snapshot = recorded
                 row = await session.get(RunRow, "r2")
                 row.model_name = "profile-alias"
                 row.token_usage_by_model = {}
@@ -744,6 +747,54 @@ class TestConsoleSpend:
         assert data["total_cost"] == pytest.approx(by_model_total)
         assert data["total_cost"] == pytest.approx(by_thread_total)
         assert data["total_cost"] == pytest.approx(by_category_total)
+
+    def test_a_run_keeps_its_recorded_price_on_every_page(self, client, session_factory, monkeypatch, aux_store):
+        """A removed or re-priced model must not make the per-model tables disagree with the runs they sum."""
+        monkeypatch.setattr(console, "_build_pricing_map", _spend_pricing)
+        for run_id, model, recorded in (("r-removed", "removed-model", (2.0, 10.0)), ("r-repriced", "minimax-m2", (0.5, 2.5))):
+            _seed_extra_run(
+                session_factory,
+                RunRow(
+                    run_id=run_id,
+                    thread_id="t1",
+                    user_id="user-a",
+                    status="success",
+                    model_name=model,
+                    total_tokens=1_000_000,
+                    total_input_tokens=1_000_000,
+                    total_output_tokens=0,
+                    token_usage_by_model={model: {"input_tokens": 1_000_000, "output_tokens": 0, "total_tokens": 1_000_000}},
+                    pricing_snapshot={model: {"currency": "USD", "input_per_million": recorded[0], "output_per_million": recorded[1]}},
+                    created_at=NOW - timedelta(hours=1),
+                    updated_at=NOW - timedelta(minutes=59),
+                ),
+            )
+
+        spend = client.get("/api/console/spend?days=30").json()
+        usage = client.get("/api/console/usage?days=30").json()
+        runs = client.get("/api/console/runs?limit=50").json()["runs"]
+
+        # r1 and r2 recorded no price, so their $0.0035 is today's price beside
+        # the $0.50 the re-priced run cost.
+        spend_models = {row["model"]: row["cost"] for row in spend["by_model"]}
+        assert spend_models["removed-model"] == usage["by_model"]["removed-model"]["cost"] == pytest.approx(2.0)
+        assert spend_models["minimax-m2"] == usage["by_model"]["minimax-m2"]["cost"] == pytest.approx(0.5035)
+        # A recorded price is a price: there is nothing for the operator to add.
+        assert "removed-model" not in spend["unpriced_models"]
+
+        for grouping in ("by_model", "by_thread", "by_category"):
+            assert sum(row["cost"] or 0.0 for row in spend[grouping]) == pytest.approx(spend["total_cost"])
+        assert sum(row["cost"] or 0.0 for row in usage["by_model"].values()) == pytest.approx(usage["total_cost"]) == pytest.approx(spend["total_cost"])
+
+        # The chat header prices the same conversation through its own endpoint.
+        client.app.include_router(thread_runs.router)
+        client.app.state.run_store = RunRepository(session_factory)
+        monkeypatch.setattr(thread_runs, "_thread_pricing_map", _spend_pricing)
+        monkeypatch.setattr(thread_runs, "build_context_usage", AsyncMock(return_value=None))
+        monkeypatch.setattr(thread_runs, "_superseded_run_ids", AsyncMock(return_value=set()))
+        header = client.get("/api/threads/t1/token-usage?include_active=true").json()
+        thread_cost = next(row["cost"] for row in spend["by_thread"] if row["thread_id"] == "t1")
+        assert thread_cost == pytest.approx(sum(run["cost"] for run in runs if run["thread_id"] == "t1")) == pytest.approx(header["total_cost"])
 
     def test_a_call_with_missing_usage_keeps_the_runs_known_spend(self, client, session_factory, monkeypatch, aux_store):
         """Fork: the spend page prices what is known; upstream's console pages do not.
