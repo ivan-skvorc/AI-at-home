@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 84
+config_version: 85
 
 # Optional operator-owned literal prompt extensions (see CONFIGURATION.md):
 # lead_prompt_overlay:
@@ -3658,6 +3658,18 @@ harness_guard:
   # Before its final answer, remind the lead agent once when it edited code in
   # this run and ran nothing afterwards (FORK.md §55). Needs the bash tool.
   verify_before_finish: true
+  # After a successful write_file or str_replace, run the project's own checker
+  # on that file in the sandbox and add its first problems to the tool result:
+  # ruff, ESLint, tsc or gofmt, only when the project configures it and it is
+  # already installed (nothing is downloaded, nothing is fixed). Advisory. Needs
+  # the bash tool, so it does nothing with the local sandbox. It also stays off
+  # while hitl_approval or a guardrails provider is on, because they judge each
+  # command and would not see this one.
+  check_after_edit: true
+  # Time box of one checker in seconds (1-60); a TypeScript file has two, ESLint
+  # and tsc. A checker that runs out of time in a project is skipped there for
+  # the rest of the run.
+  check_after_edit_timeout_seconds: 8
   targeted_hints_enabled: true
   max_repeated_error_signatures: 2
   detect_alternating_loops: true

@@ -122,6 +122,9 @@ written. Items **16** (model downloads from the chat), **21** (memory search by 
 under *Deliberately not*, and their numbers stay retired like 12–15. Most others were cut to
 what is still missing, and say what was left out.
 
+Item **72** — the project's own checker after an edit — landed the same day: see
+[FORK.md §55](./FORK.md). Its number stays retired like 12–15.
+
 Any CAD change states what it costs per request, against two rules. The design page adds
 **0 tokens** to every request that is not a design run, and a design run, like every
 composer mode, must fit `FIXED_REQUEST_ALLOWANCE_TOKENS` on a 32K window
@@ -212,8 +215,6 @@ Open items, one line each. The full orchestrator prompts follow.
   note per model family.
 - **70. Old tool results masked, not summarised** — outside the last few turns a tool
   result becomes a one-line pointer to its saved output; summarisation runs later, or not.
-- **72. Checks that run themselves after an edit** — the repository's own linter or type
-  checker runs on the files an edit touched, and its first errors ride the tool result.
 - **74. A new skill with a script must pass its test** — before `skill_manage` saves it.
 - **75. Local first, cloud on a failed check** — a delegation starts on a local model and
   moves to a cloud model only when a decidable check fails.
@@ -226,7 +227,7 @@ Open items, one line each. The full orchestrator prompts follow.
 FrontalRobotomy's tunes are already in the Ollama this fork lists; 36, then 23, before
 anything new starts runs by itself; and 17, 18 and 34. Then what the owner would notice
 daily: 66, 49, 38 and 52. 25 before the next change to a prompt, with 60 in the same session;
-37 after it. 42 before regular training nights. 75 after 66 and 72. 19, 20, 22, 35, 40, 41 and
+37 after it. 42 before regular training nights. 75 after 66. 19, 20, 22, 35, 40, 41 and
 74 any time. 24, 67 and 68 wait for something outside this repository, and each says for what.
 
 A stable, cacheable prefix is not listed: `DynamicContextMiddleware` keeps the system prompt
@@ -1336,34 +1337,6 @@ so that threshold also decides whether those cloud runs mask: choose it with the
 
 ---
 
-## 72. Checks that run themselves after an edit
-
-**Goal** — After a successful edit, the repository's own fast check (linter or type checker)
-runs on the touched files and its first errors are appended to the tool result, the way an
-editor's language server reports them.
-
-**Why it fits** — §55 warns when an edit leaves a file unparseable and §60's
-`detect_checks.py` finds a repository's check commands, but the model still has to decide
-to run them. opencode feeds LSP diagnostics back after edits, and its docs recommend command
-line linters where a language server is heavy. A deterministic check replaces a model's
-self-review with a fact.
-
-**Depends on** — nothing; it reuses `detect_checks.py`'s detection.
-
-**Scope** — opt-in `harness_guard.check_after_edit`; only checks that take a file list and
-finish within a few seconds (ruff, eslint, tsc on the project, gofmt, clippy is too slow);
-run in the sandbox, time-boxed, result capped to a few lines; advisory like §55's syntax
-warning, never a block.
-
-**Key files** — `deerflow/sandbox/tools.py`, `harness_guard_middleware.py`,
-`skills/public/verification-before-completion/scripts/detect_checks.py`.
-
-**Done when** — an edit that introduces an unused import in a ruff project returns `OK`
-plus the ruff line; a project without a fast check returns plain `OK`; a hung checker is
-killed at the time box.
-
----
-
 ## 74. A new skill with a script must pass its test
 
 **Goal** — When the agent saves a skill that contains a script, the save goes through only if
@@ -1398,10 +1371,11 @@ a cloud model when a check that a program can decide has failed.
 limit is that somebody has to attach the check: acceptance criteria are optional, and only
 some can be decided in code (`acceptance_checks.py`).
 
-**Depends on** — items 66 (a model per kind) and 72 (the check that runs after an edit).
+**Depends on** — item 66 (a model per kind). The check that runs after an edit exists: its
+result carries the transform kind `check_after_edit` (FORK.md §55).
 
 **Scope** — an optional `escalate_to` model per kind, off by default; one retry, with the local
-attempt's report as context, when a decidable criterion or item 72's check failed; spend caps
+attempt's report as context, when a decidable criterion or the check after an edit failed; spend caps
 count both attempts; the card names both models.
 
 **Key files** — `backend/packages/harness/deerflow/subagents/` (`executor.py`, `routing.py`,

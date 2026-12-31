@@ -29,6 +29,9 @@ MAX_CHECK_BYTES = 2 * 1024 * 1024
 # YAML parses an order of magnitude slower than JSON or Python, even with libyaml.
 MAX_YAML_CHECK_BYTES = 512 * 1024
 
+# The words a reader of a write result recognises the note by (harness_guard_middleware).
+UNPARSEABLE_NOTE = "does not parse after this write"
+
 _CHECKED_SUFFIXES = frozenset({".py", ".pyi", ".json", ".yaml", ".yml", ".toml"})
 _TEMPLATE_MARKERS = ("{{", "{%", "{#")
 _TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
@@ -180,4 +183,4 @@ def syntax_advisory(path: str, content: str, *, before: str | None = None) -> st
     error = check_syntax(path, content)
     if error is None or (before is not None and check_syntax(path, before) is not None):
         return None
-    return f"Warning: {path} does not parse after this write. {error}. If you are still writing the file in parts, continue; otherwise fix it before running it."
+    return f"Warning: {path} {UNPARSEABLE_NOTE}. {error}. If you are still writing the file in parts, continue; otherwise fix it before running it."

@@ -71,6 +71,11 @@ class TestVerifyLine:
         text = _reminder(_turn(("bash", {"command": "pytest"}, "1 failed"), ("str_replace", {"path": "/w/a.py"}, "OK")))
         assert text is not None and "a.py" in text
 
+    def test_the_check_after_an_edit_is_not_the_agents_own_verification(self) -> None:
+        result = "OK\n\n[check after edit] ruff: a.py:1:8 F401 `os` imported but unused"
+        text = _reminder(_turn(("str_replace", {"path": "/w/a.py"}, result)))
+        assert text is not None and "a.py" in text
+
     @pytest.mark.parametrize("path", ["/w/README.md", "/w/data.json", "/w/config.yaml"])
     def test_docs_and_data_are_not_code(self, path: str) -> None:
         assert _reminder(_turn(("write_file", {"path": path}, "OK"))) is None

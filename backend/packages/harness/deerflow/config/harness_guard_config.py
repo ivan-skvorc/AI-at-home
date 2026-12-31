@@ -25,6 +25,19 @@ class HarnessGuardConfig(BaseModel):
         default=True,
         description=("Remind the lead agent once, before its final answer, when it edited code files in this run and ran no command afterwards, so it runs the tests or says why it could not. Applies only when the agent has the bash tool."),
     )
+    check_after_edit: bool = Field(
+        default=False,
+        description=(
+            "After a successful write_file or str_replace, run the project's own fast checker (ruff, ESLint, tsc or gofmt, only when it is already installed) on that file in the sandbox and append its first problems to the result. "
+            "Advisory. Applies only when the agent has the bash tool, and never where tool approvals or a guardrail provider judge each command."
+        ),
+    )
+    check_after_edit_timeout_seconds: int = Field(
+        default=8,
+        ge=1,
+        le=60,
+        description="Time box of one checker after an edit; a TypeScript file has two, ESLint and tsc. A checker that runs out of time in a project is skipped there for the rest of the run",
+    )
     targeted_hints_enabled: bool = Field(
         default=True,
         description="Whether to analyze tool error outputs and append actionable targeted hints",
