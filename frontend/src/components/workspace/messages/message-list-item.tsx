@@ -41,11 +41,27 @@ import {
   extractCitationSources,
 } from "@/core/citations/sources";
 import { readConversationReferences } from "@/core/conversation-references";
+import {
+  buildWorkerReferenceMetadata,
+  keepEditedWorkerMentionsAsText,
+  readWorkerReferences,
+  removeEditedWorkerReference,
+  selectableWorkerReferences,
+  selectEditedWorkerReference,
+  shiftWorkerReferenceSpans,
+  type WorkerReference,
+  startWorkerReferenceEdit,
+  updateWorkerReferenceEdit,
+  workerIdLabel,
+  type WorkerReferenceEdit,
+  type WorkerReferencePayload,
+} from "@/core/coordination/references";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   extractContentFromMessage,
   extractReasoningContentFromMessage,
   getMessageCopyData,
+  getMessageEditText,
   parseUploadedFiles,
   stripUploadedFilesTag,
   type FileInMessage,
@@ -66,6 +82,7 @@ import { WorkspaceChangeBadge } from "../changes";
 import { CitationSourcesPanel } from "../citations/citation-sources-panel";
 import { KnowledgeSourcesPanel } from "../citations/knowledge-source";
 import { ConversationReferenceChip } from "../conversation-references/conversation-reference-chip";
+import { WorkerReferenceChip } from "../coordination/worker-reference-chip";
 import { CopyButton } from "../copy-button";
 import { FileName } from "../file-name";
 import { FileTypeIcon } from "../file-type-icon";
@@ -149,6 +166,104 @@ function FeedbackButtons({
   );
 }
 
+function EditWorkerReferences({
+  edit,
+  originalWorkers,
+  disabled,
+  onChange,
+}: {
+  edit: WorkerReferenceEdit;
+  originalWorkers: WorkerReference[];
+  disabled: boolean;
+  onChange: (edit: WorkerReferenceEdit) => void;
+}) {
+  const { t } = useI18n();
+  const options = selectableWorkerReferences(edit, originalWorkers);
+  const label = (ref: WorkerReference) => {
+    const title = ref.title || t.pages.untitled;
+    const sameTitle = originalWorkers.filter(
+      (other) => other.taskId !== ref.taskId && other.title === ref.title,
+    );
+    if (!sameTitle.length) return title;
+    const id = workerIdLabel(
+      ref.taskId,
+      sameTitle.map((other) => other.taskId),
+    );
+    return `${title} (${id})`;
+  };
+  return (
+    <>
+      {edit.references.length > 0 && (
+        <div
+          aria-label={t.inputBox.referencedWorkers}
+          role="group"
+          className="flex flex-wrap gap-1"
+        >
+          {edit.references.map((ref) => (
+            <Button
+              key={ref.taskId}
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={disabled}
+              aria-label={t.inputBox.removeEditedWorker(label(ref))}
+              onClick={() =>
+                onChange(removeEditedWorkerReference(edit, ref.taskId))
+              }
+            >
+              {label(ref)}
+              <XIcon className="size-3" />
+            </Button>
+          ))}
+        </div>
+      )}
+      {edit.ambiguous.length > 0 && (
+        <p role="alert" className="text-sm">
+          {t.inputBox.reselectEditedWorkers}
+        </p>
+      )}
+      {(options.length > 0 || edit.ambiguous.length > 0) && (
+        <div className="flex flex-wrap gap-1">
+          {options.map(({ reference, span, occurrence }) => (
+            <Button
+              key={`${reference.taskId}:${span?.start ?? "detached"}:${span?.end ?? ""}`}
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              onClick={() =>
+                onChange(
+                  selectEditedWorkerReference(
+                    edit,
+                    reference,
+                    span,
+                    originalWorkers,
+                  ),
+                )
+              }
+            >
+              {occurrence === undefined
+                ? t.inputBox.addEditedWorker(label(reference))
+                : t.inputBox.addEditedWorkerAt(label(reference), occurrence)}
+            </Button>
+          ))}
+          {edit.ambiguous.length > 0 && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
+              onClick={() => onChange(keepEditedWorkerMentionsAsText(edit))}
+            >
+              {t.inputBox.keepWorkerMentionsAsText}
+            </Button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 export function MessageListItem({
   className,
   message,
@@ -182,20 +297,16 @@ export function MessageListItem({
   /** Edit would be allowed but for an active goal: show the pencil locked. */
   editLockedByGoal?: boolean;
   isEditPending?: boolean;
-  onEditAndRegenerate?: (replacementText: string) => void | Promise<boolean>;
+  onEditAndRegenerate?: (
+    replacementText: string,
+    workerReferences?: WorkerReferencePayload[],
+  ) => void | Promise<boolean>;
   /** `‹ n/m ›` control for a message that has alternative edited versions. */
   versionSwitcher?: ReactNode;
 }) {
   const { t } = useI18n();
   const editLockedId = useId();
   const isHuman = message.type === "human";
-  // One derivation serves both editing and the toolbar, and only runs when a
-  // consumer can actually use it, instead of deriving for every settled row.
-  // Upstream can skip assistant rows outright (the sole call site passes
-  // showCopyButton only for non-assistant ones, and upstream edits prompts
-  // only); this fork also edits *answers* into hidden versions (FORK.md §18),
-  // so an editable assistant row still needs its text — with the guard left
-  // as upstream wrote it, an answer edit would open on an empty draft.
   const isRowEditable = canEdit && Boolean(onEditAndRegenerate);
   // Fork (FORK.md §43): settled answers can be read aloud through Grok while
   // an administrator has the Grok voice feature switched on.
@@ -203,58 +314,82 @@ export function MessageListItem({
   const showReadAloud = !isHuman && !isLoading && readAloud.available;
   const copyData = useMemo(
     () =>
-      isHuman ||
-      isRowEditable ||
-      (!isLoading && (showCopyButton || showReadAloud))
+      !isLoading && (showCopyButton || showReadAloud)
         ? (getMessageCopyData(message) ?? "")
         : "",
-    [isHuman, isRowEditable, isLoading, showCopyButton, showReadAloud, message],
+    [isLoading, showCopyButton, showReadAloud, message],
   );
-  const editableText = copyData;
-  const [isEditing, setIsEditing] = useState(false);
-  const [draft, setDraft] = useState("");
+  // Upstream edits prompts only and derives no text for assistant rows; this
+  // fork also edits *answers* into hidden versions (FORK.md §18), so an
+  // editable assistant row still needs its text. Without it an answer edit
+  // would open on an empty draft.
+  const editableText = useMemo(() => {
+    if (isHuman) return getMessageEditText(message);
+    return isRowEditable ? (getMessageCopyData(message) ?? "") : "";
+  }, [isHuman, isRowEditable, message]);
+  const originalWorkers = useMemo(
+    () => readWorkerReferences(message.additional_kwargs, editableText),
+    [message.additional_kwargs, editableText],
+  );
+  const [edit, setEdit] = useState<{
+    draft: string;
+    workers: WorkerReferenceEdit;
+  } | null>(null);
   const [isSubmittingEdit, setIsSubmittingEdit] = useState(false);
-  const trimmedDraft = draft.trim();
+  const trimmedDraft = edit?.workers.text ?? "";
+  const editDisabled = isEditPending || isSubmittingEdit;
   const editSubmitDisabled =
-    isEditPending ||
-    isSubmittingEdit ||
-    trimmedDraft.length === 0 ||
-    trimmedDraft === editableText.trim();
+    editDisabled ||
+    !trimmedDraft ||
+    // Resending an unchanged prompt asks for another reply; saving an unchanged
+    // answer would only add a version identical to the one on screen.
+    (!isHuman && trimmedDraft === editableText.trim()) ||
+    Boolean(edit?.workers.ambiguous.length);
 
   const editLabel = isHuman ? t.common.editMessage : t.common.editAnswer;
-  const showEditButton =
-    canEdit && Boolean(onEditAndRegenerate) && !isEditing && !isLoading;
+  const showEditButton = isRowEditable && !edit && !isLoading;
   // Edit would be allowed but for an active goal: show the pencil locked.
   const showLockedEditButton =
     !canEdit &&
     editLockedByGoal &&
     Boolean(onEditAndRegenerate) &&
-    !isEditing &&
+    !edit &&
     !isLoading;
 
   const startEditing = useCallback(() => {
-    setDraft(editableText);
-    setIsEditing(true);
-  }, [editableText]);
-  const cancelEditing = useCallback(() => {
-    setIsEditing(false);
-    setDraft("");
-  }, []);
+    const text = editableText.trim();
+    const leading = editableText.length - editableText.trimStart().length;
+    setEdit({
+      draft: editableText,
+      workers: startWorkerReferenceEdit(
+        text,
+        shiftWorkerReferenceSpans(originalWorkers, text, -leading),
+        message.additional_kwargs,
+      ),
+    });
+  }, [editableText, originalWorkers, message.additional_kwargs]);
+  const cancelEditing = useCallback(() => setEdit(null), []);
   const submitEdit = useCallback(async () => {
-    if (editSubmitDisabled || !onEditAndRegenerate) {
-      return;
-    }
+    if (editSubmitDisabled || !edit || !onEditAndRegenerate) return;
     setIsSubmittingEdit(true);
     try {
-      const result = await onEditAndRegenerate(trimmedDraft);
-      if (result !== false) {
-        setIsEditing(false);
-        setDraft("");
-      }
+      const result = originalWorkers.length
+        ? await onEditAndRegenerate(
+            trimmedDraft,
+            buildWorkerReferenceMetadata(edit.workers.references),
+          )
+        : await onEditAndRegenerate(trimmedDraft);
+      if (result !== false) setEdit(null);
     } finally {
       setIsSubmittingEdit(false);
     }
-  }, [editSubmitDisabled, onEditAndRegenerate, trimmedDraft]);
+  }, [
+    edit,
+    editSubmitDisabled,
+    onEditAndRegenerate,
+    originalWorkers.length,
+    trimmedDraft,
+  ]);
 
   return (
     <AIElementMessage
@@ -265,6 +400,7 @@ export function MessageListItem({
       <MessageContent
         className={isHuman ? "w-fit" : "w-full"}
         message={message}
+        workerReferences={originalWorkers}
         isLoading={isLoading}
         threadId={threadId}
         artifactPaths={artifactPaths}
@@ -273,13 +409,34 @@ export function MessageListItem({
         showWorkspaceChanges={showWorkspaceChanges}
         durationSeconds={durationSeconds}
         editState={
-          isEditing
+          edit
             ? {
-                draft,
-                disabled: isEditPending || isSubmittingEdit,
+                draft: edit.draft,
+                disabled: editDisabled,
                 submitDisabled: editSubmitDisabled,
                 onCancel: cancelEditing,
-                onDraftChange: setDraft,
+                onDraftChange: (draft) =>
+                  setEdit(
+                    (current) =>
+                      current && {
+                        draft,
+                        workers: updateWorkerReferenceEdit(
+                          current.workers,
+                          draft.trim(),
+                          originalWorkers,
+                        ),
+                      },
+                  ),
+                workerChoices: originalWorkers.length ? (
+                  <EditWorkerReferences
+                    edit={edit.workers}
+                    originalWorkers={originalWorkers}
+                    disabled={editDisabled}
+                    onChange={(workers) =>
+                      setEdit((current) => current && { ...current, workers })
+                    }
+                  />
+                ) : null,
                 onSubmit: submitEdit,
                 // An answer edit sends nothing — the edited words *are* the
                 // answer — so it must not promise a reply the way a prompt
@@ -484,6 +641,8 @@ type MessageEditState = {
   submitDisabled: boolean;
   onCancel: () => void;
   onDraftChange: (value: string) => void;
+  /** Controls for the background workers an edited prompt mentions. */
+  workerChoices: ReactNode;
   onSubmit: () => void | Promise<void>;
   /** What saving will do — it differs between the two halves of a turn. */
   notice: string;
@@ -501,6 +660,7 @@ function MessageEditor({ editState }: { editState: MessageEditState }) {
   const { t } = useI18n();
   return (
     <div className="bg-background border-border flex w-full min-w-0 flex-col gap-2 rounded-lg border p-2 shadow-sm">
+      {editState.workerChoices}
       <Textarea
         autoFocus
         className="min-h-24 resize-y"
@@ -548,6 +708,7 @@ function MessageEditor({ editState }: { editState: MessageEditState }) {
 function MessageContent_({
   className,
   message,
+  workerReferences,
   isLoading = false,
   threadId,
   artifactPaths,
@@ -559,6 +720,7 @@ function MessageContent_({
 }: {
   className?: string;
   message: Message;
+  workerReferences: WorkerReference[];
   isLoading?: boolean;
   threadId: string;
   artifactPaths: readonly string[];
@@ -702,6 +864,21 @@ function MessageContent_({
                 })}
                 key={reference.threadId}
                 title={reference.title || t.pages.untitled}
+              />
+            ))}
+          </div>
+        )}
+        {!editState && workerReferences.length > 0 && (
+          <div
+            aria-label={t.inputBox.referencedWorkers}
+            className="flex max-w-full flex-wrap justify-end gap-1"
+            data-testid="message-worker-references"
+            role="group"
+          >
+            {workerReferences.map((reference) => (
+              <WorkerReferenceChip
+                key={reference.taskId}
+                reference={reference}
               />
             ))}
           </div>

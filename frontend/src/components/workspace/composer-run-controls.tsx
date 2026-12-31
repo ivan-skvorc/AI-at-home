@@ -342,19 +342,23 @@ export function ComposerModeMenu({
 
 /**
  * The reasoning-effort menu. Its choices come from the model's reasoning
- * contract (issue #5073); it renders nothing in Flash or for a model without an
- * effort control.
+ * contract (issue #5073); it renders nothing for a run that does not think
+ * (Flash, unless the model or the agent thinks anyway) or for a model without
+ * an effort control.
  */
 export function ComposerReasoningEffortMenu({
   mode,
   model,
   reasoningEffort,
+  thinking = mode !== "flash",
   disabled,
   onSelect,
 }: {
   mode: InputMode | undefined;
   model: Model | undefined;
   reasoningEffort: ReasoningEffortValue | undefined;
+  /** Whether the run thinks; the mode decides when the caller does not. */
+  thinking?: boolean;
   disabled?: boolean;
   onSelect: (effort: ReasoningEffortValue) => void;
 }) {
@@ -413,7 +417,7 @@ export function ComposerReasoningEffortMenu({
     },
     [t],
   );
-  if (reasoningEffortOptions.length === 0 || mode === "flash") {
+  if (reasoningEffortOptions.length === 0 || !thinking) {
     return null;
   }
   return (
@@ -478,6 +482,7 @@ export function ComposerModelPicker({
   models,
   selectedModel,
   selectedName,
+  placeholder,
   mode,
   open,
   onOpenChange,
@@ -490,6 +495,8 @@ export function ComposerModelPicker({
   selectedModel: Model | undefined;
   /** The stored choice the check mark follows; a thread context value, so not narrowed. */
   selectedName: unknown;
+  /** The trigger's text while no model is selected. */
+  placeholder?: string;
   mode: InputMode | undefined;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -510,7 +517,7 @@ export function ComposerModelPicker({
             </span>
             <ModelSelectorName className="w-full text-xs font-normal">
               <ModelDisplayName
-                displayName={selectedModel?.display_name}
+                displayName={selectedModel?.display_name ?? placeholder}
                 price={selectedModel?.price}
                 variant="compact"
               />

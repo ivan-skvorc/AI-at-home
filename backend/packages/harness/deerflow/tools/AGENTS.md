@@ -3,9 +3,9 @@
 Assembles the tool list of an agent (`get_available_tools`) and holds the
 built-in tools: task delegation, tool search, clarification, scheduling,
 conversation reading, skill management, ACP agents and the artifact registry.
-Search, fetch and sandbox providers are in `../community/<provider>/`, each with
-its own guide. The tools themselves, their parameters and their limits are in
-the code and in each tool description.
+Existing search, fetch and sandbox providers live in `../community/<provider>/`,
+each with its own guide. The tools themselves, their parameters and their limits
+are in the code and in each tool description.
 Background: [tool artifacts](../agents/middlewares/TOOL_ARTIFACTS.md),
 [file upload](../../../../docs/FILE_UPLOAD.md).
 
@@ -29,6 +29,10 @@ make test-blocking-io
   allowlist of natural-language confirmations.
 - **Subagent, bootstrap and embedded assembly get a narrower list.** Check which
   assembly a new tool belongs to before you add it to all of them.
+- **`setup_agent` without an agent name writes deployment-wide state.** It
+  replaces the `SOUL.md` that every user's default agent reads, so the Gateway
+  admits that bootstrap run only for an admin. The Gateway checks the run
+  context because the tool reads the name there; read it from the same place.
 - **A scheduled background run has no clarification tool.** It runs under the
   non-interactive policy, and only an internally authenticated caller can set
   that context.
@@ -87,7 +91,7 @@ make test-blocking-io
   adapter.
 - **Drain the agent's stderr for the whole call.** The SDK opens the pipe and does
   not read it, so an agent that logs enough blocks on a write and the call stalls.
-  The stderr tail goes to the Gateway log, never into model-visible text.
+  Report the agent's exit status or timeout in the Gateway log.
 - **Race the exchange against process exit.** The SDK does not fail pending
   requests when the agent exits.
 - **Keep the SDK process context outside the timeout**, so teardown finishes
@@ -95,6 +99,11 @@ make test-blocking-io
 - **Resolve the command before the spawn, off the event loop.** The spawn does no
   `PATHEXT` lookup on Windows, so a bare npm launcher is not found.
 - **Results contain message chunks only.** Thought chunks stay internal.
+
+## Run inspection
+
+`inspect_run_status` counts todo mappings with missing or null status as
+pending. Keep the snapshot free of message and todo text.
 
 ## Web search recency
 
@@ -108,8 +117,8 @@ Full invariants and tests: [FORK_NOTES.md](FORK_NOTES.md).
 
 - **The internet switch filters the catalog, not the call** (`internet_access.py`,
   FORK.md §27). Only an explicit `False` opts out. The offline groups are an
-  allowlist, so an unknown group is dropped; MCP and ACP tools go, `bash` stays,
-  and `task` inherits the parent's switch.
+  allowlist, so an unknown group is dropped; MCP, ACP and `computer_*` tools go,
+  `bash` stays, and `task` inherits the parent's switch.
 - **A Grok tool needs a ready subscription feature.** `_select_tool_configs`
   drops a tool whose `required_grok_feature` is missing from
   `AppConfig._subscription_features` (FORK.md §43, the `community/xai/` guide).

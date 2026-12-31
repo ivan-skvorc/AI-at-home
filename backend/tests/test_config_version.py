@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 import tempfile
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -478,6 +479,37 @@ def _merge_missing(target: dict, source: dict) -> None:
             _merge_missing(target[key], value)
 
 
+@pytest.mark.parametrize(
+    ("provider", "legacy_opt_in", "warns"),
+    [
+        ("local", True, True),
+        ("local", False, False),
+        ("deerflow.sandbox.local:LocalSandboxProvider", True, True),
+        ("deerflow.sandbox.local.local_sandbox_provider:LocalSandboxProvider", "$ENABLE_LEGACY_BASH", True),
+        ("deerflow.sandbox.local:LocalSandboxProvider", False, False),
+        ("aio", True, False),
+        ("deerflow.community.aio_sandbox:AioSandboxProvider", True, False),
+    ],
+)
+def test_load_config_warns_only_for_legacy_local_bash(tmp_path, monkeypatch, caplog, provider, legacy_opt_in, warns):
+    monkeypatch.setenv("ENABLE_LEGACY_BASH", "true")
+    extensions_path = tmp_path / "extensions_config.json"
+    extensions_path.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions_path))
+    config_path = _make_config_files(
+        tmp_path,
+        {"config_version": 67, "sandbox": {"use": provider, "allow_host_bash": legacy_opt_in}},
+        _load_repo_example(),
+    )
+
+    config = AppConfig.from_file(str(config_path))
+
+    assert config.sandbox.use == provider
+    assert ("allow_host_bash" in caplog.text) is warns
+    assert ("isolated sandbox provider" in caplog.text) is warns
+    assert "outdated" in caplog.text
+
+
 def test_security_fail_closed_bumped_config_version():
     """The example must ship security_fail_closed under a version > 26 so v26 configs upgrade."""
     example = _load_repo_example()
@@ -849,3 +881,218 @@ def test_config_upgrade_checkout_helper_ignores_inherited_env_file(tmp_path, mon
     assert not developer_config.with_suffix(".yaml.bak").exists()
     expected_version = yaml.safe_load((checkout / "config.example.yaml").read_text(encoding="utf-8"))["config_version"]
     assert yaml.safe_load((checkout / "config.yaml").read_text(encoding="utf-8"))["config_version"] == expected_version
+
+
+@pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
+def test_config_upgrade_skips_index_resolution_under_restricting_mirror(tmp_path):
+    """Config upgrade must use the installed environment without querying uv package indexes."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    requests_seen: list[str] = []
+
+    class _RestrictingMirrorHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            requests_seen.append(self.path)
+            self.send_response(403)
+            self.end_headers()
+            try:
+                self.wfile.write(b"Forbidden")
+            except OSError:
+                pass
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    class _QuietThreadingHTTPServer(ThreadingHTTPServer):
+        def handle_error(self, request: object, client_address: object) -> None:
+            return
+
+    server = _QuietThreadingHTTPServer(("127.0.0.1", 0), _RestrictingMirrorHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        mirror_url = f"http://127.0.0.1:{server.server_address[1]}/simple"
+        checkout = tmp_path / "checkout"
+        _write_outdated_config(checkout / "config.yaml")
+
+        result = _run_config_upgrade_in_checkout(
+            checkout,
+            UV_DEFAULT_INDEX=mirror_url,
+            UV_INDEX_URL=mirror_url,
+            UV_INDEX=mirror_url,
+            UV_EXTRA_INDEX_URL=mirror_url,
+            UV_CACHE_DIR=str(tmp_path / "uv-cache"),
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+        expected_version = yaml.safe_load((checkout / "config.example.yaml").read_text(encoding="utf-8"))["config_version"]
+        upgraded = yaml.safe_load((checkout / "config.yaml").read_text(encoding="utf-8"))
+        assert upgraded["config_version"] == expected_version
+        assert requests_seen == []
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
+def test_config_upgrade_fails_loudly_when_no_python_can_run_it(tmp_path):
+    """Standalone config-upgrade must fail and keep config untouched when no interpreter has PyYAML.
+
+    Fork: a missing backend venv is no failure here, because backend-python.sh
+    falls back to the host python (a Docker-only host has no uv).
+    """
+    checkout = tmp_path / "checkout"
+    checkout_text = _write_outdated_config(checkout / "config.yaml")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("python3", "python", "uv"):
+        stub = bin_dir / name
+        stub.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
+
+    result = _run_config_upgrade_in_checkout(checkout, PATH=os.pathsep.join([str(bin_dir), os.environ.get("PATH", "")]))
+    assert result.returncode != 0
+    assert "needs Python 3 with PyYAML" in result.stderr
+    assert "make install" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert (checkout / "config.yaml").read_text(encoding="utf-8") == checkout_text
+
+
+def _upgrade_limits_config(checkout: Path, config_version: int, limits: dict, **env: str):
+    """Upgrade a minimal config carrying *limits*; return the script result and the upgraded data."""
+    config_path = checkout / "config.yaml"
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(yaml.dump({"config_version": config_version, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, **limits}), encoding="utf-8")
+
+    result = _run_config_upgrade_in_checkout(checkout, **env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result, yaml.safe_load(config_path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_config_upgrade_preserves_custom_limit_with_probe_line_endings(tmp_path, newline):
+    # Exercise the Python probe output with either line ending on every host.
+    (tmp_path / "sitecustomize.py").write_text(f"import sys\nsys.stdout.reconfigure(newline={newline!r})\n", encoding="utf-8", newline="\n")
+    _, upgraded = _upgrade_limits_config(tmp_path / "checkout", 71, {"recursion_limit": 23}, PYTHONPATH=str(tmp_path))
+
+    assert upgraded["recursion_limit"] == 23
+    assert upgraded["lead_agent"]["max_turns"] is None
+
+
+@pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
+@pytest.mark.parametrize(
+    ("trigger", "env", "expected_limit"),
+    [
+        ({"type": "fraction", "value": 0.8}, {}, None),
+        ([{"type": "messages", "value": 50}, {"type": "fraction", "value": 0.8}], {}, None),
+        ([{"type": "$SUM_TYPE", "value": 0.8}], {"SUM_TYPE": "fraction"}, None),
+        ([{"type": "$SUM_TYPE", "value": 0.8}], {}, None),  # set for the Gateway only
+        ([{"type": "tokens", "value": 32000}], {}, 160000),  # has no effect on a trigger in tokens
+    ],
+)
+def test_config_upgrade_puts_no_limit_on_an_existing_fraction_trigger(tmp_path, trigger, env, expected_limit):
+    # Fork: the migration is keyed at 84 here; from 80 or below, 81 also raises the stock 32,000 trigger.
+    _, upgraded = _upgrade_limits_config(tmp_path / "checkout", 83, {"summarization": {"enabled": True, "trigger": trigger}}, **env)
+
+    assert upgraded["summarization"]["trigger"] == trigger
+    assert upgraded["summarization"]["max_trigger_tokens"] == expected_limit
+
+
+# Fork: `lead_agent.max_turns` ships off (the recursion limit and the effort rules
+# own the step budget), so where upstream's upgrade adds 50 to a config with the
+# default limits, the fork's adds null to every config and needs no migration.
+@pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
+@pytest.mark.parametrize("config_version", [71, 83])
+@pytest.mark.parametrize(
+    ("limits", "env"),
+    [
+        ({"recursion_limit": 250, "max_recursion_limit": 1000}, {}),
+        ({"recursion_limit": 30, "max_recursion_limit": 50}, {}),
+        ({"recursion_limit": "250", "max_recursion_limit": "1000"}, {}),
+        ({"recursion_limit": "$UPGRADE_RECURSION_LIMIT", "max_recursion_limit": "1000"}, {"UPGRADE_RECURSION_LIMIT": "300"}),
+        ({"recursion_limit": "$UPGRADE_RECURSION_LIMIT_UNSET", "max_recursion_limit": "1000"}, {}),
+    ],
+)
+def test_config_upgrade_adds_no_turn_budget(tmp_path, monkeypatch, config_version, limits, env):
+    checkout = tmp_path / "checkout"
+    _, upgraded = _upgrade_limits_config(checkout, config_version, limits, **env)
+
+    expected_version = yaml.safe_load((checkout / "config.example.yaml").read_text(encoding="utf-8"))["config_version"]
+    assert upgraded["config_version"] == expected_version
+    assert upgraded["lead_agent"]["max_turns"] is None
+    # The file keeps what the operator wrote, references included.
+    assert upgraded["recursion_limit"] == limits["recursion_limit"]
+    assert upgraded["max_recursion_limit"] == limits["max_recursion_limit"]
+
+
+@pytest.mark.skipif(SCRIPT_BASH is None, reason="repo shell-script tests need Git Bash on Windows")
+def test_config_upgrade_keeps_a_turn_budget_the_operator_set(tmp_path):
+    _, upgraded = _upgrade_limits_config(tmp_path / "checkout", 71, {"lead_agent": {"max_turns": 40}})
+
+    assert upgraded["lead_agent"]["max_turns"] == 40
+
+
+@pytest.mark.parametrize(
+    ("limits", "env", "custom"),
+    [
+        ({"recursion_limit": 250, "max_recursion_limit": 1000}, {}, False),
+        # A default written as a quoted string is still the default.
+        ({"recursion_limit": "250", "max_recursion_limit": "1000"}, {}, False),
+        ({"recursion_limit": "250.0", "max_recursion_limit": "1000.00"}, {}, False),
+        # So is one behind an environment reference.
+        ({"recursion_limit": "$UPGRADE_RECURSION_LIMIT", "max_recursion_limit": "1000"}, {"UPGRADE_RECURSION_LIMIT": "250"}, False),
+        ({"recursion_limit": "$UPGRADE_RECURSION_LIMIT", "max_recursion_limit": "1000"}, {"UPGRADE_RECURSION_LIMIT": "300"}, True),
+        # Fork: upstream's default is a choice of its own here.
+        ({"recursion_limit": 100, "max_recursion_limit": 1000}, {}, True),
+    ],
+)
+def test_the_loader_judges_whether_the_recursion_limits_are_customized(monkeypatch, limits, env, custom):
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert AppConfig.has_custom_recursion_limits(limits) is custom
+
+
+def test_the_loader_cannot_judge_an_unset_reference(monkeypatch):
+    monkeypatch.delenv("UPGRADE_RECURSION_LIMIT_UNSET", raising=False)
+    with pytest.raises(ValueError, match="UPGRADE_RECURSION_LIMIT_UNSET"):
+        AppConfig.has_custom_recursion_limits({"recursion_limit": "$UPGRADE_RECURSION_LIMIT_UNSET"})
+
+
+@pytest.mark.parametrize("config_version", [71, 72])
+@pytest.mark.parametrize(
+    ("limits", "env", "expected_recursion_limit", "expected_max_turns"),
+    [
+        ({"recursion_limit": 20, "max_recursion_limit": 30}, {}, 20, None),
+        # Fork: the budget is off for the default limits too (250 here), in every spelling.
+        ({"recursion_limit": 250, "max_recursion_limit": 1000}, {}, 250, None),
+        ({"recursion_limit": "250", "max_recursion_limit": "1000"}, {}, 250, None),
+        ({"recursion_limit": "250.0", "max_recursion_limit": "1000.00"}, {}, 250, None),
+        ({"recursion_limit": "$UNMIGRATED_RECURSION_LIMIT", "max_recursion_limit": 1000}, {"UNMIGRATED_RECURSION_LIMIT": "250"}, 250, None),
+        ({"recursion_limit": "$UNMIGRATED_RECURSION_LIMIT", "max_recursion_limit": 1000}, {"UNMIGRATED_RECURSION_LIMIT": "20"}, 20, None),
+        ({"recursion_limit": 20, "max_recursion_limit": 30, "lead_agent": {"max_turns": 5}}, {}, 20, 5),
+    ],
+)
+def test_unmigrated_config_load_preserves_custom_recursion_limits(tmp_path, monkeypatch, config_version, limits, env, expected_recursion_limit, expected_max_turns):
+    """Direct startup without config-upgrade must not let the new default override custom limits."""
+    config_path = tmp_path / "config.yaml"
+    extensions_path = tmp_path / "extensions_config.json"
+    extensions_path.write_text('{"mcpServers": {}, "skills": {}}', encoding="utf-8")
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions_path))
+    monkeypatch.delenv("UNMIGRATED_RECURSION_LIMIT", raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    config_data = {
+        "config_version": config_version,
+        "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+        **limits,
+    }
+    config_path.write_text(yaml.safe_dump(config_data), encoding="utf-8")
+
+    config = AppConfig.from_file(str(config_path))
+
+    assert config.lead_agent.max_turns == expected_max_turns
+    assert config.recursion_limit == expected_recursion_limit
+    assert config.max_recursion_limit == Decimal(limits["max_recursion_limit"])

@@ -15,10 +15,11 @@ Three consumers, one answer:
   so a single long run cannot blow through a cap it started just under.
 * **The chat header** shows the tightest remaining figure beside the cost.
 
-Spend is summed from the same two sources the header already prices: persisted
-runs (``runs.token_usage_by_model``, via ``run_cost``) and the durable
+Spend is summed from the same three sources the header already prices:
+persisted runs (``runs.token_usage_by_model``, via ``run_cost``), subagent batch
+items (which run outside any run and keep their own usage) and the durable
 auxiliary counters (memory extraction / follow-up suggestions, via
-``aux_usage_store``). Both go through :mod:`deerflow.pricing`, so there is no
+``aux_usage_store``). All go through :mod:`deerflow.pricing`, so there is no
 second cost formula to drift.
 
 **Unpriced models contribute zero**, which is deliberate and load-bearing: a
@@ -45,6 +46,7 @@ from deerflow.config.run_limit_overrides import effective_spend_budget
 from deerflow.config.spend_budget_config import SpendBudgetConfig
 from deerflow.persistence.engine import get_session_factory
 from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.subagent_batches import SubagentBatchRepository
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.pricing import ModelPricing, build_pricing_map, lookup_pricing, pricing_currency, run_cost, token_cost
 from deerflow.runtime.aux_usage_store import get_aux_usage_store
@@ -238,6 +240,15 @@ async def resolve_spend_budget_status(
         if user_id:
             thread_ids = list((await session.execute(select(ThreadMetaRow.thread_id).where(ThreadMetaRow.user_id == user_id))).scalars().all())
 
+    # Batch items are not runs, so the query above misses them. Each entry is one
+    # model's tokens of one item attempt, dated when that attempt's usage was
+    # written: a batch can outlive the window its run started in.
+    batch_spend: list[tuple[datetime, float]] = []
+    for item in await SubagentBatchRepository(session_factory).list_item_token_usage(user_id=user_id or None, updated_since=earliest):
+        price = lookup_pricing(pricing, item["model_name"])
+        if price is not None and item["at"] is not None:
+            batch_spend.append((item["at"], token_cost(item["input_tokens"], item["output_tokens"], price, item["cache_read_tokens"])))
+
     # Auxiliary usage lives in its own store and has no owner column, so it is
     # scoped by the owner's threads. A window's aux spend is read once per
     # distinct window start; the store is a local file, hence the offload.
@@ -249,7 +260,7 @@ async def resolve_spend_budget_status(
     statuses: list[SpendLimitStatus] = []
     for limit in limits:
         start = window_starts[limit.period]
-        spent = aux_by_start.get(start, 0.0)
+        spent = aux_by_start.get(start, 0.0) + sum(cost for at, cost in batch_spend if at >= start)
         for created_at, model_name, input_tokens, output_tokens, usage_map in rows:
             created = _as_utc(created_at)
             if created is None or created < start:

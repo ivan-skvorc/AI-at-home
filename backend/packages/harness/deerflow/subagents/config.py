@@ -1,5 +1,6 @@
 """Subagent configuration definitions."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -19,9 +20,12 @@ class SubagentConfig:
         system_prompt: The system prompt that guides the subagent's behavior.
         tools: Optional list of tool names to allow. If None, inherits all tools.
         disallowed_tools: Optional list of tool names to deny.
-        skills: Optional list of skill names to make discoverable and activatable.
-                If None, all enabled skills are available. If empty, skills are
-                disabled for this subagent. Skill bodies load lazily at runtime;
+        skills: Optional allowlist for skill discovery, activation, and sandbox files.
+                If None, inherits the parent agent's available skills (all enabled
+                skills when unrestricted). If empty, skills are disabled for this
+                subagent. An explicit non-empty list applies independently of the
+                parent agent's skill list while remaining subject to host skill
+                authorization. Skill bodies load lazily at runtime;
                 allowed-tools is compatibility metadata only and never restricts
                 this subagent's tools.
         model: Model to use - 'inherit' uses parent's model.
@@ -40,6 +44,11 @@ class SubagentConfig:
             1800 = 30 min), layered on by the registry; this 900 only applies
             when no differing global value exists.
         prompt_overlay: Operator instructions around the complete system message.
+        keeps_parent_sandbox: Fork (FORK.md §60). Keep working in the parent's
+            sandbox although ``skills`` is empty, instead of a separate one with
+            its own skill files. Only the shipped ``reader`` sets it. No config
+            or managed definition can, and a non-empty skill list or a skill
+            authorization limit still gets the separate sandbox.
     """
 
     name: str
@@ -54,22 +63,7 @@ class SubagentConfig:
     max_turns: int = 50
     timeout_seconds: int = 900
     prompt_overlay: PromptOverlay = field(default_factory=PromptOverlay)
-
-
-def merge_skill_allowlists(parent: list[str] | None, child: list[str] | None) -> list[str] | None:
-    """Return a subagent's effective skill allowlist under the parent's policy.
-
-    ``None`` means "all enabled skills", so an unrestricted side defers to the
-    other. When both restrict, the child keeps only the skills the parent also
-    allows, in the child's order.
-    """
-    if parent is None:
-        return child
-    if child is None:
-        return list(parent)
-
-    parent_set = set(parent)
-    return [skill for skill in child if skill in parent_set]
+    keeps_parent_sandbox: bool = False
 
 
 def _default_model_name(app_config: "AppConfig") -> str:
@@ -91,3 +85,23 @@ def resolve_subagent_model_name(config: SubagentConfig, parent_model: str | None
 
         app_config = get_app_config()
     return _default_model_name(app_config)
+
+
+def resolve_subagent_skills(
+    config: SubagentConfig,
+    parent_available_skills: Iterable[str] | None,
+) -> list[str] | None:
+    """Resolve the effective subagent skill allowlist.
+
+    - ``config.skills is None``: inherit ``parent_available_skills`` (``None``
+      keeps all enabled skills; a restricted list preserves the parent policy).
+    - ``config.skills == []``: disable all skills for this subagent.
+    - ``config.skills`` non-empty: apply the subagent's explicit skill list
+      independently of ``parent_available_skills``; host skill authorization
+      remains enforced when the subagent loads and activates skills.
+    """
+    if config.skills is not None:
+        return list(dict.fromkeys(config.skills))
+    if parent_available_skills is None:
+        return None
+    return list(dict.fromkeys(parent_available_skills))

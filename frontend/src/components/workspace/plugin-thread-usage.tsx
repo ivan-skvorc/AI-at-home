@@ -105,6 +105,9 @@ export function PluginThreadUsage({ threadId }: { threadId: string | null }) {
       {tokenUsageEnabled ? (
         <TokenUsageIndicator
           threadId={threadId}
+          // The page owns its run and calls `refresh()` when it ends; the host
+          // follows no stream here, so it does not poll an active run.
+          isStreamActive={false}
           backendUsage={threadTokenUsageToTokenUsage(usage.data)}
           costSummary={threadTokenUsageToCostSummary(usage.data)}
           contextUsage={contextUsage}

@@ -25,7 +25,7 @@ not load the nested files on their own.
 | nginx, Compose, provisioner | [docker/AGENTS.md](docker/AGENTS.md) |
 | Orchestration scripts, `scripts/pnpm.py` | [scripts/AGENTS.md](scripts/AGENTS.md) |
 | Skill review, skill tests | [skills/AGENTS.md](skills/AGENTS.md) |
-| Extension examples | `examples/*/AGENTS.md` |
+| Extension examples | [examples/README.md](examples/README.md) |
 
 Humans start at [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 [docs/guide/](docs/guide/). Candidate fork work is in [roadmap.md](roadmap.md).
@@ -42,8 +42,8 @@ Humans start at [README.md](README.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 | Provisioner | 8002 | Optional; only for provisioner or Kubernetes sandboxes |
 
 Nginx serves the frontend, proxies `/api/*` to the Gateway and rewrites
-`/api/langgraph/*` to the Gateway's native routes. Keep the browser-stream
-WebSocket location before the generic threads regex in every nginx config
+`/api/langgraph/*` to its native routes. Keep both WebSocket stream locations
+(browser and computer) before the generic threads regex in every nginx config
 (`test_nginx_browser_websocket.py`).
 
 The published nginx port is the whole external surface and is **loopback by
@@ -103,17 +103,21 @@ a rebuild).
 - **Evaluate an extension first.** Before you add a feature to core code, check
   whether it can ship as a packaged extension. Core is the place for bug fixes
   and for changes to the agent loop, memory, context compaction and
-  authentication. When the existing hooks cannot express a feature, add a
-  generic hook to the extension contract and an extension that uses it; business
-  logic is not hard-coded into core. Contract and examples:
-  [extensions guide](backend/packages/harness/deerflow/extensions/AGENTS.md),
-  `examples/`.
+  authentication. Add reusable hooks to the public extension contract when
+  needed. Put extension-specific behavior in the independent package.
+- **Develop new extensions in independent repositories**, after an
+  [Extension proposal](https://github.com/bytedance/deer-flow/issues/new?template=extension-proposal.yml)
+  issue for one that belongs upstream. The exceptions are the packages this
+  fork ships installed (CAD design, CAD preview, Workflows): each lives in
+  `examples/` with an identical copy in `backend/extensions/sources/`.
 - **Extensions are operator-controlled code.** They load from `plugins:` in
   `config.yaml`. The list stays out of the API-writable `extensions_config.json`,
   because loading an extension imports code with Gateway privileges. Install
   from trusted sources only, and restart the Gateway after every extension
   change.
-- **Ship tests with every feature and bug fix.**
+- **Cover behavior changes in the owning module's suite.** Fold regression cases
+  into that module's existing suite instead of opening a one-fix test file, and
+  update or delete obsolete tests in the same change.
 - **Document behavior next to its topic, in the same change**: user-facing
   behavior in `docs/guide/` or `backend/docs/`. `README.md` is an index, except
   that a new fork feature still owes its opening list a bullet (change_cycle.md
@@ -144,11 +148,3 @@ material into a sibling doc not named `AGENTS.md` and leave a pointer, as
 `middlewares/CHAIN.md`, `backend/docs/RUNTIME.md`, `frontend/src/DATA_FLOW.md`
 and `app/gateway/AUTHORIZATION.md` do. Trim the nearest shared ancestor first,
 because it pays into every chain below it.
-
-### Office preview example
-
-`examples/deerflow-extension-office-preview/` packages Office readers through the
-optional `artifactPreviews` browser contract. Keep parser dependencies and resources
-in the extension; rebuild its manifest and static module graph after UI changes.
-Test packaged assets with the Office E2E fixtures; rendering must preserve original
-downloads and state its search limits.

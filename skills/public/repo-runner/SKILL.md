@@ -23,11 +23,9 @@ host. Confirm the environment before doing heavy work:
 id -u && uname -a
 ```
 
-- If the bash tool reports that host bash execution is disabled, stop and tell
-  the user to switch to the container sandbox first
-  (`make sandbox-enable MODE=container`, then restart the app). Installing
-  packages under the host-local sandbox is refused by design and must not be
-  attempted.
+- If there is no `bash` tool, stop and tell the user to switch to the container
+  sandbox first (`make sandbox-enable MODE=container`, then restart the app).
+  The local sandbox offers file tools only and never runs commands on the host.
 - If `id -u` prints anything other than `0`, the shell is unprivileged. That is
   normal for the hardened container: carry on, but do not use `apt-get` or
   `sudo` (privilege escalation is blocked) and install everything

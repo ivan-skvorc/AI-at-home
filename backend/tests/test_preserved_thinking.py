@@ -17,7 +17,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 from deerflow.agents.middlewares.artifact_capture_middleware import ArtifactCaptureMiddleware
 from deerflow.agents.middlewares.durable_context_middleware import DurableContextMiddleware
 from deerflow.agents.thread_state import ThreadState
-from deerflow.models.preserved_thinking import BINDING_BETA, RECORD_KEY, GuardedChatAnthropic, has_preserved_thinking
+from deerflow.models.claude_provider import PreservedThinkingChatAnthropic
+from deerflow.models.preserved_thinking import BINDING_BETA, RECORD_KEY, has_preserved_thinking
 
 THINKING = {"type": "adaptive", "display": "summarized"}
 BOUND_ERROR = 'messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block".'
@@ -53,8 +54,8 @@ class _Anthropic:
         return self.responses.pop(0)
 
 
-def _model(endpoint: _Anthropic, model: str = "claude-fable-5-2") -> GuardedChatAnthropic:
-    chat = GuardedChatAnthropic(model=model, anthropic_api_key="sk-ant-fake", max_tokens=2048, thinking=dict(THINKING))
+def _model(endpoint: _Anthropic, model: str = "claude-fable-5-2") -> PreservedThinkingChatAnthropic:
+    chat = PreservedThinkingChatAnthropic(model=model, anthropic_api_key="sk-ant-fake", max_tokens=2048, thinking=dict(THINKING))
     chat.__dict__["_client"] = chat._client.with_options(http_client=httpx.Client(transport=httpx.MockTransport(endpoint)), max_retries=0)
     return chat
 
@@ -232,7 +233,7 @@ async def test_a_streamed_answer_carries_one_intact_record():
         {"type": "message_stop"},
     ]
     body = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
-    model = GuardedChatAnthropic(model="claude-fable-5-2", anthropic_api_key="sk-ant-fake", max_tokens=2048, thinking=dict(THINKING))
+    model = PreservedThinkingChatAnthropic(model="claude-fable-5-2", anthropic_api_key="sk-ant-fake", max_tokens=2048, thinking=dict(THINKING))
     transport = httpx.MockTransport(lambda request: httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode()))
     model.__dict__["_async_client"] = model._async_client.with_options(http_client=httpx.AsyncClient(transport=transport), max_retries=0)
 

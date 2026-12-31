@@ -39,6 +39,16 @@ def _durable_registry(tmp_path, monkeypatch):
     aux_usage.reset_aux_usage()
 
 
+@pytest.fixture(autouse=True)
+def _bypass_route_model_auth(monkeypatch):
+    # The routes are called through __wrapped__ with a bare request, to pin the
+    # billing alone. test_input_polish_router.py exercises the real model check.
+    from app.gateway.routers import input_polish
+
+    monkeypatch.setattr(input_polish, "get_current_user_from_request", mock.AsyncMock(return_value=SimpleNamespace()))
+    monkeypatch.setattr(input_polish, "authorize_model_use", lambda *_args, **_kwargs: None)
+
+
 def test_memory_extraction_callback_records_usage_with_cache_read():
     _host_default_extraction_callback(
         {

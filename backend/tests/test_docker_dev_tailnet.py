@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from support.compose import requires_docker_compose
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCKER_SH = REPO_ROOT / "scripts" / "docker.sh"
@@ -102,6 +103,31 @@ class TestRootDotenvIsHonoredByComposeInterpolation:
         result = _run_shell(snippet)
         assert result.returncode == 0, result.stderr
         assert result.stdout.split() == ["100.101.102.103", "2027"]
+
+    @requires_docker_compose
+    @pytest.mark.parametrize(
+        ("line", "expected", "cobind"),
+        [
+            ("BIND_HOST=100.101.102.103 # my tailnet address", "100.101.102.103", "yes"),
+            ("export BIND_HOST='100.101.102.103'", "100.101.102.103", "yes"),
+            ("BIND_HOST=127.0.0.1 # this machine only", "127.0.0.1", "no"),
+        ],
+    )
+    def test_the_banner_and_the_cobind_read_bind_host_like_compose(self, tmp_path: Path, line: str, expected: str, cobind: str) -> None:
+        # Compose drops the comment and the quotes, so a reader that kept them would
+        # report, and co-bind for, an address the stack was not published on.
+        (tmp_path / ".env").write_text(f"{line}\n", encoding="utf-8")
+        snippet = f"""
+            . "{DOCKER_SH}"
+            PROJECT_ROOT={tmp_path}
+            {_launch_env_assignment(DOCKER_SH)}
+            read_dotenv_value BIND_HOST
+            echo
+            should_cobind_loopback
+        """
+        result = _run_shell(snippet)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.split() == [expected, cobind]
 
 
 class TestPublishTemplates:

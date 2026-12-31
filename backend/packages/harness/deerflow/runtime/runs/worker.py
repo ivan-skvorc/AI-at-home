@@ -20,25 +20,27 @@ import copy
 import gc
 import inspect
 import logging
+import math
 import os
 import posixpath
 import sys
 import threading
 import time
 import weakref
-from collections.abc import Callable, Coroutine, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from contextvars import Context
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
-from typing import Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
+from uuid import uuid4
 
 from deerflow_extension_api.agent_runs import AGENT_RUNS_CONTEXT_KEY
-from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage, convert_to_messages
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.errors import GraphRecursionError
-from langgraph.types import Command, Overwrite
+from langgraph.types import Command, Overwrite, StateSnapshot
 
 from deerflow.agents.goal_state import GoalEvaluation, GoalState
 from deerflow.agents.interaction_policy import RunInteractionPolicy, resolve_run_interaction_policy
@@ -49,6 +51,7 @@ from deerflow.config.title_config import AUTO_TITLE_ENABLED_CONTEXT_KEY, apply_a
 from deerflow.constants import (
     CONVERSATION_READER_CONTEXT_KEY,
     DELIVERY_PRESENTATION_TOOL_NAMES,
+    RECURSION_LIMIT_EXPLICIT_CONFIG_KEY,
     SURFACE_PRESENTED_PATHS_CONTEXT_KEY,
     SURFACE_PRESENTED_PATHS_LIMIT,
     TOOL_RESULTS_DIRNAME,
@@ -75,11 +78,14 @@ from deerflow.runtime.context_keys import (
     CHECKPOINT_AGENT_NAME_METADATA_KEY,
     CURRENT_RUN_PRE_EXISTING_MESSAGE_IDS_KEY,
     DEFAULT_AGENT_NAME_METADATA_VALUE,
+    LEAD_TURN_BUDGET_CONTEXT_KEY,
+    MCP_BROWSER_USER_CONTEXT_KEY,
     PROJECT_CONTEXT_KEY,
     checkpoint_agent_binding_metadata,
 )
 from deerflow.runtime.events.message_identity import attach_message_seq, message_identity
 from deerflow.runtime.events.producer import current_producer, publisher_scope, run_producer_context
+from deerflow.runtime.events.store.base import RunEventStoreNotCommittedError
 from deerflow.runtime.goal import (
     DEFAULT_MAX_GOAL_CONTINUATIONS,
     DEFAULT_MAX_NO_PROGRESS_CONTINUATIONS,
@@ -104,7 +110,7 @@ from deerflow.runtime.goal import (
     wake_goal_after_external_wait,
     write_thread_goal,
 )
-from deerflow.runtime.goal_progress import observe_goal_operations
+from deerflow.runtime.goal_progress import observe_goal_operations, starts_goal_turn
 from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.runtime.run_origin import origin_kind_of
 from deerflow.runtime.runs.schemas import GOAL_RUN_HARD_STOP_REASONS
@@ -128,9 +134,14 @@ from .schemas import GOAL_RUN_HARD_STOP_REASONS as _GOAL_RUN_HARD_STOP_REASONS
 from .schemas import RunStatus, ThreadOperationKind
 from .store.base import canonical_run_created_at
 
+if TYPE_CHECKING:
+    from deerflow.runtime.journal import RunJournal
+
+
 logger = logging.getLogger(__name__)
 _THREAD_INCARNATION_UNSET = object()
 _MISSING_BRIDGE_METHOD = object()
+_FINALIZING_CLEAR_MAX_FAILURES = 3
 
 
 def _declared_bridge_method(bridge: Any, name: str) -> Any | None:
@@ -368,8 +379,47 @@ async def _persist_delivery_receipt(
 
 _DELIVERY_INCOMPLETE_ERROR = "Artifact delivery incomplete: no produced output artifact was presented"
 _DELIVERY_RECEIPT_FAILED_ERROR = "Artifact delivery verification failed: terminal delivery receipt could not be persisted"
+_SCHEDULED_GOAL_CLEANUP_FAILED_ERROR = "Scheduled goal cleanup failed"
 _RECURSION_CAPPED_STOP_REASON = "recursion_capped"
+# Stream error frames and the /wait error envelope share one name for a run that
+# ends in error without an exception; the Gateway spells it the same way.
+_RUN_ERROR_NAME = "RunError"
 _RECURSION_CAPPED_LISTED_OUTPUTS = 5
+
+
+_GRAPH_INVOCATION_KEY = "deerflow_graph_invocation_id"
+
+
+async def _graph_stream_events(stream: AsyncIterator[Any], accessor: CheckpointStateAccessor, thread_id: str, invocation_id: str, journal: RunJournal | None = None) -> AsyncIterator[Any]:
+    """Accept a step-boundary completion only with this invocation's idle root checkpoint."""
+    try:
+        async for event in stream:
+            yield event
+    except GraphRecursionError as error:
+        completed = None
+        try:
+            if accessor.checkpointer is not None:
+                snapshot = await accessor.aget({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
+                if (
+                    isinstance(snapshot, StateSnapshot)
+                    and snapshot.metadata
+                    and snapshot.metadata.get("source") == "loop"
+                    and snapshot.metadata.get(_GRAPH_INVOCATION_KEY) == invocation_id
+                    and not snapshot.next
+                    and not snapshot.tasks
+                    and not snapshot.interrupts
+                ):
+                    completed = snapshot
+        except Exception:
+            logger.debug("Could not verify the checkpoint at the graph step limit", exc_info=True)
+        finally:
+            if journal is not None:
+                try:
+                    journal.record_step_limit_outcome(error, completed)
+                except Exception:
+                    logger.warning("Could not journal the graph step-limit outcome", exc_info=True)
+        if completed is None:
+            raise
 
 
 def _recursion_capped_message(recursion_limit: object, delivery_content: dict[str, Any] | None) -> str:
@@ -448,6 +498,7 @@ def _delivery_content_with_outputs(
     *,
     pre_run_snapshot: WorkspaceSnapshot | None = None,
     surface_paths: Sequence[str] = (),
+    required: bool = False,
 ) -> dict[str, Any]:
     """Attach a delivery verdict or explain why a truncated scan skipped it.
 
@@ -457,6 +508,11 @@ def _delivery_content_with_outputs(
     ``surface_paths`` and ``surface_matched_paths`` in the receipt, and the
     stage ``presented_by_surface`` when no tool presentation matched.
     ``matched_paths`` stays the tools' own evidence.
+
+    ``required`` marks a goal run, where clearing the goal depends on a presented
+    deliverable. An ordinary run still records the verdict (``enforcement:
+    "advisory"``) but does not fail on it: working files and a local copy of a
+    result written to an external system are not deliverables.
     """
     if not produced_paths:
         if pre_run_snapshot is not None and pre_run_snapshot.truncated:
@@ -485,6 +541,7 @@ def _delivery_content_with_outputs(
         "matched_paths": matched_paths,
         "stage": stage,
         "satisfied": satisfied,
+        "enforcement": "required" if required else "advisory",
     }
     if surface_paths:
         delivery["surface_paths"] = list(surface_paths)
@@ -493,10 +550,24 @@ def _delivery_content_with_outputs(
 
 
 def _delivery_error(content: dict[str, Any]) -> str | None:
-    """Return the terminal error when no changed output was presented."""
+    """Return the terminal error when a required delivery is missing."""
+    if content.get("enforcement") != "required":
+        return None
     if not content.get("produced_paths") or content.get("satisfied") is True:
         return None
     return _DELIVERY_INCOMPLETE_ERROR
+
+
+def _with_delivery_enforcement(content: dict[str, Any], *, required: bool) -> dict[str, Any]:
+    """Normalize a receipt's enforcement after the goal verdict is known.
+
+    The recursion-capped path builds its receipt before the goal continuation
+    call can record a verdict; without this it would persist ``advisory`` for a
+    goal run. Receipts without produced paths carry no enforcement field.
+    """
+    if not content.get("produced_paths"):
+        return content
+    return {**content, "enforcement": "required" if required else "advisory"}
 
 
 def _workspace_excluded_dir_names(app_config: AppConfig | None) -> frozenset[str]:
@@ -698,9 +769,12 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: Final[frozenset[str]] = (
             SCHEDULER_CAPABILITY_CONTEXT_KEY,
             AGENT_RUNS_CONTEXT_KEY,
             AGENT_AUTH_CONTEXT_KEY,
+            MCP_BROWSER_USER_CONTEXT_KEY,
             "__run_input_control",
             "__tool_approval_runtime",
+            LEAD_TURN_BUDGET_CONTEXT_KEY,
             "_hitl_disabled_resume_escape",
+            "_legacy_approval_rejection",
             THREAD_INCARNATION_CONTEXT_KEY,
             THREAD_INCARNATION_METADATA_GUARD_KEY,
             "is_subagent",
@@ -708,6 +782,7 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: Final[frozenset[str]] = (
             "__run_loop_detection_recorder",
             "__run_tool_promotion_recorder",
             "__run_tool_progress_recorder",
+            "__run_guardrail_recorder",
             # The Gateway pins the run's project snapshot under this key at
             # admission (spec §7.1); a caller-supplied value in
             # ``config['context']`` must never be merged (§12).
@@ -732,6 +807,7 @@ def _build_runtime_context(
     thread_incarnation: str | None | object = _THREAD_INCARNATION_UNSET,
     scheduler_capability: SchedulerRunCapability | None = None,
     agent_mcp_authority: Any | None = None,
+    mcp_browser_user: str | None = None,
 ) -> dict[str, Any]:
     """Build the dict that becomes ``ToolRuntime.context`` for the run.
 
@@ -763,6 +839,8 @@ def _build_runtime_context(
         runtime_ctx[SCHEDULER_CAPABILITY_CONTEXT_KEY] = scheduler_capability
     if agent_mcp_authority is not None:
         runtime_ctx[AGENT_AUTH_CONTEXT_KEY] = agent_mcp_authority
+    if mcp_browser_user is not None:
+        runtime_ctx[MCP_BROWSER_USER_CONTEXT_KEY] = mcp_browser_user
     if task_store is not None:
         from deerflow_extension_api import EXTENSION_TASK_STORE_KEY
 
@@ -829,10 +907,14 @@ class RunContext:
     agent_runs: Any | None = field(default=None)
     scheduler_capability: SchedulerRunCapability | None = field(default=None)
     agent_mcp_authority: Any | None = field(default=None)
+    mcp_browser_user: str | None = None
     # Server-selected occurrence identity. Metadata alone never activates a goal.
     scheduled_task_runtime: Mapping[str, Any] | None = field(default=None)
     # Host-only preflight under durable run ownership; failures reject execution.
     verify_artifacts: Any | None = field(default=None)
+    legacy_approval_rejection: bool = False
+    # Bound only by the Gateway for a recovered worker approval, never by request config.
+    resolve_worker_approval: Callable[[Any, str, str, Any], Awaitable[list[Mapping[str, Any]]]] | None = None
 
 
 def _install_runtime_context(config: dict, runtime_context: dict[str, Any]) -> None:
@@ -844,6 +926,7 @@ def _install_runtime_context(config: dict, runtime_context: dict[str, Any]) -> N
         configurable.pop(SCHEDULER_CAPABILITY_CONTEXT_KEY, None)
         configurable.pop(AGENT_RUNS_CONTEXT_KEY, None)
         configurable.pop(AGENT_AUTH_CONTEXT_KEY, None)
+        configurable.pop(MCP_BROWSER_USER_CONTEXT_KEY, None)
     existing_context = config.get("context")
     if isinstance(existing_context, dict):
         existing_context.setdefault("thread_id", runtime_context["thread_id"])
@@ -949,12 +1032,22 @@ class _SubagentEventBuffer:
     #: Flush once this many events are buffered, bounding memory and reload lag on
     #: a single deep subagent without paying a per-step lock.
     FLUSH_THRESHOLD = 25
+    MAX_WRITE_ATTEMPTS = 3
 
     def __init__(self, event_store: Any | None, thread_id: str, run_id: str) -> None:
         self._event_store = event_store
         self._thread_id = thread_id
         self._run_id = run_id
         self._pending: list[dict[str, Any]] = []
+        self._persistence_stopped = False
+        self._consecutive_failures = 0
+        self._unconfirmed_events = 0
+        self._skipped_events = 0
+        #: Set when flush() drains a host-task cancellation (uncancel() brings
+        #: the count to zero before re-raising), so callers deciding whether a
+        #: CancelledError was an intentional interrupt can still see it.
+        self.host_cancellation_seen = False
+        self._affected_tasks: set[str] = set()
 
     async def add(self, chunk: Any) -> None:
         """Buffer one custom stream chunk; flush on a terminal event or threshold."""
@@ -969,50 +1062,95 @@ class _SubagentEventBuffer:
         record = subagent_run_event(chunk)
         if record is None:
             return
+        if self._persistence_stopped:
+            self._skipped_events += 1
+            self._remember_task(record)
+            return
         self._pending.append({"thread_id": self._thread_id, "run_id": self._run_id, **record})
         if record["event_type"] == "subagent.end" or len(self._pending) >= self.FLUSH_THRESHOLD:
             await self.flush()
 
     async def flush(self) -> None:
-        """Persist buffered events in one ``put_batch`` call; swallow store errors."""
+        """Drain one batch; retry only a proven uncommitted write.
+
+        A failed acknowledgement can follow a successful commit. Release that
+        batch and fence this buffer's later writes
+        instead of duplicating history or overtaking an unknown predecessor.
+        Live SSE delivery is independent and remains best-effort throughout.
+        """
         if self._event_store is None or not self._pending:
             return
         batch = self._pending
         self._pending = []
         write_task = asyncio.create_task(self._event_store.put_batch(batch))
         cancellation: asyncio.CancelledError | None = None
-        failure: Exception | None = None
-        while True:
+        while not write_task.done():
             try:
-                await asyncio.shield(write_task)
-                break
+                # wait() neither cancels the owned write nor raises its outcome.
+                # This distinguishes caller cancellation from store cancellation
+                # even when both happen during the same event-loop iteration.
+                await asyncio.wait({write_task})
             except asyncio.CancelledError as exc:
                 host_task = asyncio.current_task()
-                if host_task is None or not host_task.cancelling():
-                    # The store task itself was cancelled. It did not confirm
-                    # durability, so retain the batch for a later flush.
-                    self._pending = batch + self._pending
-                    raise
                 if cancellation is None:
                     cancellation = exc
-                while host_task.cancelling():
+                if host_task is not None and host_task.cancelling():
+                    # The uncancel() drain below erases the only evidence
+                    # that the host task itself was cancelled; remember it
+                    # explicitly for the interrupt-vs-error decision.
+                    self.host_cancellation_seen = True
+                while host_task is not None and host_task.cancelling():
                     host_task.uncancel()
-            except Exception as exc:
-                failure = exc
-                break
 
-        if failure is not None:
-            # Re-buffer the failed batch (ahead of any events queued since) so a
-            # transient store error does not silently drop subagent step events.
-            self._pending = batch + self._pending
+        try:
+            write_task.result()
+        except (Exception, asyncio.CancelledError) as failure:
+            # Only this explicit store contract proves replay is safe. Generic
+            # exceptions and store-originated cancellation are ambiguous, even
+            # if they look like transient transport failures.
+            self._consecutive_failures += 1
+            retryable = isinstance(failure, RunEventStoreNotCommittedError)
+            self._persistence_stopped = not retryable or self._consecutive_failures >= self.MAX_WRITE_ATTEMPTS
+            if self._persistence_stopped:
+                self._unconfirmed_events += len(batch) + len(self._pending)
+                for event in batch + self._pending:
+                    self._remember_task(event)
+                self._pending.clear()
+            else:
+                self._pending = batch + self._pending
             logger.warning(
-                "Run %s: failed to persist %d subagent step event(s)",
+                "Run %s: failed to persist %d subagent step event(s); %s",
                 self._run_id,
                 len(batch),
+                "persistence stopped (unknown outcome or retry limit)" if self._persistence_stopped else "not committed, retained for retry",
                 exc_info=(type(failure), failure, failure.__traceback__),
             )
+        else:
+            self._consecutive_failures = 0
         if cancellation is not None:
             raise cancellation
+
+    def _remember_task(self, event: dict[str, Any]) -> None:
+        task_id = event.get("metadata", {}).get("task_id")
+        if isinstance(task_id, str) and len(self._affected_tasks) < 20:
+            self._affected_tasks.add(task_id)
+
+    @property
+    def writes_confirmed(self) -> bool:
+        """Whether the producer can close after the final flush has settled."""
+        return not self._persistence_stopped and not self._pending
+
+    def log_summary(self) -> None:
+        if not self.writes_confirmed:
+            for event in self._pending:
+                self._remember_task(event)
+            logger.warning(
+                "Run %s: subagent history incomplete; unconfirmed=%d skipped=%d task_ids_sample=%s",
+                self._run_id,
+                self._unconfirmed_events + len(self._pending),
+                self._skipped_events,
+                sorted(self._affected_tasks),
+            )
 
 
 def _bind_trace_id(config: dict[str, Any], runtime_ctx: dict[str, Any]) -> str:
@@ -1071,6 +1209,103 @@ async def _await_task_stop_after_host_cancellation(
             deferred = _defer_finalization_interrupt(deferred, exc)
 
 
+async def _clear_run_finalizing_until_done(
+    run_manager: Any,
+    run_id: str,
+    deferred: BaseException | None,
+    *,
+    record: Any | None = None,
+) -> BaseException | None:
+    """Clear the finalizing barrier even if the finalizer is cancelled.
+
+    The flag-clear operation runs in its own task so cancellation of the
+    finalizer cannot interrupt it while it waits for the registry lock.  A
+    cancellation aimed directly at that housekeeping task is also retained
+    and retried until the flag is actually cleared.  Ordinary failures are
+    retried a bounded number of times while the record still needs clearing.
+    The first interrupt is returned so the caller can finish publishing the
+    stream end frame before re-raising it.
+    """
+    failures = 0
+    while True:
+        clear_finalizing = asyncio.create_task(
+            run_manager.set_finalizing(run_id, False),
+            name=f"run-clear-finalizing-{run_id}",
+        )
+        while True:
+            try:
+                await asyncio.shield(clear_finalizing)
+                return deferred
+            except asyncio.CancelledError as exc:
+                host = asyncio.current_task()
+                if host is not None and host.cancelling():
+                    deferred = _defer_finalization_interrupt(deferred, exc)
+                    continue
+                if not clear_finalizing.done():
+                    # Shielded work is still in flight; keep waiting for it even
+                    # if the host cancellation count was already consumed.
+                    deferred = _defer_finalization_interrupt(deferred, exc)
+                    continue
+                if deferred is None:
+                    deferred = exc
+                if clear_finalizing.cancelling():
+                    # The housekeeping task itself was cancelled before it
+                    # could update the flag; retry with a fresh task.
+                    logger.warning(
+                        "Clearing finalizing state was cancelled for run %s; retrying",
+                        run_id,
+                    )
+                    break
+                still_finalizing = record is None or bool(getattr(record, "finalizing", True))
+                if still_finalizing and failures < _FINALIZING_CLEAR_MAX_FAILURES:
+                    failures += 1
+                    logger.warning(
+                        "Clearing finalizing state was interrupted for run %s; retrying",
+                        run_id,
+                    )
+                    break
+                # The coroutine raised CancelledError itself (for example after
+                # clearing the flag); preserve it and continue finalization.
+                logger.warning(
+                    "Clearing finalizing state was interrupted for run %s; completing cleanup first",
+                    run_id,
+                )
+                return deferred
+            except Exception:
+                failures += 1
+                still_finalizing = record is None or bool(getattr(record, "finalizing", True))
+                if not still_finalizing:
+                    logger.warning(
+                        "Failed to clear finalizing state for run %s, but the flag is already clear",
+                        run_id,
+                        exc_info=True,
+                    )
+                    return deferred
+                if failures < _FINALIZING_CLEAR_MAX_FAILURES:
+                    logger.warning(
+                        "Failed to clear finalizing state for run %s (attempt %d of %d); retrying",
+                        run_id,
+                        failures,
+                        _FINALIZING_CLEAR_MAX_FAILURES,
+                        exc_info=True,
+                    )
+                    break
+                logger.warning(
+                    "Failed to clear finalizing state for run %s after %d attempts (non-fatal)",
+                    run_id,
+                    failures,
+                    exc_info=True,
+                )
+                return deferred
+            except BaseException as exc:
+                deferred = _defer_finalization_interrupt(deferred, exc)
+                logger.warning(
+                    "Clearing finalizing state was interrupted for run %s; completing cleanup first",
+                    run_id,
+                )
+                return deferred
+
+
 async def _drain_run_finalization(task: asyncio.Task[None], *, on_host_cancel: Callable[[], None] | None = None) -> None:
     """Retain ownership through repeated cancellation, including failed cleanup.
 
@@ -1100,6 +1335,27 @@ async def _drain_run_finalization(task: asyncio.Task[None], *, on_host_cancel: C
         raise deferred
 
 
+def _run_error_frame(message: str, exc: BaseException) -> dict[str, object]:
+    """Build the run ``error`` event, keeping a structured error's retry fields.
+
+    Errors such as ``SandboxCapacityExceededError`` carry a machine-readable
+    ``details`` dict. Clients get its code and retry hint as fields instead of
+    parsing them out of the message.
+    """
+    frame: dict[str, object] = {"message": message, "name": type(exc).__name__}
+    details = getattr(exc, "details", None)
+    if isinstance(details, dict) and isinstance(details.get("code"), str):
+        frame["code"] = details["code"]
+        if isinstance(details.get("retryable"), bool):
+            frame["retryable"] = details["retryable"]
+        retry_after = details.get("retry_after_seconds")
+        # A NaN or infinite hint would be written as a bare token the SDK
+        # rejects, losing the whole frame; omit it and keep the rest.
+        if isinstance(retry_after, int | float) and not isinstance(retry_after, bool) and math.isfinite(retry_after):
+            frame["retry_after_seconds"] = retry_after
+    return frame
+
+
 @run_producer_context
 async def run_agent(
     bridge: StreamBridge,
@@ -1120,18 +1376,23 @@ async def run_agent(
     """Execute an agent in the background, publishing events to *bridge*."""
 
     # Unpack infrastructure dependencies from RunContext.
-    checkpointer = ctx.checkpointer
+    base_checkpointer = ctx.checkpointer
+    checkpointer = base_checkpointer
     store = ctx.store
     event_store = ctx.event_store
     run_events_config = ctx.run_events_config
     thread_store = ctx.thread_store
-    terminal_status_kwargs = {"persist": False} if event_store is not None else {}
-    # Staged terminal statuses commit only after receipt and duration writes;
-    # keep the still-active durable row's lease renewed until then.
-    record.terminal_commit_pending = event_store is not None
+    stage_terminal = event_store is not None or (checkpointer is not None and run_manager.heartbeat_enabled)
+    terminal_status_kwargs = {"persist": False} if stage_terminal else {}
+    # The active run row must cover the last run-owned checkpoint write.
+    record.terminal_commit_pending = stage_terminal
 
     run_id = record.run_id
     thread_id = record.thread_id
+    if checkpointer is not None and run_manager.heartbeat_enabled:
+        from deerflow.runtime.checkpointer.run_owned_saver import RunOwnedSaver
+
+        checkpointer = RunOwnedSaver(checkpointer, run_manager, record)
 
     from deerflow_extension_api import ExtensionData, TaskInfo
 
@@ -1141,12 +1402,15 @@ async def run_agent(
         lead_task_outcome,
         notify_task_start,
         notify_task_stop,
+        read_only_copy,
+        stopped_task_info,
     )
 
     extensions = ctx.extensions if ctx.extensions is not None else get_loaded_extensions()
     task_store: ExtensionData | None = None
     task_info: TaskInfo | None = None
     deferred_finalization_interrupt: BaseException | None = None
+    invocation_id: str | None = None
     pre_run_checkpoint_id: str | None = None
     pre_run_workspace_snapshot: WorkspaceSnapshot | None = None
     workspace_changes_user_id: str | None = None
@@ -1163,6 +1427,10 @@ async def run_agent(
     # earlier runs on the same thread — without it, one stale fallback in
     # history would mark every subsequent run on this thread as ``error``.
     pre_existing_message_ids: set[str] = set()
+    # First values frame replayed when the pre-run capture failed. It is an
+    # emission boundary, not current output: only later message IDs can decide
+    # this run's fallback.
+    fallback_boundary_ids: set[str] | None = None
 
     # Bound agent graph accessor + captured pre-run rollback point; assigned
     # inside the try block so the finally rollback path can fork the pre-run
@@ -1172,6 +1440,7 @@ async def run_agent(
     checkpoint_resume_rejected = False
     journal = None
     partial_assistant_response: _PartialAssistantResponseAccumulator | None = None
+    unexpected_cancellation = False
     seq_stamper: _MessageSeqStamper | None = None
     runtime_ctx: dict[str, Any] | None = None
     runtime: Any | None = None
@@ -1181,17 +1450,23 @@ async def run_agent(
     delivery_content: dict[str, Any] | None = None
     goal_completion: _GoalCompletionCandidate | None = None
     pending_pause = False
+    detected_input_request: dict[str, Any] | None = None
+    streamed_input_request = False
     streamed_interrupts: list[Any] = []
     input_control = None
     approval_runtime = None
     scheduled_goal: GoalState | None = None
     final_goal_verdict: dict[str, Any] | None = None
+    # Whether this run took part in a goal at all. A verdict can stay unset when
+    # persisting the evaluation fails, so delivery enforcement must not depend on
+    # the verdict alone.
+    goal_participated = False
     produced_output_paths: list[str] | None = None
     # Outputs the page that started this run shows the user itself. Read once
     # from the admitted context, so the delivery verdict on every path (normal
     # end, step limit, the finally receipt) uses the same claim.
     surface_presented_paths = _surface_presented_paths_from_config(config)
-    terminal_error_frame: dict[str, str] | None = None
+    terminal_error_frame: dict[str, object] | None = None
     # Journal construction moved ahead of preflight so every terminal run can
     # emit a receipt. Completion persistence keeps its prior boundary: before
     # #4272 the journal did not exist until preflight had succeeded, so early
@@ -1270,17 +1545,32 @@ async def run_agent(
                     run_id,
                     pre_run_checkpoint_id,
                 )
-            except Exception:
-                logger.warning(
-                    "Run %s cancellation rollback failed",
-                    run_id,
-                    exc_info=True,
-                )
+            except Exception as exc:
+                from deerflow.runtime.checkpointer.run_owned_saver import CheckpointOwnershipLostError
+
+                if isinstance(exc, CheckpointOwnershipLostError):
+                    await run_manager._mark_ownership_lost(
+                        record,
+                        reason="Checkpoint write lost its active run lease.",
+                        require_active=False,
+                    )
+                    logger.warning("Run %s rollback lost checkpoint ownership: %s", run_id, exc)
+                else:
+                    logger.warning(
+                        "Run %s cancellation rollback failed",
+                        run_id,
+                        exc_info=True,
+                    )
         else:
+            from deerflow.persistence.coordination.workers import WORKER_SHUTDOWN
+
+            await _pin_run_checkpoint(record, checkpointer, invocation_id)
+
             await run_manager.set_status(
                 run_id,
                 RunStatus.interrupted,
                 error=cleanup_error,
+                stop_reason=WORKER_SHUTDOWN if record.coordination_shutdown else None,
                 **terminal_status_kwargs,
             )
             logger.info("Run %s was cancelled", run_id)
@@ -1301,6 +1591,7 @@ async def run_agent(
                 run_id=run_id,
                 thread_id=thread_id,
                 event_store=event_store,
+                admitted_messages=_graph_input_messages(graph_input),
                 track_token_usage=getattr(run_events_config, "track_token_usage", True),
                 user_id=record.user_id,
                 progress_reporter=lambda snapshot: run_manager.update_run_progress(run_id, **snapshot),
@@ -1367,6 +1658,7 @@ async def run_agent(
                 thread_id=thread_id,
                 kind="lead",
                 agent_name=record.assistant_id,
+                metadata=read_only_copy(record.metadata),
             )
             task_store = ExtensionData(task_id)
             # Seed the identity for every hook handed this store, not only
@@ -1455,19 +1747,18 @@ async def run_agent(
         # manually here because we drive the graph through ``agent.astream(config=...)``
         # without passing the official ``context=`` parameter.
         hitl_app_config = ctx.app_config
-        all_reject_hitl_resume = _is_all_reject_hitl_resume(graph_input)
-        if hitl_app_config is None and all_reject_hitl_resume:
+        # The v1 node consumes its own pause. Enabling the v2 hook here would
+        # also deny new tool calls during goal continuation.
+        v2_reject_resume = not ctx.legacy_approval_rejection and _is_all_reject_hitl_resume(graph_input)
+        if hitl_app_config is None and v2_reject_resume:
             hitl_app_config = get_app_config()
         hitl_config = getattr(hitl_app_config, "hitl_approval", None)
-        hitl_resume_escape = hitl_config is not None and not hitl_config.enabled and all_reject_hitl_resume
-        hitl_resume_actions = await _pending_hitl_resume_actions(checkpointer, checkpoint_config, graph_input)
-        hitl_resume_calls = _hitl_action_calls(hitl_resume_actions)
-        if journal is not None and hitl_resume_calls:
-            journal.adopt_resumed_tool_calls(hitl_resume_calls)
+        hitl_resume_escape = hitl_config is not None and not hitl_config.enabled and v2_reject_resume
         agent_app_config = ctx.app_config
         if hitl_resume_escape:
             agent_app_config = hitl_app_config.model_copy(deep=True)
             agent_app_config.hitl_approval.enabled = True
+            agent_app_config.hitl_approval._reject_only = True
         runtime_ctx = _build_runtime_context(
             thread_id,
             run_id,
@@ -1480,10 +1771,13 @@ async def run_agent(
             thread_incarnation=thread_incarnation,
             scheduler_capability=ctx.scheduler_capability,
             agent_mcp_authority=ctx.agent_mcp_authority,
+            mcp_browser_user=ctx.mcp_browser_user,
         )
         # A disabled all-reject escape still needs the HITL hook to consume the
         # pending interrupt. The assembly marker makes that hook deny rather
         # than pause again; all other runs cannot inject this internal mode.
+        if ctx.legacy_approval_rejection:
+            runtime_ctx["_legacy_approval_rejection"] = True
         runtime_ctx.pop("_hitl_disabled_resume_escape", None)
         if hitl_resume_escape:
             runtime_ctx["_hitl_disabled_resume_escape"] = True
@@ -1503,6 +1797,10 @@ async def run_agent(
             checkpoint_metadata = {}
             config["metadata"] = checkpoint_metadata
         checkpoint_metadata[CHECKPOINT_AGENT_NAME_METADATA_KEY] = DEFAULT_AGENT_NAME_METADATA_VALUE if checkpoint_agent_name is None else checkpoint_agent_name
+        from deerflow.persistence.coordination.workers import RUN_GRANT_METADATA, WORKER_CHECKPOINT_RUN
+
+        if (record.metadata or {}).get(RUN_GRANT_METADATA):
+            checkpoint_metadata[WORKER_CHECKPOINT_RUN] = run_id
         _pin_admission_project_context(config, runtime_ctx)
         if knowledge_scope is not None:
             runtime_ctx[KNOWLEDGE_SCOPE_RUNTIME_KEY] = execution_scope(knowledge_scope)
@@ -1570,6 +1868,10 @@ async def run_agent(
             configurable["checkpoint_ns"] = ""
             configurable.pop("checkpoint_id", None)
             configurable.pop("checkpoint_map", None)
+            if runtime_ctx.pop(MCP_BROWSER_USER_CONTEXT_KEY, None) is not None:
+                # The worker can continue a Goal after the interactive turn.
+                # Keep the same runtime state but retire browser-only authority.
+                continuation_config["context"].pop(MCP_BROWSER_USER_CONTEXT_KEY, None)
             continuation_config["configurable"] = configurable
             continuation = RunnableConfig(**continuation_config)
             runnable_configs.append(continuation)
@@ -1588,12 +1890,30 @@ async def run_agent(
             # (issue #5172).
             agent_result = await run_assembly(agent_factory, **agent_factory_kwargs)
             agent = _agent_graph(agent_result)
+        # The marker is only for the assembly's precedence decision; pop it
+        # before the runnable config reaches LangGraph or any continuation copy.
+        config.pop(RECURSION_LIMIT_EXPLICIT_CONFIG_KEY, None)
+        initial_runnable_config.pop(RECURSION_LIMIT_EXPLICIT_CONFIG_KEY, None)
         from deerflow.agents.lead_agent.agent import LeadAgentAssembly
 
+        lead_max_turns = None
         if isinstance(agent_result, LeadAgentAssembly):
             evidence = project_assembly_evidence(agent_result.descriptor, thread_id=thread_id, run_id=run_id)
             if evidence is not None:
                 await run_manager.record_assembly_evidence(run_id, evidence)
+            # The assembly resolved precedence before building its descriptor;
+            # apply the same effective budget to the configs the graph runs with
+            # so run evidence and the runnable config agree.
+            if agent_result.recursion_limit is not None:
+                config["recursion_limit"] = agent_result.recursion_limit
+                initial_runnable_config["recursion_limit"] = agent_result.recursion_limit
+            lead_max_turns = agent_result.max_turns
+            if lead_max_turns is not None:
+                # One turn budget per run. Each Goal continuation is a new graph
+                # invocation on the same run, so the count lives in the run's
+                # context rather than in graph state; a new run starts from zero.
+                runtime_ctx[LEAD_TURN_BUDGET_CONTEXT_KEY] = {"used": 0}
+                _install_runtime_context(config, runtime_ctx)
 
         # Assembly resolves request, agent, and authorization fallbacks. Trace the
         # model that will run, rather than the model name originally requested.
@@ -1642,6 +1962,65 @@ async def run_agent(
                     pre_run_checkpoint_id = rollback_point.config.get("configurable", {}).get("checkpoint_id")
                     pre_existing_message_ids = _collect_pre_existing_message_ids({"messages": list(rollback_point.messages)})
 
+                # Recover both execution and journal ownership from the same
+                # live pause. A recent-history scan can miss a deep backfill.
+                verified_worker_pause_id = None
+                target = config.get("configurable", {})
+                if resolve_approval := getattr(ctx, "resolve_worker_approval", None):
+                    selected_id = target.get("checkpoint_id")
+                    if not selected_id or target.get("checkpoint_ns") or not v2_reject_resume:
+                        raise CheckpointResumeRejected(f"Run {run_id} cannot recover this worker approval")
+                    actions = await resolve_approval(checkpointer, thread_id, selected_id, graph_input.resume)
+                    if not actions:
+                        raise CheckpointResumeRejected(f"Run {run_id} no longer targets the pending worker approval")
+                    verified_worker_pause_id = selected_id
+                else:
+                    actions = [] if ctx.legacy_approval_rejection else await _pending_hitl_resume_actions(checkpointer, checkpoint_config, graph_input)
+                if journal is not None and actions:
+                    journal.adopt_resumed_tool_calls(_hitl_action_calls(actions))
+
+                # Only normal user turns on the current head inherit pending
+                # results. Check the selector before delta replay consumes it.
+                if rollback_point is not None and not _is_edit_replay_run(record) and not target.get("checkpoint_id") and not target.get("checkpoint_ns"):
+                    incoming = _graph_input_messages(graph_input)
+                    if isinstance(graph_input, dict) and incoming and all(isinstance(message, HumanMessage) for message in incoming):
+                        if updates := _pending_tool_updates(rollback_point, agent):
+                            graph_input = {**updates, **graph_input, "messages": [*updates["messages"], *incoming]}
+
+                # Full-mode replay selects an older checkpoint directly in the
+                # graph config instead of rewriting through the delta path, so
+                # the head snapshot above is not the state those runs start
+                # from. Use the selected checkpoint's messages as the current-
+                # run boundary; otherwise a replayed user message that reuses
+                # its client-provided ID would look pre-existing and be skipped
+                # by current-run consumers such as dynamic-context injection.
+                if mode == "full":
+                    selected_configurable = config.get("configurable")
+                    selected_checkpoint_id = selected_configurable.get("checkpoint_id") if isinstance(selected_configurable, dict) else None
+                    if isinstance(selected_checkpoint_id, str) and selected_checkpoint_id and not selected_configurable.get("checkpoint_ns") and selected_checkpoint_id != pre_run_checkpoint_id:
+                        try:
+                            selected_snapshot = await accessor.aget(
+                                {
+                                    "configurable": {
+                                        "thread_id": thread_id,
+                                        "checkpoint_ns": "",
+                                        "checkpoint_id": selected_checkpoint_id,
+                                    }
+                                }
+                            )
+                        except Exception:
+                            logger.warning(
+                                "Could not materialize selected checkpoint %s for run %s",
+                                selected_checkpoint_id,
+                                run_id,
+                                exc_info=True,
+                            )
+                        else:
+                            selected_values = getattr(selected_snapshot, "values", None) or {}
+                            selected_messages = selected_values.get("messages") if isinstance(selected_values, dict) else None
+                            if isinstance(selected_messages, list):
+                                pre_existing_message_ids = _collect_pre_existing_message_ids({"messages": selected_messages})
+
                 # Resuming from an older checkpoint is a fork, and a delta fork
                 # materializes the abandoned sibling's writes back into state
                 # (#4458). Rewrite it as a linear head write *after* the rollback
@@ -1654,6 +2033,7 @@ async def run_agent(
                     thread_id=thread_id,
                     run_id=run_id,
                     resume_command=graph_input is None or _is_resume_command_input(graph_input),
+                    verified_worker_pause_id=verified_worker_pause_id,
                 )
             if resumed_messages is not None:
                 # The graph now starts from the selected state, so the
@@ -1680,12 +2060,12 @@ async def run_agent(
                 # snapshot belongs to its original writer, never this run.
                 scheduled_goal = None
                 record.scheduled_goal_cleanup_pending = False
-                if event_store is None:
+                if not stage_terminal:
                     terminal_status_kwargs.pop("persist", None)
                 raise
 
         if scheduled_goal is None:
-            await _clear_stale_scheduled_goal(record=record, run_manager=run_manager, bridge=bridge, checkpointer=checkpointer)
+            await _clear_stale_scheduled_goal(record=record, run_manager=run_manager, bridge=bridge, checkpointer=checkpointer, accessor=accessor)
 
         # Full-mode replay keeps its historical message fork, but the owner's
         # current goal and budget must win. Read after scheduled-goal preflight
@@ -1743,10 +2123,18 @@ async def run_agent(
         seq_stamper = _build_seq_stamper(event_store, thread_id, journal) if "values" in requested_modes else None
 
         def observe_stream_pause(mode: str, chunk: Any, namespace: tuple[str, ...]) -> None:
+            nonlocal streamed_input_request
             if namespace or mode not in {"values", "updates"} or not isinstance(chunk, Mapping):
                 return
             if mode == "values":
                 streamed_interrupts.clear()
+            if not streamed_input_request:
+                # A state frame flags the question; the final snapshot confirms it.
+                for update in (chunk,) if mode == "values" else chunk.values():
+                    messages = update.get("messages") if isinstance(update, Mapping) else None
+                    if isinstance(messages, list) and _ends_on_human_input_request(messages):
+                        streamed_input_request = True
+                        break
             interrupts = chunk.get("__interrupt__")
             if not interrupts:
                 return
@@ -1761,7 +2149,8 @@ async def run_agent(
                 if isinstance(value, dict) and value.get("kind") == "hitl_approval":
                     payloads.append(value)
             if payloads:
-                record.metadata["hitl_approval"] = combine_approval_payloads(payloads)
+                # The memory store can still hold the original metadata mapping.
+                record.metadata = {**record.metadata, "hitl_approval": combine_approval_payloads(payloads)}
 
         async def detect_pending_pause() -> None:
             nonlocal pending_pause
@@ -1792,11 +2181,44 @@ async def run_agent(
                 pending_pause = True
                 remember_approval(streamed_interrupts)
 
+        def _fallback_scope(chunk: Any, mode: str) -> set[str] | None:
+            """Message IDs allowed to decide this run's fallback for one frame.
+
+            ``None`` means this frame only establishes the boundary and must not
+            latch a fallback. Without a captured pre-run snapshot, the first values
+            frame can be entirely replayed history; later frames are compared
+            against that baseline.
+            """
+            nonlocal fallback_boundary_ids
+            if not snapshot_capture_failed or checkpointer is None:
+                return pre_existing_message_ids
+            if mode in {"checkpoints", "debug"}:
+                # Introspection snapshots can contain the full pre-run state.
+                # They seed the boundary but never decide the current status.
+                fallback_boundary_ids = (fallback_boundary_ids or set()) | _collect_message_ids_deep(chunk)
+                return None
+            if mode not in {"values", "updates"}:
+                return pre_existing_message_ids
+            if fallback_boundary_ids is None:
+                # Establish the boundary even when the frame is empty: a new
+                # thread's first message-bearing frame can be the current fallback.
+                fallback_boundary_ids = _collect_message_ids_deep(chunk)
+                return None
+            return pre_existing_message_ids | fallback_boundary_ids
+
         async def _stream_once(input_payload: Any, stream_config: RunnableConfig) -> None:
-            nonlocal llm_error_fallback_message
+            nonlocal invocation_id, llm_error_fallback_message
             if input_control is not None:
                 await input_control.inputs.reopen()
             file_tool_chunk_batcher = _LargeFileToolChunkBatcher() if "messages-tuple" in requested_modes else None
+            # A Goal continuation is a distinct graph invocation on the same run and thread.
+            invocation = uuid4()
+            invocation_id = invocation.hex
+            stream_config["metadata"] = {**(stream_config.get("metadata") or {}), _GRAPH_INVOCATION_KEY: invocation_id}
+            if journal is not None:
+                root_id = stream_config.get("run_id") or invocation
+                stream_config["run_id"] = root_id
+                journal.step_limit_root = root_id
             try:
                 async with _checkpoint_thread_lock(thread_id):
                     if len(lg_modes) == 1 and not stream_subgraphs:
@@ -1805,7 +2227,7 @@ async def run_agent(
                         stream = agent.astream(input_payload, config=stream_config, stream_mode=single_mode)
                         broke_on_abort = False
                         try:
-                            async for chunk in stream:
+                            async for chunk in _graph_stream_events(stream, accessor, thread_id, invocation_id, journal):
                                 if record.abort_event.is_set():
                                     broke_on_abort = True
                                     logger.info("Run %s abort requested — stopping", run_id)
@@ -1813,7 +2235,9 @@ async def run_agent(
                                 if single_mode != "custom":
                                     # Custom frames carry task_* events whose payload can hold a delegated
                                     # subagent's messages; see the multi-mode branch below.
-                                    llm_error_fallback_message = llm_error_fallback_message or _extract_llm_error_fallback_message(chunk, pre_existing_message_ids)
+                                    scope_ids = _fallback_scope(chunk, single_mode)
+                                    if scope_ids is not None:
+                                        llm_error_fallback_message = llm_error_fallback_message or _extract_llm_error_fallback_message(chunk, scope_ids)
                                 sse_event = _lg_mode_to_sse_event(single_mode)
                                 single_payload = serialize(chunk, mode=single_mode)
                                 if single_mode == "values" and seq_stamper is not None:
@@ -1853,7 +2277,7 @@ async def run_agent(
                     )
                     broke_on_abort = False
                     try:
-                        async for item in stream:
+                        async for item in _graph_stream_events(stream, accessor, thread_id, invocation_id, journal):
                             if record.abort_event.is_set():
                                 broke_on_abort = True
                                 logger.info("Run %s abort requested — stopping", run_id)
@@ -1869,7 +2293,9 @@ async def run_agent(
                                 # executor's to map (task_failed), not this run's. That
                                 # includes the child messages task_running custom events
                                 # carry, which are root frames too.
-                                llm_error_fallback_message = llm_error_fallback_message or _extract_llm_error_fallback_message(chunk, pre_existing_message_ids)
+                                scope_ids = _fallback_scope(chunk, mode)
+                                if scope_ids is not None:
+                                    llm_error_fallback_message = llm_error_fallback_message or _extract_llm_error_fallback_message(chunk, scope_ids)
                             observe_stream_pause(mode, chunk, namespace)
                             await _publish_stream_item(
                                 bridge=bridge,
@@ -1903,6 +2329,8 @@ async def run_agent(
                             else:
                                 logger.debug("Could not close agent stream for run %s", run_id, exc_info=True)
             finally:
+                if journal is not None:
+                    journal.step_limit_root = None
                 stream_error = sys.exception()
                 if file_tool_chunk_batcher is not None:
                     try:
@@ -1920,6 +2348,18 @@ async def run_agent(
         # turns complete cleanly afterward (#4176 review).
         if isinstance(runtime.context, dict):
             runtime.context.pop("stop_reason", None)
+
+        def mark_goal_participation(_goal: GoalState | None) -> None:
+            """Record that this run took part in a goal, before evaluation persists.
+
+            The verdict callback only fires after the checkpoint write succeeds,
+            so a transient write failure must not downgrade delivery enforcement
+            to advisory for a run that actually took part in a goal. ``None``
+            means the goal state could not be read: unknown is not absent, so
+            delivery stays required.
+            """
+            nonlocal goal_participated
+            goal_participated = True
 
         def capture_goal_verdict(evaluated_goal: GoalState, evaluation: GoalEvaluation, stand_down_reason: str | None) -> None:
             nonlocal final_goal_verdict
@@ -1955,9 +2395,11 @@ async def run_agent(
                 task_store=task_store,
                 extensions=extensions,
                 run_stop_reason=runtime.context.get("stop_reason") if isinstance(runtime.context, dict) else None,
+                turn_budget_exhausted=lead_max_turns is not None and runtime_ctx[LEAD_TURN_BUDGET_CONTEXT_KEY]["used"] >= lead_max_turns,
                 interaction_policy=resolve_run_interaction_policy(config),
                 expected_goal=scheduled_goal,
                 verdict_callback=capture_goal_verdict,
+                participation_callback=mark_goal_participation,
                 usage_callback=journal.record_external_llm_usage_records if journal is not None else None,
             )
             if isinstance(continuation_input, _GoalCompletionCandidate):
@@ -1972,24 +2414,38 @@ async def run_agent(
 
         # 8. Final status
         await _ensure_stream_producer_lease()
+        stop_reason = runtime_ctx.get("stop_reason")
         if record.abort_event.is_set():
             await _finish_cancellation(record.abort_action)
         elif llm_error_fallback_message or (journal is not None and journal.had_llm_error_fallback):
+            # Deliberately no `error` frame here, unlike the delivery check below.
+            # The fallback was streamed and stored as a visible assistant message
+            # carrying the provider failure (tagged `deerflow_error_fallback`), so
+            # this turn never looked like a silent success; a frame would only
+            # duplicate that notice. The record still commits `error` for
+            # accounting and retry purposes.
             error_msg = llm_error_fallback_message
             if error_msg is None and journal is not None:
                 error_msg = journal.llm_error_fallback_message
             error_msg = error_msg or "LLM provider failed after retries"
             await _ensure_finalizing_before_edit_failure(run_manager, record)
+            if stop_reason in GOAL_RUN_HARD_STOP_REASONS:
+                from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
+
+                try:
+                    await cancel_sandbox_execution_lease_async(runtime_ctx)
+                except Exception:
+                    logger.warning("Failed to stop commands after provider fallback for run %s", run_id, exc_info=True)
             cancel_action = await run_manager.set_status_if_not_cancelled(
                 run_id,
                 RunStatus.error,
                 error=error_msg,
+                stop_reason=stop_reason if stop_reason in GOAL_RUN_HARD_STOP_REASONS else None,
                 **terminal_status_kwargs,
             )
             if cancel_action is not None:
                 await _finish_cancellation(cancel_action)
         else:
-            runtime_context = runtime.context if isinstance(runtime.context, dict) else None
             # Guard middlewares that hard-stop a run by stripping tool_calls
             # stamp stop_reason into runtime.context so the worker can surface
             # it on the run record:
@@ -1997,14 +2453,13 @@ async def run_agent(
             #   token_budget        -> "token_capped"
             #   safety_finish_reason -> "safety_capped"
             #   subagent_limit       -> "subagent_limit_capped"
-            #   model_length_finish_reason -> "model_length_capped"
+            #   model_length_finish_reason -> "model_length_capped" / "model_stream_interrupted"
             #
             # If more guards grow stop_reason semantics, consider a publish/
             # collect pattern (e.g. each guard middleware publishes its cap
             # reason to a dedicated runtime.context channel, and the worker
             # collects the most severe / first / all reasons) instead of each
             # guard writing directly to the same key.
-            stop_reason = runtime_context.get("stop_reason") if runtime_context is not None else None
             if stop_reason in GOAL_RUN_HARD_STOP_REASONS:
                 from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
 
@@ -2022,8 +2477,27 @@ async def run_agent(
                     produced_output_paths,
                     pre_run_snapshot=pre_run_workspace_snapshot,
                     surface_paths=surface_presented_paths,
+                    # A goal run's completion depends on the presented deliverable;
+                    # an ordinary run that leaves working files or a local copy of
+                    # an external write is still finished (issue #8239).
+                    # Participation covers a goal run whose verdict write failed.
+                    required=goal_participated or scheduled_goal is not None or record.goal_verdict is not None,
                 )
                 delivery_error = _delivery_error(delivery_content)
+            if not delivery_error:
+                await _pin_run_checkpoint(record, checkpointer, invocation_id)
+                # Without root state frames, fall back to reading the snapshot.
+                should_inspect_input = record.human_input_request is not None or streamed_input_request or not ({"values", "updates"} & requested_modes)
+                if should_inspect_input and not pending_pause and accessor is not None and not record.abort_event.is_set() and not record.ownership_lost:
+                    # Index structured questions before success is visible to the sidebar.
+                    try:
+                        from deerflow.agents.human_input import extract_unanswered_human_input_request
+
+                        detected_input_request = record.human_input_request or extract_unanswered_human_input_request(await _materialized_checkpoint_messages(accessor, thread_id))
+                        if detected_input_request:
+                            await run_manager.index_input_request(run_id)
+                    except Exception:
+                        logger.debug("Failed to inspect trailing human_input_request for run %s (non-fatal)", run_id, exc_info=True)
             cancel_action = await run_manager.set_status_if_not_cancelled(
                 run_id,
                 RunStatus.error if delivery_error else (RunStatus.waiting_for_input if pending_pause else RunStatus.success),
@@ -2034,11 +2508,91 @@ async def run_agent(
             )
             if cancel_action is not None:
                 await _finish_cancellation(cancel_action)
+            elif delivery_error is not None and not record.ownership_lost:
+                # The run record is terminal `error`, so the stream must say the
+                # same thing: the web UI raises its run-failure toast only for an
+                # `error` frame, and streaming IM channels mark a turn failed only
+                # on that frame. Without it they report a successful turn while
+                # the record (and /wait) report the failure.
+                delivery_frame = {"message": delivery_error, "name": _RUN_ERROR_NAME}
+                if record.status not in (RunStatus.pending, RunStatus.running) and getattr(record, "terminal_status_persisted", True):
+                    await bridge.publish(run_id, "error", delivery_frame)
+                else:
+                    terminal_error_frame = delivery_frame
 
-    except asyncio.CancelledError:
-        await _finish_cancellation(record.abort_action)
+    except asyncio.CancelledError as exc:
+        # A CancelledError escaping the agent is only an intentional
+        # interrupt when a stop was actually requested: the abort flag
+        # (user interrupt / rollback / coordinated shutdown sets it) or
+        # cancellation of this host task itself. A cancelled child task
+        # the agent awaited, or a bare CancelledError raised inside the
+        # agent, leaves both untouched — that is a run failure the user
+        # can retry, not an interrupt nobody asked for.
+        host_task = asyncio.current_task()
+        intentional = (
+            record.abort_event.is_set()
+            or record.coordination_shutdown
+            or (host_task is not None and host_task.cancelling() > 0)
+            # A host cancellation drained by the subagent-event flush has
+            # cancelling() == 0 by the time it re-raises here.
+            or (subagent_events is not None and subagent_events.host_cancellation_seen)
+        )
+        if intentional:
+            await _finish_cancellation(record.abort_action)
+        else:
+            # The run ends as `error`, but text already streamed to the user
+            # must still reach the journal (see the finally block).
+            unexpected_cancellation = True
+            error_msg = "Agent task was cancelled unexpectedly; please retry the run."
+            logger.warning("Run %s failed: %s", run_id, error_msg, exc_info=exc)
+            try:
+                from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
+
+                await cancel_sandbox_execution_lease_async(runtime_ctx)
+            except Exception:
+                logger.warning("Failed to stop commands after run failure", exc_info=True)
+            await _ensure_stream_producer_lease()
+            # Hold the finalizing barrier through terminal publication and
+            # the extension task-stop notification, as _finish_cancellation
+            # does for an intentional interrupt: this run is still cleaning
+            # up, and a same-thread replacement must not overlap it.
+            await run_manager.set_finalizing(run_id, True)
+            await _ensure_finalizing_before_edit_failure(run_manager, record)
+            cancel_action = await run_manager.set_status_if_not_cancelled(
+                run_id,
+                RunStatus.error,
+                error=error_msg,
+                **terminal_status_kwargs,
+            )
+            if cancel_action is not None:
+                # A real cancellation raced the terminal write; it wins.
+                await _finish_cancellation(cancel_action)
+            elif not record.ownership_lost:
+                error_frame = _run_error_frame(error_msg, exc)
+                if record.status not in (RunStatus.pending, RunStatus.running) and getattr(record, "terminal_status_persisted", True):
+                    await bridge.publish(run_id, "error", error_frame)
+                else:
+                    terminal_error_frame = error_frame
 
     except Exception as exc:
+        from deerflow.runtime.checkpointer.run_owned_saver import CheckpointOwnershipLostError
+
+        if isinstance(exc, CheckpointOwnershipLostError):
+            await run_manager._mark_ownership_lost(
+                record,
+                reason="Checkpoint write lost its active run lease.",
+                require_active=False,
+            )
+            logger.warning("Run %s lost checkpoint ownership: %s", run_id, exc)
+            try:
+                from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
+
+                await cancel_sandbox_execution_lease_async(runtime_ctx)
+            except Exception:
+                logger.warning("Failed to stop commands after checkpoint ownership loss", exc_info=True)
+            return
+        stop_reason = runtime_ctx.get("stop_reason") if evidence_execution_started and runtime_ctx is not None else None
+        hard_stop_reason = stop_reason if stop_reason in GOAL_RUN_HARD_STOP_REASONS else None
         try:
             from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
 
@@ -2047,6 +2601,8 @@ async def run_agent(
             logger.warning("Failed to stop commands after run failure", exc_info=True)
         checkpoint_resume_rejected = isinstance(exc, CheckpointResumeRejected)
         error_msg = f"{exc}"
+        if not error_msg.strip():
+            error_msg = f"{type(exc).__name__} failed without an error message"
         stop_status_kwargs: dict[str, Any] = {}
         if isinstance(exc, GraphRecursionError) and evidence_execution_started:
             # The run used up its step budget: an expected stop, not a crash.
@@ -2084,11 +2640,19 @@ async def run_agent(
                     interaction_policy=resolve_run_interaction_policy(config),
                     expected_goal=scheduled_goal,
                     verdict_callback=capture_goal_verdict,
+                    participation_callback=mark_goal_participation,
                 )
                 record.goal_verdict = final_goal_verdict
+            # The receipt was built before the continuation call could record a
+            # verdict; normalize its enforcement now so a capped goal run does
+            # not persist an advisory verdict. Participation covers a run whose
+            # verdict write failed after the evaluator saw an active goal.
+            delivery_content = _with_delivery_enforcement(delivery_content, required=goal_participated or scheduled_goal is not None or record.goal_verdict is not None)
             stop_status_kwargs = {"stop_reason": _RECURSION_CAPPED_STOP_REASON, "goal_verdict": record.goal_verdict}
         else:
             logger.exception("Run %s failed: %s", run_id, error_msg)
+        if hard_stop_reason is not None:
+            stop_status_kwargs["stop_reason"] = hard_stop_reason
         await _ensure_stream_producer_lease()
         await _ensure_finalizing_before_edit_failure(run_manager, record)
         cancel_action = await run_manager.set_status_if_not_cancelled(
@@ -2101,10 +2665,7 @@ async def run_agent(
         if cancel_action is not None:
             await _finish_cancellation(cancel_action, restore_checkpoint=not checkpoint_resume_rejected)
         elif not record.ownership_lost:
-            error_frame = {
-                "message": error_msg,
-                "name": type(exc).__name__,
-            }
+            error_frame = _run_error_frame(error_msg, exc)
             if record.status not in (RunStatus.pending, RunStatus.running) and getattr(record, "terminal_status_persisted", True):
                 await bridge.publish(
                     run_id,
@@ -2150,7 +2711,9 @@ async def run_agent(
 
                 # A rejected resume has not written state; compensating it through
                 # the state-only graph would itself discard the pending Sends.
-                if not record.ownership_lost and _is_edit_replay_run(record) and record.status != RunStatus.success and not checkpoint_resume_rejected:
+                # A native pause has not failed: restoring the pre-run checkpoint
+                # would drop the edit and strand the interrupt behind the new head.
+                if not record.ownership_lost and _is_edit_replay_run(record) and record.status not in (RunStatus.success, RunStatus.waiting_for_input) and not checkpoint_resume_rejected:
                     if not record.finalizing:
                         await run_manager.set_finalizing(run_id, True)
                     try:
@@ -2164,6 +2727,8 @@ async def run_agent(
                                 snapshot_capture_failed=snapshot_capture_failed,
                             )
                         if checkpoint_rollback_completed:
+                            # The interrupted edit was undone; return the state it restored.
+                            record.final_checkpoint_id = pre_run_checkpoint_id
                             await _publish_restored_checkpoint_values(
                                 bridge=bridge,
                                 run_id=run_id,
@@ -2177,7 +2742,10 @@ async def run_agent(
                 # Persist any subagent step events still buffered (#3779) — including on
                 # abort/exception paths, where the stream loop broke before its own flush.
                 if not record.ownership_lost and subagent_events is not None:
-                    await subagent_events.flush()
+                    try:
+                        await subagent_events.flush()
+                    finally:
+                        subagent_events.log_summary()
 
                 if not record.ownership_lost and event_store is not None and pre_run_workspace_snapshot is not None:
                     try:
@@ -2198,12 +2766,30 @@ async def run_agent(
                 # crash window where a terminal run could otherwise outlive its receipt.
                 # A fenced worker leaves receipt recovery to the peer that claimed it.
                 if not record.ownership_lost and journal is not None:
+                    if journal.has_unrecorded_prompt:
+                        try:
+                            paused = record.status == RunStatus.waiting_for_input
+                            # Static breakpoints can finish with success and no
+                            # interrupt payload. Check this invocation's pinned
+                            # checkpoint without changing the run's outcome.
+                            if record.status == RunStatus.success and (interrupt_before or interrupt_after) and accessor is not None and record.final_checkpoint_id:
+                                snapshot = await accessor.aget({"configurable": {"thread_id": thread_id, "checkpoint_ns": "", "checkpoint_id": record.final_checkpoint_id}})
+                                paused = bool(snapshot.next)
+                            if paused and not record.ownership_lost:
+                                journal.record_initial_prompt(_graph_input_messages(graph_input))
+                        except Exception:
+                            logger.warning("Failed to journal the paused prompt for run %s", run_id, exc_info=True)
                     # A run that ended before its first model call never wrote
                     # its user message; without this the question exists in the
-                    # checkpoint only and the next compaction removes it.
+                    # checkpoint only and the next compaction removes it. A
+                    # paused prompt was recorded just above; this covers the
+                    # runs that were stopped or failed, and is a no-op otherwise.
                     journal.record_unjournaled_human_input()
-                    if record.status == RunStatus.interrupted and partial_assistant_response is not None:
-                        journal.record_interrupted_ai_responses(partial_assistant_response.messages())
+                    if partial_assistant_response is not None and (record.status == RunStatus.interrupted or unexpected_cancellation):
+                        journal.record_interrupted_ai_responses(
+                            partial_assistant_response.messages(),
+                            failed=unexpected_cancellation and record.status != RunStatus.interrupted,
+                        )
                     try:
                         await journal.flush()
                     except Exception:
@@ -2212,10 +2798,21 @@ async def run_agent(
                     if delivery_content is None:
                         if produced_output_paths is None:
                             produced_output_paths = await _produced_output_paths(pre_run_workspace_snapshot, thread_id=thread_id, user_id=workspace_changes_user_id, extra_excluded_dir_names=workspace_excluded_dir_names)
-                        delivery_content = _delivery_content_with_outputs(journal.get_delivery_content(), produced_output_paths, pre_run_snapshot=pre_run_workspace_snapshot, surface_paths=surface_presented_paths)
+                        delivery_content = _delivery_content_with_outputs(
+                            journal.get_delivery_content(),
+                            produced_output_paths,
+                            pre_run_snapshot=pre_run_workspace_snapshot,
+                            surface_paths=surface_presented_paths,
+                            required=goal_participated or scheduled_goal is not None or record.goal_verdict is not None,
+                        )
                     receipt_persisted = await _persist_delivery_receipt(event_store, thread_id=thread_id, run_id=run_id, content=delivery_content)
-                    if produced_output_paths and record.status == RunStatus.success and not receipt_persisted:
+                    if produced_output_paths and record.status == RunStatus.success and not receipt_persisted and delivery_content.get("enforcement") == "required":
                         await run_manager.set_status(run_id, RunStatus.error, error=_DELIVERY_RECEIPT_FAILED_ERROR, persist=False)
+                        # Same invariant as the completion branch: the record is now
+                        # `error`, so the stream must not end as a success. Frames
+                        # already deferred and published below the finalizer run
+                        # before END.
+                        terminal_error_frame = {"message": _DELIVERY_RECEIPT_FAILED_ERROR, "name": _RUN_ERROR_NAME}
 
                 if not record.ownership_lost and journal is not None and persist_completion:
                     try:
@@ -2239,7 +2836,21 @@ async def run_agent(
                         # RunRecord lifetime in integer seconds, including admission
                         # delay. Persist zero for sub-second successful turns.
                         duration = max(0, int((updated - created).total_seconds()))
-                        await _persist_run_duration(checkpointer=checkpointer, thread_id=thread_id, run_id=run_id, duration_seconds=duration)
+                        # A recovered worker can resume below history backfills.
+                        # LangGraph drops mapping-valued config metadata, so merge
+                        # the pre-run cache into the normal run-owned final write.
+                        if rollback_point and selected_checkpoint_id and (record.metadata or {}).get(RUN_GRANT_METADATA) and _is_resume_command_input(graph_input):
+                            history = rollback_point.metadata
+                            durations = history.get("run_durations")
+                            attribution = history.get(RUN_MESSAGE_IDS_METADATA_KEY)
+                            await persist_run_history_metadata(
+                                checkpointer=checkpointer,
+                                thread_id=thread_id,
+                                durations={**(durations if isinstance(durations, dict) else {}), run_id: duration},
+                                message_run_ids=attribution if isinstance(attribution, dict) else None,
+                            )
+                        else:
+                            await _persist_run_duration(checkpointer=checkpointer, thread_id=thread_id, run_id=run_id, duration_seconds=duration)
                     except Exception:
                         logger.debug("Failed to persist run duration for thread %s run %s (non-fatal)", thread_id, run_id)
 
@@ -2250,16 +2861,19 @@ async def run_agent(
                     # active through cleanup so a peer's next user turn cannot
                     # inherit this goal. Ordinary goals retain terminal-first cleanup.
                     cleanup_task = asyncio.create_task(
-                        _clear_scheduled_goal(goal=scheduled_goal, record=record, run_manager=run_manager, bridge=bridge, checkpointer=checkpointer, owned_admission=True),
+                        _clear_scheduled_goal(goal=scheduled_goal, record=record, run_manager=run_manager, bridge=bridge, checkpointer=checkpointer, owned_admission=True, invocation_id=invocation_id, accessor=accessor),
                         name=f"scheduled-goal-cleanup-{run_id}",
                     )
                     try:
                         deferred_finalization_interrupt = await _await_task_stop_after_host_cancellation(cleanup_task, deferred_finalization_interrupt)
                     except Exception:
                         logger.warning("Could not remove scheduled goal for run %s", run_id, exc_info=True)
-                        await run_manager.set_status(run_id, RunStatus.error, error="Scheduled goal cleanup failed", persist=False)
+                        await run_manager.set_status(run_id, RunStatus.error, error=_SCHEDULED_GOAL_CLEANUP_FAILED_ERROR, persist=False)
+                        # Same invariant as the receipt failure above: the record
+                        # is now `error`, so the stream must not end as a success.
+                        terminal_error_frame = {"message": _SCHEDULED_GOAL_CLEANUP_FAILED_ERROR, "name": _RUN_ERROR_NAME}
 
-                if not record.ownership_lost and (event_store is not None or scheduled_goal is not None or record.rollback_finalization_pending):
+                if not record.ownership_lost and (stage_terminal or scheduled_goal is not None or record.rollback_finalization_pending):
                     try:
                         # Even after bounded receipt retries are exhausted, persist the
                         # real worker outcome. Leaving a successful row inflight would
@@ -2280,11 +2894,6 @@ async def run_agent(
                                 await run_manager.persist_current_status(run_id)
                     except Exception:
                         logger.warning("Failed to persist terminal status for run %s after delivery receipt attempts", run_id, exc_info=True)
-                if record.status == RunStatus.waiting_for_input and not record.ownership_lost:
-                    # A full metadata snapshot also carries the status. Write it
-                    # only after the explicit terminal transition above, otherwise
-                    # the same-status row short-circuits terminal event attribution.
-                    await run_manager.persist_metadata(run_id)
                 # Only a confirmed terminal write or ownership loss releases the
                 # renewal barrier in multi-worker mode. A returned/aborted call is
                 # not evidence that this worker committed its terminal outcome.
@@ -2318,11 +2927,12 @@ async def run_agent(
                         if status_confirmed:
                             await _clear_completed_goal(
                                 candidate=goal_completion,
+                                invocation_id=invocation_id,
                                 record=record,
                                 run_manager=run_manager,
                                 bridge=bridge,
                                 accessor=accessor,
-                                checkpointer=checkpointer,
+                                checkpointer=base_checkpointer,
                             )
                     except Exception:
                         logger.warning("Could not finalize satisfied goal for thread %s", thread_id, exc_info=True)
@@ -2338,6 +2948,14 @@ async def run_agent(
                 # only ``interrupted``. It is idempotent — a checkpoint that already
                 # carries a title short-circuits without writing.
                 #
+                # A run paused for approval is the exception: its pending interrupt
+                # belongs to the newest checkpoint, so a title checkpoint on top
+                # would hide the request the user still has to answer. The run that
+                # resumes it writes the title. An answer can arrive while this
+                # worker is still finishing, and admitting it turns this record
+                # into ``success``, so the status alone does not show the pause.
+                paused_for_input = record.status == RunStatus.waiting_for_input or (pending_pause and record.status == RunStatus.success)
+
                 # A run that opted out of automatic renaming (FORK.md §33) skips
                 # the fallback outright, before any wait: the preference has to
                 # hold whether or not the run context carries an ``app_config``,
@@ -2345,7 +2963,7 @@ async def run_agent(
                 # Keep only the boolean: a local copy of the run context would
                 # pin the run journal it carries for as long as this frame lives.
                 auto_title_opted_out = _run_context_values(config).get(AUTO_TITLE_ENABLED_CONTEXT_KEY) is False
-                if started and not record.ownership_lost and checkpointer is not None and not _is_edit_replay_run(record) and not auto_title_opted_out:
+                if started and not record.ownership_lost and checkpointer is not None and not paused_for_input and not _is_edit_replay_run(record) and not auto_title_opted_out:
                     try:
                         # Check for an existing title *before* waiting on older
                         # same-thread finalization. On the ordinary success path the
@@ -2353,19 +2971,23 @@ async def run_agent(
                         # is an unbounded poll loop — it used to be reached only by
                         # cancelled runs, and a stuck older run must not become a way
                         # to hold up every completed run on the thread.
-                        if not await _checkpoint_title(checkpointer, thread_id):
+                        if not await _checkpoint_title(base_checkpointer, thread_id):
                             await run_manager.wait_for_prior_finalizing(thread_id, run_id)
                             if not await run_manager.has_later_started_run(thread_id, run_id):
-                                await _ensure_interrupted_title(
-                                    checkpointer=checkpointer,
-                                    thread_id=thread_id,
-                                    # The per-run model choice (FORK.md §33) applies
-                                    # to the fallback as it does to the middleware.
-                                    app_config=apply_auto_title_preference(ctx.app_config, _run_context_values(config)) if ctx.app_config is not None else None,
-                                    graph_input=graph_input,
-                                )
+                                # The per-run model choice (FORK.md §33) applies
+                                # to the fallback as it does to the middleware.
+                                title_app_config = apply_auto_title_preference(ctx.app_config, _run_context_values(config)) if ctx.app_config is not None else None
+                                if run_manager.heartbeat_enabled:
+                                    async with (
+                                        _checkpoint_thread_lock(thread_id),
+                                        run_manager.reserve_thread_operation(thread_id, kind=ThreadOperationKind.checkpoint_write, user_id=record.user_id) as title_operation,
+                                    ):
+                                        title_saver = RunOwnedSaver(base_checkpointer, run_manager, title_operation)
+                                        await _ensure_interrupted_title(checkpointer=title_saver, thread_id=thread_id, app_config=title_app_config, graph_input=graph_input, accessor=accessor, record=record)
+                                else:
+                                    await _ensure_interrupted_title(checkpointer=base_checkpointer, thread_id=thread_id, app_config=title_app_config, graph_input=graph_input, accessor=accessor, record=record)
                     except Exception:
-                        logger.debug("Failed to generate fallback title for thread %s (non-fatal)", thread_id)
+                        logger.debug("Failed to generate fallback title for thread %s (non-fatal)", thread_id, exc_info=True)
 
                 # Sync title from checkpoint to threads_meta.display_name
                 if started and not record.ownership_lost and checkpointer is not None and thread_store is not None:
@@ -2388,13 +3010,10 @@ async def run_agent(
                     except Exception:
                         logger.debug("Failed to update thread_meta status for %s (non-fatal)", thread_id)
 
-                if started and not record.ownership_lost and accessor is not None and record.status == RunStatus.success and not record.abort_event.is_set() and record.human_input_request is None:
-                    try:
-                        from deerflow.agents.human_input import extract_unanswered_human_input_request
-
-                        record.human_input_request = extract_unanswered_human_input_request(await _materialized_checkpoint_messages(accessor, thread_id))
-                    except Exception:
-                        logger.debug("Failed to inspect trailing human_input_request for run %s (non-fatal)", run_id, exc_info=True)
+                # Cancellation or final delivery checks may have superseded
+                # the staged success. Only forward a question on actual success.
+                if detected_input_request is not None and record.status == RunStatus.success and not record.abort_event.is_set() and not record.ownership_lost:
+                    record.human_input_request = detected_input_request
 
                 if not record.ownership_lost and not getattr(record, "terminal_status_persisted", True):
                     try:
@@ -2437,7 +3056,13 @@ async def run_agent(
                         notify_task_stop(
                             extensions,
                             task_store,
-                            task_info,
+                            stopped_task_info(
+                                task_info,
+                                status=record.status.value,
+                                error=record.error,
+                                goal_verdict=record.goal_verdict,
+                                persisted=not record.ownership_lost and getattr(record, "terminal_status_persisted", True),
+                            ),
                             lead_task_outcome(
                                 aborted=(record.abort_event.is_set() or record.status == RunStatus.interrupted),
                                 succeeded=record.status == RunStatus.success,
@@ -2474,12 +3099,31 @@ async def run_agent(
 
                         async def confirm_terminal() -> None:
                             nonlocal evidence_failure
-                            from deerflow.runtime.events.terminal import confirm_terminal_event
+                            from deerflow.runtime.events.terminal import confirm_terminal_event, publish_run_end
 
                             status = run_manager.terminal_event_status(record)
                             if status is None:
                                 evidence_failure = "Terminal event lacks an attributable final commit ACK"
                                 raise RuntimeError(evidence_failure)
+                            # The Journal drained its buffered events before this
+                            # callback, and the RunRow already reached this
+                            # terminal ACK, so this is the single authoritative
+                            # ``run.end`` for the Gateway run.
+                            try:
+                                await publish_run_end(
+                                    event_store,
+                                    thread_id=thread_id,
+                                    run_id=run_id,
+                                    user_id=record.user_id,
+                                    status=status,
+                                    content=journal.latest_root_outputs(),
+                                )
+                            except Exception:
+                                logger.warning(
+                                    "Failed to publish authoritative run.end for %s (non-fatal)",
+                                    run_id,
+                                    exc_info=True,
+                                )
                             confirmation = await confirm_terminal_event(
                                 event_store,
                                 thread_id=thread_id,
@@ -2493,7 +3137,7 @@ async def run_agent(
                                 raise RuntimeError(evidence_failure)
 
                         evidence_receipt = await journal.finish_evidence(before_receipt=confirm_terminal)
-                        if evidence_receipt is not None and (subagent_events is None or not subagent_events._pending):
+                        if evidence_receipt is not None and (subagent_events is None or subagent_events.writes_confirmed):
                             from deerflow.runtime.events.store.db import DbRunEventStore
 
                             if isinstance(event_store, DbRunEventStore) and current_producer() is not None:
@@ -2519,11 +3163,21 @@ async def run_agent(
                             logger.warning("Partial evidence persistence interrupted for %s; completing cleanup first", run_id)
 
                 if record.finalizing:
-                    await run_manager.set_finalizing(run_id, False)
+                    deferred_finalization_interrupt = await _clear_run_finalizing_until_done(
+                        run_manager,
+                        run_id,
+                        deferred_finalization_interrupt,
+                        record=record,
+                    )
 
                 terminal_stream_authorized = not record.ownership_lost and record.status not in (RunStatus.pending, RunStatus.running) and getattr(record, "terminal_status_persisted", True)
                 if terminal_stream_authorized:
-                    if terminal_error_frame is not None:
+                    # A staged frame predates the final outcome, and a cancellation
+                    # can still win after it was staged: an interrupt replaces the
+                    # status and a rollback replaces the message (both can land
+                    # while scheduled-goal cleanup runs). Publish only the error
+                    # the record actually committed.
+                    if terminal_error_frame is not None and record.status == RunStatus.error and record.error == terminal_error_frame.get("message"):
                         await bridge.publish(
                             run_id,
                             "error",
@@ -2672,7 +3326,17 @@ async def _install_scheduled_goal(*, checkpointer: Any, accessor: CheckpointStat
         await write_thread_goal(checkpointer, thread_id, goal, as_node="scheduled_goal", create_if_missing=True, expected_checkpoint_id=_checkpoint_id(checkpoint))
 
 
-async def _clear_scheduled_goal(*, goal: GoalState, record: RunRecord, run_manager: RunManager, bridge: StreamBridge | None, checkpointer: Any, owned_admission: bool = False) -> None:
+async def _clear_scheduled_goal(
+    *,
+    goal: GoalState,
+    record: RunRecord,
+    run_manager: RunManager,
+    bridge: StreamBridge | None,
+    checkpointer: Any,
+    owned_admission: bool = False,
+    invocation_id: str | None = None,
+    accessor: CheckpointStateAccessor | None = None,
+) -> None:
     """Release only this occurrence's goal under a real run/checkpoint slot."""
     try:
         reservation = _checkpoint_thread_lock(record.thread_id) if owned_admission else run_manager.reserve_thread_operation(record.thread_id, kind=ThreadOperationKind.checkpoint_write, user_id=record.user_id)
@@ -2683,8 +3347,11 @@ async def _clear_scheduled_goal(*, goal: GoalState, record: RunRecord, run_manag
             if checkpoint is None or not _goal_instance_matches(goal, _read_checkpoint_goal(checkpoint)) or record.ownership_lost:
                 return
             values = await write_thread_goal(checkpointer, record.thread_id, None, as_node="scheduled_goal", expected_checkpoint_id=_checkpoint_id(checkpoint))
+            await _pin_run_checkpoint(record, checkpointer, invocation_id)
             if bridge is not None:
-                await bridge.publish(record.run_id, "values", serialize(values, mode="values"))
+                published_values = await _materialized_goal_checkpoint_values(accessor=accessor, thread_id=record.thread_id, fallback_values=values)
+                if published_values is not None:
+                    await bridge.publish(record.run_id, "values", serialize(published_values, mode="values"))
     except (GoalWriteConflict, ConflictError):
         return
 
@@ -2711,7 +3378,7 @@ async def clear_recovered_scheduled_goal(record: RunRecord, *, run_manager: RunM
         logger.warning("Unable to remove recovered scheduled goal for run %s; preserving it for guarded worker preflight", record.run_id, exc_info=True)
 
 
-async def _clear_stale_scheduled_goal(*, record: RunRecord, run_manager: RunManager, bridge: StreamBridge, checkpointer: Any) -> None:
+async def _clear_stale_scheduled_goal(*, record: RunRecord, run_manager: RunManager, bridge: StreamBridge, checkpointer: Any, accessor: CheckpointStateAccessor | None = None) -> None:
     """Before a new turn, remove a provably terminal predecessor's goal only."""
     if checkpointer is None or not record.user_id:
         return
@@ -2738,7 +3405,9 @@ async def _clear_stale_scheduled_goal(*, record: RunRecord, run_manager: RunMana
             return
         try:
             values = await write_thread_goal(checkpointer, record.thread_id, None, as_node="scheduled_goal_recovery", expected_checkpoint_id=_checkpoint_id(checkpoint))
-            await bridge.publish(record.run_id, "values", serialize(values, mode="values"))
+            published_values = await _materialized_goal_checkpoint_values(accessor=accessor, thread_id=record.thread_id, fallback_values=values)
+            if published_values is not None:
+                await bridge.publish(record.run_id, "values", serialize(published_values, mode="values"))
         except GoalWriteConflict:
             return
 
@@ -2746,6 +3415,7 @@ async def _clear_stale_scheduled_goal(*, record: RunRecord, run_manager: RunMana
 async def _clear_completed_goal(
     *,
     candidate: _GoalCompletionCandidate,
+    invocation_id: str | None = None,
     record: RunRecord,
     run_manager: RunManager,
     bridge: StreamBridge,
@@ -2759,8 +3429,12 @@ async def _clear_completed_goal(
         # admitted a new run wins, even before it has written any checkpoint.
         async with (
             goal_thread_lock(record.thread_id),
-            run_manager.reserve_thread_operation(record.thread_id, kind=ThreadOperationKind.checkpoint_write, user_id=record.user_id),
+            run_manager.reserve_thread_operation(record.thread_id, kind=ThreadOperationKind.checkpoint_write, user_id=record.user_id) as goal_operation,
         ):
+            if run_manager.heartbeat_enabled:
+                from deerflow.runtime.checkpointer.run_owned_saver import RunOwnedSaver
+
+                checkpointer = RunOwnedSaver(checkpointer, run_manager, goal_operation)
             checkpoint_tuple = await _call_checkpointer_method(
                 checkpointer,
                 "aget_tuple",
@@ -2798,12 +3472,28 @@ async def _clear_completed_goal(
                 expected_checkpoint_id=_checkpoint_id(checkpoint_tuple),
                 outcome=build_goal_outcome(candidate.goal, candidate.evaluation, reply_message_id=latest_visible_assistant_message_id(messages)),
             )
-            await bridge.publish(record.run_id, "values", serialize(values, mode="values"))
+            await _pin_run_checkpoint(record, checkpointer, invocation_id)
+            published_values = await _materialized_goal_checkpoint_values(accessor=accessor, thread_id=record.thread_id, fallback_values=values)
+            if published_values is not None:
+                await bridge.publish(record.run_id, "values", serialize(published_values, mode="values"))
     except GoalWriteConflict:
         logger.debug("Skipping goal completion for run %s: checkpoint changed before the goal write", record.run_id)
         return
     except ConflictError:
         return
+
+
+async def _pin_run_checkpoint(record: RunRecord, checkpointer: Any, invocation_id: str | None) -> None:
+    """Keep the root state of this graph invocation for the creating /wait request."""
+    if checkpointer is None or invocation_id is None or record.ownership_lost:
+        return
+    config = {"configurable": {"thread_id": record.thread_id, "checkpoint_ns": ""}}
+    try:
+        checkpoint = await _call_checkpointer_method(checkpointer, "aget_tuple", "get_tuple", config)
+        if checkpoint is not None and checkpoint.metadata.get(_GRAPH_INVOCATION_KEY) == invocation_id:
+            record.final_checkpoint_id = _checkpoint_id(checkpoint)
+    except Exception:
+        logger.warning("Could not identify final checkpoint for run %s", record.run_id, exc_info=True)
 
 
 def _checkpoint_id(checkpoint_tuple: Any) -> str | None:
@@ -2858,13 +3548,23 @@ def _has_durable_goal_turn_receipt(checkpoint_tuple: Any, messages: list[Any]) -
         return False
     if getattr(checkpoint_tuple, "pending_writes", None):
         return False
-    visible_messages = []
-    for message in messages:
+    for message in reversed(messages):
+        # Hidden continuations and non-text input also begin a new turn.
+        if starts_goal_turn(message):
+            return False
         if _is_visible_message(message) and message_to_text(message).strip():
-            visible_messages.append(message)
-    if not visible_messages:
-        return False
-    return _message_type(visible_messages[-1]) == "ai"
+            return _message_type(message) == "ai"
+    return False
+
+
+def _goal_turn_has_tool_result(messages: list[Any]) -> bool:
+    """A model may append an empty or thinking-only reply after a tool result."""
+    for message in reversed(messages):
+        if starts_goal_turn(message):
+            return False
+        if _message_type(message) == "tool":
+            return True
+    return False
 
 
 def _ends_on_human_input_request(messages: list[Any]) -> bool:
@@ -2912,6 +3612,7 @@ async def _persist_goal_evaluation(
     stand_down_reason: str | None = None,
     evidence_signature: str = "",
     operation_progress: dict[str, Any] | None = None,
+    accessor: CheckpointStateAccessor | None = None,
 ) -> GoalState | None:
     try:
         async with goal_thread_lock(thread_id):
@@ -2950,7 +3651,9 @@ async def _persist_goal_evaluation(
                 as_node="goal_evaluator",
                 expected_checkpoint_id=expected_checkpoint_id,
             )
-        await bridge.publish(run_id, "values", serialize(values, mode="values"))
+            published_values = await _materialized_goal_checkpoint_values(accessor=accessor, thread_id=thread_id, fallback_values=values)
+        if published_values is not None:
+            await bridge.publish(run_id, "values", serialize(published_values, mode="values"))
         return updated_goal
     except GoalWriteConflict:
         return None
@@ -2987,9 +3690,11 @@ async def _prepare_goal_continuation_input(
     task_store: Any | None = None,
     extensions: Any | None = None,
     run_stop_reason: str | None = None,
+    turn_budget_exhausted: bool = False,
     interaction_policy: RunInteractionPolicy | None = None,
     expected_goal: GoalState | None = None,
     verdict_callback: Callable[[GoalState, GoalEvaluation, str | None], None] | None = None,
+    participation_callback: Callable[[GoalState | None], None] | None = None,
     usage_callback: Callable[[list[dict[str, int | str | None]]], None] | None = None,
 ) -> dict[str, Any] | _GoalCompletionCandidate | None:
     """Return a continuation input or a completion candidate for finalization.
@@ -3004,15 +3709,31 @@ async def _prepare_goal_continuation_input(
     if abort_event is not None and abort_event.is_set():
         return None
 
-    try:
-        goal = await read_thread_goal(checkpointer, thread_id)
-    except Exception:
-        logger.warning("Could not read goal for thread %s after run %s", thread_id, run_id, exc_info=True)
-        return None
+    goal: GoalState | None = None
+    for attempt in range(2):
+        try:
+            goal = await read_thread_goal(checkpointer, thread_id)
+            break
+        except Exception:
+            if attempt == 0:
+                continue
+            logger.warning("Could not read goal for thread %s after run %s", thread_id, run_id, exc_info=True)
+            # The goal state is unknown, not absent: keep delivery required for
+            # this run instead of downgrading an interactive goal run to
+            # advisory when a transient checkpoint read fails.
+            if participation_callback is not None:
+                participation_callback(None)
+            return None
     if not goal or goal.get("status") != "active":
         return None
     if expected_goal is not None and not _goal_instance_matches(expected_goal, goal):
         return None
+
+    # This run took part in a goal. Record it before any evaluation write: the
+    # verdict callback only fires after the write succeeds, and delivery
+    # enforcement must stay required even when that write fails.
+    if participation_callback is not None:
+        participation_callback(goal)
 
     async def _persist(
         goal: GoalState,
@@ -3035,6 +3756,7 @@ async def _prepare_goal_continuation_input(
             stand_down_reason=stand_down_reason,
             evidence_signature=evidence_signature,
             operation_progress=operation_progress,
+            accessor=accessor,
         )
         if updated is not None and verdict_callback is not None:
             verdict_callback(updated, evaluation, stand_down_reason)
@@ -3090,8 +3812,22 @@ async def _prepare_goal_continuation_input(
                 reason="No durable assistant end-of-turn receipt was available.",
                 evidence_summary="",
             )
+            stand_down_reason = "no_durable_end_of_turn"
+            # A tool-only batch wake can itself submit the next batch. Keep waiting
+            # for its result without evaluating a reply from before this wake.
+            previous = goal.get("last_evaluation") or {}
+            if (
+                goal.get("last_batch_wakeup_run_id") == run_id
+                and previous.get("blocker") == "external_wait"
+                and previous.get("stand_down_reason") == "blocked:external_wait"
+                and checkpoint_id_before is not None
+                and not getattr(checkpoint_tuple, "pending_writes", None)
+                and _goal_turn_has_tool_result(messages)
+            ):
+                evaluation["blocker"] = "external_wait"
+                stand_down_reason = "blocked:external_wait"
             no_progress_count = compute_no_progress_count(goal, evaluation, evidence_signature=evidence_signature, operation_progress=operation_progress)
-            await _persist(goal, evaluation, no_progress_count, stand_down_reason="no_durable_end_of_turn")
+            await _persist(goal, evaluation, no_progress_count, stand_down_reason=stand_down_reason)
             return None
 
         if abort_event is not None and abort_event.is_set():
@@ -3186,6 +3922,11 @@ async def _prepare_goal_continuation_input(
         await _persist(goal, evaluation, no_progress_count, stand_down_reason=stand_down_reason)
         return None
 
+    # A final answer can still satisfy the goal on the last turn. Only stop
+    # when another turn is needed, before charging it to the thread.
+    if turn_budget_exhausted:
+        raise GraphRecursionError("Lead Agent reached its turn budget before a goal continuation")
+
     # Built before the continuation is counted: the message is redacted under the run's
     # pii_redaction, and a redaction error fails the check as an evaluator redaction error
     # does, so the raw objective and reason are never sent and the budget is not spent.
@@ -3254,6 +3995,23 @@ async def _ensure_finalizing_before_edit_failure(run_manager: RunManager, record
         await run_manager.set_finalizing(record.run_id, True)
 
 
+async def _materialized_goal_checkpoint_values(
+    *,
+    accessor: CheckpointStateAccessor | None,
+    thread_id: str,
+    fallback_values: dict[str, Any],
+) -> dict[str, Any] | None:
+    if accessor is None:
+        return fallback_values
+    try:
+        snapshot = await accessor.aget({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
+    except Exception:
+        logger.warning("Could not materialize goal checkpoint values for thread %s; skipping values frame", thread_id, exc_info=True)
+        return None
+    snapshot_values = getattr(snapshot, "values", None)
+    return snapshot_values if isinstance(snapshot_values, dict) else None
+
+
 async def _publish_restored_checkpoint_values(
     *,
     bridge: StreamBridge,
@@ -3274,9 +4032,9 @@ class RollbackPoint:
     """Materialized pre-run state used to restore the thread after cancellation.
 
     Raw checkpoint blobs cannot reconstruct Delta-channel messages (their
-    checkpoints omit the materialized value), so rollback preserves those
-    messages plus delta mode's materialized non-message state in addition to
-    the raw pending writes.
+    checkpoints omit the materialized value). Alongside messages and raw
+    pending writes, full mode captures companion fields of pending tool
+    results and delta mode captures all other materialized state.
     """
 
     config: dict[str, Any]
@@ -3284,6 +4042,60 @@ class RollbackPoint:
     messages: tuple[Any, ...]
     metadata: dict[str, Any]
     pending_writes: tuple[tuple[str, str, Any], ...]
+
+
+def _pending_tool_updates(point: RollbackPoint, graph: Any) -> dict[str, Any]:
+    """Carry only outputs of the trailing tool batch, in materialized graph order.
+
+    A fresh input discards the previous step's pending writes. Replaying the
+    step instead could execute unfinished tools. Match against the live view
+    so older turns (including reused call IDs) and unrelated writes stay out.
+    """
+    if not point.pending_writes or not point.messages or not isinstance(point.messages[-1], ToolMessage):
+        return {}
+
+    start = len(point.messages)
+    while start and isinstance(point.messages[start - 1], ToolMessage):
+        start -= 1
+    if not start or not isinstance(batch := point.messages[start - 1], AIMessage):
+        return {}
+
+    pending: dict[str, str] = {}
+    for task_id, channel, value in point.pending_writes:
+        if channel != "messages":
+            continue
+        # Full checkpoints can retain raw Command dictionaries even though
+        # the thread view already contains ToolMessages. Coerce independently
+        # so a malformed entry cannot hide another result in the same write.
+        for raw in value if isinstance(value, (list, tuple)) else [value]:
+            try:
+                (message,) = convert_to_messages([raw])
+            except (KeyError, TypeError, ValueError, NotImplementedError):
+                continue
+            if isinstance(message, ToolMessage) and message.tool_call_id:
+                if message.tool_call_id in pending:
+                    return {}
+                pending[message.tool_call_id] = task_id
+
+    calls = {call["id"] for call in batch.tool_calls if call.get("id")}
+    if len(calls) != len(batch.tool_calls):
+        return {}
+    eligible = calls & pending.keys()
+    results = [message for message in point.messages[start:] if isinstance(message, ToolMessage) and message.tool_call_id in eligible]
+    if not results or len({message.tool_call_id for message in results}) != len(results):
+        return {}
+    # A tool can update state alongside its receipt (e.g. view_image).
+    # Use the already reduced values, never re-apply the entire history
+    # through an additive reducer. Leave scheduling and resume writes alone.
+    completed = {pending[message.tool_call_id] for message in results}
+    fields = {key for task, key, _ in point.pending_writes if task in completed and key != "messages"}
+    writable = graph_writable_channels(graph) or frozenset()
+    reducers = graph_reducer_channels(graph) or frozenset()
+    updates: dict[str, Any] = {"messages": results}
+    for key in fields & writable & point.state_values.keys():
+        value = copy.deepcopy(point.state_values[key])
+        updates[key] = Overwrite(value) if key in reducers else value
+    return updates
 
 
 async def _capture_rollback_point(
@@ -3304,7 +4116,15 @@ async def _capture_rollback_point(
     checkpoint_tuple = await _call_checkpointer_method(checkpointer, "aget_tuple", "get_tuple", snapshot_config)
     raw_values = getattr(snapshot, "values", None) or {}
     messages = raw_values.get("messages") if isinstance(raw_values, dict) else None
-    state_values = copy.deepcopy({key: value for key, value in raw_values.items() if key != "messages"}) if accessor.mode == "delta" and isinstance(raw_values, dict) else {}
+    pending_writes = tuple(getattr(checkpoint_tuple, "pending_writes", ()) or ())
+    # Delta rollback needs the entire view. Full mode only needs companion
+    # fields of pending tool writes, not a copy of every channel on each run.
+    state_values = {}
+    if isinstance(raw_values, dict):
+        if accessor.mode == "delta":
+            state_values = copy.deepcopy({key: value for key, value in raw_values.items() if key != "messages"})
+        elif pending_writes and messages and isinstance(messages[-1], ToolMessage):
+            state_values = {key: raw_values[key] for _, key, _ in pending_writes if key != "messages" and key in raw_values}
     return RollbackPoint(
         config={
             "configurable": {
@@ -3316,7 +4136,7 @@ async def _capture_rollback_point(
         state_values=state_values,
         messages=tuple(messages or ()),
         metadata=dict(getattr(snapshot, "metadata", None) or {}),
-        pending_writes=tuple(getattr(checkpoint_tuple, "pending_writes", ()) or ()),
+        pending_writes=pending_writes,
     )
 
 
@@ -3438,6 +4258,7 @@ async def _linearize_delta_checkpoint_resume(
     thread_id: str,
     run_id: str,
     resume_command: bool = False,
+    verified_worker_pause_id: str | None = None,
 ) -> list[Any] | None:
     """Replace a delta-mode checkpoint fork with an equivalent linear write.
 
@@ -3486,6 +4307,12 @@ async def _linearize_delta_checkpoint_resume(
     if configurable.get("checkpoint_ns"):
         # Subgraph namespaces have their own lineage; the Gateway only selects
         # root checkpoints, so leave anything else untouched.
+        return None
+
+    if resume_command and checkpoint_id == verified_worker_pause_id:
+        # Only title/history copies separate this pause from the head. No
+        # sibling wrote messages, and a state rewrite would discard the task
+        # and its earlier answers. Resume it with its pending writes intact.
         return None
 
     head_config: dict[str, Any] = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
@@ -3554,8 +4381,8 @@ async def _rollback_to_pre_run_checkpoint(
 ) -> bool:
     """Restore the complete pre-run state and report whether it completed.
 
-    Full mode forks the captured pre-run checkpoint and overwrites messages;
-    all other channels inherit from that parent. Delta mode cannot safely fork
+    Full mode forks the pre-run checkpoint and restores messages and pending
+    tool updates. Other channels inherit from the parent. Delta mode cannot safely fork
     once the cancelled path has attached writes to the same parent, so it
     replaces every captured channel on the current head instead. Both writes
     use a state-only mutation graph whose synthetic ``rollback_restore`` node
@@ -3612,7 +4439,10 @@ async def _rollback_to_pre_run_checkpoint(
             **rollback_point.config,
             "configurable": dict(rollback_point.config.get("configurable", {})),
         }
-        replacement_values = {"messages": Overwrite(list(rollback_point.messages))}
+        # The parent blobs predate pending tool writes. Restore their companion
+        # fields alongside the entire pre-run message history.
+        replacement_values = _pending_tool_updates(rollback_point, mutation_graph)
+        replacement_values["messages"] = Overwrite(list(rollback_point.messages))
 
     restore_config["metadata"] = checkpoint_agent_binding_metadata(rollback_point.metadata)
 
@@ -3895,8 +4725,8 @@ async def _checkpoint_title(checkpointer: Any, thread_id: str) -> str | None:
     return title if isinstance(title, str) and title else None
 
 
-async def _ensure_interrupted_title(*, checkpointer: Any, thread_id: str, app_config: AppConfig | None, graph_input: Any | None = None) -> str | None:
-    """Persist a local fallback title for interrupted first-turn runs.
+async def _ensure_interrupted_title(*, checkpointer: Any, thread_id: str, app_config: AppConfig | None, graph_input: Any | None = None, accessor: CheckpointStateAccessor | None = None, record: RunRecord | None = None) -> str | None:
+    """Persist a local fallback title for a first turn that ended without one.
 
     Returns the title that is now persisted (existing or newly written), or
     ``None`` when no checkpoint is available or no title text can be derived.
@@ -3916,6 +4746,10 @@ async def _ensure_interrupted_title(*, checkpointer: Any, thread_id: str, app_co
         if existing_title:
             return existing_title
 
+        if ckpt_tuple is not None and accessor is not None and accessor.mode == "delta":
+            # Reconstruct messages at this exact checkpoint before checking which turn stopped.
+            snapshot = await accessor.aget(ckpt_tuple.config)
+            channel_values = snapshot.values
         result = middleware._generate_title_result(_title_generation_state(channel_values, graph_input), allow_partial_exchange=True)
         title = result.get("title") if isinstance(result, dict) else None
         if not title:
@@ -3975,6 +4809,8 @@ async def _ensure_interrupted_title(*, checkpointer: Any, thread_id: str, app_co
             metadata,
             {"title": next_title_version},
         )
+        if record is not None and record.final_checkpoint_id and record.final_checkpoint_id == latest_identity:
+            record.final_checkpoint_id = marker["id"]
         return title
 
     return None
@@ -4109,6 +4945,34 @@ def _collect_pre_existing_message_ids(values: Any) -> set[str]:
     if not isinstance(messages, (list, tuple)):
         return set()
     return {message_id for message in messages if (message_id := _message_id(message)) is not None}
+
+
+def _collect_message_ids_deep(value: Any) -> set[str]:
+    """Collect message IDs from values or nested updates frames."""
+    ids: set[str] = set()
+    seen: set[int] = set()
+
+    def walk(obj: Any) -> None:
+        oid = id(obj)
+        if oid in seen:
+            return
+        seen.add(oid)
+        if isinstance(obj, dict):
+            message_id = _message_id(obj)
+            if message_id is not None:
+                ids.add(message_id)
+            for item in obj.values():
+                walk(item)
+        elif isinstance(obj, (list, tuple)):
+            for item in obj:
+                walk(item)
+        else:
+            message_id = _message_id(obj)
+            if message_id is not None:
+                ids.add(message_id)
+
+    walk(value)
+    return ids
 
 
 def _unpack_stream_item(

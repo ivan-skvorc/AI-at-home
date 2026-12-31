@@ -34,13 +34,9 @@ import {
   reasoningEffortForMode,
 } from "@/core/models/reasoning";
 import { useThreadSettings } from "@/core/settings/hooks";
+import { getThreadContextOverride } from "@/core/settings/local";
 import {
-  applyThreadContextOverride,
-  getThreadContextOverride,
-} from "@/core/settings/local";
-import {
-  getBaseSettingsSnapshot,
-  getThreadContextSnapshot,
+  getThreadSettingsSnapshot,
   holdThreadContext,
   seedThreadContext,
   updateThreadSettings,
@@ -83,10 +79,7 @@ type Mounted = {
  * as it does a page's `initial` selection.
  */
 function repairSelection(scope: string, repaired: Partial<ComposerContext>) {
-  const { context } = applyThreadContextOverride(
-    getBaseSettingsSnapshot(),
-    getThreadContextSnapshot(scope),
-  );
+  const { context } = getThreadSettingsSnapshot(scope);
   const changes = Object.fromEntries(
     Object.entries(repaired).filter(
       ([key, value]) => context[key as keyof ComposerContext] !== value,

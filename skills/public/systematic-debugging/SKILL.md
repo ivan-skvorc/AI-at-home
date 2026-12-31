@@ -50,7 +50,7 @@ Use for ANY technical issue: test failures, bugs in production, unexpected behav
 
 - The code usually lives under /mnt/user-data/workspace/ (a clone or an upload). Each `bash` call starts fresh in the workspace, so prefix commands with `cd <repo> &&`.
 - Investigate with `grep` and `glob` (find error strings, callers, similar code), `read_file` with `start_line` and `end_line` (read the exact region), `bash` (run the loop, read git history) and `web_search` / `web_fetch` (error messages, library docs).
-- If the `bash` tool is missing (host bash is disabled under the local sandbox), you cannot run a loop yourself: say so, give the user the exact command to run, and ask them to switch to the container sandbox for hands-on debugging.
+- If there is no `bash` tool (the local sandbox has none), you cannot run a loop yourself: say so, give the user the exact command to run, and ask them to switch to the container sandbox for hands-on debugging.
 
 ## The Four Phases
 

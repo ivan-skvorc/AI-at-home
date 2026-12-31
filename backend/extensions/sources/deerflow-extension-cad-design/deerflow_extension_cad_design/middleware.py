@@ -12,9 +12,9 @@ extension.
 A run can render only when the host runs per-thread containers
 (``HostPolicySnapshot.sandbox_container``, the same value ``get_design`` hands
 the page) and the run has a ``bash`` tool. A ``bash`` tool alone is not
-enough: with host bash the model's CAD code would run as a Gateway subprocess,
-and in the AIO provider's external mode every thread shares one container and
-so one design folder. The page shows its setup banner in both, so the brief
+enough: another sandbox provider's shell is not this container, and in the AIO
+provider's external mode every thread shares one container and so one design
+folder. The page shows its setup banner in both, so the brief
 says the same.
 
 A design run is one whose ``plugin_options["cad-design"]`` names a live design

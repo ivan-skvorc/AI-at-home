@@ -507,7 +507,7 @@ class TestRenderSkillContext:
     def test_an_entry_without_pages_renders_as_before(self):
         entries = [{"name": "x", "path": "/mnt/skills/public/x/SKILL.md", "description": "d", "loaded_at": 0}]
 
-        assert render_skill_context(entries) == "## Active skills (loaded earlier - re-read the file before applying its instructions)\n- x: d -> /mnt/skills/public/x/SKILL.md"
+        assert render_skill_context(entries) == "## Active skills (loaded earlier - re-read the file before applying its instructions)\n\n- x: d -> /mnt/skills/public/x/SKILL.md"
 
     def test_pages_read_follow_the_skill_path(self):
         # Roadmap item 79, A5: the pages a compaction removed are named, so

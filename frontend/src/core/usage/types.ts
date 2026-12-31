@@ -7,6 +7,8 @@ export interface UsageDay {
   /** Cache-hit part of input_tokens; absent from Gateways before roadmap 39. */
   cache_read_tokens?: number;
   runs: number;
+  /** Subagent batch items with usage this day; their tokens are in the totals. */
+  batch_items?: number;
 }
 
 export interface ModelUsage {
@@ -25,6 +27,8 @@ export interface UsageSummary {
   total_input_tokens?: number;
   total_output_tokens?: number;
   total_cache_read_tokens?: number;
+  /** Subagent batch items in the window: not runs, but their tokens count. */
+  total_batch_items?: number;
 }
 
 export interface UsageRun {

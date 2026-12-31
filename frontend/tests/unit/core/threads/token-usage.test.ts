@@ -3,12 +3,18 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import {
   formatCost,
+  contextUsageCategories,
+  contextUsageDenominator,
+  contextUsageShare,
   retainThreadTokenUsagePlaceholder,
   selectContextUsage,
+  selectContextUsageBreakdown,
   threadTokenUsageQueryKey,
   threadTokenUsageToCostSummary,
   threadTokenUsageToSpendBudget,
   threadTokenUsageToTokenUsage,
+  withContextUsageWindow,
+  type ContextUsageBreakdown,
 } from "@/core/threads/token-usage";
 import type { ThreadTokenUsageResponse } from "@/core/threads/types";
 
@@ -556,6 +562,54 @@ test("a genuinely discounted replaced turn keeps both figures", () => {
   expect(summary!.supersededPromoCost).toBe(2);
 });
 
+// --- Subagent batches ---------------------------------------------------------
+//
+// Batch items run outside any run, so the Gateway adds their spend to the total
+// and leaves it out of the steps. The row has to make up the difference.
+
+test("the steps, the replaced turns and the batch items add up to the total", () => {
+  const summary = threadTokenUsageToCostSummary({
+    ...BUDGET_BASE,
+    currency: "USD",
+    total_cost: 12,
+    superseded_cost: 7.5,
+    total_batch_items: 4,
+    batch_items_cost: 3,
+    batch_items_promo_cost: 1.25,
+    steps: [{ index: 1, run_id: "r1", tokens: 10, cost: 1.5 }],
+  });
+
+  expect(summary!.batchItems).toBe(4);
+  expect(summary!.batchItemsPromoCost).toBe(1.25);
+  expect(
+    summary!.steps.at(-1)!.cumulativeCost +
+      summary!.supersededCost! +
+      summary!.batchItemsCost!,
+  ).toBeCloseTo(summary!.totalCost!);
+});
+
+test("batch items without a price or a discount add no batch figure", () => {
+  const unpriced = threadTokenUsageToCostSummary({
+    ...BUDGET_BASE,
+    currency: "USD",
+    total_cost: 1.5,
+    total_batch_items: 2,
+    batch_items_cost: null,
+  });
+  // No figure means no row, while the token totals still count the items.
+  expect(unpriced!.batchItemsCost).toBeNull();
+  expect(unpriced!.batchItems).toBe(2);
+
+  const undiscounted = threadTokenUsageToCostSummary({
+    ...BUDGET_BASE,
+    currency: "USD",
+    total_cost: 9,
+    batch_items_cost: 7.5,
+    batch_items_promo_cost: 7.5,
+  });
+  expect(undiscounted!.batchItemsPromoCost).toBeNull();
+});
+
 // --- Workflow agents (Double Plus Ultracode, FORK.md §44) -------------------
 //
 // A workflow's agents run on their own threads. That spend is real but it is no
@@ -598,5 +652,161 @@ test("a thread with no workflow agents, or none priced, drops the row", () => {
       delegated,
     });
     expect(summary!.delegated).toBeNull();
+  }
+});
+
+const _breakdownPayload: NonNullable<
+  NonNullable<ThreadTokenUsageResponse["context_usage"]>["breakdown"]
+> = {
+  total_tokens: 1000,
+  percentage: 10,
+  remaining_tokens: 9000,
+  system_prompt_tokens: 100,
+  builtin_tools_tokens: 200,
+  mcp_tools_tokens: 50,
+  skill_body_tokens: 25,
+  memory_tokens: 30,
+  task_state_tokens: 40,
+  other_injection_tokens: 5,
+  conversation_tokens: 500,
+  tool_result_tokens: 50,
+  model_name: "offline",
+  context_window: 10000,
+  captured_at: "2026-11-12T00:00:00Z",
+};
+
+const _breakdown: ContextUsageBreakdown = {
+  totalTokens: 1000,
+  percentage: 10,
+  remainingTokens: 9000,
+  systemPromptTokens: 100,
+  builtinToolsTokens: 200,
+  mcpToolsTokens: 50,
+  skillBodyTokens: 25,
+  memoryTokens: 30,
+  taskStateTokens: 40,
+  otherInjectionTokens: 5,
+  conversationTokens: 500,
+  toolResultTokens: 50,
+  modelName: "offline",
+  contextWindow: 10000,
+  capturedAt: "2026-11-12T00:00:00Z",
+};
+
+test("selectContextUsageBreakdown projects the backend snapshot to UI shape", () => {
+  const response: ThreadTokenUsageResponse = {
+    ..._baseResponse,
+    context_usage: {
+      token_count: 1000,
+      max_context_tokens: 10000,
+      percentage: 10,
+      breakdown: _breakdownPayload,
+    },
+  };
+
+  expect(selectContextUsageBreakdown(response)).toEqual(_breakdown);
+});
+
+test("selectContextUsageBreakdown returns null without a snapshot", () => {
+  expect(selectContextUsageBreakdown(_baseResponse)).toBeNull();
+  expect(
+    selectContextUsageBreakdown({
+      ..._baseResponse,
+      context_usage: {
+        token_count: 1,
+        max_context_tokens: null,
+        percentage: null,
+        breakdown: null,
+      },
+    }),
+  ).toBeNull();
+  expect(selectContextUsageBreakdown(null)).toBeNull();
+  expect(selectContextUsageBreakdown(undefined)).toBeNull();
+});
+
+test("contextUsageCategories groups the flat counts exhaustively", () => {
+  const categories = contextUsageCategories(_breakdown);
+  expect(categories.map((category) => [category.key, category.tokens])).toEqual(
+    [
+      ["systemPrompt", 100],
+      ["tools", 250],
+      ["skills", 25],
+      ["memoryContext", 75],
+      ["conversation", 550],
+    ],
+  );
+  expect(
+    categories.reduce((total, category) => total + category.tokens, 0),
+  ).toBe(_breakdown.totalTokens);
+  expect(categories[1]?.subcategories).toEqual([
+    { key: "builtinTools", tokens: 200 },
+    { key: "mcpTools", tokens: 50 },
+  ]);
+  expect(categories[3]?.subcategories).toEqual([
+    { key: "memory", tokens: 30 },
+    { key: "taskState", tokens: 40 },
+    { key: "otherInjection", tokens: 5 },
+  ]);
+  expect(categories[4]?.subcategories).toEqual([
+    { key: "conversationMessages", tokens: 500 },
+    { key: "toolResults", tokens: 50 },
+  ]);
+});
+
+test("contextUsageDenominator prefers a declared window and falls back to used tokens", () => {
+  expect(contextUsageDenominator(_breakdown)).toBe(10000);
+  expect(contextUsageDenominator({ ..._breakdown, contextWindow: null })).toBe(
+    1000,
+  );
+  expect(contextUsageDenominator({ ..._breakdown, contextWindow: 0 })).toBe(
+    1000,
+  );
+});
+
+test("contextUsageShare guards against a missing denominator", () => {
+  expect(contextUsageShare(250, 1000)).toBe(25);
+  expect(contextUsageShare(0, 1000)).toBe(0);
+  expect(contextUsageShare(1, 0)).toBeNull();
+  expect(contextUsageShare(Number.NaN, 1000)).toBeNull();
+  expect(contextUsageShare(1, Number.POSITIVE_INFINITY)).toBeNull();
+});
+
+test("withContextUsageWindow keeps the snapshot until another window is known", () => {
+  expect(withContextUsageWindow(_breakdown, undefined)).toBe(_breakdown);
+  expect(withContextUsageWindow(_breakdown, 10000)).toBe(_breakdown);
+});
+
+test("withContextUsageWindow recomputes percentages and remaining space", () => {
+  expect(withContextUsageWindow(_breakdown, 4000)).toMatchObject({
+    contextWindow: 4000,
+    percentage: 25,
+    remainingTokens: 3000,
+  });
+  expect(
+    withContextUsageWindow({ ..._breakdown, totalTokens: 5000 }, 4000),
+  ).toMatchObject({
+    contextWindow: 4000,
+    percentage: 125,
+    remainingTokens: 0,
+  });
+  expect(
+    withContextUsageWindow({ ..._breakdown, totalTokens: 1 }, 3).percentage,
+  ).toBeCloseTo(33.3333, 4);
+});
+
+test("withContextUsageWindow keeps sub-tenth precision for the formatter", () => {
+  expect(
+    withContextUsageWindow({ ..._breakdown, totalTokens: 1 }, 20_000)
+      .percentage,
+  ).toBeCloseTo(0.005, 6);
+});
+
+test("withContextUsageWindow drops window-relative fields without a window", () => {
+  for (const contextWindow of [null, 0]) {
+    expect(withContextUsageWindow(_breakdown, contextWindow)).toMatchObject({
+      contextWindow: null,
+      percentage: null,
+      remainingTokens: null,
+    });
   }
 });

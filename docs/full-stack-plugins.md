@@ -9,13 +9,20 @@ writes are never retried. Gateway returns 409 for stale viewer headers before
 extension dispatch. This is not an authorization grant: contributed routes must
 retain all principal, plugin and resource checks. Older hosts omit this service;
 modules must render an unavailable state. The independent
-[knowledge center](../examples/deerflow-extension-knowledge-center/README.md)
+[knowledge center](https://github.com/deer-flow/deerflow-extension-knowledge-center#readme)
 demonstrates capability-aware ingestion and status views using existing APIs.
 
 A deployment-installed Python extension can register a `PluginContribution` with
 optional browser code, authenticated backend actions and model tools. This extends
 the existing `install(registry, config)` workflow. MCP and Skills keep their existing
-APIs and lifecycles. Public contracts live in `deerflow_extension_api` (0.2.7).
+APIs and lifecycles. Public contracts live in `deerflow_extension_api` (0.2.21 in
+this fork).
+
+The API numbers 0.2.13 to 0.2.20 below are this fork's and differ from upstream's:
+upstream used 0.2.13 to 0.2.16 for task-stop details, run-event stores, optional
+capability lookup and document converters. All four arrive here together in 0.2.21,
+so an extension written for upstream's 0.2.16 loads on this host, and one that needs
+both sets declares `@extension(api="0.2.21")`.
 
 Backend actions and model tools may use the optional host-bound
 `context.agent_runs` capability to create, continue, inspect, resume, and cancel
@@ -42,7 +49,7 @@ it up with `getattr` so an older host keeps the old behaviour. Since extension
 API 0.2.17 `start(context={SURFACE_PRESENTED_PATHS_CONTEXT_KEY: [...]})` names up
 to eight output folders the page shows the user itself (such as
 `/mnt/user-data/outputs/design`), so a run whose model wrote files there without
-calling `present_files` is not failed for it, and `AgentRun.error` carries the
+calling `present_files` counts as having delivered them, and `AgentRun.error` carries the
 host's reason when a run does fail, for the page to show. Since extension API
 0.2.18 `start(recursion_limit=...)` and `resume(recursion_limit=...)` ask for
 the run's step budget the way the web chat does (an int from 1 to 100000,
@@ -62,7 +69,7 @@ sidebar entry. The [bookmarks example](../examples/deerflow-extension-bookmarks/
 uses all three: save the last visible answer, then search, rename or delete it under
 **My bookmarks**. Existing notification and Markdown/JSON export behavior is unchanged.
 
-The [Jev context pruning example](../examples/deerflow-extension-jev-context/README.md)
+The [Jev context pruning example](https://github.com/deer-flow/deerflow-extension-jev-context#readme)
 combines a catalog contribution with public middleware hooks to shorten old read-only
 tool results. It requires deployment opt-in and a separate Jev API key.
 
@@ -140,7 +147,7 @@ Use the matching host and extension-api 0.2.6 or newer, and declare that API flo
 through the existing extension decorator and package requirement. Artifacts can
 be persisted and exposed to host clients; they are not secret storage. Generic
 artifact support does not grant citation trust or change native RAGFlow tool-name
-checks. See the [local retrieval example](../examples/deerflow-extension-retrieval/README.md)
+checks. See the [local retrieval example](https://github.com/deer-flow/deerflow-extension-retrieval#readme)
 for a small, default-disabled plugin without a knowledge-management service.
 
 ### Files a tool writes into its conversation
@@ -206,7 +213,7 @@ contract package runs on a host that binds no writer, `context.output_writer` is
 `save_note` tool that uses the capability.
 
 A plugin can also contribute tools alone. The
-[text classification example](../examples/deerflow-extension-jev-classify/README.md)
+[text classification example](https://github.com/deer-flow/deerflow-extension-jev-classify#readme)
 registers one model tool and a status action, no browser code: the agent labels a
 list of texts through a deployment-configured Jev or chat-model backend, and the
 plugin keeps the whole call inside those bounds with its own batch and deadline
@@ -747,15 +754,13 @@ Conversation action factories, shapes and availability callbacks are guarded per
 only validated value snapshots reach the toolbar/sidebar render paths.
 `PluginNavigation`, `PluginStartNavigation` (the `placement: "start"` entries) and the
 dynamic workspace extension route consume page declarations;
-Capability Center defaults to the repository examples in `core/extensions/catalog.ts`,
-merged by explicit namespace with runtime descriptors. Catalog-only entries are discovery
+Capability Center combines local examples and the [configurable Registry catalog](capability-center.md)
+with Gateway descriptors, matching entries by namespace. Catalog-only entries are discovery
 metadata, never module-loader inputs or proof of installation. Documented backend
 extensions with successful registrations have runtime-only descriptors without browser
 modules. Other catalog-only entries retain an unknown runtime status. Details show usage
 steps and optional documentation links; launch links require actual enabled page
-registrations through `pluginPages`. Keep the catalog aligned with `examples/deerflow-extension-*`.
-Agent teams uses `community.agent-teams`; merge its installed descriptor into the
-localized catalog entry without asserting runtime status for a catalog-only row.
+registrations through `pluginPages`. See the [published extension directory](../examples/README.md#published-extensions) for standalone repositories and package names.
 Conversation action slots augment normal/custom-agent toolbars and sidebar menus without replacing native export or notification.
 Plugin views use mount/dispose and abort signals; Shadow DOM is CSS isolation, not a sandbox.
 Descriptors are user-keyed page snapshots, refreshed manually. Backend calls bind the plugin's

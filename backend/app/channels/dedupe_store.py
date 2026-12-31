@@ -16,7 +16,7 @@ from typing import Any, Protocol
 
 from sqlalchemy import text
 
-from deerflow.config.deployment_config import gateway_worker_count, multi_instance_declaration
+from deerflow.config.deployment_config import gateway_worker_count_and_env, multi_instance_declaration
 
 logger = logging.getLogger(__name__)
 
@@ -235,7 +235,7 @@ def make_inbound_dedupe_store(app_config: Any | None = None) -> InboundDedupeSto
         db_backend = getattr(db, "backend", None)
         db_is_postgres = db_backend == "postgres"
 
-    workers, worker_env = gateway_worker_count()
+    workers, worker_env = gateway_worker_count_and_env()
     # The worker count only sees one process tree; Kubernetes replicas declare
     # themselves through deployment.multi_instance / DEER_FLOW_MULTI_INSTANCE.
     declaration = multi_instance_declaration(app_config)

@@ -100,7 +100,9 @@ async def dispatch_web_fetch(url: str) -> str:
     if not _is_error(primary_result):
         return primary_result
 
-    logger.warning(f"web_fetch backend '{primary_name}' failed for {url}: {primary_result}")
+    # The URL stays out of this line: one refused for embedded credentials would
+    # otherwise put them in the log.
+    logger.warning("web_fetch backend '%s' failed: %s", primary_name, primary_result)
 
     if fallback_name and fallback_name != primary_name:
         fallback = _load_backend(fallback_name)

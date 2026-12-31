@@ -19,11 +19,11 @@ from langchain_core.language_models.chat_models import BaseChatModel, agenerate_
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_core.runnables.config import RunnableConfig, ensure_config
-from langchain_openai import ChatOpenAI
 
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.models.assistant_payload_replay import restore_assistant_payloads, restore_reasoning_content
 from deerflow.models.openai_codex_provider import CodexChatModel
+from deerflow.models.openai_response import GuardedChatOpenAI
 
 USER_AGENT = "DeerFlow/subscription-models"
 _TOOL_NAMESPACE = "deerflow"
@@ -189,8 +189,14 @@ class ChatGPTSubscriptionChatModel(CodexChatModel):
         return result
 
 
-class _SubscriptionChatOpenAI(ChatOpenAI):
-    """Shared OpenAI-compatible subscription transport with request-local auth."""
+class _SubscriptionChatOpenAI(GuardedChatOpenAI):
+    """Shared OpenAI-compatible subscription transport with request-local auth.
+
+    Built on ``GuardedChatOpenAI`` for the same reasons as every other
+    OpenAI-compatible adapter: a stream cut in the middle of a tool call is
+    marked (so the half-written call is dropped, not run), an empty choices list
+    is a typed error, and each event loop keeps its own connections.
+    """
 
     subscription_provider: ClassVar[str]
     subscription_endpoint: ClassVar[str]

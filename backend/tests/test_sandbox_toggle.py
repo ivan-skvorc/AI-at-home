@@ -417,7 +417,8 @@ class TestDisable:
         assert rc == 0
         text = config.read_text(encoding="utf-8")
         assert "use: deerflow.sandbox.local:LocalSandboxProvider" in text
-        assert "allow_host_bash: false" in text
+        # The local provider has no shell to switch on or off.
+        assert "allow_host_bash" not in text
         assert "base_url" not in text
         # environment preserved across the switch
         assert "CUSTOM_VAR: hello" in text

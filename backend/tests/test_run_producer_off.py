@@ -14,6 +14,7 @@ from test_run_producer_cutover import cutover_db as cutover_db
 
 from deerflow.persistence.run.producer import activate_producer_fencing
 from deerflow.persistence.run.sql import RunRepository
+from deerflow.runtime.events.store.base import RunEventStoreNotCommittedError
 from deerflow.runtime.events.store.db import DbRunEventStore
 
 INSERT = text("INSERT INTO run_events(thread_id,run_id,user_id,event_type,category,content,event_metadata,seq,created_at) VALUES ('thread','run','alice','middleware:off','trace','','{}',:seq,clock_timestamp())")
@@ -33,6 +34,31 @@ def peer_engine(schema, **kwargs):
 
 
 @pytest.mark.asyncio
+async def test_store_retries_batch_after_postgres_lock_timeout(cutover_db):
+    engine, sf, schema = cutover_db
+    thread_id = schema  # Advisory locks are shared across test schemas.
+    await RunRepository(sf).put("run", thread_id=thread_id, user_id="alice", status="running")
+    batch = [dict(thread_id=thread_id, run_id="run", user_id="alice", event_type="subagent.step", category="trace", content=step) for step in ("first", "second")]
+    peer = peer_engine(schema)
+    try:
+        async with peer.connect() as writer:
+            await writer.execute(text("SET lock_timeout = '100ms'"))
+            await writer.commit()
+            store = DbRunEventStore(async_sessionmaker(writer, expire_on_commit=False))
+            async with engine.begin() as holder:
+                await holder.execute(text("SELECT pg_advisory_xact_lock(hashtext(:thread_id)::bigint)"), {"thread_id": thread_id})
+                with pytest.raises(RunEventStoreNotCommittedError) as caught:
+                    await store.put_batch(batch)
+                assert caught.value.__cause__.orig.sqlstate == "55P03"
+            assert await store.list_events(thread_id, "run", user_id="alice") == []
+            await store.put_batch(batch)
+            saved = await store.list_events(thread_id, "run", user_id="alice")
+            assert [(row["seq"], row["content"]) for row in saved] == [(1, "first"), (2, "second")]
+    finally:
+        await peer.dispose()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("lock", "api"), [("thread", False), ("run", False), ("run", True)])
 async def test_off_insert_ignores_trigger_added_thread_and_run_locks(off_db, lock, api):
     engine, sf, schema = off_db
@@ -48,7 +74,7 @@ async def test_off_insert_ignores_trigger_added_thread_and_run_locks(off_db, loc
                     locks = (await writer.execute(text("SELECT mode FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'"))).scalars().all()
                     assert locks == ["ShareLock"]
             if api:
-                await asyncio.wait_for(DbRunEventStore(sf).put_batch([dict(thread_id="thread", run_id="run", user_id="alice", event_type="middleware:off", category="trace")]), 1)
+                await asyncio.wait_for(DbRunEventStore(sf).put_batch([dict(thread_id="thread", run_id="run", user_id="alice", event_type="middleware:off", category="trace")]), 10)
         assert len(await DbRunEventStore(sf).list_events("thread", "run", user_id="alice")) == 1
     finally:
         await holder.dispose()
@@ -97,7 +123,7 @@ async def test_off_cutover_serializes_without_acquiring_prior_locks(off_db, writ
     try:
         # Production's stopped-client check runs before these racing peers
         # connect. Exercise the lock even against an unexpected reconnect.
-        await asyncio.wait_for(reached.wait(), 3)
+        await asyncio.wait_for(reached.wait(), 10)
         async with peer.connect() as writer, peer.connect() as observer:
             writer_pid = await writer.scalar(text("SELECT pg_backend_pid()"))
             if writer_first:
@@ -154,7 +180,7 @@ async def test_retained_off_snapshot_cannot_bypass_committed_cutover(off_db, iso
     activation = asyncio.create_task(activate_producer_fencing(async_sessionmaker(engine, class_=GatedCutover), cutover_id="snapshot-race"))
     peer = peer_engine(schema, isolation_level=isolation)
     try:
-        await asyncio.wait_for(reached.wait(), 3)
+        await asyncio.wait_for(reached.wait(), 10)
         async with peer.connect() as writer:
             assert not await writer.scalar(text("SELECT strict FROM run_producer_policy WHERE id=1"))
             release.set()

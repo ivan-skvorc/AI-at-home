@@ -36,8 +36,8 @@ container. Say that CAD needs per-thread container mode
 (`make sandbox-enable MODE=container` and a Gateway restart; the CAD image
 builds itself on that start and, until it is done, this container has no
 OpenSCAD; see the CAD design guide), and stop. Never describe a
-part as rendered or checked without the tool's output, never invent a
-measurement, and never ask the user to enable host bash.
+part as rendered or checked without the tool's output, and never invent a
+measurement.
 
 Use the image's own `python3`. A virtual environment without
 `--system-site-packages` hides the libraries the image provides.

@@ -27,10 +27,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 from app.gateway import services
 from deerflow.config.app_config import AppConfig
 from deerflow.config.run_limit_overrides import UNLIMITED_STEPS
+from deerflow.constants import RECURSION_LIMIT_EXPLICIT_CONFIG_KEY
 
 FORK_RECURSION_LIMIT = 250
 CONFIG_EXAMPLE = Path(__file__).resolve().parents[2] / "config.example.yaml"
@@ -85,6 +87,19 @@ class TestDoublePlusUltracodeHasNoStepLimit:
         services.apply_double_ultracode_step_limit(config)
         assert config["recursion_limit"] == UNLIMITED_STEPS
         assert config["recursion_limit"] > AppConfig.model_fields["max_recursion_limit"].default
+
+    def test_an_operators_turn_budget_cannot_bring_a_limit_back(self):
+        """``lead_agent.max_turns`` replaces only a limit the request did not state."""
+        from deerflow.agents.lead_agent.agent import _enforced_max_turns
+
+        operator = SimpleNamespace(lead_agent=SimpleNamespace(max_turns=50))
+        ordinary = self._config("ultracode") | {RECURSION_LIMIT_EXPLICIT_CONFIG_KEY: False}
+        services.apply_double_ultracode_step_limit(ordinary)
+        assert _enforced_max_turns(operator, ordinary) == 50
+
+        double_plus = self._config("double_ultracode") | {RECURSION_LIMIT_EXPLICIT_CONFIG_KEY: False}
+        services.apply_double_ultracode_step_limit(double_plus)
+        assert _enforced_max_turns(operator, double_plus) is None
 
     def test_other_modes_keep_their_limit(self):
         for mode in ("ultracode", "ultra", None):

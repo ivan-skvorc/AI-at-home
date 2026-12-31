@@ -423,6 +423,22 @@ def get_subagent_local_residency_gate() -> LocalModelResidencyGate | None:
         return _state.gate
 
 
+def configured_local_residency_wait_seconds(model_name: str | None, gate: LocalModelResidencyGate | None = None) -> float:
+    """Longest wait for the GPU before a subagent on *model_name* starts, or 0.
+
+    A caller that waits for a subagent sizes its own patience with this: the
+    subagent's time limit starts after this wait. An injected *gate* wins over
+    the process-wide plan because it is the one the executor waits on. Reads the
+    plan only, so it needs no event loop and never binds a gate to one.
+    """
+    if gate is not None:
+        plan = gate.plan
+    else:
+        with _state.lock:
+            plan = _state.plan
+    return plan.queue_timeout_seconds if plan is not None and plan.profile_for(model_name) is not None else 0
+
+
 def reset_subagent_local_residency() -> None:
     """Drop the configured plan. For tests and for a full config reload."""
     configure_subagent_local_residency(None)

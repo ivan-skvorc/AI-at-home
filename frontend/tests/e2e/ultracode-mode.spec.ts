@@ -222,6 +222,8 @@ test.describe("Double Plus Ultracode", () => {
           total_cost: 0.5,
           currency: "USD",
           steps: [],
+          total_batch_items: 2,
+          batch_items_cost: 0.2,
           delegated: {
             threads: 3,
             runs: 3,
@@ -255,5 +257,9 @@ test.describe("Double Plus Ultracode", () => {
     const row = page.getByTestId("token-usage-workflow-agents");
     await expect(row).toContainText("Workflow agents");
     await expect(row).toContainText("1.25");
+    // Subagent batches are the other spend the chart leaves out.
+    const batches = page.getByTestId("token-usage-batch-items");
+    await expect(batches).toContainText("Subagent batches");
+    await expect(batches).toContainText("0.20");
   });
 });

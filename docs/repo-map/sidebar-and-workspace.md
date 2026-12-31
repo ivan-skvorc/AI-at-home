@@ -5,6 +5,9 @@ flowchart LR
   subgraph fold [Sidebar chat folders]
     folderRow["chat-folder-row.tsx"]
   end
+  subgraph navmenu [Customize the sidebar menu]
+    navDialog["nav-customize-dialog.tsx"]
+  end
   subgraph sel [Select several chats]
     selToolbar["sidebar-selection-toolbar.tsx"]
   end
@@ -67,6 +70,7 @@ flowchart LR
   threadsRouter[["routers/threads.py"]]
   settingsRouter[["routers/settings.py"]]
   uiState[["config/user_ui_state.py"]]
+  localSettings[["core/settings/local.ts (ALL)"]]
   oneshot[["utils/oneshot_llm.py"]]
   fileIcons[["file-name.tsx / file-type-icon.tsx"]]
   llm{{"LLM providers"}}
@@ -80,6 +84,9 @@ flowchart LR
   subconv --> threadMeta
   fold --> sidebar
   sel --> sidebar
+  navmenu --> sidebar
+  navmenu --> localSettings
+  sched --> recentList
   fold --> settingsRouter
   convTitles --> settingsRouter
   settingsRouter --> uiState
@@ -113,6 +120,14 @@ Files: frontend/src/components/workspace/chat-folder-row.tsx, frontend/src/compo
 Data: per-user UI state (folder tree), thread_meta
 External: none
 Tests: backend/tests/test_chat_folders_settings_router.py, backend/tests/test_user_ui_state.py, frontend/tests/unit/core/threads/chat-folders.test.ts, frontend/tests/unit/core/threads/use-chat-folders.dom.test.tsx, frontend/tests/unit/components/workspace/thread-list-scroll-margin.dom.test.tsx, frontend/tests/e2e/sidebar-chat-folders.spec.ts
+
+### Customize the sidebar menu
+What: choose which pages the sidebar shows and in what order: More, then Customize menu, drags or arrow-moves entries between the menu and the More list, and an entry the deployment does not offer stays hidden. New chat is pinned. The fork's Spend page is one of the entries.
+Entry points: sidebar More menu, Customize menu
+Files: frontend/src/components/workspace/nav-registry.ts, frontend/src/components/workspace/nav-customize-dialog.tsx, frontend/src/components/workspace/nav-gate.ts, frontend/src/components/workspace/workspace-nav-chat-list.tsx, frontend/src/core/settings/nav-layout.ts
+Data: per-browser local settings (`navLayout` in `deerflow.local-settings`)
+External: none
+Tests: frontend/tests/unit/components/workspace/nav-registry.test.ts, frontend/tests/unit/components/workspace/nav-customize-dialog.test.ts, frontend/tests/unit/components/workspace/nav-customize-dialog.dom.test.tsx, frontend/tests/unit/components/workspace/workspace-nav-chat-list.dom.test.tsx, frontend/tests/unit/core/settings/nav-layout.test.ts, frontend/tests/unit/core/settings/nav-layout-store.test.ts, frontend/tests/e2e/sidebar-customization.spec.ts
 
 ### Select several chats
 What: Select puts a checkbox on every sidebar row (Shift-click for a range); move the batch into a folder or a new folder, archive or delete it.
@@ -155,20 +170,20 @@ External: none
 Tests: backend/tests/test_thread_files_router.py, backend/tests/test_folder_ledger_middleware.py, backend/tests/test_folder_ledger_router.py, frontend/tests/unit/components/workspace/thread-files/thread-shared-folders.dom.test.tsx, frontend/tests/e2e/thread-files.spec.ts, frontend/tests/e2e/folder-ledger.spec.ts
 
 ### Upload files
-What: attach files to a message; PDF, DOCX, PPTX and XLSX uploads are converted to Markdown (pymupdf4llm) so the agent can read them. A plugin page stores files through the same route (threadUploads, write-only), as the CAD design page does for a sketch or photo and for a design changed by hand.
+What: attach files to a message; PDF, DOCX, PPTX and XLSX uploads are converted to Markdown (pymupdf4llm) so the agent can read them, and an extension can register a converter for more formats. Files attached to a message that waits its turn are held outside the sandbox until its run starts. A plugin page stores files through the same route (threadUploads, write-only), as the CAD design page does for a sketch or photo and for a design changed by hand.
 Entry points: composer attachment button, POST /api/threads/{thread_id}/uploads
-Files: backend/app/gateway/routers/uploads.py, backend/app/gateway/upload_ingestion.py, backend/packages/harness/deerflow/uploads/**, backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py, backend/packages/harness/deerflow/utils/file_conversion.py, frontend/src/core/uploads/**, frontend/src/components/workspace/input-attachment.tsx
+Files: backend/app/gateway/routers/uploads.py, backend/app/gateway/upload_ingestion.py, backend/packages/harness/deerflow/uploads/**, backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py, backend/packages/harness/deerflow/utils/file_conversion.py, frontend/src/core/uploads/**, frontend/src/components/workspace/input-attachment.tsx, backend/app/gateway/run_input_files.py, backend/app/gateway/run_input_cleanup.py
 Data: thread uploads directory
 External: none
-Tests: backend/tests/test_uploads_router.py, backend/tests/test_uploads_manager.py, backend/tests/test_uploads_middleware_core_logic.py, frontend/tests/unit/core/uploads/api.test.ts, frontend/tests/e2e/file-transfer.spec.ts
+Tests: backend/tests/test_uploads_router.py, backend/tests/test_uploads_manager.py, backend/tests/test_uploads_middleware_core_logic.py, frontend/tests/unit/core/uploads/api.test.ts, frontend/tests/e2e/file-transfer.spec.ts, backend/tests/test_file_conversion.py, backend/tests/test_run_inputs.py
 
 ### Artifacts and previews
-What: files the agent presents open in the artifact panel with previews for Markdown, code, tables, images and, through preview extensions, Word, Excel and PowerPoint (office preview) and GLB and STL models (CAD model preview), and download as files or an archive; a file over the 25 MiB preview limit says so and offers the download.
+What: files the agent presents open in the artifact panel with previews for Markdown, code, tables, images and, through preview extensions, GLB and STL models (the bundled CAD model preview) and Word, Excel and PowerPoint (office preview, installed from the Extension Registry), and download as files or an archive; a file over the 25 MiB preview limit says so and offers the download. A passage selected in a preview can be quoted to the agent or sent to the sidecar for a rewrite.
 Entry points: artifact panel, /artifacts/view, GET /api/threads/{thread_id}/artifacts/{path}
-Files: backend/app/gateway/routers/artifacts.py, backend/app/gateway/artifact_archive.py, backend/packages/harness/deerflow/tools/builtins/present_file_tool.py, backend/packages/harness/deerflow/agents/middlewares/artifact_capture_middleware.py, frontend/src/components/workspace/artifacts/**, frontend/src/core/artifacts/**, frontend/src/app/artifacts/**, examples/deerflow-extension-office-preview/**
+Files: backend/app/gateway/routers/artifacts.py, backend/app/gateway/artifact_archive.py, backend/packages/harness/deerflow/tools/builtins/present_file_tool.py, backend/packages/harness/deerflow/agents/middlewares/artifact_capture_middleware.py, frontend/src/components/workspace/artifacts/**, frontend/src/core/artifacts/**, frontend/src/app/artifacts/**, frontend/src/components/workspace/sidecar/artifact-rewrite-review.tsx
 Data: thread outputs directory
 External: none
-Tests: backend/tests/test_artifacts_router.py, backend/tests/test_artifact_capture_middleware.py, backend/tests/test_artifact_archive.py, frontend/tests/unit/core/artifacts/api.test.ts, frontend/tests/unit/core/artifacts/binary-preview.test.ts, frontend/tests/unit/components/workspace/artifacts/plugin-artifact-preview.dom.test.tsx, frontend/tests/e2e/artifact-preview.spec.ts, frontend/tests/e2e/office-preview-navigation.spec.ts, frontend/tests/e2e/cad-preview.spec.ts
+Tests: backend/tests/test_artifacts_router.py, backend/tests/test_artifact_capture_middleware.py, backend/tests/test_artifact_archive.py, frontend/tests/unit/core/artifacts/api.test.ts, frontend/tests/unit/core/artifacts/binary-preview.test.ts, frontend/tests/unit/components/workspace/artifacts/plugin-artifact-preview.dom.test.tsx, frontend/tests/e2e/artifact-preview.spec.ts, frontend/tests/e2e/cad-preview.spec.ts, frontend/tests/unit/components/workspace/artifacts/artifact-selection.dom.test.tsx, frontend/tests/unit/core/artifacts/selection.test.ts, frontend/tests/e2e/artifact-selection.spec.ts
 
 ### CAD model preview
 What: a `.glb` or `.stl` file, the CAD design page's versions among them, opens as a model you can rotate in the artifact panel, the reader and the Files view, with its bounding box in millimetres and no motion of its own; a bundled browser extension (three.js) parses each file in a Worker that checks every count before it allocates, and the original still downloads.
@@ -179,17 +194,17 @@ External: none (three.js is bundled; nothing is fetched from a CDN)
 Tests: examples/deerflow-extension-cad-preview/tests/glb.test.mjs, examples/deerflow-extension-cad-preview/tests/stl.test.mjs, examples/deerflow-extension-cad-preview/tests/mesh.test.mjs, examples/deerflow-extension-cad-preview/tests/worker-client.test.mjs, examples/deerflow-extension-cad-preview/tests/test_registration.py, backend/tests/test_bundled_cad_preview_extension.py, frontend/tests/e2e/cad-preview.spec.ts
 
 ### Projects
-What: group conversations into a project with its own instructions, memory and a document shelf the agent can search.
+What: group conversations into a project with its own instructions, memory and a document shelf the agent can search. Rules kept in the project memory carry versions, and a change the agent proposes waits for the owner's review.
 Entry points: /workspace/projects/[id], /api/projects, /api/projects/{project_id}/documents
-Files: backend/app/gateway/routers/projects.py, backend/app/gateway/routers/project_documents.py, backend/app/gateway/routers/project_thread_files.py, backend/packages/harness/deerflow/projects/**, frontend/src/components/workspace/projects/**, frontend/src/core/projects/**, frontend/src/app/workspace/projects/**
+Files: backend/app/gateway/routers/projects.py, backend/app/gateway/routers/project_documents.py, backend/app/gateway/routers/project_thread_files.py, backend/packages/harness/deerflow/projects/**, frontend/src/components/workspace/projects/**, frontend/src/core/projects/**, frontend/src/app/workspace/projects/**, backend/app/gateway/project_rules.py
 Data: projects and project document tables
 External: none
-Tests: backend/tests/test_projects_router.py, backend/tests/test_project_document_search.py, frontend/tests/unit/app/projects-page.dom.test.tsx, frontend/tests/unit/core/projects/documents-api.test.ts, frontend/tests/e2e/project-documents.spec.ts
+Tests: backend/tests/test_projects_router.py, backend/tests/test_project_document_search.py, frontend/tests/unit/app/projects-page.dom.test.tsx, frontend/tests/unit/core/projects/documents-api.test.ts, frontend/tests/e2e/project-documents.spec.ts, backend/tests/test_project_memory.py
 
 ### Search conversations
 What: search titles and message bodies from the Search panel (Cmd/Ctrl+K) and jump to the message in context.
 Entry points: command palette, POST /api/search, GET /api/threads/{thread_id}/messages/around
-Files: backend/app/gateway/routers/search.py, backend/app/gateway/search_corpus.py, frontend/src/components/workspace/command-palette.tsx, frontend/src/components/workspace/search-message-window.tsx, frontend/src/core/search/**, frontend/src/core/threads/thread-search-query.ts, examples/deerflow-extension-workspace-search/**
+Files: backend/app/gateway/routers/search.py, backend/app/gateway/search_corpus.py, frontend/src/components/workspace/command-palette.tsx, frontend/src/components/workspace/search-message-window.tsx, frontend/src/core/search/**, frontend/src/core/threads/thread-search-query.ts
 Data: run_events and thread_meta (search corpus)
 External: none
 Tests: backend/tests/test_workspace_search.py, frontend/tests/unit/core/search/api.test.ts, frontend/tests/unit/core/threads/thread-search-query.test.ts, frontend/tests/e2e/workspace-search.spec.ts
@@ -211,12 +226,12 @@ External: none
 Tests: backend/tests/test_trash_router.py, backend/tests/test_thread_archive.py, frontend/tests/unit/core/trash/api.test.ts, frontend/tests/unit/core/threads/archive.dom.test.tsx, frontend/tests/e2e/thread-archive.spec.ts
 
 ### Custom agents
-What: create agents with their own SOUL.md, model, skills and tools, chat with them, and let agents work together (agent teams extension).
+What: create agents with their own SOUL.md, model, skills and tools, and chat with them. Letting agents work together in a team is an extension from the Extension Registry.
 Entry points: /workspace/agents, /workspace/agents/new, /workspace/agents/[agent_name]/chats/[thread_id], /api/agents
-Files: backend/app/gateway/routers/agents.py, backend/packages/harness/deerflow/tools/builtins/setup_agent_tool.py, backend/packages/harness/deerflow/tools/builtins/update_agent_tool.py, backend/packages/harness/deerflow/persistence/agents/**, backend/packages/harness/deerflow/config/agents_config.py, frontend/src/components/workspace/agents/**, frontend/src/core/agents/**, frontend/src/app/workspace/agents/**, examples/deerflow-extension-agent-teams/**
+Files: backend/app/gateway/routers/agents.py, backend/packages/harness/deerflow/tools/builtins/setup_agent_tool.py, backend/packages/harness/deerflow/tools/builtins/update_agent_tool.py, backend/packages/harness/deerflow/persistence/agents/**, backend/packages/harness/deerflow/config/agents_config.py, frontend/src/components/workspace/agents/**, frontend/src/core/agents/**, frontend/src/app/workspace/agents/**
 Data: agents table, agent SOUL.md files
 External: none
-Tests: backend/tests/test_custom_agent.py, backend/tests/test_setup_agent_tool.py, backend/tests/test_agents_router_model_settings.py, backend/tests/test_agent_teams_plugin.py, frontend/tests/unit/core/agents/api.test.ts, frontend/tests/e2e/agent-chat.spec.ts
+Tests: backend/tests/test_custom_agent.py, backend/tests/test_setup_agent_tool.py, backend/tests/test_agents_router_model_settings.py, frontend/tests/unit/core/agents/api.test.ts, frontend/tests/e2e/agent-chat.spec.ts
 
 ### Generate an agent from history
 What: point a model at past conversations and get an editable draft agent, or a verdict that no new agent is needed and which existing one covers the work.
@@ -227,12 +242,12 @@ External: LLM providers
 Tests: backend/tests/test_agent_generation.py, backend/tests/test_agent_generation_router.py, frontend/tests/unit/core/agent-generation/selection.test.ts
 
 ### Scheduled tasks
-What: run a prompt on a cron schedule or once, follow its runs and goal notes, and get notified in the app or an IM channel.
+What: run a prompt on a cron schedule or once, follow its runs and goal notes, and get notified in the app or an IM channel. With `sidebar_run_status` on (off by default) the chat list marks conversations whose run is live or has finished.
 Entry points: /workspace/scheduled-tasks, /api/scheduled-tasks, scheduled task tools
-Files: backend/app/scheduler/**, backend/app/gateway/routers/scheduled_tasks.py, backend/packages/harness/deerflow/scheduler/**, backend/packages/harness/deerflow/tools/scheduled_tasks.py, backend/packages/harness/deerflow/persistence/scheduled_tasks/**, frontend/src/components/workspace/scheduled-tasks/**, frontend/src/core/scheduled-tasks/**, frontend/src/app/workspace/scheduled-tasks/page.tsx, contracts/scheduled_task_errors_contract.json
+Files: backend/app/scheduler/**, backend/app/gateway/routers/scheduled_tasks.py, backend/packages/harness/deerflow/scheduler/**, backend/packages/harness/deerflow/tools/scheduled_tasks.py, backend/packages/harness/deerflow/persistence/scheduled_tasks/**, frontend/src/components/workspace/scheduled-tasks/**, frontend/src/core/scheduled-tasks/**, frontend/src/app/workspace/scheduled-tasks/page.tsx, contracts/scheduled_task_errors_contract.json, frontend/src/components/workspace/sidebar-schedule-status.tsx
 Data: scheduled_tasks, scheduled_task_runs, scheduled_task_events and notification_deliveries tables
 External: IM channels for notifications
-Tests: backend/tests/test_scheduled_task_events.py, backend/tests/test_scheduled_task_claims.py, backend/tests/test_scheduler_config.py, frontend/tests/unit/app/scheduled-tasks-page.dom.test.tsx, frontend/tests/unit/core/scheduled-tasks/cron.test.ts, frontend/tests/e2e/scheduled-tasks.spec.ts
+Tests: backend/tests/test_scheduled_task_events.py, frontend/tests/unit/app/scheduled-tasks-page.dom.test.tsx, frontend/tests/unit/core/scheduled-tasks/cron.test.ts, frontend/tests/e2e/scheduled-tasks.spec.ts, backend/tests/test_scheduled_task_dispatch_race.py, backend/tests/test_scheduled_task_queue.py, backend/tests/test_scheduled_task_repository.py, backend/tests/test_numeric_config_guards.py, frontend/tests/unit/core/scheduled-tasks/sidebar-status.test.ts
 
 ### Installable PWA and push notifications
 What: add the app to your home screen and get a Web Push notification when a long run finishes with the browser closed.

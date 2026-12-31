@@ -22,7 +22,9 @@ export function useFeaturesQuery<T>(
 ) {
   return useQuery({
     queryKey: FEATURES_QUERY_KEY,
-    queryFn: fetchFeatures,
+    // Not `queryFn: fetchFeatures`: its parameter is an AbortSignal, and React
+    // Query passes a context object.
+    queryFn: ({ signal }) => fetchFeatures(signal),
     select,
     retry: false,
     ...options,

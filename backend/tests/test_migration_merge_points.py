@@ -85,10 +85,15 @@ ORIGINAL_PARENTS = {
     # which 0055_merge_prefs_project_mem had already claimed, splitting the tree
     # a twelfth time — joined by 0056_merge_prefs_thread_shares.
     "0055_thread_shares": ("0054_project_memory",),
-    # The fork's folder-ledger revision chains onto the fork's merge head. The
-    # next sync that leaves two heads joins this tip with a merge revision; it
-    # must not be moved onto upstream's new tip instead.
+    # The fork's folder-ledger revision chains onto the fork's merge head. It
+    # was joined to upstream's next tip by 0073_merge_prefs_cron_cursor, not by
+    # moving it onto that tip.
     "0057_folder_ledger": ("0056_merge_prefs_thread_shares",),
+    # Upstream's coordination branch (one linear run up to
+    # 0072_scheduled_cron_cursor). It hangs off 0055_thread_shares, which
+    # 0056_merge_prefs_thread_shares had already claimed, splitting the tree a
+    # thirteenth time — joined by 0073_merge_prefs_cron_cursor.
+    "0056_coordination_task_state": ("0055_thread_shares",),
 }
 
 # Every leaf the merge points must keep reachable: one per branch tip that
@@ -118,6 +123,10 @@ MERGED_TIPS = (
     "0054_project_memory",
     # Upstream's tip at the 2026-11-15 sync, joined by 0056_merge_prefs_thread_shares.
     "0055_thread_shares",
+    # The fork's own tip and upstream's tip at the 2026-12-30 sync, joined by
+    # 0073_merge_prefs_cron_cursor.
+    "0057_folder_ledger",
+    "0072_scheduled_cron_cursor",
 )
 
 

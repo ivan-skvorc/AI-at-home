@@ -14,7 +14,7 @@ its storage implementation lives in ``deerflow.runtime.events.store.db`` and
 there is no matching entity directory.
 """
 
-from deerflow.persistence.agents.model import AgentRow
+from deerflow.persistence.agents.model import AgentRow, AgentShareRow
 from deerflow.persistence.channel_connections.model import (
     ChannelConnectionRow,
     ChannelConversationRow,
@@ -24,11 +24,13 @@ from deerflow.persistence.channel_connections.model import (
 from deerflow.persistence.channel_leases.model import ChannelLeaseRow
 from deerflow.persistence.channel_runtime_configs.model import ChannelRuntimeConfigRow
 from deerflow.persistence.channel_thread_bindings.model import ChannelThreadBindingRow
+from deerflow.persistence.coordination.model import CoordinationArtifactRow, CoordinationAssignmentRow, CoordinationExecutionRow, CoordinationGrantRow, CoordinationInputRow, CoordinationTaskRow
 from deerflow.persistence.extension_leases.model import ExtensionExecutionLeaseRow
 from deerflow.persistence.feedback.model import FeedbackRow
 from deerflow.persistence.folder_ledger.model import FolderLedgerDismissalRow, FolderLedgerEventRow, FolderLedgerFolderRow, FolderLedgerTouchRow
 from deerflow.persistence.login_throttle.model import LoginThrottleRow
 from deerflow.persistence.managed_subagents.model import ManagedSubagentRow
+from deerflow.persistence.mcp_agent_grants.model import McpAgentGrantRow
 from deerflow.persistence.mcp_oauth_tokens.model import McpOAuthTokenRow
 from deerflow.persistence.mcp_tasks.model import McpTaskRow
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
@@ -46,7 +48,7 @@ from deerflow.persistence.thread_reads.model import ThreadReadMarkerRow, ThreadR
 from deerflow.persistence.thread_shares.model import ShareArtifactRow, ThreadShareRow
 from deerflow.persistence.tool_approvals.model import ToolApprovalRow
 from deerflow.persistence.user.im_notifications import ImNotificationPreferenceRow
-from deerflow.persistence.user.model import UserPreferenceRow, UserRow
+from deerflow.persistence.user.model import UserGroupRow, UserPreferenceRow, UserRow
 from deerflow.persistence.webhook_delivery.model import WebhookDeliveryRow
 
 __all__ = [
@@ -55,6 +57,7 @@ __all__ = [
     "ToolApprovalRow",
     "ExtensionExecutionLeaseRow",
     "AgentRow",
+    "AgentShareRow",
     "ChannelConnectionRow",
     "ChannelConversationRow",
     "ChannelCredentialRow",
@@ -62,12 +65,19 @@ __all__ = [
     "ChannelOAuthStateRow",
     "ChannelRuntimeConfigRow",
     "ChannelThreadBindingRow",
+    "CoordinationArtifactRow",
+    "CoordinationAssignmentRow",
+    "CoordinationExecutionRow",
+    "CoordinationGrantRow",
+    "CoordinationInputRow",
+    "CoordinationTaskRow",
     "FeedbackRow",
     "FolderLedgerDismissalRow",
     "FolderLedgerEventRow",
     "FolderLedgerFolderRow",
     "FolderLedgerTouchRow",
     "LoginThrottleRow",
+    "McpAgentGrantRow",
     "McpOAuthTokenRow",
     "McpTaskRow",
     "ManagedSubagentRow",
@@ -91,6 +101,7 @@ __all__ = [
     "ThreadMetaRow",
     "ThreadReadMarkerRow",
     "ThreadReadVersionRow",
+    "UserGroupRow",
     "UserPreferenceRow",
     "ImNotificationPreferenceRow",
     "UserRow",

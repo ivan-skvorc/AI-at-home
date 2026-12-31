@@ -306,6 +306,45 @@ async def test_async_token_refresh_runs_off_the_event_loop(wire, monkeypatch, cl
     assert refresh_threads and all(thread != event_loop_thread for thread in refresh_threads)
 
 
+def _chat_events_cut_in_a_tool_call(body: dict) -> list[dict]:
+    chunk = {"id": "chat-one", "object": "chat.completion.chunk", "created": 1, "model": body["model"]}
+    call = {"index": 0, "type": "function", "id": "call-one", "function": {"name": "lookup", "arguments": '{"key": "pri'}}
+    return [{**chunk, "choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": [call]}, "finish_reason": None}]}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cls_name", ["GrokSubscriptionChatModel", "GrokResponsesSubscriptionChatModel", "KimiSubscriptionChatModel"])
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_a_tool_call_cut_off_mid_stream_is_not_run(monkeypatch, cls_name, asynchronous):
+    """These classes stream on the wire even for ``invoke``, so a dropped connection
+    can leave half a tool call that LangChain completes into a whole-looking one."""
+    from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
+    from deerflow.models.response_errors import STREAM_TRUNCATED_METADATA_KEY
+
+    monkeypatch.setattr(providers, "get_access_token", lambda provider: "subscription-secret")
+
+    def respond(request):
+        body = json.loads(request.content)
+        # The Responses stream stops before ``output_item.done`` and ``response.completed``.
+        events = _responses_events(body)[:5] if "input" in body else _chat_events_cut_in_a_tool_call(body)
+        data = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=data.encode())
+
+    async def asend(client, request, **kwargs):
+        return respond(request)
+
+    monkeypatch.setattr(httpx.Client, "send", lambda client, request, **kwargs: respond(request))
+    monkeypatch.setattr(httpx.AsyncClient, "send", asend)
+    bound = getattr(providers, cls_name)(model="plan-model").bind_tools([TOOL])
+
+    message = await bound.ainvoke("Find the value") if asynchronous else bound.invoke("Find the value")
+
+    assert [call["name"] for call in message.tool_calls] == ["lookup"]
+    assert message.response_metadata[STREAM_TRUNCATED_METADATA_KEY] is True
+    result = ModelLengthFinishReasonMiddleware()._apply({"messages": [message]}, SimpleNamespace(context={"thread_id": "thread-1", "run_id": "run-1"}))
+    assert result["messages"][0].tool_calls == []
+
+
 def test_subscription_factory_never_uses_paid_fallbacks_or_api_prices(wire):
     from app.gateway.routers.models import _price_response
     from deerflow.config.app_config import AppConfig

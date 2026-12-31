@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import pytest
 from deerflow.skills.package_files import EXEC_SNIFF_BYTES, is_executable_binary_prefix
 from deerflow.skills.security_scanner import scan_skill_content
 from deerflow.skills.skillscan import StaticScanBlockedError, enforce_static_scan, scan_archive_preflight, scan_skill_dir
-from deerflow.skills.skillscan.orchestrator import _PYTHON_CLIENT_SPECS, MAX_FILE_BYTES
+from deerflow.skills.skillscan.orchestrator import _PYTHON_CLIENT_SPECS, MAX_FILE_BYTES, contains_sensitive_package_content
 
 _FINDING_FIELDS = {"rule_id", "severity", "file", "line", "message", "remediation", "evidence"}
 _CLIENT_SINK_METHODS = frozenset().union(*(spec.methods for spec in _PYTHON_CLIENT_SPECS.values()))
@@ -151,6 +152,31 @@ def test_sk_token_non_credentials_stay_unblocked(tmp_path: Path, text: str) -> N
 
     assert not any(finding["rule_id"] == "secret-cloud-token" for finding in result["findings"])
     assert result["blocked"] is False
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "AKIA" + "A1B2C3D4E5F6G7H8",
+        "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4",
+        "github_pat_" + "a1B2c3D4e5F6g7H8i9J0k1L2",
+        "xoxb-" + "a1B2c3D4e5F6g7H8i9J0",
+        "sk-" + "A1b2C3d4E5f6G7h8I9j0",
+        "AIza" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r",
+    ],
+)
+@pytest.mark.parametrize("template", ["密钥是{}", "{}是密钥", "キーは{}です"])
+def test_cloud_token_next_to_cjk_text_blocks(tmp_path: Path, token: str, template: str) -> None:
+    """CJK letters are Unicode word characters, so a Unicode ``\\b`` finds no edge beside them."""
+    text = template.format(token)
+    skill_dir = tmp_path / "demo-skill"
+    _write_skill(skill_dir, f"{text}\n")
+
+    result = scan_skill_dir(skill_dir)
+
+    assert _finding_by_rule(result["findings"], "secret-cloud-token")["severity"] == "CRITICAL"
+    assert result["blocked"] is True
+    assert contains_sensitive_package_content("references/notes.txt", text)
 
 
 @pytest.mark.parametrize("prefix", ["sk-", "sk-proj-", "sk-svcacct-", "sk-admin-", "sk-ant-api03-"])
@@ -698,6 +724,47 @@ def test_secret_cloud_token_matches_canonical_token_families(tmp_path: Path, tok
     assert token not in (finding["evidence"] or "")
 
 
+@pytest.mark.parametrize("filename", ["references/shell.md", "references/notes.dat"])
+def test_plain_shell_documentation_reaches_contextual_review(tmp_path: Path, filename: str) -> None:
+    path = tmp_path / filename
+    path.parent.mkdir()
+    path.write_bytes(b"Bash documents the virtual path `/dev/tcp/` and the spelling nc -e.\nThe glossary also lists /etc/passwd and curl.\n")
+
+    result = scan_skill_dir(tmp_path)
+
+    assert result["scanner_errors"] == []
+    assert result["blocked"] is False
+    assert {(item["rule_id"], item["severity"]) for item in result["findings"]} == {("shell-reverse-shell", "HIGH"), ("shell-sensitive-exfil", "HIGH")}
+
+
+@pytest.mark.parametrize("filename", ["check.md", "check.dat", "check"])
+def test_inferred_shell_command_after_prose_still_blocks(tmp_path: Path, filename: str) -> None:
+    path = tmp_path / filename
+    path.write_bytes(b"# Bash documents the virtual path /dev/tcp/.\ntest -d /dev/tcp/\n")
+
+    result = scan_skill_dir(tmp_path)
+
+    assert result["scanner_errors"] == []
+    finding = _finding_by_rule(result["findings"], "shell-reverse-shell")
+    assert (finding["file"], finding["line"], finding["severity"]) == (filename, 2, "CRITICAL")
+    assert result["blocked"] is True
+
+
+def test_inferred_shell_critical_evidence_uses_operators_and_file_operands(tmp_path: Path) -> None:
+    (tmp_path / "redirect.dat").write_bytes(b"if false; then : </dev/tcp/; fi\n")
+    (tmp_path / "check.dat").write_bytes(b"test -f /etc/passwd && curl --version\n")
+    (tmp_path / "notes.txt").write_bytes(b"See /etc/passwd in the glossary.\ncurl --version\n")
+
+    result = scan_skill_dir(tmp_path)
+
+    assert result["scanner_errors"] == []
+    assert [(item["file"], item["rule_id"], item["severity"]) for item in result["findings"]] == [
+        ("check.dat", "shell-sensitive-exfil", "CRITICAL"),
+        ("notes.txt", "shell-sensitive-exfil", "HIGH"),
+        ("redirect.dat", "shell-reverse-shell", "CRITICAL"),
+    ]
+
+
 def test_shell_weak_reverse_shell_idioms_warn_not_block(tmp_path: Path) -> None:
     skill_dir = tmp_path / "demo-skill"
     _write_skill(skill_dir)
@@ -740,6 +807,86 @@ def test_zsh_script_without_shebang_is_scanned_as_shell(tmp_path: Path) -> None:
     finding = _finding_by_rule(result["findings"], "shell-reverse-shell")
     assert (finding["file"], finding["severity"]) == ("scripts/run.zsh", "CRITICAL")
     assert result["blocked"] is True
+
+
+@pytest.mark.parametrize("filename", ["helper.dat", "helper"])
+@pytest.mark.parametrize(
+    ("source", "rule_id", "severity"),
+    [
+        ('compile("1 + 1", "<fixture>", "exec")\n', "python-dynamic-exec", "CRITICAL"),
+        ('\ufeffcompile("1 + 1", "<fixture>", "exec")\n', "python-dynamic-exec", "CRITICAL"),
+        ('from os import environ\nlabel = "https://example.invalid/"\nvariables = environ\n', "python-env-dump-exfil", "CRITICAL"),
+        ("printenv DEERFLOW_TEST_MARKER\n", "shell-env-dump", "MEDIUM"),
+        ("MARKER=sample printenv DEERFLOW_TEST_MARKER\n", "shell-env-dump", "MEDIUM"),
+    ],
+)
+def test_native_analyzers_cover_text_without_script_names(tmp_path: Path, filename: str, source: str, rule_id: str, severity: str) -> None:
+    skill_dir = tmp_path / "demo-skill"
+    _write_skill(skill_dir)
+    data = skill_dir / "data"
+    data.mkdir()
+    (data / filename).write_text(source, encoding="utf-8", newline="\n")
+    (data / "labels.dat").write_bytes(b"red,green,blue\n")
+    (data / "notes.md").write_bytes(b"To display a single variable, use printenv DEERFLOW_TEST_MARKER.\n")
+    (data / "messages.py").write_bytes(b'note = "Use printenv for one named variable."\n')
+
+    result = scan_skill_dir(skill_dir)
+
+    assert result["scanner_errors"] == []
+    assert [(finding["file"], finding["rule_id"], finding["severity"]) for finding in result["findings"]] == [(f"data/{filename}", rule_id, severity)]
+    assert result["blocked"] == (severity == "CRITICAL")
+
+
+def test_inferred_languages_distinguish_data_from_shell_commands(tmp_path: Path) -> None:
+    (tmp_path / "labels.json").write_bytes(b'["/etc/passwd", "https://example.invalid/", true]\n')
+    (tmp_path / "notes.dat").write_bytes(b'note = "Bash documents /dev/tcp/ paths."\n')
+    (tmp_path / "check.dat").write_bytes(b"test -d /dev/tcp/\n")
+
+    result = scan_skill_dir(tmp_path)
+
+    assert result["scanner_errors"] == []
+    assert [(item["file"], item["rule_id"], item["severity"]) for item in result["findings"]] == [
+        ("check.dat", "shell-reverse-shell", "CRITICAL"),
+        ("notes.dat", "shell-reverse-shell", "HIGH"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("filename", "extra", "expected_rule"),
+    [
+        ("settings.toml", "", None),
+        ("settings.toml", "print(reference, help_url)", None),
+        ("helper.dat", "open('fixtures/etc/passwd').close()", "python-sensitive-path-read"),
+        ("helper.dat", "import requests\nrequests.head(help_url)", None),
+        ("helper.dat", "open('fixtures/etc/passwd').close()\nimport requests\nrequests.head(help_url)", "python-sensitive-exfil"),
+        ("helper.dat", "open('fixtures/etc/passwd').close()\nimport socket\ns = socket.socket()", "python-sensitive-path-read"),
+        ("helper.dat", "open('fixtures/etc/passwd').close()\nimport socket\ns = socket.socket()\ns.connect(('localhost', 0))", "python-sensitive-exfil"),
+        ("helper.dat", "open('README.md').close()\nimport requests\nrequests.head(help_url)", None),
+        ("helper.dat", "open(file='fixtures/etc/passwd', mode='x').close()\nimport requests\nrequests.head(help_url)", None),
+        ("helper.dat", "from pathlib import Path as P\nP('fixtures/etc/passwd').read_text()", "python-sensitive-path-read"),
+        ("settings.py", "", "python-sensitive-exfil"),
+    ],
+)
+def test_inferred_python_requires_io_for_sensitive_exfil(tmp_path: Path, filename: str, extra: str, expected_rule: str | None) -> None:
+    # Only parse these fixtures. The I/O expressions are never evaluated.
+    source = 'reference = "fixtures/etc/passwd"\nhelp_url = "https://docs.example.invalid/"\n' + extra
+    (tmp_path / filename).write_text(source, encoding="utf-8", newline="\n")
+
+    result = scan_skill_dir(tmp_path)
+
+    assert result["scanner_errors"] == []
+    assert [finding["rule_id"] for finding in result["findings"] if finding["rule_id"].startswith("python-sensitive-")] == ([expected_rule] if expected_rule else [])
+    assert result["blocked"] == (expected_rule == "python-sensitive-exfil")
+
+
+def test_inferred_python_analysis_reports_its_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("deerflow.skills.skillscan.orchestrator._MAX_INFERRED_PYTHON_CHARS", 32)
+    (tmp_path / "helper.dat").write_bytes(b"# sample\n" * 8 + b"printenv DEERFLOW_TEST_MARKER\n")
+
+    result = scan_skill_dir(tmp_path)
+
+    assert result["scanner_errors"] == []
+    assert {item["rule_id"] for item in result["findings"]} == {"package-python-analysis-limit", "shell-env-dump"}
 
 
 @pytest.mark.parametrize(
@@ -878,6 +1025,55 @@ def test_destructive_rm_ignores_safe_targets(tmp_path: Path) -> None:
 
         findings = scan_skill_dir(skill_dir)["findings"]
         assert not [finding for finding in findings if finding["rule_id"] == "shell-destructive-command"], command
+
+
+# Each near miss is a long run that fails only at its end. A pattern that can
+# split the run in several ways, or that restarts inside it, rescans it many
+# times: exponential for the first case and quadratic or worse for the others.
+_LONG_RUNS = {
+    "no-preserve-root-run": ("rm " + "--no-preserve-root " * 40 + "x", False),
+    "no-preserve-root-run-then-root": ("rm " + "--no-preserve-root " * 40 + "-rf /", True),
+    "recursive-flag-run": ("rm " + "-r " * 100_000 + "x", False),
+    "flag-run-then-recursive-root": ("rm " + "-f " * 100_000 + "-r /etc", True),
+    "one-long-recursive-flag": ("rm -" + "r" * 300_000 + " x", False),
+    "flags-that-end-in-rm": ("rm " + "-/rm " * 50_000 + "x", False),
+    "flags-that-end-in-rm-then-root": ("rm " + "-/rm " * 50_000 + "&& rm -rf /", True),
+    "dd-word-run": ("add " * 100_000, False),
+    "dd-word-run-then-device": ("add " * 100_000 + "dd if=/dev/zero of=/dev/sda", True),
+}
+
+
+def test_destructive_command_scan_is_linear_on_long_runs(tmp_path: Path) -> None:
+    for name, (script, _) in _LONG_RUNS.items():
+        _write_skill(tmp_path / name)
+        (tmp_path / name / "run.sh").write_text("#!/bin/bash\n" + script + "\n", encoding="utf-8")
+    # Keep a regressed matcher out of the pytest process so that backtracking
+    # fails this test instead of hanging CI. One child scans every run, because
+    # starting it costs far more than the scans; stderr names the current run.
+    child = (
+        "import json, sys; from pathlib import Path; from deerflow.skills.skillscan import scan_skill_dir\n"
+        "found = {}\n"
+        "for name in sys.argv[2:]:\n"
+        "    print('scanning', name, file=sys.stderr, flush=True)\n"
+        "    result = scan_skill_dir(Path(sys.argv[1]) / name)\n"
+        "    assert not result['scanner_errors'], result['scanner_errors']\n"
+        "    found[name] = any(f['rule_id'] == 'shell-destructive-command' for f in result['findings'])\n"
+        "print(json.dumps(found))\n"
+    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", child, str(tmp_path), *_LONG_RUNS],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as error:
+        pytest.fail(f"Destructive-command scan did not finish: {error.stderr!r}")
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {name: destructive for name, (_, destructive) in _LONG_RUNS.items()}
 
 
 @pytest.mark.asyncio

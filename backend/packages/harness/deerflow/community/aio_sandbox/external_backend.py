@@ -36,7 +36,7 @@ import logging
 
 import requests
 
-from .backend import SandboxBackend
+from .backend import InstanceProbe, SandboxBackend, probe_endpoint
 from .sandbox_info import SandboxInfo
 
 logger = logging.getLogger(__name__)
@@ -100,15 +100,18 @@ class ExternalSandboxBackend(SandboxBackend):
         extra_mounts: list[tuple[str, str, bool]] | None = None,
         *,
         user_id: str | None = None,
+        provision_lark_cli_runtime: bool = False,
+        provision_lark_cli_broker: bool = False,
     ) -> SandboxInfo:
         """Return the static info for the external container.
 
         Nothing is provisioned — the container already exists. The
         thread-derived ``sandbox_id`` is ignored in favour of the stable
         external id so all threads converge on one tracked sandbox.
-        ``extra_mounts`` are ignored (mounts belong in the compose file).
+        ``extra_mounts`` are ignored (mounts belong in the compose file), and so
+        are the lark-cli requests: DeerFlow provisions nothing in this container.
         """
-        del thread_id, sandbox_id, extra_mounts, user_id
+        del thread_id, sandbox_id, extra_mounts, user_id, provision_lark_cli_runtime, provision_lark_cli_broker
         return self._static_info()
 
     def destroy(self, info: SandboxInfo) -> None:
@@ -124,6 +127,17 @@ class ExternalSandboxBackend(SandboxBackend):
         """HTTP health check against the external sandbox API."""
         del info
         return self._is_healthy()
+
+    def probe_instance(self, info: SandboxInfo) -> InstanceProbe:
+        """Readmit the container after a failed request once it answers again.
+
+        There is one container, and no container id to tell a restart from a
+        blip, so a healthy endpoint is the whole answer. The inherited
+        "unknown" would keep every later acquire deferred until the Gateway
+        restarts. An unhealthy endpoint stays "unknown", never "gone": the
+        container is the user's, and it comes back when they start it.
+        """
+        return probe_endpoint(info)
 
     def discover(self, sandbox_id: str) -> SandboxInfo | None:
         """Return the static entry when the external sandbox is healthy."""

@@ -128,9 +128,9 @@ def test_through_the_host_wrapper_the_brief_reaches_the_model(store):
 
 
 def test_through_the_host_wrapper_a_shell_without_container_mode_gets_the_setup_line(store):
-    # Host bash or the AIO provider's shared external container: a bash tool is bound, but
-    # the CAD code would run beside the Gateway or in a folder every thread shares, and the
-    # page shows its setup banner. The brief must say the same.
+    # Another sandbox provider or the AIO provider's shared external container: a bash tool is
+    # bound, but not to a CAD container of the thread's own, and the page shows its setup
+    # banner. The brief must say the same.
     middleware, diagnostics = wrapped(store, container=False)
     sent = run(middleware, request(flagged()))
     assert sent.system_message.content == "BASE\n\n" + DESIGN_BRIEF + "\n\n" + NO_CONTAINER

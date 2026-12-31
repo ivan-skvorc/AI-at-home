@@ -36,6 +36,8 @@ fi
 # DEER_FLOW_CONFIG_PATH. Prints nothing when no config exists yet; a missing
 # DEER_FLOW_CONFIG_PATH or invalid DEER_FLOW_PROJECT_ROOT stops here.
 CONFIG="$(cd "$REPO_ROOT/backend" && bash "$REPO_ROOT/scripts/backend-python.sh" "$SCRIPT_WIN" --print-config-path "$PROJECT_ROOT_WIN")"
+# Native Windows Python can end the path with CRLF.
+CONFIG="${CONFIG//$'\r'/}"
 
 if [ ! -f "$EXAMPLE" ]; then
     echo "✗ config.example.yaml not found at $EXAMPLE"

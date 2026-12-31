@@ -36,7 +36,9 @@ describe("fetchAgentsApiEnabled", () => {
       jsonResponse(200, { agents_api: { enabled: true } }),
     );
     await expect(fetchAgentsApiEnabled()).resolves.toBe(true);
-    expect(mockedFetch).toHaveBeenCalledWith("/api/features");
+    expect(mockedFetch).toHaveBeenCalledWith("/api/features", {
+      signal: undefined,
+    });
   });
 
   test("returns false when backend reports agents_api disabled", async () => {

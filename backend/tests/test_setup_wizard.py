@@ -7,6 +7,7 @@ Run from repo root:
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 import sandbox_toggle
@@ -42,6 +43,7 @@ class TestProviders:
         providers = {provider.name: provider for provider in LLM_PROVIDERS}
 
         expected = {
+            "byteplus_agentplan",
             "volcengine",
             "zai",
             "openai",
@@ -58,6 +60,7 @@ class TestProviders:
             "minimax",
             "minimax_cn",
             "openrouter",
+            "nvidia",
             "vllm",
             "mindie",
             "codex",
@@ -69,7 +72,46 @@ class TestProviders:
         assert providers["gemini_openai_gateway"].use == "deerflow.models.patched_openai:PatchedChatOpenAI"
         assert providers["mimo"].use == "deerflow.models.patched_mimo:PatchedChatMiMo"
         assert providers["deepseek"].use == "deerflow.models.patched_deepseek:PatchedChatDeepSeek"
+        assert providers["minimax"].use == "deerflow.models.patched_minimax:PatchedChatMiniMax"
+        assert providers["minimax_cn"].use == "deerflow.models.patched_minimax:PatchedChatMiniMax"
         assert providers["volcengine"].extra_config["api_base"] == "https://ark.cn-beijing.volces.com/api/v3"
+        assert providers["byteplus_agentplan"].extra_config["api_base"] == "https://ark.ap-southeast.bytepluses.com/api/plan/v3"
+        assert providers["byteplus_agentplan"].sandbox_env_vars == ("BYTEPLUS_AGENTPLAN_API_KEY",)
+
+    def test_byteplus_agentplan_vision_and_sandbox_env_wiring(self):
+        provider = next(p for p in LLM_PROVIDERS if p.name == "byteplus_agentplan")
+        assert provider.default_model == "dola-seed-2.1-turbo"
+        assert provider.extra_config_for("dola-seed-2.1-turbo")["supports_vision"] is True
+        assert provider.extra_config_for("deepseek-v4.1-flash")["supports_vision"] is True
+        assert provider.extra_config_for("deepseek-v4-pro")["supports_vision"] is False
+        assert provider.extra_config_for("deepseek-v4.1-flash-economy")["supports_vision"] is False
+
+        content = build_minimal_config(
+            provider_use=provider.use,
+            model_name=provider.default_model,
+            display_name=f"{provider.display_name} / {provider.default_model}",
+            api_key_field=provider.api_key_field,
+            env_var=provider.env_var,
+            extra_model_config=provider.extra_config_for(provider.default_model),
+            sandbox_env_vars=provider.sandbox_env_vars,
+        )
+        data = yaml.safe_load(content)
+        model = data["models"][0]
+        assert model["api_base"] == "https://ark.ap-southeast.bytepluses.com/api/plan/v3"
+        assert model["api_key"] == "$BYTEPLUS_AGENTPLAN_API_KEY"
+        assert data["sandbox"]["environment"]["BYTEPLUS_AGENTPLAN_API_KEY"] == "$BYTEPLUS_AGENTPLAN_API_KEY"
+
+    def test_nvidia_nim_defaults_and_self_hosted_base_url(self):
+        provider = next(p for p in LLM_PROVIDERS if p.name == "nvidia")
+
+        assert provider.use == "langchain_openai:ChatOpenAI"
+        assert provider.env_var == "NVIDIA_API_KEY"
+        assert provider.default_model == "nvidia/nemotron-3.5-super-vl-120b-a12b"
+        assert provider.extra_config["base_url"] == "https://integrate.api.nvidia.com/v1"
+        assert provider.extra_config_for(provider.default_model)["supports_vision"] is True
+        assert provider.extra_config_for("meta/llama-3.1-8b-instruct")["supports_vision"] is False
+        assert provider.base_url_prompt == "NVIDIA NIM base URL"
+        assert provider.model_prompt == "Exact model ID served by your NIM endpoint"
 
     def test_zai_glm_flash_declares_the_reasoning_contract(self):
         """GLM-5.3-Flash cannot disable thinking and only accepts low/high/max (issue #5073).
@@ -156,10 +198,159 @@ class TestProviders:
             provider = providers[name]
             assert provider.extra_config["supports_vision"] is True
             assert provider.extra_config_for("MiniMax-M3")["supports_vision"] is True
+            assert "MiniMax-M3.1-Flash" in provider.models
+            assert provider.extra_config_for("MiniMax-M3.1-Flash")["supports_vision"] is True
+            assert "when_thinking_disabled" not in provider.extra_config_for("MiniMax-M3.1-Flash")
             assert provider.extra_config_for("MiniMax-M2.7")["supports_vision"] is False
             assert provider.extra_config_for("MiniMax-M2.7-highspeed")["supports_vision"] is False
             # Override must not mutate the shared provider-level config.
             assert provider.extra_config["supports_vision"] is True
+
+    @pytest.mark.parametrize(
+        ("provider_name", "expected_host"),
+        [
+            ("minimax", "api.minimax.io"),
+            ("minimax_cn", "api.minimaxi.com"),
+        ],
+    )
+    def test_minimax_wizard_generated_config_uses_patched_minimax_wire_contract(
+        self,
+        provider_name: str,
+        expected_host: str,
+        tmp_path,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        """Wizard-generated MiniMax configs must route through PatchedChatMiniMax via AppConfig and create_chat_model."""
+        import json
+
+        import httpx
+        import langsmith
+        from langchain_core.messages import HumanMessage, ToolMessage
+
+        from deerflow.config.app_config import AppConfig
+        from deerflow.models.factory import create_chat_model
+        from deerflow.models.patched_minimax import PatchedChatMiniMax
+
+        monkeypatch.setenv("MINIMAX_API_KEY", "test-minimax-key")
+        monkeypatch.delenv("OPENAI_PROXY", raising=False)
+
+        provider = next(p for p in LLM_PROVIDERS if p.name == provider_name)
+        content = build_minimal_config(
+            provider_use=provider.use,
+            model_name=provider.default_model,
+            display_name=provider.display_name,
+            api_key_field=provider.api_key_field,
+            env_var=provider.env_var,
+            extra_model_config=provider.extra_config_for(provider.default_model),
+        )
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text(content, encoding="utf-8")
+        model_cfg = yaml.safe_load(content)["models"][0]
+        assert model_cfg["use"] == "deerflow.models.patched_minimax:PatchedChatMiniMax"
+
+        captured: list[tuple[httpx.Request, dict]] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            captured.append((request, json.loads(request.content.decode("utf-8"))))
+            if len(captured) == 1:
+                message = {
+                    "role": "assistant",
+                    "content": None,
+                    "reasoning_details": [{"text": "step 1"}],
+                    "tool_calls": [
+                        {
+                            "id": "call_weather_1",
+                            "type": "function",
+                            "function": {
+                                "name": "get_weather",
+                                "arguments": '{"city": "Tokyo"}',
+                            },
+                        }
+                    ],
+                }
+                finish_reason = "tool_calls"
+            else:
+                message = {
+                    "role": "assistant",
+                    "content": "    example()\n",
+                }
+                finish_reason = "stop"
+            return httpx.Response(
+                200,
+                json={
+                    "id": f"chatcmpl-minimax-test-{len(captured)}",
+                    "object": "chat.completion",
+                    "created": 1700000000,
+                    "model": model_cfg["model"],
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": message,
+                            "finish_reason": finish_reason,
+                        }
+                    ],
+                },
+            )
+
+        app_config = AppConfig.from_file(str(config_path))
+        http_client = httpx.Client(transport=httpx.MockTransport(_handler))
+        try:
+            chat_model = create_chat_model(
+                app_config=app_config,
+                attach_tracing=False,
+                http_client=http_client,
+            )
+            assert isinstance(chat_model, PatchedChatMiniMax)
+            history = [
+                HumanMessage(content="hello", name="user-input"),
+                HumanMessage(content="summary", name="summary"),
+            ]
+            with langsmith.tracing_context(enabled=False):
+                first_result = chat_model.invoke(history)
+                second_result = chat_model.invoke(
+                    [
+                        *history,
+                        first_result,
+                        ToolMessage(content="Sunny 22C", tool_call_id="call_weather_1"),
+                    ]
+                )
+        finally:
+            http_client.close()
+
+        assert len(captured) == 2
+        request, wire = captured[0]
+        assert request.url.host == expected_host
+        assert request.headers.get("authorization") == "Bearer test-minimax-key"
+        assert all("name" not in msg for msg in wire["messages"] if msg.get("role") == "user")
+        # Fork: the international preset allows a longer answer than the China one.
+        assert wire.get("max_tokens") == provider.extra_config["max_tokens"] == {"minimax": 16000, "minimax_cn": 4096}[provider_name]
+        assert "max_completion_tokens" not in wire
+        assert wire.get("reasoning_split") is True
+        assert first_result.additional_kwargs.get("reasoning_content") == "step 1"
+        assert [tc["id"] for tc in first_result.tool_calls] == ["call_weather_1"]
+
+        second_request, second_wire = captured[1]
+        assert second_request.url.host == expected_host
+        assistant_messages = [msg for msg in second_wire["messages"] if msg.get("role") == "assistant"]
+        assert len(assistant_messages) == 1
+        assert assistant_messages[0].get("reasoning_content") == "step 1"
+        assert [tc["id"] for tc in assistant_messages[0].get("tool_calls", [])] == ["call_weather_1"]
+        assert second_result.content == "    example()\n"
+
+    def test_anthropic_preset_excludes_retired_sonnet_4_5(self):
+        anthropic = next(provider for provider in LLM_PROVIDERS if provider.name == "anthropic")
+
+        assert "claude-sonnet-4-5" not in anthropic.models
+        # Fork: the preset offers the bundle's models, with its primary one as default.
+        assert anthropic.default_model == "claude-opus-5-6"
+        assert anthropic.default_model in anthropic.models
+        assert "claude-opus-4-5" not in anthropic.models
+
+    def test_anthropic_preset_does_not_stack_adapter_retries_on_the_sdk(self):
+        anthropic = next(provider for provider in LLM_PROVIDERS if provider.name == "anthropic")
+
+        assert anthropic.extra_config["max_retries"] == 2
+        assert anthropic.extra_config["retry_max_attempts"] == 1
 
     def test_always_thinking_claudes_omit_rejected_thinking_templates(self):
         """They reject budget_tokens and thinking disabled; Haiku 5.5, which takes the latter, keeps both."""
@@ -179,6 +370,19 @@ class TestProviders:
         assert haiku["when_thinking_disabled"]["thinking"]["type"] == "disabled"
         # Omission must not mutate the shared provider-level config.
         assert "when_thinking_enabled" in anthropic.extra_config
+
+    def test_anthropic_preset_uses_claude_chat_model(self):
+        """API-key Anthropic setup has to reach the class that writes cache marks."""
+        anthropic = next(provider for provider in LLM_PROVIDERS if provider.name == "anthropic")
+
+        assert anthropic.use == "deerflow.models.claude_provider:ClaudeChatModel"
+
+    def test_config_example_anthropic_preset_uses_claude_chat_model(self):
+        example = (Path(__file__).resolve().parents[2] / "config.example.yaml").read_text(encoding="utf-8")
+        block = example.split("# Example: Anthropic Claude model", 1)[1].split("# Example: Google Gemini model", 1)[0]
+
+        assert "use: deerflow.models.claude_provider:ClaudeChatModel" in block
+        assert "langchain_anthropic" not in block
 
     def test_extra_config_for_returns_provider_config_without_override(self):
         """Providers without per-model overrides return their config unchanged."""
@@ -251,7 +455,9 @@ class TestBundleProviders:
         assert by_model["claude-haiku-5-5"]["when_thinking_disabled"]["thinking"]["type"] == "disabled"
         # One shared key + native Anthropic provider on every entry.
         assert all(m["api_key"] == "$ANTHROPIC_API_KEY" for m in provider.bundle_models)
-        assert all(m["use"] == "langchain_anthropic:ChatAnthropic" for m in provider.bundle_models)
+        # The client that writes cache marks, without its own retries on top of the SDK's.
+        assert all(m["use"] == "deerflow.models.claude_provider:ClaudeChatModel" for m in provider.bundle_models)
+        assert all((m["max_retries"], m["retry_max_attempts"]) == (2, 1) for m in provider.bundle_models)
         assert all(m["supports_thinking"] is True for m in provider.bundle_models)
 
     def test_openrouter_bundle_covers_requested_providers(self):
@@ -449,20 +655,6 @@ class TestBuildMinimalConfig:
         assert model["model"] == "gpt-4o"
         assert model["api_key"] == "$OPENAI_API_KEY"
 
-    def test_gemini_uses_gemini_api_key_field(self):
-        content = build_minimal_config(
-            provider_use="langchain_google_genai:ChatGoogleGenerativeAI",
-            model_name="gemini-2.0-flash",
-            display_name="Gemini",
-            api_key_field="gemini_api_key",
-            env_var="GEMINI_API_KEY",
-        )
-        data = yaml.safe_load(content)
-        model = data["models"][0]
-        assert "gemini_api_key" in model
-        assert model["gemini_api_key"] == "$GEMINI_API_KEY"
-        assert "api_key" not in model
-
     def test_search_tool_included(self):
         content = build_minimal_config(
             provider_use="langchain_openai:ChatOpenAI",
@@ -539,15 +731,17 @@ class TestBuildMinimalConfig:
         assert "sandbox" in data
         assert "use" in data["sandbox"]
         assert data["sandbox"]["use"] == "deerflow.sandbox.local:LocalSandboxProvider"
-        assert data["sandbox"]["allow_host_bash"] is False
+        assert "allow_host_bash" not in data["sandbox"]
 
-    def test_bash_tool_disabled_by_default(self):
+    @pytest.mark.parametrize("include_bash_tool", [False, True])
+    def test_local_config_omits_bash_tool(self, include_bash_tool):
         content = build_minimal_config(
             provider_use="langchain_openai:ChatOpenAI",
             model_name="gpt-4o",
             display_name="OpenAI",
             api_key_field="api_key",
             env_var="OPENAI_API_KEY",
+            include_bash_tool=include_bash_tool,
         )
         data = yaml.safe_load(content)
         tool_names = [t["name"] for t in data.get("tools", [])]
@@ -824,6 +1018,94 @@ class TestThinkingSupport:
 
 
 class TestLLMStep:
+    @pytest.mark.parametrize("override", [False, True])
+    def test_nvidia_nim_self_hosted_config(self, monkeypatch, tmp_path, override):
+        provider_index = next(i for i, p in enumerate(LLM_PROVIDERS) if p.name == "nvidia")
+        monkeypatch.setattr(llm_step, "ask_choice", lambda *_args, **_kwargs: provider_index)
+        prompts = []
+
+        def ask_text(prompt, default="", **_kwargs):
+            prompts.append((prompt, default))
+            if override:
+                return "http://localhost:8000/v1" if len(prompts) == 1 else "my-nim-model"
+            return default
+
+        monkeypatch.setattr(llm_step, "ask_text", ask_text)
+        monkeypatch.setattr(llm_step, "ask_secret", lambda _prompt: "key")
+        result = llm_step.run_llm_step()
+
+        assert prompts == [
+            ("NVIDIA NIM base URL", "https://integrate.api.nvidia.com/v1"),
+            (
+                "Exact model ID served by your NIM endpoint",
+                "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            ),
+        ]
+        config_path = tmp_path / "config.yaml"
+        write_config_yaml(
+            config_path,
+            provider_use=result.provider.use,
+            model_name=result.model_name,
+            display_name=result.provider.display_name,
+            api_key_field=result.provider.api_key_field,
+            env_var=result.provider.env_var,
+            extra_model_config=result.provider.extra_config_for(result.model_name),
+            base_url=result.base_url,
+        )
+        model = yaml.safe_load(config_path.read_text())["models"][0]
+        assert model["base_url"] == ("http://localhost:8000/v1" if override else "https://integrate.api.nvidia.com/v1")
+        assert model["model"] == ("my-nim-model" if override else "nvidia/nemotron-3.5-super-vl-120b-a12b")
+        assert model["supports_vision"] is (not override)
+
+    @pytest.mark.parametrize("override", [False, True])
+    def test_rapid_mlx_keyless_config(self, monkeypatch, tmp_path, override):
+        provider_index = next(i for i, p in enumerate(LLM_PROVIDERS) if p.name == "rapid_mlx")
+        monkeypatch.setattr(llm_step, "ask_choice", lambda *_args, **_kwargs: provider_index)
+        prompts = []
+
+        def ask_text(prompt, default="", **_kwargs):
+            prompts.append((prompt, default))
+            if override:
+                return "http://host.docker.internal:8000/v1" if len(prompts) == 1 else "my-exact-model-id"
+            return default
+
+        monkeypatch.setattr(llm_step, "ask_text", ask_text)
+        monkeypatch.setattr(
+            llm_step,
+            "ask_secret",
+            lambda *_args: pytest.fail("keyless provider requested a secret"),
+        )
+        monkeypatch.setattr(
+            llm_step,
+            "ask_yes_no",
+            lambda *_args, **_kwargs: pytest.fail("unexpected capability prompt"),
+        )
+        result = llm_step.run_llm_step()
+        assert prompts == [
+            ("Rapid-MLX base URL", "http://127.0.0.1:8000/v1"),
+            ("Exact model ID from GET /v1/models", "qwen3.5-4b-4bit"),
+        ]
+        assert result.api_key is None
+        assert result.provider.env_var is None
+        config_path = tmp_path / "config.yaml"
+        write_config_yaml(
+            config_path,
+            provider_use=result.provider.use,
+            model_name=result.model_name,
+            display_name=result.provider.display_name,
+            api_key_field=result.provider.api_key_field,
+            env_var=result.provider.env_var,
+            extra_model_config=result.provider.extra_config_for(result.model_name),
+            base_url=result.base_url,
+        )
+        model = yaml.safe_load(config_path.read_text())["models"][0]
+        assert model["use"] == "langchain_openai:ChatOpenAI"
+        assert model["api_key"] == "not-required"
+        assert model["base_url"] == ("http://host.docker.internal:8000/v1" if override else "http://127.0.0.1:8000/v1")
+        assert model["model"] == ("my-exact-model-id" if override else "qwen3.5-4b-4bit")
+        assert not any(key in model for key in ("supports_thinking", "supports_vision", "reasoning"))
+        assert LLM_PROVIDERS[provider_index].extra_config["base_url"] == "http://127.0.0.1:8000/v1"
+
     def test_model_selection_defaults_to_provider_default_model(self, monkeypatch):
         provider = LLMProvider(
             name="test",
@@ -973,6 +1255,55 @@ class TestLLMStep:
 
         assert result.provider.extra_config["supports_thinking"] is False
         assert "when_thinking_enabled" not in result.provider.extra_config
+
+    def test_byteplus_agentplan_sandbox_sharing_is_opt_in(self, monkeypatch):
+        provider = next(p for p in LLM_PROVIDERS if p.name == "byteplus_agentplan")
+        asked: list[tuple[str, bool]] = []
+
+        monkeypatch.setattr(llm_step, "LLM_PROVIDERS", [provider])
+        monkeypatch.setattr(llm_step, "ask_choice", lambda *_args, **_kwargs: 0)
+        monkeypatch.setattr(llm_step, "ask_secret", lambda _prompt: "bp-secret")
+        monkeypatch.setattr(llm_step, "print_header", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(llm_step, "print_info", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(llm_step, "print_success", lambda *_args, **_kwargs: None)
+
+        def decline(prompt, default=True):
+            asked.append((prompt, default))
+            return False
+
+        monkeypatch.setattr(llm_step, "ask_yes_no", decline)
+        declined = llm_step.run_llm_step()
+
+        assert asked == [("Share BYTEPLUS_AGENTPLAN_API_KEY with sandboxes?", False)]
+        assert declined.sandbox_env_vars == ()
+        declined_cfg = yaml.safe_load(
+            build_minimal_config(
+                provider_use=declined.provider.use,
+                model_name=declined.model_name,
+                display_name=declined.provider.display_name,
+                api_key_field=declined.provider.api_key_field,
+                env_var=declined.provider.env_var,
+                extra_model_config=declined.provider.extra_config_for(declined.model_name),
+                sandbox_env_vars=declined.sandbox_env_vars or None,
+            )
+        )
+        assert "environment" not in declined_cfg["sandbox"]
+
+        monkeypatch.setattr(llm_step, "ask_yes_no", lambda *_args, **_kwargs: True)
+        accepted = llm_step.run_llm_step()
+        assert accepted.sandbox_env_vars == ("BYTEPLUS_AGENTPLAN_API_KEY",)
+        accepted_cfg = yaml.safe_load(
+            build_minimal_config(
+                provider_use=accepted.provider.use,
+                model_name=accepted.model_name,
+                display_name=accepted.provider.display_name,
+                api_key_field=accepted.provider.api_key_field,
+                env_var=accepted.provider.env_var,
+                extra_model_config=accepted.provider.extra_config_for(accepted.model_name),
+                sandbox_env_vars=accepted.sandbox_env_vars or None,
+            )
+        )
+        assert accepted_cfg["sandbox"]["environment"]["BYTEPLUS_AGENTPLAN_API_KEY"] == "$BYTEPLUS_AGENTPLAN_API_KEY"
 
 
 class TestChannelsStep:
@@ -1427,9 +1758,8 @@ class TestCamoufoxDefaultFetchProvider:
 class TestExecutionStepDefaults:
     """Out-of-the-box execution: container sandbox + bash when Docker exists.
 
-    The container sandbox is the only mode where bash (and therefore
-    git/clone-and-debug) is safe to enable by default; local host bash keeps
-    its security default of off.
+    The container sandbox is the only mode with bash (and therefore
+    git/clone-and-debug); the local sandbox has file tools only.
     """
 
     def _run(self, monkeypatch, *, runtime_available, choice_return, yes_no_returns=None):
@@ -1452,7 +1782,6 @@ class TestExecutionStepDefaults:
         monkeypatch.setattr(execution_step, "ask_yes_no", fake_yes_no)
         monkeypatch.setattr(execution_step, "print_header", lambda *a, **k: None)
         monkeypatch.setattr(execution_step, "print_info", lambda *a, **k: None)
-        monkeypatch.setattr(execution_step, "print_warning", lambda *a, **k: None)
         result = execution_step.run_execution_step()
         return result, calls
 
@@ -1465,27 +1794,21 @@ class TestExecutionStepDefaults:
         assert calls["choice_default"] == 0
 
     def test_container_mode_enter_through_enables_bash(self, monkeypatch):
-        """Pressing Enter through the container path yields bash on, host bash off."""
+        """Pressing Enter through the container path yields bash on."""
         result, calls = self._run(monkeypatch, runtime_available=True, choice_return=1)
         bash_prompt, bash_default = calls["yes_no"][0]
         assert "bash" in bash_prompt.lower()
         assert bash_default is True
         assert result.include_bash_tool is True
-        assert result.allow_host_bash is False  # container bash, not host bash
         assert result.sandbox_use == "deerflow.community.aio_sandbox:AioSandboxProvider"
 
-    def test_local_mode_enter_through_keeps_host_bash_off(self, monkeypatch):
+    def test_local_mode_offers_no_bash_at_all(self, monkeypatch):
+        """Fork: the local sandbox lost its shell upstream, so only the write tools are asked about."""
         result, calls = self._run(monkeypatch, runtime_available=True, choice_return=0)
-        _bash_prompt, bash_default = calls["yes_no"][0]
-        assert bash_default is False
+        assert [prompt for prompt, _default in calls["yes_no"] if "bash" in prompt.lower()] == []
         assert result.include_bash_tool is False
-        assert result.allow_host_bash is False
+        assert result.include_write_tools is True
         assert result.sandbox_use == "deerflow.sandbox.local:LocalSandboxProvider"
-
-    def test_local_mode_explicit_yes_enables_host_bash(self, monkeypatch):
-        result, _calls = self._run(monkeypatch, runtime_available=False, choice_return=0, yes_no_returns=[True, True])
-        assert result.include_bash_tool is True
-        assert result.allow_host_bash is True
 
     def test_container_runtime_available_uses_path_lookup(self, monkeypatch):
         from wizard.steps import execution as execution_step

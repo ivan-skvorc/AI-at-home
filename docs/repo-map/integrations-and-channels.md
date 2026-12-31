@@ -47,6 +47,10 @@ flowchart LR
   subgraph brow [Browser control]
     browserView["browser-view panel"]
   end
+  subgraph comp [Computer Use]
+    computerPanel["computer-session-panel.tsx"]
+    computerTools["computer_* tools"]
+  end
   subgraph know [Knowledge retrieval]
     knowApi["/api/knowledge"]
   end
@@ -65,6 +69,8 @@ flowchart LR
   cloudSearch{{"Tavily and other search APIs"}}
   camoufox{{"Camoufox browser"}}
   mcpServers{{"MCP servers"}}
+  desktop{{"desktop bridge / cua-driver"}}
+  extRegistry{{"Extension Registry"}}
   imPlatforms{{"Slack, Telegram, Feishu, ..."}}
   github{{"GitHub App"}}
   sandboxC[("sandbox container / host dirs")]
@@ -84,9 +90,13 @@ flowchart LR
   wfetch --> toolsPy
   sbx --> toolsPy
   ext --> toolsPy
+  ext --> extRegistry
   wsrch --> internetPy
   wfetch --> internetPy
   brow --> internetPy
+  comp --> internetPy
+  comp --> toolsPy
+  comp --> desktop
   mcp --> internetPy
   wsrch --> searxng
   wsrch --> cloudSearch
@@ -149,12 +159,12 @@ External: GitHub (git remote, gh CLI)
 Tests: tests/skills/test_git_pr_workflow.py
 
 ### MCP servers
-What: connect MCP servers (shared or personal, with OAuth), expose their tools through deferred tool search, and follow long-running MCP tasks in the background tasks panel.
-Entry points: capability center MCP manager, /api/mcp/config, /api/mcp/personal/config, /api/threads/{thread_id}/mcp-tasks
-Files: backend/packages/harness/deerflow/mcp/**, backend/app/gateway/routers/mcp.py, backend/app/gateway/routers/personal_mcp.py, backend/app/gateway/routers/mcp_tasks.py, backend/app/mcp_tasks/**, backend/packages/harness/deerflow/tools/builtins/tool_search.py, backend/packages/harness/deerflow/tools/builtins/background_tasks_tool.py, frontend/src/core/mcp/**, frontend/src/components/workspace/capabilities/mcp-plugin-manager.tsx, frontend/src/core/background-tasks/**
-Data: extensions_config.json (mcpServers), mcp_oauth_tokens and mcp_tasks tables
+What: connect MCP servers (shared or personal, with OAuth, each user signing in to a shared server from their own browser), expose their tools through deferred tool search, and follow long-running MCP tasks in the background tasks panel. A custom agent can hold its own credential for a server, and an administrator sets at run time which users and agent versions may use it.
+Entry points: capability center MCP manager, /api/mcp/config, /api/mcp/personal/config, /api/mcp/user-oauth, /api/mcp/agent-auth, /api/threads/{thread_id}/mcp-tasks
+Files: backend/packages/harness/deerflow/mcp/**, backend/app/gateway/routers/mcp.py, backend/app/gateway/routers/personal_mcp.py, backend/app/gateway/routers/mcp_tasks.py, backend/app/mcp_tasks/**, backend/packages/harness/deerflow/tools/builtins/tool_search.py, backend/packages/harness/deerflow/tools/builtins/background_tasks_tool.py, frontend/src/core/mcp/**, frontend/src/components/workspace/capabilities/mcp-plugin-manager.tsx, frontend/src/core/background-tasks/**, backend/app/gateway/routers/mcp_user_oauth.py, backend/app/gateway/routers/mcp_agent_auth.py, backend/packages/harness/deerflow/persistence/mcp_agent_grants/**, frontend/src/components/workspace/capabilities/mcp-user-connections.tsx
+Data: extensions_config.json (mcpServers), mcp_oauth_tokens, mcp_agent_grants and mcp_tasks tables
 External: MCP servers
-Tests: backend/tests/test_mcp_client_config.py, backend/tests/test_mcp_cache.py, backend/tests/test_personal_mcp.py, backend/tests/test_tool_search.py, backend/tests/test_run_worker_mcp_tasks.py, frontend/tests/unit/core/mcp/api.test.ts, frontend/tests/e2e/mcp-settings.spec.ts
+Tests: backend/tests/test_mcp_client_config.py, backend/tests/test_mcp_cache.py, backend/tests/test_personal_mcp.py, backend/tests/test_tool_search.py, backend/tests/test_run_worker_mcp_tasks.py, frontend/tests/unit/core/mcp/api.test.ts, frontend/tests/e2e/mcp-settings.spec.ts, backend/tests/test_mcp_browser_oauth_protocol.py, backend/tests/test_mcp_agent_auth.py
 
 ### IM channels
 What: talk to the agent from Slack, Telegram, Feishu, DingTalk, Discord, QQ, WeChat, WeCom or Buzz; connections are managed in Settings: Channels and replies stream back into the chat.
@@ -181,49 +191,57 @@ External: Lark/Feishu open platform
 Tests: backend/tests/test_lark_broker.py, backend/tests/test_lark_auth_singleflight.py, frontend/tests/unit/core/integrations/lark/api.test.ts, frontend/tests/e2e/integrations.spec.ts
 
 ### Extensions and plugins
-What: operator-installed extension packages add tools, pages (listed under Extensions, or right under New chat with navigation.placement start), artifact previews and mentions (a plugin tool can hand a file to its conversation), browsed in the capability center. A plugin's backend can run agents and page a thread's durable message feed (AgentRuns, list_messages since API 0.2.16), name the output folders its page shows so a run that skipped present_files is not failed for them, and read a failed run's reason (AgentRun.error, API 0.2.17) and the host's step ceiling (HostPolicySnapshot.max_recursion_limit, API 0.2.19; read per action call from ActionContext.policy, API 0.2.20, so a ceiling changed in Settings shows without a restart), and a page can mount the chat's model controls per document key with an initial selection (composerControls) and store the user's files in a thread's uploads through the chat's upload route, write-only (threadUploads).
+What: operator-installed extension packages add tools, pages (listed under Extensions, or right under New chat with navigation.placement start), artifact previews and mentions (a plugin tool can hand a file to its conversation), browsed in the capability center, which also lists the public Extension Registry (NEXT_PUBLIC_EXTENSION_REGISTRY_URL; empty turns it off) and gives each extension a detail page. A plugin's backend can run agents and page a thread's durable message feed (AgentRuns, list_messages since API 0.2.16), name the output folders its page shows so a run that skipped present_files is not failed for them, and read a failed run's reason (AgentRun.error, API 0.2.17) and the host's step ceiling (HostPolicySnapshot.max_recursion_limit, API 0.2.19; read per action call from ActionContext.policy, API 0.2.20, so a ceiling changed in Settings shows without a restart), register document converters and run-event stores (API 0.2.21), and a page can mount the chat's model controls per document key with an initial selection (composerControls) and store the user's files in a thread's uploads through the chat's upload route, write-only (threadUploads).
 Entry points: /workspace/capabilities, /workspace/extensions/[namespace]/[surface_id], /api/plugins, /api/capabilities, plugins: in config.yaml
 Files: backend/packages/harness/deerflow/extensions/**, backend/packages/extension-api/**, backend/packages/harness/deerflow/capabilities/**, backend/app/gateway/routers/plugins.py, backend/app/gateway/routers/capabilities.py, backend/app/gateway/extension_artifacts.py, backend/app/gateway/extension_agent_runs.py, frontend/src/core/extensions/**, frontend/src/components/workspace/capabilities/**, frontend/src/components/workspace/plugin-surfaces.tsx, examples/**
 Data: extension_leases table, extension state
-External: none
-Tests: backend/tests/test_extension_loader.py, backend/tests/test_extension_manager.py, backend/tests/test_extension_isolation.py, backend/tests/test_extension_injection.py, backend/tests/test_cad_design_end_to_end.py, backend/tests/test_plugin_tools.py, backend/tests/test_capability_api.py, backend/tests/test_extension_api_contracts.py, backend/tests/test_extension_policy.py, backend/tests/test_extension_agent_runs.py, backend/tests/blocking_io/test_extension_list_messages.py, frontend/tests/unit/core/extensions/actions.dom.test.tsx, frontend/tests/unit/core/extensions/pages.test.ts, frontend/tests/unit/core/extensions/actions.test.ts, frontend/tests/unit/core/extensions/registry.test.ts, frontend/tests/unit/core/extensions/services.test.ts, frontend/tests/unit/core/extensions/composer-controls.test.ts, frontend/tests/unit/core/extensions/surfaces.dom.test.ts, frontend/tests/unit/components/workspace/plugin-page.dom.test.tsx, frontend/tests/unit/components/workspace/plugin-composer-controls.dom.test.tsx, frontend/tests/unit/components/workspace/plugin-thread-usage.dom.test.tsx, frontend/tests/unit/components/workspace/workspace-header.dom.test.tsx, frontend/tests/e2e/capability-center.spec.ts
+External: the Extension Registry on deer-flow.github.io (read by the browser)
+Tests: backend/tests/test_extension_loader.py, backend/tests/test_extension_manager.py, backend/tests/test_extension_isolation.py, backend/tests/test_extension_injection.py, backend/tests/test_cad_design_end_to_end.py, backend/tests/test_plugin_tools.py, backend/tests/test_capability_api.py, backend/tests/test_extension_api_contracts.py, backend/tests/test_extension_policy.py, backend/tests/test_extension_agent_runs.py, backend/tests/blocking_io/test_extension_list_messages.py, frontend/tests/unit/core/extensions/actions.dom.test.tsx, frontend/tests/unit/core/extensions/pages.test.ts, frontend/tests/unit/core/extensions/actions.test.ts, frontend/tests/unit/core/extensions/registry.test.ts, frontend/tests/unit/core/extensions/services.test.ts, frontend/tests/unit/core/extensions/composer-controls.test.ts, frontend/tests/unit/core/extensions/surfaces.dom.test.ts, frontend/tests/unit/components/workspace/plugin-page.dom.test.tsx, frontend/tests/unit/components/workspace/plugin-composer-controls.dom.test.tsx, frontend/tests/unit/components/workspace/plugin-thread-usage.dom.test.tsx, frontend/tests/unit/components/workspace/workspace-header.dom.test.tsx, frontend/tests/e2e/capability-center.spec.ts, frontend/tests/unit/core/extensions/catalog.test.ts, frontend/tests/unit/components/workspace/capabilities/extension-gallery.dom.test.tsx, frontend/tests/e2e/extension-detail.spec.ts, frontend/tests/e2e/bookmark-plugin.spec.ts
 
 ### Web search
-What: web_search is a pluggable dispatcher, Tavily first with the bundled self-hosted SearXNG behind it (or SearXNG alone with no key), that reports a blocked engine as an error instead of an empty result.
+What: web_search is a pluggable dispatcher, Tavily first with the bundled self-hosted SearXNG behind it (or SearXNG alone with no key), that reports a blocked engine as an error instead of an empty result; DeepSeek is one of the other providers, and domain filters narrow a search.
 Entry points: web_search and image_search tools
-Files: backend/packages/harness/deerflow/community/web_search/**, backend/packages/harness/deerflow/community/searxng/**, backend/packages/harness/deerflow/community/tavily/**, backend/packages/harness/deerflow/community/ddg_search/**, scripts/detect_searxng.py, scripts/searxng.sh, docker/searxng/**, frontend/src/components/workspace/citations/**
+Files: backend/packages/harness/deerflow/community/web_search/**, backend/packages/harness/deerflow/community/searxng/**, backend/packages/harness/deerflow/community/tavily/**, backend/packages/harness/deerflow/community/ddg_search/**, scripts/detect_searxng.py, scripts/searxng.sh, docker/searxng/**, frontend/src/components/workspace/citations/**, backend/packages/harness/deerflow/community/deepseek/**, backend/packages/harness/deerflow/community/search_filters.py
 Data: none
 External: SearXNG on loopback port 8088, Tavily and other search APIs
-Tests: backend/tests/test_web_search_dispatcher.py, backend/tests/test_searxng_client.py, backend/tests/test_detect_searxng.py, backend/tests/test_tavily_tools.py, backend/tests/test_search_fetch_defaults.py, frontend/tests/e2e/web-search-results.spec.ts, backend/tests/test_community_config_bool.py, backend/tests/test_community_config_int.py
+Tests: backend/tests/test_web_search_dispatcher.py, backend/tests/test_searxng_client.py, backend/tests/test_detect_searxng.py, backend/tests/test_tavily_tools.py, backend/tests/test_search_fetch_defaults.py, frontend/tests/e2e/web-search-results.spec.ts, backend/tests/test_community_config_bool.py, backend/tests/test_community_config_int.py, backend/tests/test_deepseek_tools.py, backend/tests/test_search_filters.py
 
 ### Web fetch
-What: web_fetch reads pages through a local Camoufox stealth browser by default (geoip, humanize, block_webrtc), with Jina and other readers as alternatives.
+What: web_fetch reads pages through a local Camoufox stealth browser by default (geoip, humanize, block_webrtc), with Jina and other readers as alternatives; the Jina and Crawl4AI readers flag a page they could not read whole (drawn by JavaScript, charts, embedded frames, cut short), so the agent can move to the browser.
 Entry points: web_fetch tool
-Files: backend/packages/harness/deerflow/community/web_fetch/**, backend/packages/harness/deerflow/community/camoufox_fetch/**, backend/packages/harness/deerflow/community/jina_ai/**, backend/packages/harness/deerflow/community/url_safety.py, backend/packages/harness/deerflow/utils/readability.py, scripts/ensure_camoufox.py
+Files: backend/packages/harness/deerflow/community/web_fetch/**, backend/packages/harness/deerflow/community/camoufox_fetch/**, backend/packages/harness/deerflow/community/jina_ai/**, backend/packages/harness/deerflow/community/url_safety.py, backend/packages/harness/deerflow/utils/readability.py, scripts/ensure_camoufox.py, backend/packages/harness/deerflow/community/fetch_signals.py
 Data: none
 External: the fetched sites, Jina reader when configured
-Tests: backend/tests/test_web_fetch_dispatcher.py, backend/tests/test_camoufox_fetch.py, backend/tests/test_camoufox_stealth_options.py, backend/tests/test_ensure_camoufox.py, backend/tests/test_camoufox_runtime_deps.py, backend/tests/test_jina_client.py, backend/tests/test_community_config_bool.py, backend/tests/test_community_config_int.py
+Tests: backend/tests/test_web_fetch_dispatcher.py, backend/tests/test_camoufox_fetch.py, backend/tests/test_camoufox_stealth_options.py, backend/tests/test_ensure_camoufox.py, backend/tests/test_camoufox_runtime_deps.py, backend/tests/test_jina_client.py, backend/tests/test_community_config_bool.py, backend/tests/test_community_config_int.py, backend/tests/test_web_fetch_escalation_signals.py
 
 ### Sandbox and file tools
-What: bash and file tools run in a local or per-thread container sandbox (also E2B, BoxLite, OpenSandbox, Tenki), with clone-and-run of repos, exposed ports, debuggers, optional KVM and private GitHub access.
+What: the local sandbox offers the file tools only; bash needs a per-thread container or a remote provider (E2B, BoxLite, boxd, OpenSandbox, Tenki, veFaaS), with clone-and-run of repos, exposed ports, debuggers, optional KVM and private GitHub access.
 Entry points: bash, read_file, write_file, str_replace, ls and search tools, make sandbox-enable, repo-runner skill
 Files: backend/packages/harness/deerflow/sandbox/**, backend/packages/harness/deerflow/community/aio_sandbox/**, backend/packages/harness/deerflow/config/sandbox_config.py, scripts/sandbox_toggle.py, scripts/sandbox_cad_image.sh, scripts/sandbox-mode.sh, scripts/sandbox-preflight.sh, scripts/setup-sandbox.sh, docker/docker-compose.sandbox.yml, docker/provisioner/**, skills/public/repo-runner/**
 Data: thread workspace, uploads and outputs directories, sandbox containers
 External: Docker or a remote sandbox provider
-Tests: backend/tests/test_sandbox_tools_security.py, backend/tests/test_local_sandbox_command_timeout.py, backend/tests/test_aio_sandbox_provider.py, backend/tests/test_aio_sandbox_git_credentials.py, backend/tests/test_sandbox_toggle.py, backend/tests/test_sandbox_cad_image_script.py, backend/tests/test_docker_sandbox_mode_detection.py, backend/tests/test_provisioner_mount_contract.py, backend/tests/test_sandbox_preflight_script.py, backend/tests/test_serve_preflight_config.py, backend/tests/test_setup_sandbox.py
+Tests: backend/tests/test_sandbox_tools_security.py, backend/tests/test_local_sandbox_command_timeout.py, backend/tests/test_aio_sandbox_provider.py, backend/tests/test_aio_sandbox_git_credentials.py, backend/tests/test_sandbox_toggle.py, backend/tests/test_sandbox_cad_image_script.py, backend/tests/test_docker_sandbox_mode_detection.py, backend/tests/test_provisioner_mount_contract.py, backend/tests/test_sandbox_preflight_script.py, backend/tests/test_serve_preflight_config.py, backend/tests/test_setup_sandbox.py, backend/tests/test_sandbox_catalog.py, backend/tests/test_sandbox_config_validation.py, backend/tests/test_boxd_sandbox_provider.py, backend/tests/test_vefaas_sandbox_provider.py
 
 ### Browser control
 What: the agent drives a real browser in the sandbox while you watch (and can take over) in the live browser view.
 Entry points: browser automation tools, browser view panel, /api/threads/{thread_id}/browser
-Files: backend/packages/harness/deerflow/community/browser_automation/**, backend/app/gateway/routers/browser.py, backend/app/gateway/browser_capability.py, frontend/src/components/workspace/browser-view/**
+Files: backend/packages/harness/deerflow/community/browser_automation/**, backend/app/gateway/routers/browser.py, backend/app/gateway/browser_capability.py, frontend/src/components/workspace/browser-view/**, backend/app/gateway/stream_auth.py
 Data: browser outputs in the thread directory
 External: the sites visited
 Tests: backend/tests/test_browser_router.py, backend/tests/test_browser_automation.py, frontend/tests/unit/components/workspace/browser-view/browser-view-panel.dom.test.tsx, frontend/tests/e2e/browser-feature.spec.ts
 
+### Computer Use
+What: opt-in and off by default (`computer_use.enabled`): the lead agent sees and operates a desktop, either a remote runtime (`remote_cua`, for example the bundled desktop bridge) or allowed apps on this machine (`local_cua_driver`). Every session starts with a tool approval and holds a lease that expires, you can watch it live and take over, and subagents never get the tools. It needs a single Gateway process, and the internet switch blocks it.
+Entry points: computer_* tools, the Capability Center panel (Computer use), GET and DELETE /api/threads/{thread_id}/computer/session, WebSocket /api/threads/{thread_id}/computer/stream
+Files: backend/packages/harness/deerflow/computer/**, backend/packages/harness/deerflow/community/cua/**, backend/packages/harness/deerflow/config/computer_use_config.py, backend/packages/harness/deerflow/tracing/sanitization.py, backend/app/gateway/routers/computer.py, backend/app/gateway/computer_capability.py, backend/app/gateway/stream_auth.py, frontend/src/core/computer/**, frontend/src/core/capabilities/computer-use.ts, frontend/src/components/workspace/computer/**, frontend/src/components/workspace/messages/computer-takeover-card.tsx, frontend/src/components/workspace/capabilities/computer-use-plugin-settings.tsx, docker/desktop-bridge/**, docker/docker-compose.desktop-bridge.yaml, docker/provisioner/desktop.py, deploy/helm/deer-flow/templates/computer-desktop.yaml
+Data: none (sessions and leases live in the Gateway process)
+External: the desktop runtime, cua-driver when the local driver is installed
+Tests: backend/tests/test_computer_capability.py, backend/tests/test_computer_middleware.py, backend/tests/test_computer_policy.py, backend/tests/test_computer_router.py, backend/tests/test_computer_session.py, backend/tests/test_computer_tools.py, backend/tests/test_computer_use_config.py, backend/tests/blocking_io/test_computer_tools.py, backend/tests/test_cua_installer.py, backend/tests/test_cua_local_backend.py, backend/tests/test_cua_remote_backend.py, backend/tests/test_desktop_bridge.py, backend/tests/test_provisioner_desktop.py, frontend/tests/unit/core/computer/api.test.ts, frontend/tests/unit/core/computer/input.test.ts, frontend/tests/unit/core/computer/protocol.test.ts, frontend/tests/unit/core/computer/stream-state.test.ts, frontend/tests/unit/core/computer/takeover.test.ts, frontend/tests/unit/components/workspace/computer/computer-session-panel.dom.test.tsx, frontend/tests/unit/components/workspace/computer/context.dom.test.tsx, frontend/tests/unit/components/workspace/computer/use-computer-stream.dom.test.tsx, frontend/tests/unit/components/workspace/messages/computer-takeover-card.dom.test.tsx, frontend/tests/unit/components/workspace/capabilities/computer-use-plugin-settings.dom.test.tsx, frontend/tests/unit/components/workspace/capabilities/computer-use-status.test.ts
+
 ### Knowledge retrieval
-What: read-only knowledge sources (LightRAG, RAGFlow, WeKnora and knowledge extensions) that the agent searches and cites, scoped per agent or per run.
+What: read-only knowledge sources (LightRAG and RAGFlow built in, WeKnora and others as extensions from the Extension Registry) that the agent searches and cites, scoped per agent or per run.
 Entry points: knowledge scope selector, /api/knowledge, knowledge tools
-Files: backend/packages/harness/deerflow/knowledge/**, backend/packages/harness/deerflow/community/lightrag/**, backend/packages/harness/deerflow/community/ragflow/**, backend/app/gateway/routers/knowledge.py, backend/app/gateway/knowledge_scope_admission.py, frontend/src/core/knowledge/**, frontend/src/components/workspace/knowledge-scope-selector.tsx, examples/deerflow-extension-knowledge/**, contracts/knowledge_sources.v1.json
+Files: backend/packages/harness/deerflow/knowledge/**, backend/packages/harness/deerflow/community/lightrag/**, backend/packages/harness/deerflow/community/ragflow/**, backend/app/gateway/routers/knowledge.py, backend/app/gateway/knowledge_scope_admission.py, frontend/src/core/knowledge/**, frontend/src/components/workspace/knowledge-scope-selector.tsx, contracts/knowledge_sources.v1.json
 Data: none (sources are external)
 External: LightRAG, RAGFlow, WeKnora servers
 Tests: backend/tests/test_knowledge_router.py, backend/tests/test_knowledge_contract.py, backend/tests/test_lightrag_tools.py, backend/tests/test_ragflow_tools.py, frontend/tests/e2e/knowledge-scope.spec.ts

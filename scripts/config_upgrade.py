@@ -859,6 +859,26 @@ def raise_stock_subagent_fanout(raw_text: str) -> tuple[str, list[str]]:
     return migrated, changes
 
 
+def keep_unlimited_fraction_triggers(data: dict) -> list[str]:
+    """Keep a compaction trigger that is a share of the window without an upper limit.
+
+    ``summarization.max_trigger_tokens`` limits a ``fraction`` trigger, and the
+    example ships a number. A fraction an operator chose before had no limit, and
+    the merge must not give it one. A type given as ``$VAR`` can be a fraction,
+    now or later; null has no effect on the other types.
+    """
+    summarization = data.get("summarization")
+    if not isinstance(summarization, dict) or "max_trigger_tokens" in summarization:
+        return []
+    trigger = summarization.get("trigger")
+    clauses = trigger if isinstance(trigger, list) else [trigger]
+    types = [str(clause.get("type")) for clause in clauses if isinstance(clause, dict)]
+    if not any(kind == "fraction" or kind.startswith("$") for kind in types):
+        return []
+    summarization["max_trigger_tokens"] = None
+    return ["summarization.max_trigger_tokens set to null (keeps the existing trigger; set a number of tokens to limit a fraction)"]
+
+
 MIGRATIONS = {
     1: {
         "description": "Rename src.* module paths to deerflow.*",
@@ -958,6 +978,13 @@ MIGRATIONS = {
         # shipped values change, line by line, so the user's comments survive.
         "description": "Raise the shipped helper-agent limits to 6 at once and 18 per run",
         "text_transform": raise_stock_subagent_fanout,
+    },
+    84: {
+        # Upstream ships this as its v73, a number fork configs passed long ago.
+        # Its v72, which pins `lead_agent.max_turns` to null for a config with its
+        # own recursion limits, needs no port: the fork's example ships null.
+        "description": "Keep existing fraction triggers without an upper limit",
+        "data_transform": keep_unlimited_fraction_triggers,
     },
     # Future migrations go here:
     # 60: {
@@ -1071,8 +1098,7 @@ def example_to_merge(user: dict, example: dict) -> dict:
     The example's live ``sandbox:`` block reaches only a config that has no
     ``sandbox:`` section at all. A section that exists was written whole: by
     ``make sandbox-enable`` (the AIO blocks), by ``make sandbox-disable`` (the
-    local provider with ``use`` and ``allow_host_bash`` only), by ``make setup``
-    or by hand. It is not given the example block's keys, whichever provider it
+    local provider with ``use`` only), by ``make setup`` or by hand. It is not given the example block's keys, whichever provider it
     names, because each of them has a default in SandboxConfig, so the config
     behaves the same without them. Adding them would make every version bump
     rewrite the file through ``yaml.dump`` without its comments, and would name
@@ -1096,9 +1122,8 @@ def backfill_missing_default_tools(user: dict, example: dict) -> list[str]:
     meant to be available out of the box, so missing entries are appended,
     keyed by ``name`` — existing entries (a different web_search provider,
     customized settings) are never touched or duplicated. An appended ``bash``
-    entry stays runtime-inactive on the local sandbox unless
-    ``sandbox.allow_host_bash`` is true, so this cannot widen the security
-    boundary.
+    entry stays runtime-inactive on the local sandbox, which has no shell, so
+    this cannot widen the security boundary.
     """
     added = []
     # tool_groups first, by the same name-keyed rule: an appended tool whose

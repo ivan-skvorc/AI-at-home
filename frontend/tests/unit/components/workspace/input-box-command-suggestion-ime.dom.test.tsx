@@ -9,6 +9,7 @@ import { ThreadContext } from "@/components/workspace/messages/context";
 import { AuthProvider } from "@/core/auth/AuthProvider";
 import { DEFAULT_LOCALE } from "@/core/i18n";
 import { I18nProvider } from "@/core/i18n/context";
+import { updateLocalSettings } from "@/core/settings/store";
 import { COMPOSITION_CONFIRM_ENTER_MS } from "@/lib/ime";
 
 rs.mock("next/navigation", () => ({
@@ -48,11 +49,14 @@ rs.mock("@/core/skills/hooks", () => ({
 // Each test gets its own thread id: the composer persists its text in
 // a debounced, thread-scoped draft, and a shared id would let the first test's
 // draft land in the second test's storage key.
-function renderComposer(threadId: string) {
+function renderComposer(threadId: string, inline = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  const tree: ReactNode = (
+  const messages = inline
+    ? [{ type: "ai", id: "a1", content: "An answer" }]
+    : [];
+  const tree = (status: "ready" | "streaming"): ReactNode => (
     <I18nProvider initialLocale={DEFAULT_LOCALE}>
       <QueryClientProvider client={queryClient}>
         <AuthProvider
@@ -65,12 +69,12 @@ function renderComposer(threadId: string) {
           }}
         >
           <ThreadContext.Provider
-            value={{ thread: { messages: [] } as never, isMock: true }}
+            value={{ thread: { messages } as never, isMock: !inline }}
           >
             <PromptInputProvider>
               <InputBox
                 threadId={threadId}
-                status="ready"
+                status={status}
                 context={{ mode: "flash" } as never}
               />
             </PromptInputProvider>
@@ -79,7 +83,8 @@ function renderComposer(threadId: string) {
       </QueryClientProvider>
     </I18nProvider>
   );
-  return render(tree);
+  const view = render(tree(inline ? "streaming" : "ready"));
+  return { ...view, finishStreaming: () => view.rerender(tree("ready")) };
 }
 
 /** Focus the composer and type a leading slash query that opens the catalog. */
@@ -95,12 +100,44 @@ function openCommandCatalog(container: HTMLElement): HTMLTextAreaElement {
 }
 
 afterEach(() => {
+  updateLocalSettings("suggestions", { enabled: false });
   rs.restoreAllMocks();
+  rs.unstubAllGlobals();
   window.sessionStorage.clear();
   cleanup();
 });
 
 describe("InputBox command suggestion IME handling", () => {
+  it("keeps Tab and Escape with the IME after clearing the last reference", async () => {
+    // Fork: suggestions are the user's opt-in (FORK.md §4).
+    updateLocalSettings("suggestions", { enabled: true });
+    rs.stubGlobal("fetch", async (url: string) =>
+      Response.json(
+        url.endsWith("/suggestions/config")
+          ? { enabled: true }
+          : { suggestions: ["Next question"] },
+      ),
+    );
+    const { finishStreaming } = renderComposer("thread-ime-inline", true);
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "@[research](ref:skill:research)" },
+    });
+    const editor = screen.getByRole("textbox");
+    expect(editor.tagName).toBe("SPAN");
+    editor.textContent = "";
+    fireEvent.input(editor);
+    finishStreaming();
+    await screen.findByRole("button", { name: "Accept" });
+    expect(editor.getAttribute("aria-placeholder")).toBe("Next question");
+    fireEvent.compositionStart(editor);
+    fireEvent.keyDown(editor, { key: "Escape" });
+    fireEvent.keyDown(editor, { key: "Tab" });
+    expect(editor.textContent).toBe("");
+    fireEvent.compositionEnd(editor);
+    fireEvent.keyDown(editor, { key: "Tab" });
+    expect(editor.textContent).toBe("Next question");
+  });
+
   it("leaves Enter to the IME candidate window while the catalog is open", () => {
     const { container } = renderComposer("thread-ime-composing");
     const textarea = openCommandCatalog(container);

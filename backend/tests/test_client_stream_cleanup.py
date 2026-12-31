@@ -33,9 +33,9 @@ from deerflow.config.authorization_config import AuthorizationConfig
 
 
 def _stub_agent_creation(monkeypatch, fake_agent: Any) -> None:
+    # The graph and its effective model belong to the call, not to the client.
     def _stub_ensure_agent(self, config, **kwargs):
-        self._agent = fake_agent
-        self._agent_config_key = ("stub",)
+        return fake_agent, None
 
     monkeypatch.setattr(DeerFlowClient, "_ensure_agent", _stub_ensure_agent)
 
@@ -56,8 +56,7 @@ def _make_client() -> DeerFlowClient:
     client._available_skills = None
     client._middlewares = None
     client._checkpointer = None
-    client._agent = None
-    client._agent_config_key = None
+    client._agent_cache = None
     client._environment = None
     return client
 

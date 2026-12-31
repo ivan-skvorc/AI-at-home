@@ -32,6 +32,7 @@ from deerflow.agents.middlewares.completion_review_middleware import (
     skills_used,
 )
 from deerflow.agents.middlewares.skill_usage import SKILL_USAGE_KEY, SKILL_USAGES_KEY, flush_skill_ledger_jobs, record_skill_usage
+from deerflow.agents.middlewares.todo_middleware import TodoMiddleware
 
 TOOLS = frozenset({"bash", "write_file", "str_replace", "read_file", "skill_manage"})
 
@@ -182,9 +183,17 @@ class TestGate:
         fallback = [*EDITED[:-1], AIMessage(content="sorry", additional_kwargs={"deerflow_error_fallback": True})]
         assert mw.after_model({"messages": fallback}, _runtime()) is None
 
-    def test_open_todos_belong_to_the_todo_middleware(self) -> None:
-        state = {"messages": EDITED, "todos": [{"content": "x", "status": "in_progress"}]}
+    @pytest.mark.parametrize("todo", [{"content": "x", "status": "in_progress"}, {"content": "x", "status": "pending"}, {"content": "x"}])
+    def test_open_todos_belong_to_the_todo_middleware(self, todo: dict) -> None:
+        state = {"messages": EDITED, "todos": [todo]}
         assert _middleware_with_tools().after_model(state, _runtime()) is None
+
+    @pytest.mark.parametrize("status", ["completed", "blocked", "waiting"])
+    def test_a_list_the_run_may_end_on_does_not_skip_the_review(self, status: str) -> None:
+        """The to-do reminder accepts these statuses, so nobody else asks about the edit."""
+        state = {"messages": EDITED, "todos": [{"content": "x", "status": "completed"}, {"content": "y", "status": status}]}
+        assert TodoMiddleware().after_model(state, _runtime()) is None
+        assert _middleware_with_tools().after_model(state, _runtime()) == {"jump_to": "model"}
 
     def test_subagents_are_not_gated(self) -> None:
         assert _middleware_with_tools().after_model({"messages": EDITED}, _runtime(is_subagent=True)) is None

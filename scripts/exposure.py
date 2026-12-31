@@ -145,24 +145,26 @@ def read_multi_user_mode(project_root: Path, env: Mapping[str, str]) -> bool:
     return True
 
 
-def _read_sandbox(config_path: Path) -> tuple[bool, bool, bool]:
-    """Return ``(config_present, sandbox_isolated, host_bash)`` from config.yaml."""
+def _read_sandbox(config_path: Path) -> tuple[bool, bool]:
+    """Return ``(config_present, sandbox_isolated)`` from config.yaml.
+
+    The old ``sandbox.allow_host_bash`` is not read: the local provider has file
+    tools only, so no setting makes it run agent commands on this host any more.
+    """
     if not config_path.exists():
-        return False, False, False
+        return False, False
     try:
         import yaml
 
         with config_path.open("r", encoding="utf-8") as handle:
             data = yaml.safe_load(handle) or {}
     except Exception:
-        return False, False, False
+        return False, False
     sandbox = data.get("sandbox") if isinstance(data, dict) else None
     if not isinstance(sandbox, dict):
-        return True, False, False
+        return True, False
     use = str(sandbox.get("use") or "")
-    isolated = "LocalSandboxProvider" not in use and bool(use)
-    host_bash = not isolated and bool(sandbox.get("allow_host_bash", False))
-    return True, isolated, host_bash
+    return True, bool(use) and "LocalSandboxProvider" not in use
 
 
 @dataclass(frozen=True)
@@ -178,7 +180,6 @@ class DeploymentFacts:
     production_env: bool
     multi_user_mode: bool
     sandbox_isolated: bool
-    host_bash: bool
     config_present: bool
 
 
@@ -210,7 +211,7 @@ def resolve_facts(
     auth_requested = (auth_raw if auth_raw is not None else "1") == "1"
     production = any((env.get(name) or dotenv.get(name) or "").strip().lower() in PRODUCTION_ENV_VALUES for name in PRODUCTION_ENV_VARS)
 
-    config_present, sandbox_isolated, host_bash = _read_sandbox(config_path or (project_root / "config.yaml"))
+    config_present, sandbox_isolated = _read_sandbox(config_path or (project_root / "config.yaml"))
 
     return DeploymentFacts(
         surface=surface,
@@ -222,7 +223,6 @@ def resolve_facts(
         production_env=production,
         multi_user_mode=read_multi_user_mode(project_root, env),
         sandbox_isolated=sandbox_isolated,
-        host_bash=host_bash,
         config_present=config_present,
     )
 
@@ -325,23 +325,14 @@ def assess(facts: DeploymentFacts) -> Exposure:
     )
 
     # ── sandbox ─────────────────────────────────────────────────────────────
+    # Never contributes: neither kind runs agent commands on this host.
     if not facts.config_present:
         sandbox_detail = "no config.yaml yet — sandbox isolation unknown"
-        sandbox_contributes = False
-        sandbox_fix = None
     elif facts.sandbox_isolated:
         sandbox_detail = "container sandbox — agent commands run isolated from the host"
-        sandbox_contributes = False
-        sandbox_fix = None
-    elif facts.host_bash:
-        sandbox_detail = "local sandbox with allow_host_bash: true — agent commands run directly on this host"
-        sandbox_contributes = escalates
-        sandbox_fix = "Run `make sandbox-enable MODE=container` so shell commands are isolated" if escalates else None
     else:
-        sandbox_detail = "local sandbox, host bash off — file tools touch the host, shell does not"
-        sandbox_contributes = False
-        sandbox_fix = None
-    factors.append(ExposureFactor("sandbox", sandbox_detail, contributes=sandbox_contributes, fix=sandbox_fix))
+        sandbox_detail = "local sandbox — file tools touch the host, no shell"
+    factors.append(ExposureFactor("sandbox", sandbox_detail, contributes=False))
 
     # ── tier ────────────────────────────────────────────────────────────────
     if not reachable:

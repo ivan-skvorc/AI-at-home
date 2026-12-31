@@ -12,7 +12,7 @@
  * produced, `context_from` the first after the previous segment's last answer,
  * `continues` says the segment goes on with the previous one's conversation,
  * and `durable_context` lists the positions of the host's durable-context
- * message, a hidden user message it rebuilds for every request (export.py).
+ * messages, hidden user messages it builds from the run's state (export.py).
  * `ending` holds what a run's failed or stopped last call was sent after the
  * last answer (its tool results), as context only.
  */
@@ -385,8 +385,8 @@ export function transcript(messages) {
 /**
  * A run's conversations: segments joined while each `continues` the one before
  * (its own part from `context_from` on), so a run whose context only grew is
- * one, its system text the last segment's. The host's durable-context message
- * is context, not a turn: the conversation keeps the last segment's as
+ * one, its system text the last segment's. The host's durable-context messages
+ * are context, not turns: the conversation keeps the last segment's as
  * `durable`. A rewritten context (compaction) starts another.
  */
 function conversationsOf(rec, segments) {
@@ -436,8 +436,8 @@ function conversationsOf(rec, segments) {
  * holding a list. Reasoning rides as `<think>…</think>` before a turn. A
  * function_call value must be JSON after that block, so the text the model
  * wrote beside a call goes into the block, after its reasoning. The host's
- * durable-context message (the skills read, the files tool output named)
- * rides in `system` after the system text, as the run's last call had it.
+ * durable-context messages (the skills read, the files tool output named)
+ * ride in `system` after the system text, as the run's last call had them.
  *
  * LLaMA-Factory trains every gpt and function_call turn, and reads no
  * `weight`, so a line holds only the run's own turns as turns: it starts at
@@ -622,9 +622,9 @@ function markdownMessage(message, reasoning, context) {
 
 /**
  * What `after` adds to `before` when that is all that changed, else null: one
- * passage anywhere, or whole paragraphs between `before`'s (the host's
- * tool-result note before the closing date reminder, and the durable-context
- * contract at the end, added at once). As export.py's `grew`.
+ * passage anywhere, or whole paragraphs between `before`'s (in older logs the
+ * host's tool-result note before the closing date reminder, and the
+ * durable-context contract at the end, added at once). As export.py's `grew`.
  */
 export function addedPassages(before, after) {
   if (after.length <= before.length) return null;

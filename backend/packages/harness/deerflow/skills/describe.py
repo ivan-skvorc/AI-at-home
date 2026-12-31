@@ -210,6 +210,17 @@ def _render_skill_metadata(skills: list, container_base_path: str) -> str:
 # ── Prompt rendering ─────────────────────────────────────────────────────────
 
 
+def format_skills_readonly_guidance(container_base_path: str) -> str:
+    """Return runtime read-only instructions for mounted skills.
+
+    Fork: upstream's text, shortened; it rides on every request (FORK.md §47).
+    """
+    return (
+        f"Files under `{container_base_path}` are read-only runtime assets: never edit them with `write_file`, `str_replace` or `bash`, "
+        "nor claim you did. Change skills only with `skill_manage` when enabled; otherwise the user manages them externally."
+    )
+
+
 def get_skill_index_prompt_section(
     *,
     skill_names: frozenset[str] = frozenset(),
@@ -247,4 +258,5 @@ Skills are optimized workflows for specific tasks.
 </skill_index>
 
 Skills are located at: {container_base_path}
+{format_skills_readonly_guidance(container_base_path)}
 </skill_system>"""

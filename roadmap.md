@@ -277,8 +277,9 @@ cacheable prefix is not listed: `DynamicContextMiddleware` keeps the system prom
 since item 79 (B1, FORK.md §62) the durable-context message right after the system prompt
 no longer changes at each render, only at compaction, a skill read, a goal, task-note or
 delegation change, a listed handle's first use or eviction, and a reference captured
-outside a result's text (listed at once). The stock `ChatAnthropic` block still
-sends no `cache_control`, so only `ClaudeChatModel` gets explicit cache breakpoints.
+outside a result's text (listed at once). Since the 2026-12-30 upstream merge the stock
+Claude blocks use `ClaudeChatModel`, which sets explicit cache breakpoints; an older
+`config.yaml` that still names `ChatAnthropic` sends no `cache_control`.
 
 **Suggested order for 79** (what is left after #191 to #204; see *Where item 79 stands*
 in [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)). The live checks first: of what is
@@ -1072,6 +1073,13 @@ feedback loop beyond the picker's label. The cost view already has the shape thi
 `ThreadTokenUsageResponse.steps` gives one point per user turn, per run, with superseded runs
 accounted for (FORK.md §17).
 
+**Where it stands (2026-12-30)** — The upstream merge brought part of the panel: a ring on
+the composer breaks the last request down by source (`ContextUsageMiddleware` stamps the
+answer, and `context_usage.breakdown` on the token-usage endpoint carries it). Its counts
+are LangChain's approximation against the raw window, and the header badge still counts the
+messages alone. Open: the guard's measure and limit, the per-turn series, and the marks for
+compaction and elision. The composition bar below builds on that breakdown, not beside it.
+
 **Depends on** — nothing. It reuses the per-turn steps of the token-usage endpoint (§17),
 durable run events (§28) and the guard's own estimator (`estimate_request_tokens`, §45 and
 §47).
@@ -1374,7 +1382,10 @@ small, always-relevant layer under them.
   "never do X here", admitted by the deterministic gate only with evidence from a
   successful tool run in the same turn, so a guessed command never becomes memory.
 - **Agent-writable project memory.** No tool reaches project facts; in `mode: tool`
-  the agent can write user facts but not the conventions of the project it is in.
+  the agent can write user facts but not the conventions of the project it is in. Since the
+  2026-12-30 upstream merge the extraction can propose a change to a tracked project rule,
+  which waits for the owner's review (`projects/rule_proposals.py`); a tool should go
+  through the same review.
 - **Search over past conversations.** `/threads/search` matches titles only and the FTS5
   index covers facts only; an FTS index over finished runs' final answers (not tool
   output) would let the agent find "how did we fix the flaky test last week".
@@ -2267,13 +2278,16 @@ managed store. Another always-on service to install, monitor, back up, and resto
 (`make backup` covers what exists today) is a real cost with no matching benefit at this
 scale.
 
-**General desktop / computer-use control.** The most-starred local agents of 2026 got there
-by driving the whole machine — browser, terminal, files — and the pull is obvious. The fork
-already has the useful half of it: `browser_automation`, the fetch backends, and a sandbox
-where code runs under a contract. What it does not have is unconstrained control of the
-host session, and that is the one surface where a prompt injection stops being a bad answer
-and becomes a keystroke. Item 23 exists because the *current* exposure already justifies a
-provenance boundary; widening the blast radius to the desktop before that lands has the
+**Building on desktop / computer-use control.** The 2026-12-30 upstream merge brought
+upstream's `computer_use` ([guide](docs/guide/computer-use.md)). It ships off, starts every
+session with an approval, and is never given to a subagent. This fork carries it that way
+and builds nothing on it, for the reason this entry already gave. The most-starred local
+agents of 2026 got there by driving the whole machine — browser, terminal, files — and the
+pull is obvious. The fork already has the useful half of it: `browser_automation`, the fetch
+backends, and a sandbox where code runs under a contract. Unconstrained control of the host
+session is the one surface where a prompt injection stops being a bad answer and becomes a
+keystroke. Item 23 exists because the *current* exposure already justifies a provenance
+boundary; widening the blast radius to the desktop before that lands has the
 order backwards.
 
 **Grok's realtime Voice Agent API.** Speech-to-speech over a long-lived socket is a
@@ -2313,7 +2327,7 @@ above. The design page's version folders (the model, its meshes and its checks) 
 this fork could hand it.
 
 **Driving a desktop CAD program.** SolidWorks, or any other program operated through its
-window, is the computer-use surface this file already declines.
+window, is the computer-use surface this file declines to build on.
 
 **build123d as the language the model writes.** CadQuery became a design language of its
 own on 2026-12-11 (item 80), beside OpenSCAD; that reversed the CadQuery half of this

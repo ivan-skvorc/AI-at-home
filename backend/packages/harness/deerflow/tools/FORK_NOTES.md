@@ -19,8 +19,8 @@ Four invariants, all silent when broken:
   extension's local-only tool declares. The switch filters `config.yaml` tools;
   it does not yet filter plugin tools, so this name records the classification
   without changing what is offered. Do not rewrite it as a blocklist of
-  `web`/`browser`: that passes the next provider group anyone adds. MCP and ACP
-  tools are dropped wholesale.
+  `web`/`browser`: that passes the next provider group anyone adds. MCP, ACP and
+  `computer_*` tools (a controlled desktop has a browser) are dropped wholesale.
 - **Filter here, not at call time.** Removing the tool from the catalog is what
   keeps deferred tool search, skill `allowed-tools` policy and the bound tool
   schemas consistent. A `GuardrailProvider` deny would be one exemption away from

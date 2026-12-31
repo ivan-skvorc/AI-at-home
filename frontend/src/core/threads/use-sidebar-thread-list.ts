@@ -130,6 +130,7 @@ export type SidebarThreadList = Pick<
  */
 export function useSidebarThreadList(
   activeThreadId?: string | null,
+  { watchExecution = false }: { watchExecution?: boolean } = {},
 ): SidebarThreadList {
   const staticDemo = isStaticWebsiteOnly();
   const {
@@ -138,7 +139,10 @@ export function useSidebarThreadList(
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
-  } = useInfiniteThreads({ archived: staticDemo ? undefined : false });
+  } = useInfiniteThreads(
+    { archived: staticDemo ? undefined : false },
+    { watchExecution },
+  );
   const model = useMemo(
     () => buildThreadListModel(data?.pages ?? []),
     [data?.pages],

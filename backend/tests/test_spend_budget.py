@@ -19,6 +19,7 @@ from app.gateway import spend_budget as sb
 from deerflow.config.spend_budget_config import SpendBudgetConfig
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.subagent_batches import SubagentBatchItemRow, SubagentBatchRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime import aux_usage
 from deerflow.runtime.aux_usage_store import get_aux_usage_store
@@ -189,6 +190,56 @@ class TestAuxiliarySpendCounts:
         _seed_aux("t1", "premium-1", when=NOW - timedelta(days=3))
         status = _resolve(monkeypatch, session_factory, config=SpendBudgetConfig(enabled=True, daily_limit=10))
         assert status.limits[0].spent == 0.0
+
+
+def _batch(owner: str, items: dict[str, tuple[datetime, str]]) -> list:
+    """One subagent batch of *owner*; each item spent the same $2 a run above does."""
+    usage = {"input_tokens": 100_000, "output_tokens": 20_000, "total_tokens": 120_000}
+    batch = SubagentBatchRow(
+        id=f"batch-{owner}",
+        user_id=owner,
+        thread_id="t1",
+        submission_key=owner,
+        title="batch",
+        subagent_type="general-purpose",
+        status="running",
+        total_items=len(items),
+        max_live_items=1,
+        max_running_items=1,
+        max_attempts=1,
+        execution_spec={},
+    )
+    rows = [
+        SubagentBatchItemRow(
+            id=item_id,
+            batch_id=batch.id,
+            item_key=item_id,
+            position=position,
+            prompt="p",
+            status="succeeded",
+            model_name=model,
+            token_usage=usage,
+            completed_at=at,
+            created_at=at,
+            updated_at=at,
+        )
+        for position, (item_id, (at, model)) in enumerate(items.items())
+    ]
+    return [batch, *rows]
+
+
+class TestSubagentBatchSpendCounts:
+    """Batch items run outside any run, so the runs table alone misses their money."""
+
+    def test_items_count_in_the_windows_they_were_spent_in(self, monkeypatch, session_factory, aux_db):
+        items = {"today": (NOW - timedelta(hours=1), "premium-1"), "last_week": (NOW - timedelta(days=3), "premium-1"), "free": (NOW - timedelta(hours=1), "qwen3:8b")}
+        _seed(session_factory, [_run("r1", created_at=NOW - timedelta(hours=2)), *_batch("user-a", items), *_batch("user-b", {"theirs": (NOW - timedelta(hours=1), "premium-1")})])
+        status = _resolve(monkeypatch, session_factory, config=SpendBudgetConfig(enabled=True, daily_limit=4, weekly_limit=50), models=(PRICED, LOCAL))
+        by_period = {limit.period: limit.spent for limit in status.limits}
+        assert by_period["daily"] == pytest.approx(4.0)
+        assert by_period["weekly"] == pytest.approx(6.0)
+        # The run alone is half of the cap; the batch item is what reaches it.
+        assert status.exceeded is not None and status.exceeded.period == "daily"
 
 
 class TestSelfDisabling:

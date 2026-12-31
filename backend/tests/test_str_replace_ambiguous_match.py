@@ -97,6 +97,21 @@ def test_overlapping_copies_count_as_ambiguous(tmp_path, monkeypatch, content, e
     assert after == content
 
 
+def test_copies_that_differ_only_in_line_endings_count_as_ambiguous(tmp_path, monkeypatch) -> None:
+    """The edit matches either line ending, so the ambiguity check has to as well."""
+    _patch_sandbox(monkeypatch)
+    runtime = _runtime(tmp_path)
+    target = tmp_path / "workspace" / "mixed.txt"
+    original = b"start\r\nstop\r\n--\nstart\nstop\n"
+    target.write_bytes(original)
+
+    result = str_replace_tool.func(runtime=runtime, path="/mnt/user-data/workspace/mixed.txt", old_str="start\nstop", new_str="done", replace_all=False)
+
+    assert result.startswith("Error:"), result
+    assert "matches 2 places" in result
+    assert target.read_bytes() == original
+
+
 def test_a_huge_match_count_is_capped(tmp_path, monkeypatch) -> None:
     content = "a" * 100_000
     result, after = _replace(tmp_path, monkeypatch, name="data.txt", content=content, old_str="a", new_str="b")
@@ -151,6 +166,20 @@ def test_a_checker_failure_falls_back_to_plain_ok(tmp_path, monkeypatch) -> None
     assert write_file_tool.func(runtime=runtime, path="/mnt/user-data/workspace/m.py", content=SOURCE) == "OK"
     assert str_replace_tool.func(runtime=runtime, path="/mnt/user-data/workspace/m.py", old_str="def b():", new_str="def c():") == "OK"
     assert "def c():" in target.read_text(encoding="utf-8")
+
+
+def test_a_batch_that_breaks_python_succeeds_with_the_same_warning(tmp_path, monkeypatch) -> None:
+    _patch_sandbox(monkeypatch)
+    runtime = _runtime(tmp_path)
+    target = tmp_path / "workspace" / "m.py"
+    target.write_text("a = 1\nb = 2\n", encoding="utf-8")
+
+    edits = [{"old_str": "a = 1", "new_str": "a = ("}, {"old_str": "b = 2", "new_str": "b = 3"}]
+    result = str_replace_tool.func(runtime=runtime, path="/mnt/user-data/workspace/m.py", edits=edits)
+
+    assert result.startswith("OK"), result
+    assert "Warning" in result
+    assert target.read_text(encoding="utf-8") == "a = (\nb = 3\n"
 
 
 def test_write_file_warns_on_invalid_json_but_writes_it(tmp_path, monkeypatch) -> None:

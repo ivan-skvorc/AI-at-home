@@ -14,6 +14,7 @@ import abc
 import copy
 import hashlib
 import importlib
+import itertools
 import json
 import logging
 import math
@@ -23,6 +24,7 @@ import threading
 import time
 import uuid
 import weakref
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -49,6 +51,11 @@ from .paths import (
 logger = logging.getLogger(__name__)
 
 DOCUMENT_VERSION = "2.0"
+# Parsed documents kept in process, least recently used first out. The cache
+# only saves a re-read: an evicted scope is read from its files again. Without
+# a cap every (user, agent) scope a process ever touched stayed in memory,
+# including scopes named only by a request's agent_name.
+MEMORY_CACHE_MAX_SCOPES = 256
 CORE_CATEGORIES = frozenset({"preference", "correction", "context", "goal", "behavior", "cognitive", "identity", "constraint", "decision", "other"})
 
 
@@ -73,13 +80,24 @@ class MemoryFactRevisionConflict(MemoryRevisionConflict):
 
 
 class RetrievalPort(Protocol):
-    """Storage-facing adapter implemented by the independent retrieval module."""
+    """Storage-facing adapter implemented by the independent retrieval module.
+
+    Contract for ``search``: return ``[]`` only when the query genuinely has no
+    matches. When the derived index cannot answer -- locked, corrupt, or its
+    schema drifted from this adapter -- raise ``sqlite3.DatabaseError`` so
+    the caller can log the outage and fall back to canonical Markdown facts.
+    Locked or drifted indexes raise the ``sqlite3.OperationalError`` subtype;
+    a corrupt file ("file is not a database") raises the broader base class.
+    An index failure must never be reported as "no matching memory".
+    """
 
     def upsert(self, fact: dict[str, Any], *, scope: dict[str, str | None], path: str) -> None: ...
 
     def remove(self, fact_id: str, *, scope: dict[str, str | None]) -> None: ...
 
-    def search(self, query: str, *, scopes: list[dict[str, str | None]], top_k: int, mode: str, filters: dict[str, Any] | None) -> list[dict[str, Any]]: ...
+    def search(self, query: str, *, scopes: list[dict[str, str | None]], top_k: int, mode: str, filters: dict[str, Any] | None) -> list[dict[str, Any]]:
+        """Return matches, or raise ``sqlite3.DatabaseError`` if the index is unavailable."""
+        ...
 
     def clear(self, *, scopes: list[dict[str, str | None]] | None = None) -> None: ...
 
@@ -638,7 +656,7 @@ class FileMemoryStorage(MemoryStorage):
     def __init__(self, config: DeerMemConfig, retrieval: RetrievalPort | None = None):
         self._config = config
         self._retrieval = retrieval
-        self._memory_cache: dict[tuple[str | None, str | None], tuple[dict[str, Any], tuple[Any, ...]]] = {}
+        self._memory_cache: OrderedDict[tuple[str | None, str | None], tuple[dict[str, Any], tuple[Any, ...]]] = OrderedDict()
         self._cache_lock = threading.Lock()
         self._scope_locks: weakref.WeakValueDictionary[tuple[str | None, str | None], threading.RLock] = weakref.WeakValueDictionary()
         self._retrieval_dirty_scopes: set[tuple[str | None, str | None]] = set()
@@ -646,17 +664,14 @@ class FileMemoryStorage(MemoryStorage):
         # index in sync. A different live signature means another process wrote
         # the user's memory, so the scope is rebuilt before it is searched.
         self._retrieval_synced_signatures: dict[tuple[str | None, str | None], tuple[Any, ...]] = {}
-        # Generations bumped (under _cache_lock) whenever rebuild_index publishes
-        # or forgets a scope's rows: per scope for a scoped rebuild, storage-wide
-        # for a full one. Signature promotion after an own commit is fenced on
-        # them, because a rebuild that installed rows in between may have read
-        # its facts before that commit and has recorded its own signature.
+        # Generations (under _cache_lock) fence signature promotion and search
+        # results against overlapping index mutations: per scope for notifications
+        # and scoped rebuilds, storage-wide for a full rebuild.
         self._retrieval_index_generation = 0
         self._retrieval_scope_generations: dict[tuple[str | None, str | None], int] = {}
-        # Serializes a rebuild's row replacement with its signature publication
-        # (see rebuild_index): the adapter lock ends when the install returns, so
-        # two overlapping refreshes of one scope could otherwise install in one
-        # order and publish in the other.
+        self._retrieval_pending_notifications: dict[tuple[str | None, str | None], int] = {}
+        # Serializes rebuild installation/publication and result validation. The
+        # adapter lock alone ends before the generation or signature is updated.
         self._retrieval_publish_lock = threading.Lock()
 
     def close(self) -> None:
@@ -982,6 +997,13 @@ class FileMemoryStorage(MemoryStorage):
     def _cache_key(agent_name: str | None = None, *, user_id: str | None = None) -> tuple[str | None, str | None]:
         return (user_id, agent_name)
 
+    def _cache_document_locked(self, key: tuple[str | None, str | None], document: dict[str, Any], signature: tuple[Any, ...]) -> None:
+        """Store a scope's document as the most recent entry; the caller holds ``_cache_lock``."""
+        self._memory_cache[key] = (copy.deepcopy(document), signature)
+        self._memory_cache.move_to_end(key)
+        while len(self._memory_cache) > MEMORY_CACHE_MAX_SCOPES:
+            self._memory_cache.popitem(last=False)
+
     def _scope_lock(self, key: tuple[str | None, str | None]) -> threading.RLock:
         with self._cache_lock:
             return self._scope_locks.setdefault(key, threading.RLock())
@@ -1006,6 +1028,34 @@ class FileMemoryStorage(MemoryStorage):
         return (*file_signature, revision)
 
     def _dispatch_retrieval_notifications(
+        self,
+        notifications: list[RetrievalNotification],
+        *,
+        user_id: str | None,
+        agent_name: str | None,
+        committed: tuple[int, tuple[Any, ...]] | None = None,
+    ) -> None:
+        """Fence searches across both the adapter mutation and its signature update."""
+        if self._retrieval is None:
+            return
+        key = self._cache_key(agent_name, user_id=user_id)
+        if notifications:
+            with self._cache_lock:
+                self._retrieval_pending_notifications[key] = self._retrieval_pending_notifications.get(key, 0) + 1
+                self._retrieval_scope_generations[key] = self._retrieval_scope_generations.get(key, 0) + 1
+        try:
+            self._apply_retrieval_notifications(notifications, user_id=user_id, agent_name=agent_name, committed=committed)
+        finally:
+            if notifications:
+                with self._cache_lock:
+                    pending = self._retrieval_pending_notifications[key] - 1
+                    if pending:
+                        self._retrieval_pending_notifications[key] = pending
+                    else:
+                        del self._retrieval_pending_notifications[key]
+                    self._retrieval_scope_generations[key] = self._retrieval_scope_generations.get(key, 0) + 1
+
+    def _apply_retrieval_notifications(
         self,
         notifications: list[RetrievalNotification],
         *,
@@ -1631,10 +1681,11 @@ class FileMemoryStorage(MemoryStorage):
         with self._cache_lock:
             cached = self._memory_cache.get(key)
             if cached is not None and cached[1] == signature:
+                self._memory_cache.move_to_end(key)
                 return copy.deepcopy(cached[0])
         document = self._read_document(path, agent_name, user_id=user_id)
         with self._cache_lock:
-            self._memory_cache[key] = (copy.deepcopy(document), signature)
+            self._cache_document_locked(key, document, signature)
         return copy.deepcopy(document)
 
     def reload(self, agent_name: str | None = None, *, user_id: str | None = None, _rebuild_retrieval: bool = True) -> dict[str, Any]:
@@ -1660,7 +1711,7 @@ class FileMemoryStorage(MemoryStorage):
         signature = self._scope_signature(path, agent_name)
         document = self._read_document(path, agent_name, user_id=user_id)
         with self._cache_lock:
-            self._memory_cache[key] = (copy.deepcopy(document), signature)
+            self._cache_document_locked(key, document, signature)
         if _rebuild_retrieval and agent_name is not None and self._retrieval is not None:
             self.rebuild_index([{"userId": user_id, "agentName": agent_name}])
         return copy.deepcopy(document)
@@ -1748,7 +1799,7 @@ class FileMemoryStorage(MemoryStorage):
                 if int(memory_file.get("revision") or 0) != pre_revision:
                     committed = (pre_revision, signature)
                 with self._cache_lock:
-                    self._memory_cache[key] = (copy.deepcopy(document), signature)
+                    self._cache_document_locked(key, document, signature)
         except MemoryRevisionConflict:
             raise
         except (OSError, ValueError, MemoryStorageCorruption) as exc:
@@ -2068,34 +2119,50 @@ class FileMemoryStorage(MemoryStorage):
     ) -> list[dict[str, Any]]:
         if self._retrieval is not None:
             requested_keys = {self._cache_key(self._scope_kwargs(scope).get("agent_name"), user_id=self._scope_kwargs(scope).get("user_id")) for scope in scopes}
-            with self._cache_lock:
-                dirty = requested_keys & self._retrieval_dirty_scopes
-                synced = {key: self._retrieval_synced_signatures.get(key) for key in requested_keys}
-            for key in requested_keys - dirty:
-                user_id, agent_name = key
-                if agent_name is None:
+            # Allow one post-rebuild FTS query after an overlapping publication,
+            # then use the canonical fallback under sustained contention.
+            max_attempts = 3
+            for attempt in range(max_attempts):
+                with self._cache_lock:
+                    if any(self._retrieval_pending_notifications.get(key) for key in requested_keys):
+                        break
+                    dirty = requested_keys & self._retrieval_dirty_scopes
+                    synced = {key: self._retrieval_synced_signatures.get(key) for key in requested_keys}
+                    generation = self._retrieval_index_generation
+                    scope_generations = {key: self._retrieval_scope_generations.get(key, 0) for key in requested_keys}
+                for key in requested_keys - dirty:
+                    user_id, agent_name = key
+                    if agent_name is None:
+                        continue
+                    # Another process wrote this user's memory since this process last
+                    # indexed the scope: the live manifest signature no longer matches.
+                    try:
+                        live_signature = self._scope_signature(self._get_memory_file_path(agent_name, user_id=user_id), agent_name)
+                    except (OSError, ValueError, MemoryStorageCorruption) as exc:
+                        # A transient shared-volume failure must not fail a search
+                        # the local index can answer. Leave the signature unchanged
+                        # so the next search compares again without forcing a rebuild
+                        # into the same failing read.
+                        logger.warning("Memory retrieval freshness check skipped for user %r agent %r; serving the local index: %s", user_id, agent_name, exc)
+                        logger.debug("Memory retrieval freshness check failure", exc_info=exc)
+                        continue
+                    if synced[key] != live_signature:
+                        dirty.add(key)
+                if not dirty:
+                    results = self._retrieval.search(query, scopes=scopes, top_k=top_k, mode=mode, filters=filters)
+                    # Wait for any in-flight rebuild to publish its generation
+                    # before certifying the queried rows. Notifications stay
+                    # unlocked, so also reject their unfinished metadata publication.
+                    with self._retrieval_publish_lock, self._cache_lock:
+                        if generation == self._retrieval_index_generation and all(scope_generations[key] == self._retrieval_scope_generations.get(key, 0) and not self._retrieval_pending_notifications.get(key) for key in requested_keys):
+                            return results
                     continue
-                # Another process wrote this user's memory since this process last
-                # indexed the scope: the live manifest signature no longer matches.
-                try:
-                    live_signature = self._scope_signature(self._get_memory_file_path(agent_name, user_id=user_id), agent_name)
-                except (OSError, ValueError, MemoryStorageCorruption) as exc:
-                    # The local index exists to decouple search from the shared
-                    # volume: a transient read error or a corrupt manifest must not
-                    # fail a search the index can answer. Serve it as is and keep the
-                    # recorded signature so the next search compares again; a dirty
-                    # mark would send the rebuild into the same failing read.
-                    logger.warning("Memory retrieval freshness check skipped for user %r agent %r; serving the local index: %s", user_id, agent_name, exc)
-                    logger.debug("Memory retrieval freshness check failure", exc_info=exc)
-                    continue
-                if synced[key] != live_signature:
-                    dirty.add(key)
-            if dirty:
+                if attempt == max_attempts - 1:
+                    break
                 dirty_scopes = [{"userId": user_id, "agentName": agent_name} for user_id, agent_name in dirty]
                 rebuild_result = self.rebuild_index(dirty_scopes)
                 if rebuild_result.get("failed"):
                     return self._search_substring(query, scopes=scopes, top_k=top_k, filters=filters)
-            return self._retrieval.search(query, scopes=scopes, top_k=top_k, mode=mode, filters=filters)
         return self._search_substring(query, scopes=scopes, top_k=top_k, filters=filters)
 
     def _search_substring(
@@ -2137,7 +2204,12 @@ class FileMemoryStorage(MemoryStorage):
         synced_signatures: dict[tuple[str | None, str | None], tuple[Any, ...]] = {}
         if scopes is None:
             root = Path(self._config.storage_path) if self._config.storage_path else memory_file_path(self._config).parent
-            candidates = root.glob("**/facts/**/*.md")
+            # Only the fact directories the scoped readers use: the legacy root
+            # bucket and each user's bucket. The host's default root is the
+            # runtime home, which also holds every thread's sandbox-writable
+            # workspace (users/{id}/threads/...), so a wider walk would index
+            # files a sandbox wrote as that user's memory.
+            candidates = itertools.chain(root.glob("agents/*/facts/**/*.md"), root.glob("users/*/agents/*/facts/**/*.md"))
             # One signature per manifest: every agent bucket of a user shares its
             # memory.json, and _scope_signature reads only that file.
             manifest_signatures: dict[Path, tuple[Any, ...]] = {}

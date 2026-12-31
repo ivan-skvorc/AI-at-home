@@ -21,7 +21,8 @@ cd ../frontend && pnpm exec playwright test cad-design
   boundary. `HostPolicySnapshot.sandbox_container` says whether the host runs
   such containers: `get_design` hands it to the page, which then shows the setup
   commands, and the middleware gives the model the setup line, because a `bash`
-  tool alone may be host bash or the one external container every thread shares.
+  tool alone may belong to another sandbox provider or to the one external
+  container every thread shares.
 - **The version folders are the versions.** The store keeps designs, each
   design's last run choice, its last run and its language, in the added
   `design_choices`, `design_runs` and `design_languages` tables. A design
@@ -42,8 +43,8 @@ cd ../frontend && pnpm exec playwright test cad-design
   (`SURFACE_PRESENTED_PATHS_CONTEXT_KEY`) and plan mode off after merging, so a
   page can never point a run at another design or switch its log, and a design
   run never plans: the page draws no to-do list. Without that folder the
-  host fails a render the model did not `present_files`, which the brief no
-  longer asks for.
+  run's receipt records an undelivered render, and a run in a goal fails, when
+  the model did not `present_files`, which the brief no longer asks for.
 - **The conversation comes from the durable feed**, which `messages` pages
   through `AgentRuns.list_messages`, never from the checkpoint, which
   compaction rewrites. The page merges what arrives (`ui/history.js`) and never

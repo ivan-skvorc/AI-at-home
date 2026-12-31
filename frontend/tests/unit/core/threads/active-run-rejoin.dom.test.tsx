@@ -26,6 +26,8 @@ type StreamOptions = {
 
 const apiMockState = rs.hoisted(() => ({
   listRuns: rs.fn(async () => [] as Run[]),
+  // GET /api/threads/thread-1/inputs reports this as the active run.
+  inputsActiveRunId: null as string | null,
 }));
 
 const streamMockState = rs.hoisted(() => ({
@@ -74,24 +76,27 @@ function createWrapper(queryClient: QueryClient, account?: string) {
   }: {
     children: ReactNode;
   }) {
+    const content = createElement(
+      I18nContext.Provider,
+      {
+        value: {
+          locale: "en-US",
+          setLocale: () => undefined,
+          t: enUS,
+        },
+      },
+      children,
+    );
     return createElement(
       QueryClientProvider,
       { client: queryClient },
-      createElement(
-        AuthQueryScopeContext.Provider,
-        { value: account },
-        createElement(
-          I18nContext.Provider,
-          {
-            value: {
-              locale: "en-US",
-              setLocale: () => undefined,
-              t: enUS,
-            },
-          },
-          children,
-        ),
-      ),
+      account
+        ? createElement(
+            AuthQueryScopeContext.Provider,
+            { value: account },
+            content,
+          )
+        : content,
     );
   };
 }
@@ -120,6 +125,16 @@ function renderThread(threadId = "thread-1", account?: string) {
     },
   );
   return { queryClient, ...rendered };
+}
+
+function requestPath(input: RequestInfo | URL) {
+  const url =
+    typeof input === "string"
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url;
+  return new URL(url, "http://localhost").pathname;
 }
 
 /**
@@ -153,23 +168,32 @@ function failActiveRecoveredStream() {
 }
 
 beforeEach(() => {
-  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  rs.useFakeTimers({
+    toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"],
+  });
   window.sessionStorage.clear();
   apiMockState.listRuns.mockReset();
   apiMockState.listRuns.mockResolvedValue([ACTIVE_RUN]);
+  apiMockState.inputsActiveRunId = null;
   streamMockState.isLoading = false;
   streamMockState.joinStream.mockReset();
   streamMockState.joinStream.mockResolvedValue(undefined);
   streamMockState.options = undefined;
   rs.stubGlobal(
     "fetch",
-    rs.fn(
-      async () =>
-        new Response(
-          JSON.stringify({ data: [], has_more: false, next_before_seq: null }),
-          { status: 200, headers: { "Content-Type": "application/json" } },
-        ),
-    ),
+    rs.fn(async (input: RequestInfo | URL) => {
+      const path = requestPath(input);
+      const body =
+        path === "/api/features"
+          ? { run_inputs: true }
+          : path === "/api/threads/thread-1/inputs"
+            ? { items: [], active_run_id: apiMockState.inputsActiveRunId }
+            : { data: [], has_more: false, next_before_seq: null };
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }),
   );
 });
 
@@ -422,11 +446,10 @@ test("clears the old retry when the active run changes", async () => {
   expect(streamMockState.joinStream).toHaveBeenCalledWith("run-active");
 
   act(() => failActiveRecoveredStream());
+  const nextRuns = [{ ...ACTIVE_RUN, run_id: "run-next", status: "pending" }];
+  apiMockState.listRuns.mockResolvedValue(nextRuns as Run[]);
   act(() => {
-    queryClient.setQueryData(
-      ["thread", "thread-1"],
-      [{ ...ACTIVE_RUN, run_id: "run-next", status: "pending" }],
-    );
+    queryClient.setQueryData(["thread", "thread-1"], nextRuns);
   });
   await flushFrames();
   await act(async () => {
@@ -603,5 +626,180 @@ test("rereads the runs list once for a run it does not list", async () => {
   expect(result.current.activeRunId).toBe("run-active");
   expect(result.current.activeRunStartedAt).toBeNull();
   expect(apiMockState.listRuns).toHaveBeenCalledTimes(2);
+  unmount();
+});
+
+function historyReads() {
+  return rs
+    .mocked(fetch)
+    .mock.calls.filter(([input]) =>
+      requestPath(input).startsWith("/api/threads/thread-1/messages"),
+    ).length;
+}
+
+async function exhaustActiveRunRecovery() {
+  await flushFrames();
+  act(() => failActiveRecoveredStream());
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(1_000);
+  });
+  act(() => failActiveRecoveredStream());
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(2_000);
+  });
+  act(() => failActiveRecoveredStream());
+  expect(streamMockState.joinStream).toHaveBeenCalledTimes(3);
+}
+
+test("settles a run that finishes after recovery gives up", async () => {
+  apiMockState.inputsActiveRunId = "run-active";
+  const { result, unmount } = renderThread("thread-1", "account-1");
+  await exhaustActiveRunRecovery();
+  await flushFrames();
+  expect(result.current.thread.isLoading).toBe(true);
+
+  // The run keeps going on the server: keep watching it, without a 4th join.
+  const runsReads = apiMockState.listRuns.mock.calls.length;
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(4_000);
+  });
+  expect(apiMockState.listRuns.mock.calls.length).toBe(runsReads + 2);
+  expect(streamMockState.joinStream).toHaveBeenCalledTimes(3);
+  expect(result.current.thread.isLoading).toBe(true);
+
+  apiMockState.listRuns.mockResolvedValue([
+    { ...ACTIVE_RUN, status: "success" },
+  ]);
+  apiMockState.inputsActiveRunId = null;
+  const historyBefore = historyReads();
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(2_000);
+  });
+  await flushFrames();
+
+  expect(result.current.activeRunId).toBeUndefined();
+  expect(result.current.thread.isLoading).toBe(false);
+  // No onFinish arrives for this run, so the end refreshes the thread instead.
+  expect(historyReads()).toBeGreaterThan(historyBefore);
+
+  const settledReads = apiMockState.listRuns.mock.calls.length;
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(10_000);
+  });
+  expect(apiMockState.listRuns.mock.calls.length).toBe(settledReads);
+  expect(streamMockState.joinStream).toHaveBeenCalledTimes(3);
+  unmount();
+});
+
+test.each([
+  { inputsAfterEnd: null, case: "drops it" },
+  // A lagging or failed inputs refetch: the runs read alone must end the run.
+  { inputsAfterEnd: "run-active", case: "still reports it" },
+])(
+  "settles a run known only from the inputs read when that read $case",
+  async ({ inputsAfterEnd }) => {
+    // The first runs read fails, so only the inputs read knows the run.
+    apiMockState.listRuns.mockRejectedValue(new Error("offline"));
+    apiMockState.inputsActiveRunId = "run-active";
+    const { result, unmount } = renderThread("thread-1", "account-1");
+    // Recovery joins once the features and inputs reads resolve.
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(100);
+    });
+    expect(streamMockState.joinStream).toHaveBeenCalledWith("run-active");
+    await exhaustActiveRunRecovery();
+    await flushFrames();
+    expect(result.current.thread.isLoading).toBe(true);
+
+    // Still offline: keep watching the run, without a 4th join.
+    const runsReads = apiMockState.listRuns.mock.calls.length;
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(4_000);
+    });
+    expect(apiMockState.listRuns.mock.calls.length).toBe(runsReads + 2);
+    expect(result.current.thread.isLoading).toBe(true);
+
+    // The connection recovers after the run ended. The cached inputs read still
+    // reports the run, so the runs read must end it.
+    apiMockState.listRuns.mockResolvedValue([
+      { ...ACTIVE_RUN, status: "success" },
+    ]);
+    apiMockState.inputsActiveRunId = inputsAfterEnd;
+    const historyBefore = historyReads();
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(2_000);
+    });
+    await flushFrames();
+
+    expect(result.current.activeRunId).toBeUndefined();
+    expect(result.current.thread.isLoading).toBe(false);
+    expect(historyReads()).toBeGreaterThan(historyBefore);
+
+    const settledReads = apiMockState.listRuns.mock.calls.length;
+    await act(async () => {
+      await rs.advanceTimersByTimeAsync(10_000);
+    });
+    expect(apiMockState.listRuns.mock.calls.length).toBe(settledReads);
+    expect(streamMockState.joinStream).toHaveBeenCalledTimes(3);
+    unmount();
+  },
+);
+
+test("keeps a watched run ended when a later runs read lags behind", async () => {
+  const { result, unmount } = renderThread("thread-1", "account-1");
+  await exhaustActiveRunRecovery();
+  await flushFrames();
+  expect(result.current.thread.isLoading).toBe(true);
+
+  // The poll sees the end. The refetch that the end triggers comes from a
+  // read that still says "running".
+  apiMockState.listRuns
+    .mockResolvedValueOnce([{ ...ACTIVE_RUN, status: "success" }])
+    .mockResolvedValue([ACTIVE_RUN]);
+  const runsReads = apiMockState.listRuns.mock.calls.length;
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(2_000);
+  });
+  await flushFrames();
+  expect(apiMockState.listRuns.mock.calls.length).toBeGreaterThan(
+    runsReads + 1,
+  );
+
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(10_000);
+  });
+  expect(streamMockState.joinStream).toHaveBeenCalledTimes(3);
+  expect(result.current.thread.isLoading).toBe(false);
+  unmount();
+});
+
+test("polls runs only while no stream follows the active run", async () => {
+  // The SDK's own reconnect is streaming the run.
+  streamMockState.isLoading = true;
+  const { rerender, unmount } = renderThread();
+  await flushFrames();
+  const runsReads = apiMockState.listRuns.mock.calls.length;
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(10_000);
+  });
+  expect(apiMockState.listRuns.mock.calls.length).toBe(runsReads);
+
+  streamMockState.isLoading = false;
+  rerender({ activeThreadId: "thread-1" });
+  await flushFrames();
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(2_000);
+  });
+  expect(apiMockState.listRuns.mock.calls.length).toBe(runsReads + 1);
+
+  // A stream follows the run again: stop polling, and do not treat it as an end.
+  const historyBefore = historyReads();
+  streamMockState.isLoading = true;
+  rerender({ activeThreadId: "thread-1" });
+  await act(async () => {
+    await rs.advanceTimersByTimeAsync(10_000);
+  });
+  expect(apiMockState.listRuns.mock.calls.length).toBe(runsReads + 1);
+  expect(historyReads()).toBe(historyBefore);
   unmount();
 });

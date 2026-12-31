@@ -588,3 +588,61 @@ class TestTheClarificationExitIsCovered:
         written = await _run_untitled_first_turn(app_config=resolved, config={"context": {AUTO_TITLE_ENABLED_CONTEXT_KEY: False}})
 
         assert written == []
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("answered_while_finishing", [False, True])
+    async def test_a_run_paused_for_the_user_keeps_its_pending_question(self, monkeypatch, answered_while_finishing):
+        """A pending interrupt belongs to the newest checkpoint, so a title
+        checkpoint on top would hide the request the user still has to answer.
+        An answer that arrives before the worker is done marks the run successful;
+        a title written then would make the resumed run ask again."""
+        from unittest.mock import AsyncMock
+
+        from langgraph.checkpoint.memory import InMemorySaver
+        from langgraph.graph import END, START, StateGraph
+        from langgraph.types import interrupt
+
+        from deerflow.agents.thread_state import ThreadState
+        from deerflow.runtime.events.store.memory import MemoryRunEventStore
+        from deerflow.runtime.runs import worker
+        from deerflow.runtime.runs.manager import RunManager
+        from deerflow.runtime.runs.schemas import RunStatus
+
+        builder = StateGraph(ThreadState)
+        builder.add_node("ask", lambda _state: interrupt({"question": "Continue?"}))
+        builder.add_edge(START, "ask")
+        builder.add_edge("ask", END)
+        checkpointer = InMemorySaver()
+        graph = builder.compile(checkpointer=checkpointer)
+        title = AsyncMock()
+        monkeypatch.setattr(worker, "_ensure_interrupted_title", title)
+        run_manager = RunManager()
+        record = await run_manager.create("thread-1")
+        settle = run_manager.set_status_if_not_cancelled
+
+        async def settle_then_answer(*args, **kwargs):
+            cancelled = await settle(*args, **kwargs)
+            # The store accepts an answer only once the pause is durable, which
+            # the worker does last; the earlier call stages it in memory.
+            if kwargs.get("persist", True):
+                assert record.status == RunStatus.waiting_for_input
+                assert await run_manager.mark_approval_answered("thread-1") is not None
+            return cancelled
+
+        if answered_while_finishing:
+            monkeypatch.setattr(run_manager, "set_status_if_not_cancelled", settle_then_answer)
+
+        await worker.run_agent(
+            SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock()),
+            run_manager,
+            record,
+            ctx=worker.RunContext(checkpointer=checkpointer, event_store=MemoryRunEventStore(), app_config=None),
+            agent_factory=lambda *, config: graph,
+            graph_input={"messages": [HumanMessage(content="Rename me from this")]},
+            config={"configurable": {"thread_id": "thread-1"}},
+        )
+
+        assert record.status == (RunStatus.success if answered_while_finishing else RunStatus.waiting_for_input)
+        title.assert_not_awaited()
+        state = await graph.aget_state({"configurable": {"thread_id": "thread-1"}})
+        assert [pending.value for task in state.tasks for pending in task.interrupts] == [{"question": "Continue?"}]

@@ -14,7 +14,6 @@ on:
       - 'backend/pyproject.toml'
       - 'backend/uv.lock'
       - 'examples/deerflow-extension-bookmarks/**'
-      - 'examples/deerflow-extension-office-preview/**'
       - 'examples/deerflow-extension-cad-preview/**'
       - 'examples/deerflow-extension-cad-design/**'
       - 'backend/extensions/sources/deerflow-extension-cad-design/**'
@@ -32,14 +31,13 @@ on:
       - 'backend/pyproject.toml'
       - 'backend/uv.lock'
       - 'examples/deerflow-extension-bookmarks/**'
-      - 'examples/deerflow-extension-office-preview/**'
       - 'examples/deerflow-extension-cad-preview/**'
       - 'examples/deerflow-extension-cad-design/**'
       - 'backend/extensions/sources/deerflow-extension-cad-design/**'
       - '.github/workflows/e2e-tests.yml'
 
 concurrency:
-  group: e2e-tests-${{ github.event.pull_request.number || github.ref }}
+  group: e2e-tests-${{ github.event.pull_request.number || github.ref }}${{ github.event.pull_request.draft && '-draft' || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -115,12 +113,6 @@ jobs:
         working-directory: frontend
         run: pnpm install --frozen-lockfile
 
-      # Playwright collects the resource suite before selecting a shard. Its
-      # synthetic Office fixtures use JSZip from the extension's locked install.
-      - name: Install Office preview test dependencies
-        working-directory: examples/deerflow-extension-office-preview
-        run: npm ci --ignore-scripts --no-audit --no-fund
-
       # The GLB and STL parsers' hostile-file tests import only the package's
       # own modules, so they need no npm install. Once per run is enough.
       - name: Test CAD preview parsers
@@ -164,6 +156,8 @@ jobs:
         env:
           SKIP_ENV_VALIDATION: "1"
           DEER_FLOW_AUTH_DISABLED: "1"
+          # NEXT_PUBLIC_* is baked in at build time; the specs mock this address.
+          NEXT_PUBLIC_EXTENSION_REGISTRY_URL: https://extension-registry.e2e.invalid/catalog.json
 
       - name: Run E2E tests
         working-directory: frontend

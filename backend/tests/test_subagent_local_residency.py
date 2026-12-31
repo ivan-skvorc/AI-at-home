@@ -12,6 +12,7 @@ nothing left to observe.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -29,6 +30,7 @@ from deerflow.subagents.local_residency import (
     LocalResidencyPlan,
     build_local_residency_plan,
     configure_subagent_local_residency,
+    configured_local_residency_wait_seconds,
     get_subagent_local_residency_gate,
     model_footprint_bytes,
     reset_subagent_local_residency,
@@ -354,6 +356,48 @@ class TestProcessSingleton:
 async def _hold(gate: LocalModelResidencyGate, model: str) -> None:
     async with gate.slot(model):
         return
+
+
+class TestTaskToolWait:
+    """The task tool polls a child that may still be in line for the card."""
+
+    def test_the_wait_for_the_card_is_added_only_for_a_gated_local_model(self):
+        gate = LocalModelResidencyGate(plan(profile("local", footprint_bytes=GIB), queue_timeout_seconds=1800))
+
+        assert configured_local_residency_wait_seconds("local", gate) == 1800
+        assert configured_local_residency_wait_seconds("hosted", gate) == 0
+        assert configured_local_residency_wait_seconds("local", None) == 0
+
+    def test_the_process_plan_is_read_when_no_gate_is_injected(self):
+        configure_subagent_local_residency(plan(profile("local", footprint_bytes=GIB), queue_timeout_seconds=600))
+        try:
+            assert configured_local_residency_wait_seconds("local") == 600
+        finally:
+            reset_subagent_local_residency()
+
+    @pytest.mark.parametrize(("model", "minutes"), [("local", 36), ("hosted", 6)])
+    def test_the_task_tool_waits_for_the_card_before_it_reports_a_timeout(self, monkeypatch, model, minutes):
+        # The execution clock starts after the wait for the card. Without that
+        # wait in the poll budget, a child still in line is reported as timed out.
+        import test_task_tool_core_logic as core
+
+        config = replace(core._make_subagent_config(), model=model, timeout_seconds=1)
+        monkeypatch.setattr(core.task_tool_module, "configured_subagent_queue_timeout_seconds", lambda: 300)
+        monkeypatch.setattr(core.task_tool_module, "SubagentStatus", core.FakeSubagentStatus)
+        monkeypatch.setattr(core.task_tool_module, "SubagentExecutor", type("DummyExecutor", (), {"__init__": lambda self, **kwargs: None, "execute_async": lambda self, prompt, task_id=None: task_id}))
+        monkeypatch.setattr(core.task_tool_module, "get_available_subagent_names", lambda **_kwargs: ["general-purpose"])
+        monkeypatch.setattr(core.task_tool_module, "get_subagent_config", lambda _name, **_kwargs: config)
+        monkeypatch.setattr(core.task_tool_module, "get_background_task_result", lambda _: core._make_result(core.FakeSubagentStatus.RUNNING))
+        monkeypatch.setattr(core.task_tool_module, "get_stream_writer", lambda: lambda _event: None)
+        monkeypatch.setattr(core.task_tool_module.asyncio, "sleep", core._no_sleep)
+        monkeypatch.setattr("deerflow.tools.get_available_tools", lambda **kwargs: [])
+        configure_subagent_local_residency(plan(profile("local", footprint_bytes=GIB), queue_timeout_seconds=1800))
+        try:
+            output = core._run_task_tool(runtime=core._make_runtime(), description="d", prompt="p", subagent_type="general-purpose", tool_call_id="tc-residency-wait")
+        finally:
+            reset_subagent_local_residency()
+
+        assert core._task_tool_message(output).content.startswith(f"Task polling timed out after {minutes} minutes")
 
 
 class TestGpuMemorySavedInSettings:

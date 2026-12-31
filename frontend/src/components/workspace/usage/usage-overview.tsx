@@ -65,7 +65,8 @@ export function UsageOverview({
       sum(days.map((day) => day.cache_read_tokens ?? 0)),
   });
   const peak = Math.max(1, ...days.map((day) => day.split.total));
-  const hasRuns = usage.total_runs > 0;
+  // Batch items are usage without runs (e.g. a batch resumed in this window).
+  const hasUsage = usage.total_runs > 0 || (usage.total_batch_items ?? 0) > 0;
   const anyUnattributed = (splits: TokenSplit[]) =>
     splits.some((split) => split.unattributed > 0);
   return (
@@ -89,7 +90,7 @@ export function UsageOverview({
         <CardHeader>
           <h2 className="font-semibold">{text.daily}</h2>
           <p className="text-muted-foreground text-sm">{text.timezoneNote}</p>
-          {hasRuns && (
+          {hasUsage && (
             <ul
               aria-label={text.tokenSplit}
               className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs"
@@ -108,7 +109,7 @@ export function UsageOverview({
           )}
         </CardHeader>
         <CardContent className="space-y-5">
-          {!hasRuns ? (
+          {!hasUsage ? (
             <p className="text-muted-foreground py-8 text-center text-sm">
               {text.noUsage}
             </p>
@@ -151,7 +152,7 @@ export function UsageOverview({
               })}
             </div>
           )}
-          {hasRuns && days.length > 0 && (
+          {hasUsage && days.length > 0 && (
             <div
               className="text-muted-foreground flex justify-between text-xs"
               aria-hidden="true"
@@ -162,7 +163,7 @@ export function UsageOverview({
               </span>
             </div>
           )}
-          {hasRuns && (
+          {hasUsage && (
             <details>
               <summary className="cursor-pointer text-sm font-medium">
                 {text.dailyDetails}

@@ -1,5 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 
+import type { ThreadExecutionStatus } from "@/core/threads/types";
+
 export interface Translations {
   sharing: {
     title: string;
@@ -75,6 +77,7 @@ export interface Translations {
     allStatuses: string;
     pending: string;
     running: string;
+    waitingForInput: string;
     success: string;
     error: string;
     timeout: string;
@@ -136,32 +139,46 @@ export interface Translations {
       failedHint: string;
       noPageHint: string;
       guideHint: string;
+      registryMatch: string;
+      registryMatchHint: string;
       technicalDetails: string;
+      category: string;
       package: string;
       namespace: string;
       refresh: string;
       refreshHint: string;
     };
+    directory: {
+      allCategories: string;
+      installed: string;
+      installedTitle: string;
+      installedHint: string;
+      installedEmpty: string;
+      installedFilteredEmpty: string;
+      catalogTitle: string;
+      catalogHint: string;
+      examplesTitle: string;
+      examplesHint: string;
+      openAction: string;
+      categories: {
+        orchestration: string;
+        knowledge: string;
+        workspace: string;
+        governance: string;
+        examples: string;
+        other: string;
+      };
+      hints: {
+        orchestration: string;
+        knowledge: string;
+        workspace: string;
+        governance: string;
+        other: string;
+      };
+    };
+    registryUnavailable: string;
     catalog: Record<
-      | "officePreview"
-      | "workspaceSearch"
-      | "workflows"
-      | "reportSections"
-      | "agentTeams"
-      | "bookmarks"
-      | "context"
-      | "classify"
-      | "screening"
-      | "retrieval"
-      | "knowledge"
-      | "knowledgeManagement"
-      | "knowledgePlatform"
-      | "knowledgeCenter"
-      | "weknora"
-      | "lightrag"
-      | "example"
-      | "cadPreview"
-      | "cadDesign",
+      "bookmarks" | "example" | "workflows" | "cadPreview" | "cadDesign",
       {
         title: string;
         description: string;
@@ -180,6 +197,21 @@ export interface Translations {
 
   capabilities: {
     toolsAndIntegrations: string;
+    mcpConnections: {
+      title: string;
+      action: (action: string, name: string) => string;
+      disconnect: string;
+      reconnect: string;
+      actionFailed: string;
+      loadFailed: string;
+      status: {
+        disconnected: string;
+        connected: string;
+        reconnect_required: string;
+        removed: string;
+        unavailable: string;
+      };
+    };
     icon: {
       title: string;
       upload: string;
@@ -319,6 +351,86 @@ export interface Translations {
     connectionFailed: string;
   };
 
+  computerUse: {
+    panel: {
+      title: string;
+      controller: {
+        idle: string;
+        agent: string;
+        you: string;
+        human: string;
+        unknown: string;
+      };
+      leaseRemaining: (time: string) => string;
+      takeOver: string;
+      takingOver: string;
+      release: string;
+      endSession: string;
+      ending: string;
+      sessionEndedToast: string;
+      endFailed: string;
+      expand: string;
+      collapse: string;
+      connecting: string;
+      waitingForFrame: string;
+      reconnect: string;
+      retrying: string;
+      handshakeTimeout: string;
+      connectionFailed: string;
+      sessionEnded: string;
+      unavailableTitle: string;
+      unavailableLocal: string;
+      unavailableStream: string;
+      viewOnly: string;
+      takeOverHint: string;
+      controlHint: string;
+      stageLabel: string;
+      frameAlt: string;
+      pasteTooLong: (max: number) => string;
+      dismiss: string;
+      rejected: {
+        CONTROLLER_BUSY: string;
+        NOT_CONTROLLER: string;
+        NO_FRAME: string;
+        INVALID: string;
+        BACKEND_ERROR: string;
+        UNSUPPORTED: string;
+      };
+    };
+    takeover: {
+      title: string;
+      instructions: string;
+      instructionsUnavailable: string;
+      instructionsStreamDisabled: string;
+      sessionInactive: string;
+      youHaveControl: string;
+      releaseFailed: string;
+      takeOver: string;
+      release: string;
+      done: string;
+      cancel: string;
+      answeredDone: string;
+      answeredCancel: string;
+    };
+    tools: {
+      setupStatus: string;
+      sessionStart: string;
+      install: string;
+      observe: string;
+      click: string;
+      type: string;
+      typeSecret: string;
+      key: (key: string) => string;
+      keyGeneric: string;
+      scroll: string;
+      drag: string;
+      requestTakeover: string;
+      sessionClose: string;
+      generic: string;
+      showLiveDesktop: string;
+    };
+  };
+
   skillUsage: {
     used: string;
     title: string;
@@ -374,6 +486,19 @@ export interface Translations {
     copiedToClipboard: string;
     failedToCopyToClipboard: string;
     linkCopied: string;
+  };
+
+  artifactSelection: {
+    rewrite: string;
+    instructions: string;
+    exactRequired: string;
+    review: string;
+    original: string;
+    replacement: string;
+    apply: string;
+    applied: string;
+    changed: string;
+    limit: string;
   };
 
   artifactEditing: {
@@ -512,6 +637,14 @@ export interface Translations {
     mentionSearch: string;
     mentionSkills: string;
     mentionFiles: string;
+    mentionWorkers: string;
+    mentionWorkersLimit: string;
+    referencedWorkers: string;
+    reselectEditedWorkers: string;
+    removeEditedWorker: (name: string) => string;
+    addEditedWorker: (name: string) => string;
+    addEditedWorkerAt: (name: string, occurrence: number) => string;
+    keepWorkerMentionsAsText: string;
     mentionExtensions: string;
     mentionExtensionsLimit: string;
     mentionConversations: string;
@@ -543,6 +676,7 @@ export interface Translations {
     inputPolishing: string;
     inputPolishNoChanges: string;
     inputPolishFailed: string;
+    inputPolishReferenceMismatch: string;
     inputPolishUndo: string;
     inputPolishCancel: string;
     voiceInputStartLabel: string;
@@ -550,9 +684,13 @@ export interface Translations {
     voiceInputStart: string;
     voiceInputStop: string;
     voiceInputListening: string;
+    voiceInputStarting: string;
+    voiceInputFinishing: string;
+    voiceInputCancel: string;
     voiceInputUnsupported: string;
     voiceInputPermissionDenied: string;
     voiceInputMicrophoneUnavailable: string;
+    voiceInputTooLarge: string;
     voiceInputUnsupportedLanguage: string;
     voiceInputNetworkError: string;
     voiceInputNoSpeech: string;
@@ -612,11 +750,7 @@ export interface Translations {
     reasoningEffortMaxDescription: string;
     surpriseMe: string;
     surpriseMePrompt: string;
-    followupLoading: string;
-    followupConfirmTitle: string;
-    followupConfirmDescription: string;
-    followupConfirmAppend: string;
-    followupConfirmReplace: string;
+    acceptSuggestion: string;
     suggestionPlaceholderRequired: string;
     goalCommandDescription: string;
     compactCommandDescription: string;
@@ -693,6 +827,7 @@ export interface Translations {
         }
     )[];
     pleaseWaitStreaming: string;
+    send: string;
     runInputMode: string;
     queueMode: string;
     steerMode: string;
@@ -700,6 +835,7 @@ export interface Translations {
     steerModeHelp: string;
     runInputSend: string;
     runInputTextOnly: string;
+    runInputUnsupported: string;
     runInputUnavailable: string;
     stopRun: string;
     runInputQueued: string;
@@ -722,8 +858,59 @@ export interface Translations {
     agents: string;
     scheduledTasks: string;
     spend: string;
-    agentsDisabledTooltip: string;
+    featureDisabledTooltip: string;
     channels: string;
+    more: string;
+    customize: string;
+    customizeDescription: string;
+    menuGroup: string;
+    moreGroup: string;
+    dragToReorder: (name: string) => string;
+    moveToMore: (name: string) => string;
+    moveToMenu: (name: string) => string;
+    pinnedHint: string;
+    emptyMoreGroup: string;
+    dragInstructions: string;
+    dragRoleDescription: string;
+    dragAnnounceStart: (name: string) => string;
+    dragAnnounceOver: (name: string, target: string | null) => string;
+    dragAnnounceEnd: (name: string, group: string | null) => string;
+    dragAnnounceEndInPlace: (name: string) => string;
+    dragAnnounceCancel: (name: string) => string;
+  };
+  coordinationTasks: {
+    referenceInChat: string;
+    referenceWorker: (title: string) => string;
+    relations: string;
+    previous: string;
+    waiting: string;
+    view: string;
+    cancel: string;
+    expand: string;
+    back: string;
+    switchWorker: string;
+    artifacts: string;
+    needsApproval: string;
+    authorizationRequired: string;
+    authorizationExpired: string;
+    renewAuthorization: string;
+    followUp: string;
+    replyToWorker: string;
+    replyPlaceholder: string;
+    continueWorker: string;
+    sendingReopensWorker: string;
+    textOnly: string;
+    loadFailed: string;
+    actionFailed: string;
+    retry: string;
+    status: {
+      queued: string;
+      running: string;
+      succeeded: string;
+      failed: string;
+      cancelling: string;
+      cancelled: string;
+    };
   };
   // Sidebar projects section
   projects: {
@@ -766,6 +953,11 @@ export interface Translations {
     instructionsTooLong: (max: number) => string;
     instructionsSaved: string;
     instructionsSaveFailed: string;
+    instructionsConflict: string;
+    instructionsReloadRequired: string;
+    instructionsReload: string;
+    instructionsEmpty: string;
+    instructionsReviewed: string;
     // Project page — Documents tab shelf (Phase 2 Slice E)
     documentsShelf: string;
     documentsShelfHint: string;
@@ -808,6 +1000,31 @@ export interface Translations {
     memorySaveFirst: string;
     memoryLoadFailed: string;
     memoryActionFailed: string;
+    ruleTracking: {
+      track: string;
+      tracked: string;
+      history: string;
+      pending: string;
+      pendingHint: string;
+      current: string;
+      quote: string;
+      effectiveDate: string;
+      retirementDate: string;
+      replacement: string;
+      replacementHint: string;
+      replace: string;
+      withdraw: string;
+      ignore: string;
+      more: string;
+      unavailable: string;
+      active: string;
+      superseded: string;
+      withdrawn: string;
+      delete: string;
+      deleteLabel: (content: string | null) => string;
+      deleteTitle: string;
+      deleteDescription: string;
+    };
   };
 
   // Trash view (Projects Phase 2)
@@ -962,12 +1179,14 @@ export interface Translations {
     untitledThread: string;
     categories: {
       conversation: string;
+      subagent_batches: string;
       memory: string;
       suggestions: string;
       input_polish: string;
       title: string;
       goal: string;
       agent_generation: string;
+      organize: string;
     };
     /** Suffix on a model row with no configured price. */
     unpriced: string;
@@ -1096,6 +1315,12 @@ export interface Translations {
     title: string;
     description: string;
     followUpPending: string;
+    followUpUnknown: string;
+    outcomeUnknown: string;
+    outcomeUnknownCount: (count: number) => string;
+    outcomeUnknownHint: string;
+    errorDetails: string;
+    attemptId: string;
     followUpStopped: string;
     workerUnavailable: string;
     empty: string;
@@ -1137,6 +1362,16 @@ export interface Translations {
 
   // Scheduled tasks
   scheduledTasks: {
+    timePreview: {
+      loading: string;
+      failed: string;
+      retry: string;
+      scheduled: string;
+      next: string;
+      random: string;
+      end: string;
+      different: string;
+    };
     scheduleType: { cron: string; once: string; interval: string };
     preset: {
       label: string;
@@ -1156,6 +1391,7 @@ export interface Translations {
       runAt: string;
       invalidRunAt: string;
       timezone: string;
+      unsupportedTimezone: string;
       intervalAmount: string;
       intervalUnit: string;
       intervalUnitSeconds: string;
@@ -1716,6 +1952,7 @@ export interface Translations {
     editVersionCounter: (current: number, total: number) => string;
     editVersionFailed: string;
     streamReplayGap: string;
+    sandboxBusy: string;
     streamServerError: (status: number) => string;
     outlineLabel: string;
     outlineAttachmentFallback: string;
@@ -1723,6 +1960,10 @@ export interface Translations {
 
   // Chats
   chats: {
+    runStatus: Record<
+      Exclude<ThreadExecutionStatus, "stopped"> | "scheduled",
+      string
+    >;
     deleteChat: string;
     deleteConfirm: (title: string) => string;
     deleteFailed: string;
@@ -1899,7 +2140,19 @@ export interface Translations {
     connect: string;
     modify: string;
     reconnect: string;
-    disconnect: string;
+    addConnection: string;
+    reconnectForNotifications: string;
+    linkPrivateChat: string;
+    unlinkMyAccount: string;
+    accountUnlinked: string;
+    channelAdministration: string;
+    disableChannel: string;
+    disableTitle: (name: string) => string;
+    disableDescription: (name: string) => string;
+    adminSetupRequired: string;
+    providerListUnavailable: string;
+    connectionListUnavailable: string;
+    runtimeSaved: string;
     connected: string;
     notConnected: string;
     pending: string;
@@ -1973,6 +2226,7 @@ export interface Translations {
       copyFailed: string;
       expiresAt: (time: string) => string;
       waiting: (provider: string) => string;
+      checkConnections: string;
       connected: (provider: string) => string;
       done: string;
       expired: string;
@@ -1984,9 +2238,10 @@ export interface Translations {
     saveAndConnect: string;
     saveChanges: string;
     descriptions: Record<string, string>;
-    connectedAs: (name: string) => string;
     /** Whether scheduled-task updates reach this app (one muted line on the provider card). */
     scheduledUpdates: {
+      dingtalkPrivateBinding: string;
+      dingtalkRestricted: string;
       supported: string;
       supportedAfterConnect: string;
       unsupported: string;
@@ -2093,11 +2348,13 @@ export interface Translations {
       reject: string;
       approveAll: string;
       rejectAll: string;
+      legacyRecovery: string;
       submitDecisions: string;
       reasonLabel: string;
       reasonPlaceholder: string;
       submitFailed: string;
       submitTimeout: string;
+      modeNotAllowed: string;
       featureDisabled: string;
       noPending: string;
     };
@@ -2133,6 +2390,7 @@ export interface Translations {
   // Subtasks
   subtasks: {
     subtask: string;
+    stepsUnavailable: string;
     executing: (count: number) => string;
     in_progress: string;
     completed: string;
@@ -2191,7 +2449,11 @@ export interface Translations {
     replacedTurns: string;
     /** Tooltip explaining why replaced spend is in the total but not the chart. */
     replacedTurnsHint: string;
-    /** Row label for spend by agents that workflows from this chat ran. */
+    /** Row label for spend by the subagent batches this chat submitted. */
+    batchItems: string;
+    /** Tooltip for that row: inside the total, outside the chart. */
+    batchItemsHint: (items: number) => string;
+    /** Row label for spend by workflow agents and background workers of this chat. */
     workflowAgents: string;
     /** Tooltip for that row: separate threads, outside the total and the chart. */
     workflowAgentsHint: (threads: number, runs: number) => string;
@@ -2229,6 +2491,32 @@ export interface Translations {
     label: string;
     title: string;
     badgeAriaLabel: (percentage: string) => string;
+    breakdownTitle: string;
+    ringAriaLabel: (percentage: string) => string;
+    ringAriaLabelNoWindow: (tokens: string) => string;
+    ringAriaLabelEmpty: string;
+    usedOfWindow: (used: string, total: string) => string;
+    usedOnly: (used: string) => string;
+    remaining: (remaining: string) => string;
+    shareOfWindow: string;
+    shareOfUsed: string;
+    empty: string;
+    categories: {
+      systemPrompt: string;
+      tools: string;
+      skills: string;
+      memoryContext: string;
+      conversation: string;
+    };
+    subcategories: {
+      builtinTools: string;
+      mcpTools: string;
+      memory: string;
+      taskState: string;
+      otherInjection: string;
+      conversationMessages: string;
+      toolResults: string;
+    };
   };
 
   // Shortcuts
@@ -3062,6 +3350,7 @@ export interface Translations {
           wecom: string;
           wechat: string;
           qq: string;
+          dingtalk: string;
         };
         toggleLabel: (provider: string) => string;
         eventsTitle: string;

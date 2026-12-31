@@ -27,6 +27,7 @@ async function captureSubmitOptions(): Promise<SubmitCall[]> {
       callback,
     useContext: <T>(context: { defaultValue: T }) => context.defaultValue,
     useEffect: () => undefined,
+    useLayoutEffect: () => undefined,
     useMemo: <T>(factory: () => T) => factory(),
     useRef: <T>(initialValue: T) => ({ current: initialValue }),
     useState: <T>(initialValue: T | (() => T)) => [

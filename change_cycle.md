@@ -32,6 +32,7 @@ checklist](FORK.md#post-sync-feature-checklist), whose heading
 - Install: `make install`
 - Test one feature: run the paths on its `Tests:` line — `cd backend && uv run pytest tests/test_x.py -q` for `backend/tests/`, `cd backend && uv run pytest ../tests/skills/test_x.py -q` for `tests/skills/`, `cd frontend && pnpm test chat-folders` (the unit test's file name) for `frontend/tests/unit/`, `cd frontend && pnpm test:e2e thread-files` (the spec's name) for `frontend/tests/e2e/`
 - Full test suite: `cd backend && make test && make test-blocking-io && make test-bundled-extensions && uv run pytest ../tests/skills -q`, then `cd frontend && pnpm test && pnpm test:e2e`
+- Benchmark script tests: `cd backend && make test-benchmark`. `make test` leaves out the tests marked `benchmark` (`test_bench_*.py`), so run this too when a change touches `backend/scripts/benchmark/` or those tests
 - Lint / type-check / build: `cd backend && make lint` · `cd frontend && pnpm check` (Prettier, ESLint and `tsc --noEmit`) · `cd frontend && pnpm build` · `make check-agent-guidance`
 - Related tests (optional): none
 - Live checks (only when asked; they cost money): `cd backend && DEER_FLOW_RUN_LIVE_TESTS=1 make test-live` · `make drift-eval` (needs a configured model)

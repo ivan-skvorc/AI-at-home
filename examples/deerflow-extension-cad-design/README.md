@@ -17,9 +17,9 @@ each version's bodies in 3D, its view images, its checks and its files.
   then the page shows that command, and a design run is told to give the user
   the same command and stop. That holds
   whenever the host runs no per-thread containers, even with a `bash` tool:
-  host bash would run the CAD code beside the Gateway, and the AIO provider's
-  external mode shares one container, and so one design folder, between every
-  thread. Large STEP exports may need `DEER_FLOW_SANDBOX_MEMORY=4g` in the
+  another sandbox provider's shell is not this container, and the AIO
+  provider's external mode shares one container, and so one design folder,
+  between every thread. Large STEP exports may need `DEER_FLOW_SANDBOX_MEMORY=4g` in the
   Gateway's environment (the container's cap is 2 GiB).
 - **The Gateway runs no model-written code.** The backend actions store designs
   and start runs; cadkit runs in the design thread's own container.
@@ -127,7 +127,8 @@ each version's bodies in 3D, its view images, its checks and its files.
 - **A render is delivered by the page.** Every design run names
   `/mnt/user-data/outputs/design` as a folder the page shows the user itself
   (extension API 0.2.17), so the host's delivery check, which fails a run that
-  wrote outputs without `present_files`, counts a new version as delivered.
+  takes part in a goal and wrote outputs without `present_files`, counts a new
+  version as delivered.
   Local models often skip the call; a render they made no longer ends as
   "The run failed." beside a good version.
 - **A message names an older version.** When the user writes while looking at
@@ -210,8 +211,8 @@ each version's bodies in 3D, its view images, its checks and its files.
   `metadata`; one line per run, or per context after a compaction, holding
   only the run's own turns, with earlier ones in `system` as text, so each
   answer is a target once; a message the host adds after a tool result joins
-  that observation, and the host's durable-context message, rebuilt for every
-  request, rides in `system`). Options: the model that answered (only runs it
+  that observation, and the host's durable-context messages, built from the
+  run's state, ride in `system`). Options: the model that answered (only runs it
   answered in full), include reasoning (on), redact secrets (on, done by
   `export_run`), only runs that made a version (a cadkit render line with a
   body rendered in the run's own tool results) and only finished runs

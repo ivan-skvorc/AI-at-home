@@ -40,6 +40,8 @@ EXPECTED_GUIDANCE_PATHS = {
     "backend/packages/harness/deerflow/community/boxlite/AGENTS.md",
     "backend/packages/harness/deerflow/community/browser_automation/AGENTS.md",
     "backend/packages/harness/deerflow/community/opensandbox/AGENTS.md",
+    "backend/packages/harness/deerflow/community/boxd_sandbox/AGENTS.md",
+    "backend/packages/harness/deerflow/community/vefaas_sandbox/AGENTS.md",
     "backend/packages/harness/deerflow/config/AGENTS.md",
     "backend/packages/harness/deerflow/documents/AGENTS.md",
     "backend/packages/harness/deerflow/extensions/AGENTS.md",
@@ -70,15 +72,10 @@ EXPECTED_GUIDANCE_PATHS = {
     "scripts/AGENTS.md",
     "backend/scripts/benchmark/AGENTS.md",
     "frontend/src/components/workspace/chats/AGENTS.md",
-    "examples/deerflow-extension-agent-teams/AGENTS.md",
+    # Fork: the example packages that stay in this repository.
     "examples/deerflow-extension-workflows/AGENTS.md",
     # The bundled snapshot copies its package byte for byte, guide included.
     "backend/extensions/sources/deerflow-extension-workflows/AGENTS.md",
-    "examples/deerflow-extension-weknora/AGENTS.md",
-    "examples/deerflow-extension-knowledge-management/AGENTS.md",
-    "examples/deerflow-extension-knowledge-platform/AGENTS.md",
-    "examples/deerflow-extension-knowledge-center/AGENTS.md",
-    "examples/deerflow-extension-lightrag/AGENTS.md",
     "examples/deerflow-extension-cad-preview/AGENTS.md",
     # The bundled snapshot copies its package byte for byte, guide included.
     "backend/extensions/sources/deerflow-extension-cad-preview/AGENTS.md",

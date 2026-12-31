@@ -47,7 +47,13 @@ transport, so they check the payload that DeerFlow sends.
   re-enter admission. Log a warning when this lowers a configured attempt count.
   Unpaced models keep their own retry policy.
 - **`Retry-After` goes through `utils.retry_after`.** HTTP dates are read as UTC,
-  a past date means zero, and the delay is bounded.
+  a past date means zero, and the delay is bounded. `retry_after_hint_ms` reads
+  both header spellings and fractional seconds once, so every provider retry
+  loop parses the same hint.
+- **HTTP 429 hints extend the opted-in group's admission schedule**, including
+  on the last middleware attempt. Shorter hints never shorten a pause. Keep
+  FIFO, cancellation and deadlines intact; unrelated groups stay independent.
+  Cover provider feedback in `tests/test_model_request_admission.py`.
 
 ## Provider wire rules
 
@@ -57,6 +63,7 @@ transport, so they check the payload that DeerFlow sends.
 - **An empty `choices` list becomes `EmptyModelResponseError`** before LangChain
   indexes it. Every OpenAI-compatible adapter keeps `OpenAIEmptyChoicesMixin`.
 - **A completed response with null or empty usage keeps its text.**
+- **A completed Codex refusal stays visible and marked as a refusal.** Keep nonblank parts in order, set `additional_kwargs["refusal"]` and `finish_reason="refusal"`, ignore blank or malformed parts.
 - **A terminal stream error returns no partial output.** The caller must not take
   a truncated answer for a finished one.
 - **Cancelling a Codex async call closes its HTTP stream.** Async generation owns
@@ -66,8 +73,8 @@ transport, so they check the payload that DeerFlow sends.
 - **MindIE requests `stream=False` and simulates streaming**, and its XML tool
   calls and numeric arguments are parsed in the adapter.
 - **Run the preserved-thinking guard last** in a Claude `_get_request_payload`
-  (`preserved_thinking.py`), its mixin before `ChatAnthropic`, so its fingerprint
-  covers the payload as sent.
+  (`preserved_thinking.py`), its mixin before `GuardedChatAnthropic`, so its
+  fingerprint covers the payload as sent.
 - **Claude prompt caching copies before it marks.** The request payload shares
   blocks and tool dicts with the caller, and a `cache_control` marker written in
   place is checkpointed with the thread. Strip stored markers on every request,
@@ -107,9 +114,12 @@ transport, so they check the payload that DeerFlow sends.
 
 ## Fork: pricing, fallback, subscriptions
 
-- **`price`, `discount`, `pricing`, `fallback`, `context_window` and
-  `size_bytes` stay in `create_chat_model`'s exclude set.** `ModelConfig` allows
-  extra keys, so an unexcluded one reaches the provider request.
+- **`price`, `discount`, `pricing`, `fallback`, `context_window`, `size_bytes`
+  and `kv_bytes_per_token` stay in `create_chat_model`'s exclude set.**
+  `ModelConfig` allows extra keys, so an unexcluded one reaches the provider
+  request.
+- **A model has one fallback chain**: `fallback:` and the global chain inside the
+  model (`fallback.py`), or `fallbacks:` in the error middleware (`fallbacks.py`).
 - The pricing, discount-expiry, model-id and subscription rules and their tests
   are in [FORK_NOTES.md](FORK_NOTES.md); rationale in FORK.md §7, §14, §17 and
   §41. Most of them fail silently.

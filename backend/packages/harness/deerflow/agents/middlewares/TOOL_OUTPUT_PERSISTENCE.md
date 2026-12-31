@@ -10,22 +10,29 @@ For host storage and non-mounted sandboxes, filename hashing stays inside the
 write failure boundary. Invalid UTF-8 text or call IDs return `None` before
 file publication, allowing the tool wrappers to use the configured inline fallback.
 
-`_externalize` creates a unique sibling `.tool-output-*.tmp` with exclusive
-creation (`open(..., "x")`) requesting mode `0o666`. Effective permissions follow
-the process umask and any filesystem default ACL; without a default ACL the mode
-is `0o666 & ~umask`. The writer never reads or changes the process-wide umask.
-This matters when a mounted sandbox reads the output under a different UID.
-It also passes `newline=""`, so
-the file holds exactly the bytes of the stamped blob ref on every platform;
-Windows text mode would write CRLF, and restore discards a file whose size or
-digest does not match.
+`_externalize` and blob recovery create a unique sibling `.tool-output-*.tmp`
+with exclusive creation and mode `0o600`. On POSIX, only the owner gets read
+and write permission, even with a permissive umask. The process umask can
+restrict this further. Both the directory descriptor and path fallback use
+the same opener. Windows access is governed by the filesystem ACL.
 
-Blob recovery uses the same exclusive sibling creation in binary mode, subject
-to the recovering Gateway's umask and filesystem default ACL. It flushes, fsyncs and
-closes the complete file before replacement. A missing or mismatched local
-copy therefore does not become fixed-mode `0600` solely because it was restored;
-the same ordinary creation policy applies. Digest-matching local files are reused
-without changing their permissions.
+Fork: a mounted container sandbox reads these files under its own user id (the
+AIO image's uid 1000, while the Docker stack's Gateway writes as root), so an
+owner-only file would be one the agent is told to `read_file` and cannot open.
+`_let_sandbox_read` therefore adds the group and other read bits to the staging
+descriptor before publication and before a blob restore replaces the file. It
+uses the provider's own flags, the rule uploads follow
+(`uses_thread_data_mounts` and `needs_upload_permission_adjustment`), or the
+bound `aio` provider when none was constructed yet. The local provider, remote
+sandboxes and callers without a sandbox keep `0o600`. The change is bound to the
+descriptor the writer created, so it never follows a link the sandbox planted.
+Pinned by `test_a_mounted_sandbox_can_read_saved_and_restored_output`.
+
+Initial publication uses `newline=""` so the file holds exactly the bytes of
+the stamped blob ref on every platform. Windows text mode would write CRLF,
+and restore discards a file whose size or digest does not match. Blob recovery
+writes in binary mode, flushes, fsyncs and closes the file before replacement.
+Digest-matching local files are reused without changing their permissions.
 
 The writer closes its file before atomically replacing the deterministic final
 path. Concurrent publishers of identical output can safely reuse that path;
@@ -41,7 +48,42 @@ path: a concurrent publisher may already have replaced it and durably
 checkpointed that content. Remove published files only as part of inactive
 thread-data maintenance.
 
+## Sandbox-owned storage directory
+
+A mounted sandbox can replace `outputs` or `outputs/<storage_subdir>` with a
+symlink to any path on the Gateway host. On POSIX, `_StorageDir` opens both
+directory levels with `O_NOFOLLOW` and names every file relative to that
+descriptor, so a link planted after the check cannot redirect the operation.
+The handle is search-only (`O_PATH` on Linux, `O_SEARCH` on macOS), so an
+outputs directory with write and search permission but no read permission
+(mode `0300`) still works, as it does for path-based writes.
+
+- Publication: a refused link makes `_externalize` return `None` (inline
+  fallback).
+- Recovery: the restore path stays anchored at the thread's own outputs path
+  and is never resolved through links. One handle covers inspection, the
+  restored write and mismatch cleanup, so a link swapped in while the blob is
+  read redirects none of them. A refused directory skips recovery. A link at
+  the output file itself is never read; the restored file replaces the link.
+  The output name is learnable, so the file is opened with `O_NONBLOCK` and
+  read only if it is a regular file. A named pipe planted there does not
+  block recovery; it is replaced like a file with the wrong bytes.
+
+Windows has no `dir_fd` support. It refuses links and junctions by path at each
+level before creating or using anything below it, which leaves a check-to-use
+window there.
+
 ## Structured tool results
+
+Standard `type=text` and `type=input_text` blocks (and legacy untyped
+`{"text": ...}` dicts) are budgeted into the replacement text. Provider text
+blocks (`type=text-plain` documents and `type=output_text`) also count toward
+the total budget: short ones stay intact alongside budgeted ordinary text only
+when the remaining text still crosses the same thresholds and the combined
+output stays within budget, and otherwise all provider text blocks join the
+budget together (the first carrier holds the budgeted text with its block type
+and metadata, and later carriers with metadata stay in place with empty text).
+Media, reasoning and unknown blocks retain their payload and any `text` field.
 
 `type=json` payloads count toward the configured text budget, including results
 that also carry media or other non-text blocks. Externalization saves the full
@@ -49,15 +91,23 @@ text/JSON rendering and replaces that portion with a synopsis; other blocks stay
 in the result for providers that support them. Historical results use the same
 configured fallback. Disabled budgets, raised limits and tool exemptions apply
 before provider normalization. Pure text/media results without JSON retain their
-existing pass-through behavior.
+existing pass-through behavior. On the model-facing copy, non-Anthropic
+adapters receive an inline `text-plain` document as a text block (non-inline
+`text-plain` blocks downgrade to a resource placeholder), and any `text` key on
+an image block is stripped before the image URL checks with a non-empty string
+caption split into a following text block; stored results and providers that
+accept the native forms keep the original blocks.
 
 ## Bash exit marker
 
-The subagent executor reads a bash result's exit status only from its end
-(`Exit Code: N`, or a whole-output `Command exited with code N`); with no marker
-it falls back to `deerflow_tool_meta`, which reports `success` for a nonzero
-exit. A model-visible rewrite of a `bash`/`bash_tool` result must therefore keep
-the original trailing marker last: the preview re-appends it after the `Access:`
+The subagent executor prefers an integer `deerflow_tool_meta.exit_code` stamped
+by the tool producer (`source: tool_return`), so command output that prints an
+exit marker cannot override the provider's execution result. Older checkpoints
+and plain-string providers retain the fallback: a trailing `Exit Code: N` or a
+whole-output `Command exited with code N`, then metadata/native status when no
+marker exists. A model-visible rewrite of a `bash`/`bash_tool` result keeps the
+original trailing marker last for this compatibility path: the preview
+re-appends it after the `Access:`
 footer, and the storage-unavailable fallback reserves it from `max_chars` like
 sandbox truncation. The local marker regex mirrors
 `sandbox.tools._BASH_EXIT_MARKER_TAIL_RE` and a test pins them together. The

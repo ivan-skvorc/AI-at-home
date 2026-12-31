@@ -809,7 +809,7 @@ def launcher_checkout(tmp_path: Path) -> Path:
     """A checkout whose sandbox_cad_image.sh only records how it was called."""
     root = tmp_path / "launcher"
     (root / "scripts").mkdir(parents=True)
-    for name in ("sandbox-preflight.sh", "setup-sandbox.sh", "docker.sh", "tailscale_lib.sh", "docker_launch_lib.sh", "sandbox-mode.sh"):
+    for name in ("sandbox-preflight.sh", "setup-sandbox.sh", "docker.sh", "tailscale_lib.sh", "docker_launch_lib.sh", "compose-dotenv.sh", "sandbox-mode.sh", "sandbox-image.sh"):
         shutil.copy2(REPO_ROOT / "scripts" / name, root / "scripts" / name)
     fake = root / "scripts" / "sandbox_cad_image.sh"
     fake.write_text(
@@ -875,7 +875,7 @@ def test_setup_sandbox_builds_the_cad_tag_instead_of_pulling_it(launcher_checkou
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert _cad_calls(tmp_path) == ([f"ensure --config {config}"] if builds else [])
-    assert docker.calls("pull") == ([] if builds else [f"pull {STOCK}"])
+    assert docker.calls("pull") == ([] if builds else [f"pull -- {STOCK}"])
 
 
 @pytest.mark.parametrize(("image", "builds"), [(CAD, True), (STOCK, False)])

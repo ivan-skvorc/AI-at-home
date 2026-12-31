@@ -641,7 +641,7 @@ SKILL = "/mnt/skills/public/cad-modeling/SKILL.md"
 
 
 def durable_context(*versions):
-    """The host's durable-context message (DurableContextMiddleware): rebuilt for every request, at the head."""
+    """The host's durable-context message (DurableContextMiddleware), as the request that first carries it has it."""
     handles = "".join(f"\n- artifact: /mnt/user-data/outputs/design/v{n}" for n in versions)
     return HumanMessage(content=f"<durable_context_data>\nActive skills: cad-modeling{handles}\n</durable_context_data>", additional_kwargs={"hide_from_ui": True, "durable_context_data": True})
 
@@ -684,6 +684,29 @@ async def test_the_hosts_durable_context_does_not_end_the_conversation(designs, 
         last_user = max(i for i, m in enumerate(messages) if m["role"] == "user")
         trained = [i for i, m in enumerate(messages) if m["role"] == "assistant" and "weight" not in m]
         assert trained and all(i > last_user for i in trained)
+
+
+async def test_a_stored_durable_context_message_is_the_one_first_sent(designs, runs, logged):
+    """The host appends its message after the turn that read a skill, then stores it for the later requests.
+
+    The first request carries it without an id; the stored copy has one, and
+    the host's own bookkeeping. The provider receives the same text, so the
+    request after the render only grew and joins the segment.
+    """
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    context = run_context(design)
+    read = AIMessage(content="", id="ai-1", tool_calls=[{"id": "call-1", "name": "read_file", "args": {"path": SKILL}}])
+    skill = ToolMessage(content="# CAD modeling\n...", tool_call_id="call-1", name="read_file", id="t-1")
+    render = bash_call("call-2", "cadkit render", message_id="ai-2", reasoning="R2")
+    v1 = ToolMessage(content="v1: 1/1 bodies rendered in 0.1 s -> /mnt/user-data/outputs/design/v1", tool_call_id="call-2", name="bash", id="t-2")
+    sent = durable_context()
+    stored = sent.model_copy(update={"id": "d-1", "additional_kwargs": {**sent.additional_kwargs, "durable_context_wire_digest": "a" * 64}})
+    await wrapper.awrap_model_call(model_request([PROMPT], context), answer(read))
+    await wrapper.awrap_model_call(model_request([PROMPT, read, skill, sent], context), answer(render))
+    await wrapper.awrap_model_call(model_request([PROMPT, read, skill, stored, render, v1], context), answer(AIMessage(content="v1 is done.", id="ai-3")))
+    segments = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, action_context("alice", runs)))["record"]["segments"]
+    assert [(s["calls"], s["continues"], s["durable_context"]) for s in segments] == [([1], False, []), ([2, 3], True, [3])]
 
 
 def summarized_context(summary, *versions):

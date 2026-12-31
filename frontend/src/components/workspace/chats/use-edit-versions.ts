@@ -5,6 +5,10 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 
 import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
+import {
+  WORKER_REFERENCES_KWARG,
+  type WorkerReferencePayload,
+} from "@/core/coordination/references";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   readEditVersionGroups,
@@ -18,6 +22,7 @@ import {
   useCreateEditVersion,
   useSetActiveEditVersion,
   useThreadMetadata,
+  type SendMessageOptions,
 } from "@/core/threads/hooks";
 import {
   getSessionPendingEditSendStorage,
@@ -33,6 +38,8 @@ export type EditMessageInput = {
   replacementText: string;
   /** Prompt edit (replay a new question) or answer edit (rewrite the reply). */
   kind?: EditVersionKind;
+  /** The background workers an edited prompt still mentions. */
+  workerReferences?: WorkerReferencePayload[];
 };
 
 /**
@@ -111,6 +118,7 @@ export function useEditVersions({
       baseMessageIds,
       replacementText,
       kind = "prompt",
+      workerReferences,
     }: EditMessageInput) => {
       if (!isReady) {
         return false;
@@ -127,6 +135,7 @@ export function useEditVersions({
           agentName,
           text: replacementText,
           kind,
+          workerReferences,
         });
         routeTo(created.threadId);
         return true;
@@ -189,7 +198,12 @@ export function usePendingEditSend({
 }: {
   threadId: string;
   enabled: boolean;
-  sendMessage: (threadId: string, message: PromptInputMessage) => unknown;
+  sendMessage: (
+    threadId: string,
+    message: PromptInputMessage,
+    extraContext?: Record<string, unknown>,
+    options?: SendMessageOptions,
+  ) => unknown;
 }) {
   const sentForThreadIdRef = useRef<string | null>(null);
   const sendMessageRef = useRef(sendMessage);
@@ -207,6 +221,17 @@ export function usePendingEditSend({
       return;
     }
     sentForThreadIdRef.current = threadId;
-    sendMessageRef.current(threadId, { text: pending.text, files: [] });
+    sendMessageRef.current(
+      threadId,
+      { text: pending.text, files: [] },
+      undefined,
+      pending.workerReferences
+        ? {
+            additionalKwargs: {
+              [WORKER_REFERENCES_KWARG]: pending.workerReferences,
+            },
+          }
+        : undefined,
+    );
   }, [enabled, threadId]);
 }

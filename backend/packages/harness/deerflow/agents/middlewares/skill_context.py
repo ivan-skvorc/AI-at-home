@@ -32,6 +32,9 @@ SKILL_CONTEXT_DENIED_KEY = "skill_context_denied"
 # records it on the entry of the skill whose folder holds it (roadmap item 79,
 # A5), so the reminder can name the pages read once compaction removes them.
 SKILL_PAGE_READ_KEY = "skill_page_read"
+# Opens the pages list after an entry's path in the rendered reminder. The
+# visibility filter cuts it off again to find the path it decides on.
+SKILL_PAGES_SUFFIX_OPEN = " (pages read: "
 logger = logging.getLogger(__name__)
 
 
@@ -344,6 +347,32 @@ def skill_pages_out_of_view(entries: list, messages: list[Any]) -> list:
     return projected
 
 
+def render_skill_context_entry(entry: SkillEntry, *, single_line: bool = True) -> str:
+    """Render one active-skill reference using the reminder's entry format."""
+    name = _escape_context_text(entry["name"])
+    path = _escape_context_text(entry["path"])
+    raw_description = entry.get("description") or ""
+    if isinstance(raw_description, str):
+        raw_description = " ".join(raw_description.split())[:_SKILL_DESCRIPTION_MAX_CHARS]
+    description = _escape_context_text(raw_description)
+    suffix = f": {description}" if description else ""
+    # Fork: the reference pages read, listed after the path (FORK.md §62).
+    pages = [_escape_context_text(item["page"]) for item in _normalize_skill_pages(entry.get("pages"))]
+    pages_suffix = f"{SKILL_PAGES_SUFFIX_OPEN}{', '.join(pages)})" if pages else ""
+    rendered = f"- {name}{suffix} -> {path}{pages_suffix}"
+    return rendered.replace("\r", "&#13;").replace("\n", "&#10;") if single_line else rendered
+
+
+def rendered_skill_path(rendered_path: str) -> str:
+    """The still-escaped ``SKILL.md`` path of what follows ``->`` in a rendered entry.
+
+    Every captured path ends in ``SKILL.md``, so a trailing pages list is never
+    part of it.
+    """
+    path, separator, _pages = rendered_path.partition(SKILL_PAGES_SUFFIX_OPEN)
+    return path if separator and rendered_path.endswith(")") else rendered_path
+
+
 def render_skill_context(entries: list[SkillEntry]) -> str:
     """Render active-skill references as a compact reminder, not the body.
 
@@ -353,16 +382,12 @@ def render_skill_context(entries: list[SkillEntry]) -> str:
     if not entries:
         return ""
 
-    lines = ["## Active skills (loaded earlier - re-read the file before applying its instructions)"]
-    for entry in entries:
-        name = _escape_context_text(entry["name"])
-        path = _escape_context_text(entry["path"])
-        raw_description = entry.get("description") or ""
-        if isinstance(raw_description, str):
-            raw_description = " ".join(raw_description.split())[:_SKILL_DESCRIPTION_MAX_CHARS]
-        description = _escape_context_text(raw_description)
-        suffix = f": {description}" if description else ""
-        pages = [_escape_context_text(item["page"]) for item in _normalize_skill_pages(entry.get("pages"))]
-        pages_suffix = f" (pages read: {', '.join(pages)})" if pages else ""
-        lines.append(f"- {name}{suffix} -> {path}{pages_suffix}")
-    return "\n".join(lines)
+    return "\n".join(
+        [
+            "## Active skills (loaded earlier - re-read the file before applying its instructions)",
+            # Older blocks started the first bullet immediately after the heading
+            # and could span lines. This blank marks the single-line format.
+            "",
+            *(render_skill_context_entry(entry) for entry in entries),
+        ]
+    )

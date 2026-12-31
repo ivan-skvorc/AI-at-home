@@ -7,8 +7,11 @@ no network, no browser.
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
+import deerflow.community.jina_ai.tools as jina_tools
 import deerflow.community.web_fetch.tools as dispatcher
 
 
@@ -177,3 +180,40 @@ class TestGithubHint:
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+class TestJinaAddressCheck:
+    """The dispatcher reaches Jina without its tool wrapper, so the check must sit below both."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("backends", [{"backend": "jina"}, {"backend": "camoufox", "fallback": "jina"}])
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://localhost:8001/api/models",
+            "http://192.168.1.10/admin",
+            "https://user:synthetic-secret@example.com/report",
+        ],
+    )
+    async def test_private_and_credential_urls_never_reach_the_reader(self, set_config, monkeypatch, caplog, backends, url):
+        monkeypatch.delenv("DEER_FLOW_WEB_FETCH_BACKEND", raising=False)
+        set_config(backends)
+
+        async def crawl(self, target, **kwargs):
+            pytest.fail(f"Jina was asked for {target}")
+
+        async def unavailable(target):
+            return "Error: camoufox is not installed"
+
+        real_load = dispatcher._load_backend
+        monkeypatch.setattr(dispatcher, "_load_backend", lambda name: unavailable if name == "camoufox" else real_load(name))
+        monkeypatch.setattr(jina_tools.JinaClient, "crawl", crawl)
+
+        with caplog.at_level(logging.DEBUG):
+            result = await _run(url)
+
+        assert result.startswith("Error:")
+        assert "Hosted readers require" in result
+        assert "synthetic-secret" not in result
+        assert "synthetic-secret" not in caplog.text

@@ -31,7 +31,7 @@ fork the lookup is `config_upgrade.py --print-config-path` via
 it applies the same order by hand. An optional first argument names the project
 root; `docker.sh start` passes its `PROJECT_ROOT`, so a launcher run against
 another root never seeds or upgrades this checkout's config
-(`test_compose_credentials_key.py`).
+(`test_compose_contracts.py`).
 `backend/tests/test_config_version.py::test_config_upgrade_*` and
 `test_config_upgrade_script.py::TestResolveConfigPath` pin this.
 `serve.sh`, `deploy.sh` and `docker.sh` all run it before starting the
@@ -43,8 +43,9 @@ touches one that matches it (`TestBundledPluginDelivery`).
 ## PyYAML-only scripts
 
 Scripts that need only PyYAML (`config_upgrade.py`, `sandbox_toggle.py`) run
-through `scripts/backend-python.sh`, never a bare `uv run`: it uses `uv run`
-in `backend/` only when both uv and `backend/.venv` exist, else a host
+through `scripts/backend-python.sh`, never a bare `uv run`: it uses
+`uv run --no-sync` in `backend/` only when both uv and a working
+`backend/.venv` exist, else a host
 `python3`/`python` that can import yaml, else it exits naming the fix (a
 Docker-only host has no uv, and `uv run` without a venv installs the whole
 backend). `make doctor` stays on uv — it imports `deerflow`.

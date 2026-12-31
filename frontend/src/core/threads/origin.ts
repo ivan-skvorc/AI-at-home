@@ -29,6 +29,7 @@ export const THREAD_ORIGIN_KINDS = [
   "mcp_notification",
   "schedule",
   "subagent_batch",
+  "coordination_wakeup",
 ] as const;
 
 export type ThreadOriginKind = (typeof THREAD_ORIGIN_KINDS)[number];
@@ -39,7 +40,8 @@ export type ThreadOrigin =
   | { kind: "github"; provider: "github" }
   | { kind: "extension"; namespace: string | null }
   | { kind: "mcp_notification" }
-  | { kind: "subagent_batch" };
+  | { kind: "subagent_batch" }
+  | { kind: "coordination_wakeup" };
 
 export function isThreadOriginKind(value: unknown): value is ThreadOriginKind {
   return (
@@ -65,6 +67,7 @@ function originFromMetadata(value: unknown): ThreadOrigin | null {
   switch (kind) {
     case "schedule":
     case "mcp_notification":
+    case "coordination_wakeup":
     case "subagent_batch":
       return { kind };
     case "github":
@@ -133,6 +136,7 @@ export function labelOfThreadOrigin(
     case "im_channel":
       return labels.fromProvider(labelOfChannelProvider(origin.provider, t));
     case "mcp_notification":
+    case "coordination_wakeup":
     case "subagent_batch":
       return null;
   }

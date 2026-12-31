@@ -59,7 +59,8 @@ export interface Model {
    * Total context window in tokens (fork feature), when the deployment
    * configured one. For an Ollama model this is the `num_ctx` the sync sized
    * for the local GPU, which is the window the model actually runs with — not
-   * its native maximum. Null when unknown.
+   * its native maximum. Null when unknown; optional so an older Gateway still
+   * loads.
    */
   context_window?: number | null;
   /**

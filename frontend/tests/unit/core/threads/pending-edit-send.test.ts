@@ -31,6 +31,28 @@ test("the edited message survives the navigation to its version thread", () => {
   });
 });
 
+test("the background workers an edit still mentions come back with its text", () => {
+  const storage = memoryStorage();
+  const workerReferences = [
+    {
+      task_id: "task-1",
+      title: "Market scan",
+      mention_spans: [{ start: 0, end: 12 }],
+    },
+  ];
+  const pending = { text: "@Market scan, go on", workerReferences };
+
+  writePendingEditSend(storage, "thread-1", pending);
+  expect(takePendingEditSend(storage, "thread-1")).toEqual(pending);
+
+  // Nothing mentioned, nothing stored: the replay is a plain message.
+  writePendingEditSend(storage, "thread-1", {
+    text: "alone",
+    workerReferences: [],
+  });
+  expect(takePendingEditSend(storage, "thread-1")).toEqual({ text: "alone" });
+});
+
 test("reading consumes the entry so an edit can never be replayed twice", () => {
   const storage = memoryStorage();
   writePendingEditSend(storage, "thread-1", { text: "edited prompt" });

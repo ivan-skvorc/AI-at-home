@@ -9,12 +9,11 @@ converts it to a file format. Its parts:
 - ``segments``: the run as training examples. A segment is a stretch of calls
   whose requests only grew by answers and tool results: same system text, same
   tools, each call's messages starting with the previous call's, and no user
-  message added. Compaction, a new date reminder, a system text that grew (the
-  host adds its tool-result note once a request holds a tool result), the
-  host's durable-context message changing (it lists the skills the model read
-  and the files named by tool output no longer in the request, so it appears
-  after the skill read and changes at compaction, not at a render, whose
-  result shows its own folder), a message the host adds for one request (a
+  message added. Compaction, a new date reminder, a system text that grew, a
+  durable-context message of the host's (it lists the skills the model read
+  and the files named by tool output no longer in the request, so one follows
+  the skill read and one follows a compaction, not a render, whose result
+  shows its own folder), a message the host adds for one request (a
   loop or budget warning, and on a window of 64K or less the images a
   view_image call loaded) or one it drops (on a larger window a look's images,
   which stay after it until a newer look's cap evicts them) start the next
@@ -31,8 +30,8 @@ converts it to a file format. Its parts:
   arguments, so its tool result still has its call, and carries ``"weight": 0``.
   A segment lists ``tools`` only when they differ from the record's.
   ``durable_context`` lists the positions in ``messages`` of the host's
-  durable-context message (``additional_kwargs.durable_context_data``), a user
-  message the host builds anew for every request. ``context_from`` is the
+  durable-context messages (``additional_kwargs.durable_context_data``), user
+  messages the host builds from the run's state. ``context_from`` is the
   first message after the previous segment's last answer (its tool results,
   and what the host added, come from there), or None. ``continues`` says the
   segment goes on with the previous one's conversation: the same tools, a
@@ -67,7 +66,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
-from .constants import IMAGE_REF
+from .constants import DURABLE_CONTEXT, IMAGE_REF
 from .notes import DETAIL_NOTE
 from .traces import stamp
 
@@ -200,13 +199,8 @@ def role_of(dump: Any) -> str | None:
     return _ROLES.get(dump.get("role") if kind == "chat" else kind)
 
 
-#: The host's durable-context message (DurableContextMiddleware): a hidden user message
-#: built anew for every request, at its head, from the run's state.
-DURABLE_CONTEXT = "durable_context_data"
-
-
 def durable(dump: Any) -> bool:
-    """Whether a stored message is the host's durable-context message, which is context, not conversation."""
+    """Whether a stored message is one of the host's durable-context messages, which are context, not conversation."""
     extra = dump.get("additional_kwargs") if isinstance(dump, Mapping) else None
     return isinstance(extra, Mapping) and extra.get(DURABLE_CONTEXT) is True
 
@@ -318,10 +312,11 @@ def grew(before: str, after: str) -> bool:
     """Whether ``after`` is ``before`` with passages added.
 
     One passage added anywhere, or whole paragraphs added between ``before``'s
-    paragraphs. The host adds its tool-result note once a request holds a
-    tool result, before the date reminder that closes the system text, and the
-    durable-context authority contract at its end at the same call, once the
-    model has read a skill.
+    paragraphs. The host now sends its tool-result note and the durable-context
+    authority contract from a design run's first call. In logs from before that,
+    the note came once a request held a tool result, before the date reminder
+    that closes the system text, and the contract at its end at the same call,
+    once the model had read a skill.
     """
     if len(after) < len(before):
         return False
@@ -342,9 +337,9 @@ def _link(first: Mapping[str, Any], previous: Mapping[str, Any], bodies: Mapping
     view_image call loaded, a warning); an answer or a tool result among them
     is history a compaction summarized away, as when the kept tail starts at
     that very answer behind the rescued prompt. The host's durable-context
-    message is left out on both sides: it is rebuilt for every request,
-    appears once a skill is read and changes when a file tool output named
-    leaves the request (and holds the compaction's summary).
+    messages are left out on both sides: one is added once a skill is read or
+    a file tool output named leaves the request, and a compaction replaces
+    them (one holds its summary).
     """
     answer = bodies[previous["response_sha"]]
     answer_id = answer.get("id") if isinstance(answer, Mapping) else None

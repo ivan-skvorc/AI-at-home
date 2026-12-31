@@ -27,6 +27,7 @@ import {
   type TokenUsagePreferences,
   type TokenUsageViewPreset,
 } from "@/core/messages/usage-model";
+import { useActiveThreadTokenUsage } from "@/core/threads/hooks";
 import {
   formatCost,
   type ContextUsage,
@@ -72,6 +73,7 @@ export function auxCategoryLabel(
 
 interface TokenUsageIndicatorProps {
   threadId?: string;
+  isStreamActive: boolean;
   messages: Message[];
   pendingMessages?: Message[];
   backendUsage?: TokenUsage | null;
@@ -85,6 +87,7 @@ interface TokenUsageIndicatorProps {
 
 export function TokenUsageIndicator({
   threadId,
+  isStreamActive,
   messages,
   pendingMessages,
   backendUsage,
@@ -96,15 +99,20 @@ export function TokenUsageIndicator({
   className,
 }: TokenUsageIndicatorProps) {
   const { t } = useI18n();
+  const activeUsage = useActiveThreadTokenUsage(
+    enabled && preferences.headerTotal ? threadId : undefined,
+    isStreamActive,
+  );
 
   const usage = useMemo(
     () =>
       selectHeaderTokenUsage({
+        activeUsage,
         backendUsage: threadId ? backendUsage : null,
         messages,
         pendingMessages,
       }),
-    [backendUsage, messages, pendingMessages, threadId],
+    [activeUsage, backendUsage, messages, pendingMessages, threadId],
   );
   const preset = getTokenUsageViewPreset(preferences);
   // Cost only reflects persisted runs (the backend does not price in-flight
@@ -296,6 +304,38 @@ export function TokenUsageIndicator({
                   <span className="font-mono">
                     {formatCost(
                       cost.supersededPromoCost ?? cost.supersededCost,
+                      cost.currency,
+                    )}
+                  </span>
+                </div>
+              )}
+              {cost.batchItemsCost != null && cost.currency && (
+                // Batch items run outside any turn: inside the total above,
+                // outside the chart below, like the replaced turns.
+                <div
+                  data-testid="token-usage-batch-items"
+                  className="mt-1 flex items-center justify-between gap-4"
+                >
+                  <span className="text-muted-foreground flex items-center gap-1">
+                    {t.tokenUsage.batchItems}
+                    <Tooltip
+                      content={
+                        <span className="block max-w-72 text-xs leading-relaxed">
+                          {t.tokenUsage.batchItemsHint(cost.batchItems)}
+                        </span>
+                      }
+                    >
+                      <CircleHelpIcon
+                        className="text-muted-foreground size-3 cursor-help"
+                        aria-label={t.tokenUsage.batchItemsHint(
+                          cost.batchItems,
+                        )}
+                      />
+                    </Tooltip>
+                  </span>
+                  <span className="font-mono">
+                    {formatCost(
+                      cost.batchItemsPromoCost ?? cost.batchItemsCost,
                       cost.currency,
                     )}
                   </span>

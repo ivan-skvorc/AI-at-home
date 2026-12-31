@@ -46,7 +46,7 @@ Implement fresh from tests. Period.
 
 ## Running Tests in DeerFlow
 
-Run every step with the `bash` tool. The code usually lives under /mnt/user-data/workspace/, and each `bash` call starts fresh in the workspace, so prefix commands with `cd <repo> &&`. Write tests with `write_file` and change code with `str_replace` (read the file with `read_file` first). If the `bash` tool is missing (host bash is disabled under the local sandbox), you cannot watch a test fail: say so instead of claiming a red or green you did not see.
+Run every step with the `bash` tool. The code usually lives under /mnt/user-data/workspace/, and each `bash` call starts fresh in the workspace, so prefix commands with `cd <repo> &&`. Write tests with `write_file` and change code with `str_replace` (read the file with `read_file` first). If there is no `bash` tool (the local sandbox has none), you cannot watch a test fail: say so instead of claiming a red or green you did not see.
 
 ## Red-Green-Refactor Cycle
 

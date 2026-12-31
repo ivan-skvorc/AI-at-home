@@ -55,9 +55,10 @@ DIRECTIVE_DIFFERENCES = {
     # Drift: Helm has no $connection_upgrade map and marks every frontend
     # request as an upgrade.
     (HELM, "/"): ({"proxy_set_header Connection $connection_upgrade"}, {"proxy_set_header Connection 'upgrade'"}),
-    # Drift: Helm keeps the 600s read timeout on the Live browser stream but
-    # not the connect and send timeouts.
+    # Drift: Helm keeps the 600s read timeout on the Live browser stream and the
+    # Computer Use stream but not the connect and send timeouts.
     (HELM, "~ ^/api/threads/[^/]+/browser/stream"): ({"proxy_connect_timeout 600s", "proxy_send_timeout 600s"}, set()),
+    (HELM, "~ ^/api/threads/[^/]+/computer/stream"): ({"proxy_connect_timeout 600s", "proxy_send_timeout 600s"}, set()),
 }
 
 _LOCATION = re.compile(r"^[ \t]*location\s+(?:(=|~\*?|\^~)\s+)?(\S+)\s*\{", re.M)

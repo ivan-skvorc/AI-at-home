@@ -17,6 +17,8 @@ from scripts.benchmark.drift_eval.corpus import PlantedFact, build_corpus, defau
 from scripts.benchmark.drift_eval.judge import grade_facts, judge_run, parse_judgement
 from scripts.benchmark.drift_eval.rubric import DRIFT_KINDS, Verdict, render_judge_prompt
 
+pytestmark = pytest.mark.benchmark
+
 
 class _Response:
     def __init__(self, content):

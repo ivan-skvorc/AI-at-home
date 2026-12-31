@@ -33,8 +33,8 @@ import type { Model } from "@/core/models/types";
 import { useThreadSettings } from "@/core/settings/hooks";
 import { THREAD_CONTEXT_KEY_PREFIX } from "@/core/settings/local";
 import {
-  getBaseSettingsSnapshot,
   getThreadContextSnapshot,
+  getThreadSettingsSnapshot,
   holdThreadContext,
   resolveThreadContext,
 } from "@/core/settings/store";
@@ -659,18 +659,19 @@ describe("the page's repairs and the chats this tab keeps mounted", () => {
     } finally {
       spy.mockRestore();
     }
-    // The page holds "no effort" in its own scope, for this tab, and stores
-    // it nowhere; the chat keeps its effort in the default.
-    const held = getThreadContextSnapshot(
-      "plugin:alice:cad-design/designs/beside.a",
-    );
-    expect(Object.hasOwn(held, "reasoning_effort")).toBe(true);
-    expect(held.reasoning_effort).toBeUndefined();
+    // Fork: what the model list resolves for one chat stays with that chat, so
+    // the page has nothing to undo and holds only its own selection, while the
+    // chat keeps the effort its model needs.
+    const scope = "plugin:alice:cad-design/designs/beside.a";
+    expect(getThreadContextSnapshot(scope)).toEqual(stored);
+    expect(
+      getThreadSettingsSnapshot(scope).context.reasoning_effort,
+    ).toBeUndefined();
     expect(JSON.parse(storedSelection("beside.a")!)).toEqual(stored);
-    const shared = getBaseSettingsSnapshot().context;
-    expect(shared.reasoning_effort).toBeDefined();
-    expect(shared.reasoning_effort).toBe(
-      effortForSelection(EFFORT as Model, shared.mode!, undefined),
+    const chat = getThreadSettingsSnapshot("chat-behind").context;
+    expect(chat.reasoning_effort).toBeDefined();
+    expect(chat.reasoning_effort).toBe(
+      effortForSelection(EFFORT as Model, chat.mode!, undefined),
     );
   });
 });

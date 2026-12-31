@@ -44,8 +44,8 @@ Set `TEST_POSTGRES_URI` to run the same cases against PostgreSQL. Test both
 
 The fork's own revision `0019_runs_pricing_snapshot` (FORK.md §17) branches off
 `0018_oauth_identity_pg_partial`, and no-op merge revisions rejoin it to
-upstream's chain. The head is the fork's `0057_folder_ledger`, on top of the
-merge `0056_merge_prefs_thread_shares`. Every merge point and the steps for the
+upstream's chain. The head is the merge `0073_merge_prefs_cron_cursor`, over the
+fork's `0057_folder_ledger`. Every merge point and the steps for the
 next one: [FORK_NOTES.md](FORK_NOTES.md).
 
 - **Join two heads with a no-op merge revision that names both parents.** A sync
@@ -79,6 +79,12 @@ next one: [FORK_NOTES.md](FORK_NOTES.md).
   document offline.
 - **Downgrade is refused once the forward policy is active.** Dispose the
   migration engine on refusal as well.
+- **Stop batch workers during the recovery metadata upgrade.** Revision
+  `0069_batch_recovery` follows the upstream head in one linear step and leaves
+  legacy policy and attempt fields nullable. A NULL policy retains retries.
+  Check active conservative batches and unknown outcomes before any downgrade
+  DDL or version update, so refusal preserves a single bootstrappable head.
+  A successful `downgrade -1` from it removes only recovery metadata.
 - **Concurrent Gateways serialize the upgrade** with a PostgreSQL advisory lock.
 
 ## Tables that Alembic must ignore

@@ -27,7 +27,7 @@ export interface SpendThreadRow {
 }
 
 export interface SpendCategoryRow {
-  /** "conversation" | "memory" | "suggestions". */
+  /** "conversation", "subagent_batches", or an auxiliary sink such as "memory". */
   category: string;
   cost: number | null;
   tokens: number;

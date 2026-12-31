@@ -290,10 +290,8 @@ def build_disabled_section(environment: list[str] | None) -> list[str]:
     lines = [
         "sandbox:",
         f"  use: {LOCAL_PROVIDER}",
-        "  # Host bash execution is disabled by default because LocalSandboxProvider is",
-        "  # not a secure isolation boundary for shell access. Enable only for fully",
-        "  # trusted, single-user local workflows.",
-        "  allow_host_bash: false",
+        "  # File tools only: the local provider runs no bash. Go back with",
+        "  # `make sandbox-enable MODE=container` for a shell.",
     ]
     if environment is not None:
         lines.extend(environment)

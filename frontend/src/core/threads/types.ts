@@ -145,7 +145,21 @@ export interface AgentThreadContext extends Record<string, unknown> {
   client?: AgentClientContext;
 }
 
+export type ThreadExecutionStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "waiting"
+  | "stopped";
+
 export interface AgentThread extends Thread<AgentThreadState> {
+  /** Missing or null when no owned run is known. */
+  execution_status?: ThreadExecutionStatus | null;
+  /** Latest owned run admission, used to distinguish newer chat turns from scheduler events. */
+  execution_created_at?: string | null;
+  /** Thread detail only: identifies the run in the rendered message feed. */
+  execution_run_id?: string | null;
   context?: AgentThreadContext;
   /**
    * Thread search only: a server-originated run of the viewer (schedule, IM,
@@ -186,14 +200,34 @@ export interface ThreadTokenUsageAuxBreakdown {
   promo_cost?: number | null;
 }
 
+export interface ThreadContextUsageBreakdown {
+  total_tokens: number;
+  percentage: number | null;
+  remaining_tokens: number | null;
+  system_prompt_tokens: number;
+  builtin_tools_tokens: number;
+  mcp_tools_tokens: number;
+  skill_body_tokens: number;
+  memory_tokens: number;
+  task_state_tokens: number;
+  other_injection_tokens: number;
+  conversation_tokens: number;
+  tool_result_tokens: number;
+  model_name: string | null;
+  context_window: number | null;
+  captured_at: string | null;
+}
+
 export interface ThreadContextUsage {
   token_count: number;
   max_context_tokens: number | null;
   percentage: number | null;
+  breakdown?: ThreadContextUsageBreakdown | null;
 }
 
 export interface ThreadTokenUsageResponse {
   thread_id: string;
+  active_usage_tracked?: boolean;
   total_tokens: number;
   total_input_tokens: number;
   total_output_tokens: number;
@@ -225,11 +259,18 @@ export interface ThreadTokenUsageResponse {
   // replaced, an answer a regeneration superseded, failed edit attempts. It
   // stays inside `total_cost` — the money was spent — but it is not a step of
   // the visible conversation, so `steps` excludes it and it is reported here.
-  // The relation the header states: sum(steps) + superseded_cost = total_cost.
+  // The relation the header states: sum(steps) + superseded_cost +
+  // batch_items_cost = total_cost.
   superseded_cost?: number | null;
   superseded_promo_cost?: number | null;
   superseded_tokens?: number;
   superseded_runs?: number;
+  // Subagent batch items run outside any run, so their spend is inside
+  // `total_cost` and outside `steps`. Both costs are null when there are none
+  // or nothing in them is priced (the promo one also when nothing is discounted).
+  total_batch_items?: number;
+  batch_items_cost?: number | null;
+  batch_items_promo_cost?: number | null;
   aux?: Record<string, ThreadTokenUsageAuxBreakdown>;
   // Real-time context window usage (upstream #3125/#3183).
   context_usage?: ThreadContextUsage | null;

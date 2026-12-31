@@ -8,7 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { useEffect, type ReactNode } from "react";
+import { StrictMode, useEffect, useLayoutEffect, type ReactNode } from "react";
 
 import { ThreadContext } from "@/components/workspace/messages/context";
 import {
@@ -18,7 +18,7 @@ import {
 import { SidecarPanel } from "@/components/workspace/sidecar/sidecar-panel";
 import { AuthProvider } from "@/core/auth/AuthProvider";
 import type { User } from "@/core/auth/types";
-import { DEFAULT_LOCALE } from "@/core/i18n";
+import { DEFAULT_LOCALE, type Locale } from "@/core/i18n";
 import { I18nProvider } from "@/core/i18n/context";
 
 // PromptInput clears the composer only when onSubmit resolves, so these tests
@@ -26,6 +26,7 @@ import { I18nProvider } from "@/core/i18n/context";
 
 const mocks = rs.hoisted(() => ({
   createSidecarThread: rs.fn(),
+  findLatestSidecarThread: rs.fn(),
   sendMessage: rs.fn(),
   toastError: rs.fn(),
   streamOptions: undefined as unknown,
@@ -59,7 +60,7 @@ rs.mock("@/core/models/hooks", () => ({
 
 rs.mock("@/core/sidecar/api", () => ({
   createSidecarThread: mocks.createSidecarThread,
-  findLatestSidecarThread: async () => null,
+  findLatestSidecarThread: mocks.findLatestSidecarThread,
 }));
 
 rs.mock("@/core/threads/hooks", () => ({
@@ -104,9 +105,13 @@ function Setup({ threadId }: { threadId: string | null }) {
   return null;
 }
 
-function renderPanel(threadId: string | null): ReactNode {
+function renderPanel(
+  threadId: string | null,
+  locale: Locale = DEFAULT_LOCALE,
+  parentThreadId = "parent-1",
+): ReactNode {
   return (
-    <I18nProvider initialLocale={DEFAULT_LOCALE}>
+    <I18nProvider initialLocale={locale}>
       <QueryClientProvider
         client={
           new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -117,9 +122,9 @@ function renderPanel(threadId: string | null): ReactNode {
             value={{ thread: { messages: [] } as never, isMock: false }}
           >
             <SidecarProvider
-              parentThreadId="parent-1"
+              parentThreadId={parentThreadId}
               isMock={false}
-              context={{ thread_id: "parent-1" } as never}
+              context={{ thread_id: parentThreadId } as never}
             >
               <Setup threadId={threadId} />
               <SidecarPanel />
@@ -149,6 +154,8 @@ async function settle() {
 
 beforeEach(() => {
   mocks.createSidecarThread.mockReset();
+  mocks.findLatestSidecarThread.mockReset();
+  mocks.findLatestSidecarThread.mockResolvedValue(null);
   mocks.sendMessage.mockReset();
   mocks.toastError.mockReset();
   mocks.streamOptions = undefined;
@@ -159,6 +166,28 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  document.cookie = "locale=; max-age=0; path=/";
+});
+
+it("gives the sidecar send button its Chinese accessible name", async () => {
+  document.cookie = "locale=zh-CN; path=/";
+  render(renderPanel("sidecar-1", "zh-CN"));
+
+  const button = await screen.findByRole<HTMLButtonElement>("button", {
+    name: "发送",
+  });
+  expect(button.type).toBe("submit");
+});
+
+it("keeps the side chat's runs out of the thread lists", async () => {
+  render(renderPanel("sidecar-1"));
+
+  await waitFor(() =>
+    expect(mocks.streamOptions).toMatchObject({
+      threadId: "sidecar-1",
+      hiddenFromThreadLists: true,
+    }),
+  );
 });
 
 describe("SidecarPanel keeps the draft when a send fails", () => {
@@ -256,4 +285,73 @@ describe("SidecarPanel keeps the draft when a send fails", () => {
     await waitFor(() => expect(composer.value).toBe(""));
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
+});
+
+describe("Leaving the parent chat during the side chat lookup", () => {
+  it("aborts the lookup", () => {
+    mocks.findLatestSidecarThread.mockReturnValue(new Promise(() => undefined));
+    const aborted = () =>
+      mocks.findLatestSidecarThread.mock.calls.map(
+        ([lookup]) => lookup.signal?.aborted,
+      );
+    const abortedInCommit: unknown[] = [];
+    function NextChat() {
+      useLayoutEffect(() => {
+        abortedInCommit.push(aborted());
+      }, []);
+      return null;
+    }
+    const provider = (parentThreadId: string, children: ReactNode) => (
+      <StrictMode>
+        <SidecarProvider
+          parentThreadId={parentThreadId}
+          context={{ thread_id: parentThreadId } as never}
+        >
+          {children}
+        </SidecarProvider>
+      </StrictMode>
+    );
+
+    // Strict Mode mounts twice, and the second mount looks up again.
+    const { rerender, unmount } = render(provider("parent-1", null));
+    expect(aborted()).toEqual([true, false]);
+    rerender(provider("parent-2", <NextChat />));
+    expect(abortedInCommit[0]).toEqual([true, true]);
+    expect(aborted()).toEqual([true, true, false]);
+    unmount();
+    expect(aborted()).toEqual([true, true, true]);
+  });
+
+  it.each([
+    ["the page closes", "fails"],
+    ["the page closes", "finds nothing"],
+    ["another chat opens", "fails"],
+    ["another chat opens", "finds nothing"],
+  ])(
+    "creates no side chat when %s and the lookup %s",
+    async (leaving, outcome) => {
+      let settleLookup!: () => void;
+      mocks.findLatestSidecarThread.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            settleLookup = () =>
+              outcome === "fails"
+                ? reject(new Error("AbortError"))
+                : resolve(null);
+          }),
+      );
+      const { rerender, unmount } = render(renderPanel(null));
+      const composer = await submitDraft("my question");
+
+      if (leaving === "the page closes") unmount();
+      else rerender(renderPanel(null, DEFAULT_LOCALE, "parent-2"));
+      settleLookup();
+      await settle();
+
+      expect(mocks.createSidecarThread).not.toHaveBeenCalled();
+      expect(mocks.sendMessage).not.toHaveBeenCalled();
+      expect(mocks.toastError).not.toHaveBeenCalled();
+      expect(composer.value).toBe("my question");
+    },
+  );
 });

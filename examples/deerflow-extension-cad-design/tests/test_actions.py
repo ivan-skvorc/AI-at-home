@@ -221,7 +221,7 @@ async def test_the_run_context_keeps_only_what_the_chat_sends(designs, runs):
 
 
 async def test_a_design_run_names_the_design_folder_as_shown_by_the_page(designs, runs):
-    """The host fails a run that wrote outputs and presented none (``present_files``).
+    """The host fails a goal run that wrote outputs and presented none (``present_files``).
 
     The page lists every version under the design folder itself, so each
     prompt's run names that folder (API 0.2.17) and a render the model did not

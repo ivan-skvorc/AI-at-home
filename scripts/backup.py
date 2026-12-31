@@ -37,6 +37,13 @@ sidecars are left out — the snapshot already holds every committed page — an
 ``restore`` deletes any stale ones beside a restored snapshot, which SQLite
 would otherwise replay onto it.
 
+## No partial backup
+
+``create`` stops and names the paths when it cannot read an included folder or
+file, because an update is undone from this archive alone. The
+archive is written under a ``.part`` name and renamed when it is complete, so a
+``.tar.gz`` in the output folder is always whole.
+
 ## Restore against a running stack
 
 Refused. Writing underneath a live Gateway means half-restored SQLite next to a
@@ -55,6 +62,7 @@ import re
 import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
@@ -74,6 +82,9 @@ RUNNING_PORTS: tuple[tuple[str, str, int], ...] = (
     ("nginx", "127.0.0.1", 2026),
 )
 
+# The DeerFlow home trees, relative to the project root.
+DATA_FOLDERS: tuple[str, ...] = ("backend/.deer-flow", ".deer-flow")
+
 # Paths relative to the project root, included as a unit. `.env` is listed here
 # but filtered out by SECRET_PATTERNS below unless --include-secrets: it must be
 # a candidate for the opt-in to be able to carry it at all.
@@ -81,8 +92,7 @@ INCLUDED_PATHS: tuple[str, ...] = (
     "config.yaml",
     "extensions_config.json",
     ".env",
-    "backend/.deer-flow",
-    ".deer-flow",
+    *DATA_FOLDERS,
     "skills/custom",
 )
 
@@ -94,7 +104,7 @@ SECRET_PATTERNS: tuple[str, ...] = (
 
 # Never worth carrying: rebuildable caches and transient scratch.
 ALWAYS_EXCLUDED: tuple[str, ...] = (
-    r"(^|/)skills_view(/|$)",
+    r"(^|/)(skills_view|subagent_skills_views)(/|$)",
     r"(^|/)\.retrieval(/|$)",
     r"(^|/)__pycache__(/|$)",
     r"(^|/)browser-frames(/|$)",
@@ -106,6 +116,19 @@ ALWAYS_EXCLUDED: tuple[str, ...] = (
 # (.db, .sqlite3, checkpoints.db ...).
 SQLITE_HEADER = b"SQLite format 3\x00"
 SQLITE_SIDECAR_SUFFIXES: tuple[str, ...] = ("-wal", "-shm", "-journal")
+
+# The Gateway renames thread folders whose ID holds a capital letter once per
+# data folder, and a marker file stops it from doing so again (deerflow/
+# persistence/thread_meta/directory_upgrade.py). Each entry: the marker, the
+# folders that hold the thread folders, and the part of a thread folder it moves.
+THREAD_FOLDER_UPGRADES: tuple[tuple[str, str, str], ...] = (
+    (".user-thread-directories-v1", "users/*/threads", ""),
+    ("threads/.host-thread-user-data-v1", "threads", "user-data"),
+)
+THREAD_FOLDER_RECOVERY = ".attachment-recovery"
+
+# How many unreadable paths one error names.
+MAX_NAMED_PATHS = 20
 
 
 class BackupError(RuntimeError):
@@ -187,29 +210,78 @@ def _matches(rel_path: str, patterns: Iterable[str]) -> bool:
     return any(re.search(pattern, rel_path) for pattern in patterns)
 
 
-def _collect(project_root: Path, include_secrets: bool) -> tuple[list[tuple[Path, str]], list[str]]:
-    """Walk the included paths, returning ``(files, skipped_secret_paths)``."""
+def _collect(project_root: Path, include_secrets: bool) -> tuple[list[tuple[Path, str]], list[tuple[Path, str]], list[str]]:
+    """Walk the included paths, returning ``(files, directories, skipped_secret_paths)``.
+
+    Raises ``BackupError`` when an included folder or file cannot be read. A
+    credential that the backup leaves out anyway does not have to be readable.
+    """
     files: list[tuple[Path, str]] = []
+    directories: list[tuple[Path, str]] = []
     skipped: list[str] = []
+    unreadable: list[str] = []
+
+    def relative_name(path: str | Path) -> str:
+        return Path(path).relative_to(project_root).as_posix()
+
+    def is_left_out_secret(rel: str) -> bool:
+        return not include_secrets and _matches(rel, SECRET_PATTERNS)
+
+    def folder_error(exc: OSError) -> None:
+        # os.walk calls this for a folder it cannot list and then goes on.
+        rel = relative_name(exc.filename)
+        if is_left_out_secret(f"{rel}/"):
+            skipped.append(f"{rel}/")
+        elif not isinstance(exc, FileNotFoundError):  # Deleted during the walk.
+            unreadable.append(f"{rel}/ ({exc.strerror})")
+
+    def add_file(path: Path) -> None:
+        rel = relative_name(path)
+        if _matches(rel, ALWAYS_EXCLUDED):
+            return
+        if is_left_out_secret(rel):
+            skipped.append(rel)
+            return
+        if os.path.islink(path):
+            # Archived as a link, so the file behind it need not be readable.
+            if os.path.isfile(path):
+                files.append((path, rel))
+            return
+        try:
+            # Not is_file(): newer Pythons answer False when they may not look at the file.
+            if not stat.S_ISREG(path.stat().st_mode):
+                return
+            path.open("rb").close()
+        except FileNotFoundError:
+            return  # Deleted during the walk.
+        except OSError as exc:
+            unreadable.append(f"{rel} ({exc.strerror})")
+            return
+        files.append((path, rel))
 
     for relative in INCLUDED_PATHS:
         source = project_root / relative
-        if not source.exists():
+        if not os.path.lexists(source):
+            continue  # Nothing there, so nothing to name as left out either.
+        if not source.is_dir():
+            add_file(source)
             continue
-        if source.is_file():
-            candidates = [source]
-        else:
-            candidates = [p for p in source.rglob("*") if p.is_file()]
-        for path in candidates:
-            rel = path.relative_to(project_root).as_posix()
-            if _matches(rel, ALWAYS_EXCLUDED):
-                continue
-            if _matches(rel, SECRET_PATTERNS):
-                if not include_secrets:
-                    skipped.append(rel)
-                    continue
-            files.append((path, rel))
-    return files, skipped
+        for folder, subfolders, names in os.walk(source, onerror=folder_error):
+            subfolders[:] = sorted(name for name in subfolders if not _matches(relative_name(Path(folder, name)), ALWAYS_EXCLUDED))
+            # A link to a folder is listed here but not walked; it is archived as a link.
+            links = [Path(folder, name) for name in subfolders if os.path.islink(Path(folder, name))]
+            for directory in [Path(folder), *links]:
+                rel = relative_name(directory)
+                if not is_left_out_secret(f"{rel}/"):
+                    directories.append((directory, rel))
+            for name in sorted(names):
+                add_file(Path(folder, name))
+    if unreadable:
+        named = "".join(f"\n  {entry}" for entry in unreadable[:MAX_NAMED_PATHS])
+        if len(unreadable) > MAX_NAMED_PATHS:
+            named += f"\n  ... and {len(unreadable) - MAX_NAMED_PATHS} more"
+        raise BackupError(f"cannot read {len(unreadable)} path(s), so no archive was written:{named}\nFiles that the Docker Gateway wrote belong to root: run the same command again with sudo.")
+    return files, directories, skipped
 
 
 def _is_sqlite(path: Path) -> bool:
@@ -236,8 +308,13 @@ def _snapshot_sqlite(source: Path, destination: Path) -> None:
             dst.close()
     finally:
         src.close()
-    # Archive the snapshot under the original's mode and mtime.
+    # Archive the snapshot under the original's mode, mtime and owner. copystat
+    # leaves the owner out, so a backup run with sudo would hand the database of
+    # a Gateway that runs as another user back to root.
     shutil.copystat(source, destination)
+    if hasattr(os, "geteuid") and os.geteuid() == 0:  # Windows has neither.
+        owner = source.stat()
+        os.chown(destination, owner.st_uid, owner.st_gid)
 
 
 def _stage_sqlite(files: list[tuple[Path, str]], staging: Path) -> tuple[list[tuple[Path, str]], list[str], list[str]]:
@@ -245,7 +322,8 @@ def _stage_sqlite(files: list[tuple[Path, str]], staging: Path) -> tuple[list[tu
 
     Returns ``(files, snapshotted, copied_raw)``. A file with the SQLite header
     that SQLite cannot read is archived as-is and named, rather than dropped
-    or allowed to abort the whole backup.
+    or allowed to abort the whole backup. Its ``-wal`` or ``-journal`` goes with
+    it, because the plain file lacks what is still in there.
     """
     databases = {rel for path, rel in files if _is_sqlite(path)}
     staged: list[tuple[Path, str]] = []
@@ -261,13 +339,22 @@ def _stage_sqlite(files: list[tuple[Path, str]], staging: Path) -> tuple[list[tu
         try:
             _snapshot_sqlite(path, snapshot)
         except sqlite3.Error as exc:
-            print(f"warning: {rel}: SQLite could not read it ({exc}); archived the file as-is", file=sys.stderr)
+            print(f"warning: {rel}: SQLite could not read it ({exc}); archived the file as-is, which is only reliable if nothing was writing to it", file=sys.stderr)
             copied_raw.append(rel)
-            staged.append((path, rel))
+            staged.extend(entry for entry in files if entry[1] in (rel, f"{rel}-wal", f"{rel}-journal"))
             continue
         snapshotted.append(rel)
         staged.append((snapshot, rel))
     return staged, sorted(snapshotted), sorted(copied_raw)
+
+
+def _add_to_archive(tar: tarfile.TarFile, path: Path, rel: str) -> None:
+    try:
+        tar.add(path, arcname=f"{ARCHIVE_ROOT}/{rel}", recursive=False)
+    except FileNotFoundError:
+        pass  # A running Gateway deleted it, such as a temporary file.
+    except OSError as exc:
+        raise BackupError(f"could not archive {rel}, so no archive was written: {exc}") from exc
 
 
 def create_backup(
@@ -286,7 +373,7 @@ def create_backup(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    files, skipped = _collect(project_root, include_secrets)
+    files, directories, skipped = _collect(project_root, include_secrets)
     backend, url = _read_database_settings(project_root / "config.yaml")
 
     stamp = (now or dt.datetime.now()).strftime("%Y%m%d-%H%M%S")
@@ -321,26 +408,17 @@ def create_backup(
 
         # Create owner-only from the start: an archive that is briefly
         # world-readable while it is being written is still world-readable.
-        fd = os.open(archive, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
-            for path, rel in files:
-                tar.add(path, arcname=f"{ARCHIVE_ROOT}/{rel}", recursive=False)
-            # Directory entries carry the modes that matter (0700 on
-            # integrations/), which per-file adds alone would not restore.
-            for relative in INCLUDED_PATHS:
-                source = project_root / relative
-                if not source.is_dir():
-                    continue
-                for directory in [source, *[p for p in source.rglob("*") if p.is_dir()]]:
-                    rel = directory.relative_to(project_root).as_posix()
-                    if _matches(rel, ALWAYS_EXCLUDED):
-                        continue
-                    if _matches(rel + "/", SECRET_PATTERNS) and not include_secrets:
-                        continue
-                    info = tar.gettarinfo(str(directory), arcname=f"{ARCHIVE_ROOT}/{rel}")
-                    tar.addfile(info)
-            for path, name in extra:
-                tar.add(path, arcname=f"{ARCHIVE_ROOT}/{name}", recursive=False)
+        partial = archive.with_name(f"{archive.name}.part")
+        try:
+            fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as raw, tarfile.open(fileobj=raw, mode="w:gz") as tar:
+                # Directory entries carry the modes that matter (0700 on
+                # integrations/), which per-file adds alone would not restore.
+                for path, rel in [*files, *directories, *extra]:
+                    _add_to_archive(tar, path, rel)
+            os.replace(partial, archive)
+        finally:
+            partial.unlink(missing_ok=True)
 
     return archive
 
@@ -378,6 +456,39 @@ def _safe_members(tar: tarfile.TarFile) -> list[tarfile.TarInfo]:
     return members
 
 
+def _rewind_thread_folder_upgrade(project_root: Path, archived: set[str]) -> None:
+    """Let the Gateway's thread-folder rename run again after an older restore.
+
+    An archive from before the rename brings the old folder names back, and the
+    Gateway would not look there. So drop the marker it finds in a data folder,
+    unless the archive holds that marker too. Two leftovers of the first rename
+    are moved out of the way of the second: a folder that the archive brings
+    back under its old name gets that name again, because two spellings of one
+    thread both end up in recovery, and the recovery folder is renamed, because
+    a name it already holds would stop the Gateway from starting.
+    """
+    for data_folder in DATA_FOLDERS:
+        for marker_name, buckets, moved in THREAD_FOLDER_UPGRADES:
+            marker = project_root / data_folder / marker_name
+            covered = f"{data_folder}/{buckets.partition('/')[0]}/"
+            if f"{data_folder}/{marker_name}" in archived or not marker.is_file() or not any(name.startswith(covered) for name in archived):
+                continue
+            # First, so that a rename that fails below cannot leave a thread
+            # under its old name with nothing left to rename it again.
+            marker.unlink()
+            for bucket in (project_root / data_folder).glob(buckets):
+                recovery = bucket / THREAD_FOLDER_RECOVERY
+                if recovery.is_dir():
+                    recovery.rename(bucket / f"{THREAD_FOLDER_RECOVERY}.before-restore-{dt.datetime.now():%Y%m%d-%H%M%S}")
+                prefix = f"{bucket.relative_to(project_root).as_posix()}/"
+                for thread_id in {name[len(prefix) :].partition("/")[0] for name in archived if name.startswith(prefix)}:
+                    renamed = bucket / f"~{thread_id.encode().hex()}" / moved
+                    original = bucket / thread_id / moved
+                    if renamed.is_dir() and not original.exists():
+                        original.parent.mkdir(exist_ok=True)
+                        renamed.rename(original)
+
+
 def restore_backup(
     archive: Path,
     project_root: Path,
@@ -401,15 +512,16 @@ def restore_backup(
     project_root.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive, "r:gz") as tar:
         members = _safe_members(tar)
-        # A -wal left beside a restored snapshot (a crash of the old instance)
+        # A -wal left beside a restored database (a crash of the old instance)
         # would be replayed onto it by the next connection. The manifest is
         # archive input, so only paths _safe_members already vetted qualify.
         extracted = {member.name for member in members if member.isfile()}
-        for rel in manifest.get("sqlite_snapshots", []):
+        for rel in [*manifest.get("sqlite_snapshots", []), *manifest.get("sqlite_copied_raw", [])]:
             if rel not in extracted:
                 continue
             for suffix in SQLITE_SIDECAR_SUFFIXES:
                 (project_root / f"{rel}{suffix}").unlink(missing_ok=True)
+        _rewind_thread_folder_upgrade(project_root, {member.name for member in members})
         # filter="tar" keeps the recorded permission bits (0700 on credential
         # dirs) while still refusing absolute paths and traversal; "data" would
         # strip exactly the modes this feature exists to preserve. Ownership is
@@ -483,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(info, indent=2))
         return 0
 
-    except BackupError as exc:
+    except (BackupError, OSError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

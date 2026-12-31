@@ -10,8 +10,12 @@ import { parsePreferences } from "@/core/settings/preferences-sync";
 import {
   activatePreferences,
   getBaseSettingsSnapshot,
+  getSavedContextSnapshot,
   getThreadContextSnapshot,
+  getThreadEffortOverride,
   getThreadModelSnapshot,
+  getThreadSettingsSnapshot,
+  promoteThreadContext,
   resolveThreadContext,
   updateLocalSettings,
   updateThreadSettings,
@@ -134,19 +138,90 @@ describe.each([
       expect(
         window.localStorage.getItem(`${THREAD_CONTEXT_KEY_PREFIX}${threadId}`),
       ).toBeNull();
-      // The composer still shows the fallback, from the shared base.
+      // The composer still shows the fallback, which nothing saved.
+      expect(getThreadSettingsSnapshot(threadId).context).toMatchObject({
+        model_name: "fallback",
+        mode: "pro",
+      });
       expect(getBaseSettingsSnapshot().context.model_name).toBe("fallback");
+      expect(getSavedContextSnapshot().model_name).toBeUndefined();
     });
   });
 
-  it("still repairs a key the conversation did choose", () => {
+  it("drops a removed model and keeps a mode only the model limits", () => {
     run(() => {
       const threadId = `chosen-${withSync}`;
-      updateThreadSettings(threadId, "context", { model_name: "removed" });
-      resolveThreadContext(threadId, { model_name: "fallback", mode: "pro" });
+      updateThreadSettings(threadId, "context", {
+        model_name: "removed",
+        mode: "ultra",
+        internet_enabled: false,
+      });
+      resolveThreadContext(threadId, { model_name: "fallback", mode: "flash" });
 
-      expect(getThreadContextSnapshot(threadId)).toEqual({
+      // Fork: the fallback used to be written over the removed model. It is not
+      // a choice either way, so a later account or recorded model wins, and the
+      // chat's own mode comes back on a model that can run it.
+      const chosen = { mode: "ultra", internet_enabled: false };
+      expect(getThreadContextSnapshot(threadId)).toEqual(chosen);
+      expect(
+        JSON.parse(
+          window.localStorage.getItem(
+            `${THREAD_CONTEXT_KEY_PREFIX}${threadId}`,
+          )!,
+        ),
+      ).toEqual(chosen);
+      expect(getThreadSettingsSnapshot(threadId).context).toMatchObject({
         model_name: "fallback",
+        mode: "flash",
+        internet_enabled: false,
+      });
+
+      updateThreadSettings(threadId, "context", { model_name: "capable" });
+      resolveThreadContext(threadId, { model_name: "capable", mode: "ultra" });
+      expect(getThreadSettingsSnapshot(threadId).context).toMatchObject({
+        model_name: "capable",
+        mode: "ultra",
+      });
+    });
+  });
+
+  it("keeps two open chats' resolutions apart", () => {
+    run(() => {
+      const limited = `limited-${withSync}`;
+      const capable = `capable-${withSync}`;
+      resolveThreadContext(limited, { model_name: "small", mode: "flash" });
+      resolveThreadContext(capable, { model_name: "large", mode: "pro" });
+
+      // Live chat slots (FORK.md §9) keep both mounted: with one shared
+      // resolution each would repair the other's mode without end.
+      expect(getThreadSettingsSnapshot(limited).context).toMatchObject({
+        model_name: "small",
+        mode: "flash",
+      });
+      expect(getThreadSettingsSnapshot(capable).context).toMatchObject({
+        model_name: "large",
+        mode: "pro",
+      });
+    });
+  });
+
+  it("carries a draft's selection and explicit effort to the real thread", () => {
+    run(() => {
+      const draft = `draft-${withSync}`;
+      const real = `real-${withSync}`;
+      updateThreadSettings(draft, "context", { model_name: "chosen" });
+      updateThreadSettings(draft, "context", { reasoning_effort: "high" });
+      resolveThreadContext(draft, {
+        model_name: "chosen",
+        mode: "pro",
+        reasoning_effort: "high",
+      });
+      promoteThreadContext(draft, real);
+      expect(getThreadEffortOverride(real)).toBe("high");
+      expect(getThreadSettingsSnapshot(real).context).toMatchObject({
+        model_name: "chosen",
+        mode: "pro",
+        reasoning_effort: "high",
       });
     });
   });

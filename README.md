@@ -18,7 +18,7 @@
 >
 > - ➕ **Plus Ultracode — the plan becomes a script** — inspired by Claude Code's *ultracode* (this is the mode that used to be called Double Plus Ultracode). In this composer mode the agent answers a substantive request by writing an inspectable workflow script that many agents run in the background (understand, change, verify, with findings checked by a second agent), and the result **comes back to the same chat on its own**, exactly once. The Script workflows extension it runs on is bundled and on by default. Agent and time limits live under **Settings → Subagents**, one failed agent no longer ends the whole workflow, and the usual **tool-call limits still apply** — a runaway tool loop is still told to wrap up.
 > - 🧬 **Double Plus Ultracode — the same script, with the automatic limits lifted** — the same workflow as Plus Ultracode with **no step limit** (not even the 1,000-step ceiling), **no loop or tool-call limits** (including the number of subtasks per run), **no token budgets and no workflow time limit**, for the lead, every workflow agent, every subagent it delegates to and the turn that receives the result. That is not "nothing stops it": the workflow's **agent count and size limits** still apply (**Settings → Subagents**), a **spend cap applies only if you set one** (Settings → Run limits; it is off by default, and agents running in parallel can overshoot it), a configuration change mid-run ends the workflow, and the model provider's own stops (output length, safety, failed retries) still end a turn. A **warning line stays in the composer** for as long as the mode is selected — **token-risky**, meant for **extremely large tasks** — with the full text on hover or focus. Do not leave this selected for ordinary chat.
-> - 🎚️ **Run limits you can change or switch off in Settings** — the spend cap, the tool-call limits that tell an agent to "wrap up" after 30 calls to one tool, the token budgets, the step limit for background runs and the step ceiling of every run all live under **Settings → Run limits**, so a long merge or refactor — in Plus Ultracode or any other mode — no longer stops halfway because of a number buried in `config.yaml`. Double Plus Ultracode already ignores every limit on that page but the spend cap, for that one run (the workflow's own limits are not on the page and still apply). Each limit shows whether it comes from `config.yaml` or was set on the page, and **one click goes back to `config.yaml`**. Administrators only; changes apply from the next run, with no restart.
+> - 🎚️ **Run limits you can change or switch off in Settings** — the spend cap, the limits that tell an agent to "wrap up" when it keeps repeating the same call, the token budgets, the step limit for background runs and the step ceiling of every run all live under **Settings → Run limits**, so a long merge or refactor — in Plus Ultracode or any other mode — no longer stops halfway because of a number buried in `config.yaml`. Double Plus Ultracode already ignores every limit on that page but the spend cap, for that one run (the workflow's own limits are not on the page and still apply). Each limit shows whether it comes from `config.yaml` or was set on the page, and **one click goes back to `config.yaml`**. Administrators only; changes apply from the next run, with no restart.
 > - 🔀 **Independent model per conversation, remembered by the conversation** — every chat keeps its own model, subagent model, mode and reasoning effort, recorded on the chat itself rather than in one browser. Switching conversations switches the picker to *that* chat's model instead of leaving the last one selected — on your phone and after a site-data clear too — and a brand-new chat no longer forgets its model the moment it is created.
 > - 🚦 **Concurrent chats** — leaving a chat used to cancel its run. Now a chat you leave mid-answer keeps streaming in the background and notifies you when it lands; come back and the answer is already there.
 > - 🗃️ **Folders in the sidebar, with subfolders** — the chat list is a tree. A conversation you file is **inside its folder and gone from the list outside it**, the way a file manager works, and folders nest up to five levels. Drag chats and folders around, or use the **⋯** menus. Deleting a folder never deletes the chats in it. Stored per user on the server; nothing to configure.
@@ -32,7 +32,7 @@
 > - 🏗️ **A design page for CAD parts** — **Designs**, right under *New chat* in the sidebar, opens a page with the conversation on the left and the design's versions on the right; the list of designs shows each one's newest render. The prompt row has the chat's own model picker, mode and reasoning effort, **remembered by each design**: two designs can run side by side on different models, each reopens on the model you last picked for it in this browser, or else on the one its last message ran with (which the server records, so another browser opens it on that one), and **the whole conversation stays**, with *Show earlier messages* paging back past what context compaction trimmed from the model's view. The assistant writes the part as parametric multi-body OpenSCAD (with the BOSL2 library), CadQuery or SolidCraft, **picked on New design and shown by colour on every design**, together with the design's **step limit** (1000 by default, shown as about how many model turns it buys, and changeable later in the design's bar). **A SolidCraft design is also yours to change by hand**: its *Edit* tab is a CAD program in the browser (sketches, a feature history, named sizes), a hand edit is saved as the next checked version or goes along with your next message, and the editor, another project's program, runs apart from your login. **Attach a sketch or photo** to a message (button, paste or drop, up to four; a model that reads images looks at each). The assistant runs the whole loop itself: it renders every body, **checks the bodies for clashes and gaps in every pose and through every swing**, looks at cross-sections and a shaded render, measures each body against your numbered requirements, checks that it does not tip over with your load on it, checks the print (overhangs, bridges, thin walls, a slicer run without supports, and the best way to lay a body down) and works out the loads in the container (beams, snap fits, pins and flexures on the real cross-section, each step shown), then fixes what failed and renders again; a render that OpenSCAD only partly understood fails instead of passing. Each render is a version you can open: the bodies in 3D with one colour each, the view images, the check results, the code and the files. On delivery it writes a print and assembly guide (PDF) and a zip of the files with a manifest, after reading every STEP, 3MF and STL back against the body it came from; it can also try several values of one dimension side by side, cut one joint out as a short test print, and prove a body rebuilt in CadQuery as an editable STEP against the original. **The model's code runs only in the design's own sandbox container, never in the Gateway**, so the page needs Docker and per-thread container mode (`make sandbox-enable MODE=container`, which `make config` and `make setup` offer); **the CAD image it runs on sets itself up**: every start builds it in the background when it is missing or an update changed it (a local build on the pinned AIO sandbox, which is over 13 GB), and an existing container-mode install is moved to it on update. Until container mode is on, the page shows that command. **A detailed log and a Library for knowledge distillation:** switch a design's *Detailed log* on (off by default) and every call of the main model on its runs is recorded as the model received it, with its answer, reasoning, tool calls, tokens and timings, on your server only; the *Library* shows your designs as thumbnails with a tick box each and *Select all*, and exports the ticked designs' logs as Markdown, OpenAI chat JSONL or ShareGPT JSONL (LLaMA-Factory), secrets redacted, for example to fine-tune a small local model on a large model's CAD runs. **DeerFlow trains nothing**: the file is built in your browser. Every figure is a check on the model, not on a print. Ordinary chats pay nothing for it. Bundled and on; `make extension-disable NAME=cad-design` turns it off.
 > - 🕯️ **Gaslight mode** — edit **either half of a turn**. Edit your own message and it replays from there; edit the assistant's answer and your text simply *becomes* what it said. Both versions are kept behind a `‹ 2/2 ›` switcher, and one conversation stays **one** sidebar entry however many times you edit it.
 > - 🌐 **An internet switch on the composer** — a globe takes *this* conversation offline: search, fetching, browser control, MCP and external agents are left out of the run, and subagents inherit it. Per chat, not a global setting.
-> - 📄 **PDF / Office uploads that just work** — `pymupdf4llm` is bundled, so PDF / DOCX / PPTX / XLSX uploads are reliably readable by the agent (`uploads.auto_convert_documents: true`).
+> - 📄 **PDF / Office uploads that just work** — `pymupdf4llm` is bundled, so PDF / DOCX / PPTX / XLSX uploads are reliably readable by the agent once you set `uploads.auto_convert_documents: true` (off by default).
 > - 📚 **Big documents on small models** — `analyze_document` reads a document in parts sized for whichever model is serving, so a 300-page PDF never has to fit in a 32K local model. A **scanned** PDF is detected and transcribed by a vision model rather than summarised into fiction. An upload too large to read in one window now says so in the prompt — with its real extracted size, not the compressed file size — and every answer names the **pages** it came from, so a read that stopped early hands back a `start_part` to continue from instead of quietly answering about the first 40%.
 > - 📖 **Books in any format, zipped or not** — an HTML, EPUB, plain-text or zipped book (a Project Gutenberg download, say) now states its size in the prompt and, when it is too big for one window, is routed to `analyze_document`, which reads HTML and EPUB as Markdown and reads the documents inside a zip. **Nothing is parsed or unpacked on the host to size an upload**, and a zip that would unpack past 64 MB, holds over 1,000 files, nests another archive or is encrypted is refused with the reason. Nothing to turn on.
 > - 🧱 **No request bigger than the window** — before every model call the whole request (system prompt, tool schemas, conversation) is measured against the serving model's window. If it does not fit, the oldest tool results are dropped from that request — never your messages or the instructions — and if it still does not fit it is **not sent**: the chat says why, instead of Ollama silently cutting off the start of the prompt. On a local model the request is also **built to fit from the first message**: tools are described in short form, skills are listed by name and MCP tools wait behind a search, so a synced 32K Ollama model keeps about 15K tokens for the conversation in Flash mode (it had about 7K). Compaction fires before the window fills, and a refusal states the real limit and what is using it. Nothing to turn on; a model whose window is unknown is left alone.
@@ -58,7 +58,7 @@
 > - 🧮 **A cost estimate that survives a restart and an edit** — interrupted runs count (they spent the tokens), and turns replaced by an edit stay in the total as a **Replaced turns** row instead of quietly vanishing. Editing a message branches the conversation into a second thread, so the total now covers **every** thread of it while the graph shows only the turns you can still see: the number stops dropping when you edit, and the chart stops losing the turns you kept.
 > - 🧭 **Cost-aware subagent routing** — a policy that sends delegated subtasks to the cheapest model that can actually do them, never one that lacks the tools, vision or context window. Off until you write a policy.
 > - 🧠 **Long-term memory off by default** — the agent no longer learns from or injects your saved memory until you opt in per browser under **Settings → Memory**. When off, the backend skips memory injection, extraction and memory tools entirely.
-> - 💡 **Follow-up suggestions off by default** — the follow-up chips cost an extra model call after every answer, so they are opt-in under **Settings → Suggestions**, where you can also pick a cheap model to generate them.
+> - 💡 **Follow-up suggestions off by default** — a suggested next message in the empty composer costs an extra model call after every answer, so it is opt-in under **Settings → Suggestions**, where you can also pick a cheap model to write it.
 > - ✏️ **Conversation renaming you can switch off** — the shipped default spends **no** model call (the title is your first message, shortened); point it at a cheap model for a real summary, or turn it off entirely. The choice is saved to your account, so **off holds everywhere**: on every device and browser, and for chats started from IM channels, schedules and workflows.
 > - 🪄 **Rename a conversation on demand, on a model you pick** — an **Auto rename** button in the chat header: pick a model, press **Run**, and the chat is named from what is actually in it now rather than from the line it opened with. Deliberation between models in an Ultra or Democracy turn is left out, so a panel is named after its conclusion rather than after the argument. One call on the model you chose, counted in the header's total.
 >
@@ -121,11 +121,11 @@ The landing-page case studies open as allowlisted, read-only showcases without r
 
 - [**LLM Space**](https://github.com/deer-flow/llm-space) - Meet our secret weapon behind DeerFlow — one desktop tool to prototype agent ideas, inspect each harness step, replay failures, and benchmark performance.
 
-## Coding Plan from ByteDance Volcengine
+## BytePlus Agent Plan
 
-- We strongly recommend using Doubao-Seed-2.0-Code, DeepSeek v3.2 and Kimi 2.5 to run DeerFlow
-- [Learn more](https://www.byteplus.com/en/activity/codingplan?utm_campaign=deer_flow&utm_content=deer_flow&utm_medium=devrel&utm_source=OWO&utm_term=deer_flow)
-- [中国大陆地区的开发者请点击这里](https://www.volcengine.com/activity/codingplan?utm_campaign=deer_flow&utm_content=deer_flow&utm_medium=devrel&utm_source=OWO&utm_term=deer_flow)
+- One key for LLMs, Seedream images/slides & Seedance 2.5 video
+- [BytePlus Agent Plan](https://www.byteplus.com/en/activity/agentplan?utm_campaign=deer_flow&utm_content=deer_flow&utm_medium=devrel&utm_source=OWO&utm_term=deer_flow)
+- [中国大陆地区请点击这里](https://www.volcengine.com/activity/codingplan?utm_campaign=deer_flow&utm_content=deer_flow&utm_medium=devrel&utm_source=OWO&utm_term=deer_flow)
 
 ## InfoQuest
 
@@ -143,7 +143,7 @@ DeerFlow has newly integrated the intelligent search and crawling toolset indepe
 
 - [Official Website](#official-website)
 - [Sister Projects](#sister-projects)
-- [Coding Plan from ByteDance Volcengine](#coding-plan-from-bytedance-volcengine)
+- [BytePlus Agent Plan](#byteplus-agent-plan)
 - [InfoQuest](#infoquest)
 - [Table of Contents](#table-of-contents)
 - [One-Line Agent Setup](#one-line-agent-setup)
@@ -260,6 +260,7 @@ Open http://localhost:2026.
 
 - All configuration options, providers and manual setup: the [Configuration](docs/guide/configuration.md) guide; this fork's additions are under [Configuration](#configuration) below
 - Docker, local development, upgrades, sizing and startup modes: the [Running the Application](docs/guide/deployment.md) guide; this fork's changes are under [Running the Application](#running-the-application) below
+- Upgrading a custom Redis checkpoint cache prefix: [Redis checkpoint history cache upgrade](docs/guide/deployment.md#redis-checkpoint-history-cache-upgrade)
 - Running on a server or exposing it beyond localhost: read the [Security Notice](#️-security-notice) first
 
 ### Configuration
@@ -268,7 +269,7 @@ Upstream's configuration reference (the `make setup` wizard and manual `config.y
 
 Pick **Anthropic** or **OpenRouter** and the wizard enables a whole set of latest models from that one key — Anthropic writes Fable 5.2 / Opus 5.6 / Opus 5.5 / Sonnet 5.6 / Sonnet 5.5 / Haiku 5.5, and OpenRouter writes Claude Fable 5.2 and Opus 5.6, GPT-6.3 Astra and GPT-6.2 Sol, plus the xAI / Google flagships and a spread of alternatives (Meta's Muse Ember, MiniMax, Mistral, DeepSeek, Kimi, GLM, Qwen). If you configure by hand instead (`make config`), the same ready-to-uncomment blocks are at the top of `config.example.yaml` under `models:` — uncomment the one matching your key.
 
-**Tools out of the box**: the defaults are chosen so the agent has its full toolset from the first launch — web search (SearXNG, key-less), web fetch (Camoufox local browser, key-less), image search, file read/write tools, and bash. When Docker (or Apple Container) is installed, both `make setup` and `make config` default to the **container sandbox** with bash enabled, so git/clone and program runs work immediately; without a container runtime the local sandbox is used and host bash stays off (a security default — enable the container sandbox later with `make sandbox-enable MODE=container`). If an older `config.yaml` is missing default tools (for example the agent reports it has no web_search/web_fetch/bash), `make config-upgrade` backfills the missing entries without touching your existing ones, and `make doctor` names exactly which tools are absent.
+**Tools out of the box**: the defaults are chosen so the agent has its full toolset from the first launch — web search (SearXNG, key-less), web fetch (Camoufox local browser, key-less), image search, file read/write tools, and bash. When Docker (or Apple Container) is installed, both `make setup` and `make config` default to the **container sandbox** with bash enabled, so git/clone and program runs work immediately; without a container runtime the local sandbox is used, which serves the file tools only and has no shell (an old `sandbox.allow_host_bash: true` is ignored with a warning — enable the container sandbox later with `make sandbox-enable MODE=container`). If an older `config.yaml` is missing default tools (for example the agent reports it has no web_search/web_fetch/bash), `make config-upgrade` backfills the missing entries without touching your existing ones, and `make doctor` names exactly which tools are absent.
 
 #### Config validation (loud, not silent)
 
@@ -343,7 +344,7 @@ Then restart the app. For a private repo, set `GITHUB_TOKEN` in `.env` (scoped t
 - `devices: [/dev/kvm]` — forward the host's KVM device so a virtual machine inside the sandbox is hardware-accelerated. Off by default; `/dev/kvm` is the only value accepted, anything else fails config validation, and the container is never run `--privileged`. Read the next paragraphs before setting it.
 - `image` — a custom sandbox image, built `FROM` the pinned tag, for system packages the agent cannot install at run time (QEMU, for one). Switching to container mode from another mode, `make sandbox-enable MODE=container` writes a fresh sandbox section, so set `devices:` and a custom `image:` again afterwards; when the section is already in container mode it changes only the `image:` line (to the default, or to the stock tag with `IMAGE=stock`), so `devices:` and your other keys stay and only a custom `image:` has to be set again. The default is the one image this repository ships, the CAD image for the [CAD design page](#cad-design-page): the pinned tag plus the CAD tools, which every start builds and keeps current in the background (where Apple Container runs the sandboxes, on a Mac in the open network mode, the default is the stock tag).
 
-The bundled **`repo-runner` skill** walks the agent through the whole loop (clone → detect toolchain → install in an isolated venv → run/debug → report the exact commands). Invoke it with `/repo-runner <github-url and what to do>`. It checks `id -u` first and carries on as an unprivileged user, skipping `apt-get` and `sudo`; it stops only when the sandbox has host bash disabled.
+The bundled **`repo-runner` skill** walks the agent through the whole loop (clone → detect toolchain → install in an isolated venv → run/debug → report the exact commands). Invoke it with `/repo-runner <github-url and what to do>`. It checks `id -u` first and carries on as an unprivileged user, skipping `apt-get` and `sudo`; it stops only when there is no container sandbox to run commands in.
 
 **Running a virtual machine in the sandbox.** When a project needs a VM (an OS image to boot, a kernel module to test), the skill's *When the project needs a virtual machine* section gives the agent a recipe: probe what the container has, start a headless QEMU guest in the background from files kept under `/mnt/user-data/workspace/vm/`, seed it with cloud-init, reach it over SSH on `127.0.0.1:2222`, and check at the start of each later turn whether it is still running. Three things decide whether that works for you:
 
@@ -365,10 +366,12 @@ Upstream's Docker reference (Compose requirements, development and production co
 
 Gateway runs use the top-level `recursion_limit` in `config.yaml` when an API
 request does not provide one. **This fork's default is `250`, not upstream's
-`100`**: a run's `recursion_limit` caps LangGraph super-steps, and a session that
-clones a repo and then iterates over it — many `bash` / `read_file` /
-`write_file` / `str_replace` turns, each one a super-step — routinely exceeds a
-lower cap and aborts mid-task with `GraphRecursionError`.
+`100`**: a run's `recursion_limit` caps LangGraph super-steps, and one model turn
+with its tool calls costs 17 to 20 of them, so `250` buys about 12 to 14 turns.
+A session that clones a repo and then iterates over it takes many `bash` /
+`read_file` / `write_file` / `str_replace` turns and routinely exceeds a lower
+cap, which ends the run mid-task. Raise it for such work in **Settings → Run
+limits**; the web chat sends its own step limit.
 
 `run_events.backend` defaults to `db` and should stay durable alongside a
 persistent `database.backend`.
@@ -406,6 +409,11 @@ Upstream's upgrade steps (keep `config.yaml`, `.env` and `extensions_config.json
 Every launcher runs `make config-upgrade` before it starts, so new configuration (such as a bundled
 plugin) arrives on its own. A Docker host with neither `backend/.venv` nor PyYAML
 says so instead; install PyYAML (e.g. `python3-yaml`) and run `make config-upgrade`.
+
+An update that migrates the database cannot be undone by checking out the old
+commit, because the previous build refuses a migrated database. Run `make backup`
+first; the steps for the update and for going back are in
+[Updating a self-hosted server](docs/guide/deployment.md#updating-a-self-hosted-server).
 
 #### Option 2: Local Development
 
@@ -498,8 +506,8 @@ This fork adds the containerized sandbox below.
 #### Containerized sandbox & private GitHub repos
 
 **Why:** the default `LocalSandboxProvider` runs file tools against the host
-filesystem and keeps host `bash` disabled (`sandbox.allow_host_bash: false`)
-because the host is not an isolation boundary. The containerized **AIO
+filesystem and has no `bash`, because the host is not an isolation boundary;
+`sandbox.allow_host_bash` no longer turns one on. The containerized **AIO
 sandbox** gives the agent a full shell, per conversation, inside an isolated
 Docker (or Apple Container) container instead — enable it when you want the
 agent to run real commands, e.g. cloning and working on a GitHub repo. The
@@ -574,20 +582,28 @@ version; the [Table of Contents](#table-of-contents) lists them.
 | Topic | Guide |
 | --- | --- |
 | Models, providers, `config.yaml`, environment variables | [Configuration](docs/guide/configuration.md) |
+| DeepSeek web search, thinking mode and citation excerpts | [DeepSeek Web Search](backend/docs/CONFIGURATION.md#deepseek-web-search) |
+| DDG web search source filters | [DuckDuckGo source filters](backend/docs/CONFIGURATION.md#duckduckgo-source-filters) |
 | Docker, local development, upgrades, production deployment | [Running the Application](docs/guide/deployment.md) |
-| Sandbox modes, file system, uploads and outputs | [Sandbox](docs/guide/sandbox.md) |
+| Workspace file tools, isolated shell providers, uploads and outputs | [Sandbox](docs/guide/sandbox.md) |
+| boxd machines, bounded output copies and cleanup retries | [boxd sandbox provider](backend/packages/harness/deerflow/community/boxd_sandbox/README.md) |
+| BytePlus veFaaS cloud sandboxes, SigV4 control plane and optional TOS mounts | [veFaaS sandbox provider](backend/packages/harness/deerflow/community/vefaas_sandbox/README.md) |
 | Skills, built-in tools, script workflows, Claude Code integration | [Skills & Tools](docs/guide/skills-and-tools.md) |
 | Edit gates, verify-before-finish, the skill learning loop, bundled coding skills, subagent kinds, git and PRs | [Coding Agent](docs/guide/coding-agent.md) |
-| MCP servers | [MCP Server](docs/guide/mcp.md) |
-| Sub-agents and task delegation | [Sub-Agents](docs/guide/subagents.md), [Tool restrictions](docs/guide/subagents.md#tool-restrictions) |
+| MCP servers and model-specific image handling | [MCP Server](docs/guide/mcp.md), [Image results](backend/docs/MCP_SERVER.md#image-results-and-model-capabilities) |
+| Sub-agents, task delegation and optional SQLite checkpoint history | [Sub-Agents](docs/guide/subagents.md), [Inspect one thread's child history](docs/guide/subagents.md#inspect-one-threads-child-history), [Tool restrictions](docs/guide/subagents.md#tool-restrictions), [Batch recovery and outcome diagnostics](backend/docs/BATCH_CONTINUATION.md#conservative-recovery-opt-in) |
+| Published extensions and installation | [Extension directory](examples/README.md#published-extensions) |
+| Agent teams, SQLite/PostgreSQL persistence and shutdown behavior | [Agent teams extension](https://github.com/deer-flow/deerflow-extension-agent-teams#readme) |
 | Long-term memory | [Long-Term Memory](docs/guide/memory.md) |
-| Session goals, context compaction, task notes, evidence-based decisions | [Context, Goals and Agent Decisions](docs/guide/context.md) |
+| OpenViking memory backend and OpenViking SuperAgent runtime | [OpenViking Integration](docs/OPENVIKING.md) |
+| Session goals, context compaction, todo counters, task notes, evidence-based decisions | [Context, Goals and Agent Decisions](docs/guide/context.md) |
 | The deviation monitor: turning it on per chat, cadence, what a stop looks like | [Deviation Monitor](docs/guide/deviation-monitor.md) |
 | Private knowledge retrieval (RAGFlow) | [Private Knowledge Retrieval](docs/guide/knowledge-retrieval.md) |
 | Agentic browser control | [Agentic Browser Control](docs/guide/browser-control.md) |
 | Projects, instructions, document shelf | [Projects](docs/guide/projects.md) |
 | Scheduled tasks | [Scheduled Tasks](docs/guide/scheduled-tasks.md) |
 | Feishu, Slack, Telegram, Discord, DingTalk and other IM channels | [IM Channels](docs/guide/im-channels.md) |
+| GitHub webhooks and tool setup | [GitHub Event-Driven Agents](backend/docs/GITHUB_AGENTS.md) |
 | File attachments, downloads, Office previews and the CAD model preview | [File Previews](docs/guide/file-previews.md) |
 | The CAD design page: the CAD container and image, version folders, what the checks mean, the model per design, the detailed log and the Library export for fine-tuning, limits | [CAD Design Page](docs/guide/cad-design.md) |
 | Token usage dashboard, workspace, chat archive | [Workspace UI](docs/guide/workspace.md) |
@@ -930,7 +946,7 @@ runs it in the background across many agents, intermediate results stay in the
 script, and only the final answer comes back to the conversation.
 
 **Two modes, one script.** *Plus Ultracode* is that workflow with the usual
-tool-call limits still on (wrap up after repeated calls to one tool, then a
+tool-call limits still on (wrap up when the same call keeps repeating, then a
 forced stop). *Double Plus Ultracode* is the same run — same brief, same agent
 count and parallelism — with **the automatic limits lifted**: no step limit (the
 1,000-step `max_recursion_limit` ceiling does not apply to it), no loop or
@@ -1043,8 +1059,9 @@ falls back to being posted on your next workflow action.
 
 **What it costs.** It is very token-heavy: every agent is a full run. Each agent
 runs in its own conversation linked to yours, so the chat header's cost dropdown
-shows a **Workflow agents** row with their combined spend. It is kept outside the
-chat's own total and chart, because none of it is a turn of this chat. Your
+shows a **Workflow agents and workers** row with their combined spend (background
+workers count there too). It is kept outside the chat's own total and chart,
+because none of it is a turn of this chat. Your
 `spend_budget` caps still apply: when a cap refuses a new agent the workflow fails
 cleanly ("Spend cap reached; no new agents were started") instead of waiting on a
 reconciliation. There is no hard per-workflow money budget, and the cap is not
@@ -1096,11 +1113,14 @@ said it "stopped before" the work you asked for:
 
 - **Spend cap** — the daily / weekly / monthly amounts in your pricing currency.
   Leave a window blank for no cap in it; switch it off to stop enforcing it.
-- **Tool-call limits** — the agent is told to wrap up after 30 calls to one tool
-  and forced to answer after 50, and after 3 and 5 identical calls. Long tasks
-  such as an upstream merge make hundreds of `bash` calls, so raise these or
-  switch them off for that kind of work. **A value set here applies to every
-  tool**, including any tool `config.yaml` gives its own limit.
+- **Tool-call limits** — an agent that repeats the same call and gets the same
+  result is told to wrap up the third time and made to answer with what it has
+  the fifth time; variations that get nowhere are stopped too
+  ([details](backend/docs/LOOP_DETECTION.md)). Making many different calls to one
+  tool never ends a run: the numbers for calls to one tool (30 and 50) only write
+  to the server log, so a long merge can make hundreds of `bash` calls. Switch
+  the limits off if they end a long task too early. **A value set here applies to
+  every tool**, including any tool `config.yaml` gives its own numbers.
 - **Token budget per run** and **per subagent** — the subagent one is **on by
   default** (one to two million tokens).
 - **Steps for background runs** — the step limit for runs that do not choose
@@ -1811,7 +1831,8 @@ directory (memory, threads, uploads, folders, runtime settings, the SQLite
 database) and `skills/custom`. Public skills and rebuildable caches are left out.
 On `database.backend: postgres` a `pg_dump` is written into the archive instead,
 and a failed dump aborts the backup rather than handing you a snapshot with no
-database in it.
+database in it. The script does not read `database.postgres_url`, only a plain
+address in a `url:` line under `database:`; without that line it stops.
 
 > **Credentials are excluded by default.** `.env` and the per-user integration
 > credentials under `users/*/integrations/` are **not** in the archive unless you
@@ -2039,6 +2060,8 @@ order:
 2. **Your own server** — the recording is posted to the Gateway, which forwards
    it to a transcription service on your machine. This is the tier that makes
    dictation work on iOS Safari and other browsers with no on-device support.
+   While `voice.stt` is off, a configured
+   [`voice_input` service](docs/guide/knowledge-retrieval.md) takes this place.
 3. **The vendor cloud** — the old behavior, and **off by default**.
 
 **The surprising part: with no local service configured and no cloud opt-in,
@@ -2092,7 +2115,7 @@ The refresh takes a few minutes, so the button starts it and the page polls: eac
 - [Install.md](Install.md) - Setup instructions written for coding agents
 - [Configuration Reference](backend/docs/CONFIGURATION.md) - Every `config.yaml` option
 - [Backend Architecture](backend/README.md) - Backend architecture and API reference
-- [Conversation Sharing](docs/guide/sharing.md) - Expiring read-only snapshots, artifact previews and workspace copies
+- [Conversation Sharing](docs/guide/sharing.md) - Expiring snapshots, file links and previews, and workspace copies
 - [Architecture Overview](docs/ARCHITECTURE.md) - How the services fit together
 - [Contributing Guide](CONTRIBUTING.md) - Development environment, workflow and tests
 - [The Change Cycle](change_cycle.md) - The procedure every change follows, at three levels: map the change to features, test them, PR, merge
@@ -2102,6 +2125,8 @@ The refresh takes a few minutes, so the button starts it and the page polls: eac
 ## ⚠️ Security Notice
 
 DeerFlow can execute commands and read and write files. It is designed to run in a local trusted environment, and a Gateway admin account is equivalent to code execution on the host. Before you deploy it on a server or expose it to a network, read the full [Security Notice](docs/guide/security.md) and [SECURITY.md](SECURITY.md).
+
+Runtime tool approval is disabled by default. The Gateway warns at startup when it is disabled. See [Skills & Tools](docs/guide/skills-and-tools.md) for configuration.
 
 ### Improper Deployment May Introduce Security Risks
 
