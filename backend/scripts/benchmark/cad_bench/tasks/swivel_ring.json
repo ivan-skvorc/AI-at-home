@@ -1,0 +1,45 @@
+{
+  "id": "swivel_ring",
+  "title": "Print-in-place swivel ring",
+  "kind": "multi",
+  "prompt": "Make a swivel that prints in place: a ring that turns freely around a hub it can never come off, two separate bodies named hub and ring. Both are 12 mm tall, round and on the same vertical axis. The hub is solid. Its diameter is 20 mm from Z = 0 to Z = 2, widens in a straight line to 26 mm at Z = 6, narrows in a straight line back to 20 mm at Z = 10 and stays 20 mm up to Z = 12. The ring is 44 mm in outside diameter. Its inside follows the hub with a gap of 0.4 mm measured horizontally: 20.8 mm diameter where the hub has 20 mm, and 26.8 mm at Z = 6. Print it assembled, exactly as it is drawn, with the hub inside the ring, and show that the ring turns without touching the hub. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes with at least 48 segments.",
+  "expect": {
+    "bodies": {
+      "hub": {
+        "size_mm": [
+          26,
+          26,
+          12
+        ],
+        "volume_mm3": 4599,
+        "through_holes": 0
+      },
+      "ring": {
+        "size_mm": [
+          44,
+          44,
+          12
+        ],
+        "volume_mm3": 13309,
+        "through_holes": 1
+      }
+    },
+    "max_print_problems": 0,
+    "gaps": [
+      {
+        "pair": [
+          "hub",
+          "ring"
+        ],
+        "min_mm": 0.28,
+        "max_mm": 0.42
+      }
+    ],
+    "captive": [
+      [
+        "hub",
+        "ring"
+      ]
+    ]
+  }
+}

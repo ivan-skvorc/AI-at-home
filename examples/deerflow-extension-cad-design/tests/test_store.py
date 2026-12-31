@@ -15,8 +15,8 @@ def test_the_file_is_created_on_first_use_only(tmp_path):
     with sqlite3.connect(store.path) as db:
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         # Versions are the run's folders: a new file has no table for them. A design's run
-        # choice, last run, language and step limit sit in tables of their own, never in columns on designs.
-        assert [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["designs", "design_choices", "design_runs", "design_languages", "design_steps"]
+        # choice, last run, language, step limit and variant sit in tables of their own, never in columns on designs.
+        assert [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["designs", "design_choices", "design_runs", "design_languages", "design_steps", "design_variants"]
 
 
 def test_a_relative_path_is_refused():
@@ -142,17 +142,19 @@ def test_a_file_from_the_first_release_keeps_working_unchanged(tmp_path):
         after = sorted(db.execute("SELECT type, name, sql FROM sqlite_master").fetchall())
         assert db.execute("SELECT count(*) FROM versions").fetchone()[0] == 0
         assert db.execute("SELECT head_version_id FROM designs WHERE id=?", ("b" * 32,)).fetchone()[0] is None
-    # The first release's objects are byte-identical, and the only additions are the choice, last-run and language tables.
+    # The first release's objects are byte-identical, and the only additions are the tables added since.
     assert [entry for entry in after if entry in before] == before, "the first release's schema was altered"
     assert [entry[:2] for entry in after if entry not in before] == [
         ("index", "sqlite_autoindex_design_choices_1"),
         ("index", "sqlite_autoindex_design_languages_1"),
         ("index", "sqlite_autoindex_design_runs_1"),
         ("index", "sqlite_autoindex_design_steps_1"),
+        ("index", "sqlite_autoindex_design_variants_1"),
         ("table", "design_choices"),
         ("table", "design_languages"),
         ("table", "design_runs"),
         ("table", "design_steps"),
+        ("table", "design_variants"),
     ]
     assert store.last_run("alice", "b" * 32) is None
 
@@ -307,3 +309,27 @@ def test_a_design_keeps_the_step_limit_its_owner_chose(store):
     store.purge("alice", "a" * 32)
     with sqlite3.connect(store.path) as db:
         assert db.execute("SELECT count(*) FROM design_steps WHERE design_id=?", ("a" * 32,)).fetchone()[0] == 0
+
+
+def test_a_design_set_to_a_variant_keeps_it_until_it_is_cleared(tmp_path):
+    """design_variants: each half set or left to the configuration, read by the middleware without an owner."""
+    store = Store(tmp_path / "designs.sqlite")
+    assert store.variant("a" * 32) == (None, None) and not store.exists()
+    before = store.create_design("alice", "a" * 32, "One", "thread-1")
+    for given in (("compact", None), ("standard", False), (None, True), (None, None)):
+        store.set_variant("alice", "a" * 32, *given)
+        assert store.variant("a" * 32) == given
+    assert store.get_design("alice", "a" * 32) == before, "a setting is not work, and no part of the design the page reads"
+    for bad in (("extended", None), ("no-tools", None), ("", None), (True, None), (None, 1), (None, "yes")):
+        with pytest.raises(ValueError):
+            store.set_variant("alice", "a" * 32, *bad)
+    with pytest.raises(NotFound):
+        store.set_variant("bob", "a" * 32, "compact", None)
+    store.set_variant("alice", "a" * 32, "compact", True)
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE design_variants SET variant='extended', notes='yes'")
+    assert store.variant("a" * 32) == (None, None), "a malformed row leaves it to the configuration"
+    store.delete("alice", "a" * 32)
+    store.purge("alice", "a" * 32)
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT count(*) FROM design_variants").fetchone()[0] == 0

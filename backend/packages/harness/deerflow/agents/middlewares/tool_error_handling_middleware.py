@@ -1082,7 +1082,7 @@ def build_subagent_runtime_middlewares(
 
     from deerflow_extension_api import AgentBuildContext
 
-    from deerflow.extensions.policy import project_host_policy
+    from deerflow.extensions.policy import project_host_policy, project_model_traits
 
     return compose_with_extensions(
         middlewares,
@@ -1096,6 +1096,8 @@ def build_subagent_runtime_middlewares(
                 token_budget_config=token_budget_config,
                 max_subagents_per_run=None,
             ),
+            # The subagent's own model, which may differ from the lead's.
+            model=project_model_traits(model_config, app_config, summarization=summarization_middleware),
         ),
         resolved_extensions,
     )

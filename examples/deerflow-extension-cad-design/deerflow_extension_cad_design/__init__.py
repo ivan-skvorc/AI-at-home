@@ -27,10 +27,13 @@ from .constants import NAMESPACE
 from .middleware import Contributor
 from .store import Store
 from .traces import Traces
+from .variants import DEFAULTS as VARIANT_DEFAULTS
+from .variants import resolve_variants
 
 __all__ = ["NAMESPACE", "install"]
 
-DEFAULTS: dict[str, Any] = {"enabled": True, "storage_path": "cad-design/designs.sqlite"}
+#: ``variants``: what a design run is told by its model, and the switch that turns that off (variants.py).
+DEFAULTS: dict[str, Any] = {"enabled": True, "storage_path": "cad-design/designs.sqlite", "variants": VARIANT_DEFAULTS}
 #: Keys an earlier release took. Migration 79 of scripts/config_upgrade.py removes
 #: them; until it has run, an existing config.yaml still carries them, and refusing
 #: them would stop the extension from loading. They are accepted and ignored.
@@ -54,9 +57,11 @@ def resolve_config(config: Mapping[str, Any]) -> dict[str, Any]:
         if not Path(home).is_absolute():
             raise ValueError("A relative storage_path needs an absolute DEER_FLOW_HOME")
         resolved["storage_path"] = str(Path(home) / path)
+    resolved["variants"] = resolve_variants(resolved["variants"])
     return resolved
 
 
+# The model's traits (0.2.22) are read when the host has them, so they do not raise this floor.
 # 0.2.18 lets a design run ask for the chat's step budget (AgentRuns.start(recursion_limit=...));
 # 0.2.17 lets a run name the design folder as shown by the page (so a render without
 # present_files is no failed delivery) and says why a run failed (AgentRun.error);
@@ -85,7 +90,7 @@ def install(registry: ExtensionRegistry, config: Mapping[str, Any]) -> None:
         raise RuntimeError("The CAD design page requires the full-stack plugin host")
     # Registered even when the record starts disabled: an administrator can switch the
     # plugin on at runtime, and the brief must reach only design runs from the start.
-    registry.middlewares(Contributor(store, traces))
+    registry.middlewares(Contributor(store, traces, resolved["variants"]))
     # Reads the host's sandbox mode once the Gateway is up (HostPolicySnapshot.sandbox_container).
     registry.service(sandbox)
 

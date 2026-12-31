@@ -117,5 +117,9 @@ recorded here with the reason.
 
 ## Fork
 
+- **`ModelTraits` holds plain values, and `None` is unknown, never false.** A
+  builder passes its own summarization middleware to `project_model_traits`,
+  because only a built model knows a fraction trigger's token count.
+
 FORK.md holds the invariants: §44 for the Double Plus Ultracode hooks, §50 for
 `ToolContext.write_output`, §58 for `MODEL_LOGICAL` request adjustments.

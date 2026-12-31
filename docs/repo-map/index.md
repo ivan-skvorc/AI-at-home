@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-31, level 1, "old tool results as pointers"
+Synced by change cycle: 2026-12-31, level 1, "CAD instructions that follow the model, and their bench"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -121,6 +121,7 @@ flowchart LR
 | `deer-flow.code-workspace` | none (dev tooling) |
 | `.github/**` | none (dev tooling) |
 | `.agent/**` | none (dev tooling) |
+| `contracts/cad_bench_run_context.json` | CAD design page |
 | `contracts/deviation_monitor_contract.json` | Deviation monitor |
 | `contracts/knowledge_sources.v1.json` | Knowledge retrieval |
 | `contracts/run_event_stream_contract.json` | Chat with the agent, Conversation history and scroll-back |
@@ -143,6 +144,7 @@ flowchart LR
 | `backend/docs/memory-settings-sample.json` | Long-term memory |
 | `backend/samples/**` | Long-term memory |
 | `backend/scripts/**` | none (dev tooling) |
+| `backend/scripts/benchmark/cad_bench/**` | CAD design page |
 | `backend/scripts/benchmark/drift_eval/**` | Big documents on small models |
 | `backend/scripts/migrate_*.py` | Install and configure |
 | `backend/packages/harness/pyproject.toml` | ALL |

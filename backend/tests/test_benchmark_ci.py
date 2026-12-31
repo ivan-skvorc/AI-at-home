@@ -19,6 +19,11 @@ REQUIRED_PATHS = [
     "backend/tests/support/**",
     "backend/tests/test_bench_*.py",
     "backend/tests/test_benchmark_ci.py",
+    # What the CAD bench's suite holds it to: cadkit's files, the page and its actions, the page's run context.
+    "backend/tests/fixtures/cad_bench/**",
+    "backend/extensions/sources/deerflow-extension-cad-design/**",
+    "contracts/cad_bench_run_context.json",
+    "skills/public/cad-modeling/scripts/cadkit.py",
     "backend/pyproject.toml",
     "backend/uv.lock",
     "backend/Makefile",

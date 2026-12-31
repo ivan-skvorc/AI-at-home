@@ -1,0 +1,20 @@
+{
+  "id": "cable_comb",
+  "title": "Comb for five cables",
+  "kind": "single",
+  "prompt": "Make one printable part, a single body. It is a comb that holds five cables. It is a flat bar, 80 mm long (X), 20 mm wide (Y) and 8 mm thick (Z). Five identical slots are cut into the edge at Y = 20, through the full thickness. Each slot is 6 mm wide, 12 mm deep measured from that edge, and ends in a half circle of 3 mm radius, so its deepest point is at Y = 8. The centre lines of the slots are at X = 12, 26, 40, 54 and 68. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes with at least 48 segments.",
+  "expect": {
+    "bodies": {
+      "part": {
+        "size_mm": [
+          80,
+          20,
+          8
+        ],
+        "volume_mm3": 10074,
+        "through_holes": 0
+      }
+    },
+    "max_print_problems": 0
+  }
+}

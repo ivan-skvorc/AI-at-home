@@ -1,6 +1,6 @@
 # DeerFlow - Unified Development Environment
 
-.PHONY: help drift-eval config config-upgrade test-config-version check check-agent-guidance install extension-install extension-upgrade extension-list extension-enable extension-disable extension-remove setup doctor support-bundle detect-thread-boundaries detect-blocking-io backup restore dev dev-daemon dev-multi dev-multi-check dev-multi-down start start-daemon nginx stop up up-start down clean docker-init docker-start docker-start-nightly docker-stop-nightly docker-stop docker-logs docker-logs-frontend docker-logs-gateway docker-logs-redis searxng searxng-stop solidcraft solidcraft-stop comfy-up comfy-down comfy-logs comfy-models comfy-model-add sandbox-up sandbox-down sandbox-logs sandbox-enable sandbox-disable sandbox-cad-image setup-sandbox prod-logs fetch-browser auto-update auto-update-install auto-update-uninstall
+.PHONY: help drift-eval cad-bench config config-upgrade test-config-version check check-agent-guidance install extension-install extension-upgrade extension-list extension-enable extension-disable extension-remove setup doctor support-bundle detect-thread-boundaries detect-blocking-io backup restore dev dev-daemon dev-multi dev-multi-check dev-multi-down start start-daemon nginx stop up up-start down clean docker-init docker-start docker-start-nightly docker-stop-nightly docker-stop docker-logs docker-logs-frontend docker-logs-gateway docker-logs-redis searxng searxng-stop solidcraft solidcraft-stop comfy-up comfy-down comfy-logs comfy-models comfy-model-add sandbox-up sandbox-down sandbox-logs sandbox-enable sandbox-disable sandbox-cad-image setup-sandbox prod-logs fetch-browser auto-update auto-update-install auto-update-uninstall
 
 # docker compose shim: prefer the v2 plugin, fall back to legacy docker-compose.
 DOCKER_COMPOSE ?= docker compose
@@ -43,6 +43,7 @@ help:
 	@echo "  make detect-thread-boundaries - Inventory backend executor/thread/event-loop boundaries"
 	@echo "  make detect-blocking-io        - Inventory blocking IO that may block the backend event loop"
 	@echo "  make drift-eval      - Measure mission drift on a large PDF (PAGES=/MODE=/PRIMARY=/JUDGE=)"
+	@echo "  make cad-bench MODEL=... - Compare CAD briefs on one model, costs model calls (ARMS=/TASKS=/ROUNDS=/DRY_RUN=1/RESUME=/LOG=1)"
 	@echo "  make install         - Install all dependencies (frontend + backend + pre-commit hooks)"
 	@echo "  make extension-install SOURCE=... - Install and enable a trusted Python extension"
 	@echo "  make extension-upgrade SOURCE=... - Replace an installed extension and keep its config"
@@ -115,6 +116,19 @@ drift-eval:
 		--mode $(or $(MODE),pipeline) --pages $(or $(PAGES),300) \
 		$(if $(PRIMARY),--primary-model $(PRIMARY),) $(if $(JUDGE),--judge-model $(JUDGE),) \
 		$(if $(WINDOW),--context-window $(WINDOW),) $(if $(FACT),--fact $(FACT),)
+
+# Does the tuned CAD brief make a model's parts better? The same design tasks run
+# with each arm on the running install and are graded by cadkit's own numbers.
+# Only the owner starts it: every run is a real design run that costs model calls.
+# DRY_RUN=1 shows the plan and starts nothing.
+# Depth: backend/scripts/benchmark/cad_bench/README.md
+cad-bench:
+	@cd backend && PYTHONPATH=. uv run python -m scripts.benchmark.cad_bench \
+		$(if $(MODEL),--model "$(MODEL)",) $(if $(ARMS),--arms "$(ARMS)",) \
+		$(if $(TASKS),--tasks "$(TASKS)",) $(if $(ROUNDS),--rounds $(ROUNDS),) $(if $(MODE),--mode $(MODE),) \
+		$(if $(TIMEOUT),--timeout-minutes $(TIMEOUT),) $(if $(BASE_URL),--base-url "$(BASE_URL)",) \
+		$(if $(RESUME),--resume "$(abspath $(RESUME))",) $(if $(filter-out 0,$(DRY_RUN)),--dry-run,) $(if $(filter-out 0,$(LIST)),--list,) \
+		$(if $(filter-out 0,$(LOG)),--log,) $(if $(filter-out 0,$(DELETE)),--delete,)
 
 support-bundle:
 	@$(BACKEND_UV_RUN) python ../scripts/support_bundle.py --include-doctor

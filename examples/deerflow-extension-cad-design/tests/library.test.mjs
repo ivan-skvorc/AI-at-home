@@ -25,6 +25,8 @@ import {
   toMarkdown,
   toOpenAI,
   toShareGPT,
+  toldAs,
+  toldNames,
   unwrapTool,
 } from "../ui/library.js";
 import { strings } from "../ui/text.js";
@@ -94,6 +96,12 @@ function traceRecord() {
       tool_seconds: 2.5,
       truncated: false,
       detail_note: true,
+      variant: "compact",
+      variant_reason: "local model",
+      family: "gpt-oss",
+      family_key: "gpt-oss-120b",
+      small_window: false,
+      family_note: true,
     },
     tools: TOOLS,
     segments: [
@@ -1227,6 +1235,65 @@ test("ShareGPT lines carry the run's metadata, and the export's filters pick the
     ]),
     ["gpt-oss:120b", "qwen3.5:9b"],
   );
+});
+
+test("every format says what a run was told by its model, and the Library filters by it", () => {
+  const told = {
+    variant: "compact",
+    variant_reason: "local model",
+    family: "gpt-oss",
+    family_key: "gpt-oss-120b",
+    small_window: false,
+  };
+  for (const convert of [toOpenAI, toShareGPT])
+    for (const line of convert(traceRecord())) {
+      const meta = JSON.parse(line.metadata);
+      for (const [key, value] of Object.entries(told))
+        assert.equal(meta[key], value, `${convert.name} ${key}`);
+    }
+  const run = markdownRun(traceRecord());
+  assert.ok(run.includes("| Variant | compact (local model) |"));
+  assert.ok(run.includes("| Family | gpt-oss (gpt-oss-120b) |"));
+  // A run logged before the variants, and one of a model of no family.
+  const old = traceRecord();
+  for (const key of Object.keys(told)) delete old.run[key];
+  assert.ok(markdownRun(old).includes("| Variant | not recorded |"));
+  assert.ok(markdownRun(old).includes("| Family | none |"));
+  const [oldLine] = toOpenAI(old);
+  assert.equal(JSON.parse(oldLine.metadata).variant, null);
+  const file = toMarkdown([
+    { design: old.design, records: [traceRecord(), old] },
+  ]).join("");
+  assert.ok(file.includes("| Variant | compact |\n| Family | gpt-oss |"));
+
+  const designs = [
+    { runs: 2, variants: ["standard", "compact"], families: ["gpt-oss"] },
+    { runs: 1, variants: ["standard"], families: ["claude-opus", 3] },
+    { runs: 1, variants: [], families: [] },
+    { runs: 0, variants: ["no-tools"], families: ["gemma"] },
+  ];
+  assert.deepEqual(toldNames(designs), {
+    variants: ["compact", "standard"],
+    families: ["claude-opus", "gpt-oss"],
+  });
+  const kept = (name) => designs.map((design) => toldAs(design, name));
+  assert.deepEqual(kept("compact"), [true, false, false, false]);
+  assert.deepEqual(kept("claude-opus"), [false, true, false, false]);
+  assert.deepEqual(kept(""), [true, true, true, true]);
+  // One design holds runs of both variants: the export takes the chosen one's.
+  const summary = runSummary(traceRecord());
+  for (const name of ["", "compact", "gpt-oss"])
+    assert.equal(keepRun(summary, { told: name }), true, name);
+  for (const name of ["standard", "qwen"])
+    assert.equal(keepRun(summary, { told: name }), false, name);
+  assert.equal(keepRun(runSummary(old), { told: "compact" }), false);
+
+  for (const locale of ["en-US", "zh-CN"]) {
+    const { logStats } = strings(locale);
+    const line = logStats(1, "4 kB", "gpt-oss:120b", "compact", "gpt-oss");
+    assert.ok(line.includes("compact") && line.endsWith("gpt-oss"), locale);
+    assert.equal(logStats(1, "4 kB").split(" · ").length, 2, locale);
+  }
 });
 
 test("Markdown: one file with a section per design and per run, prompt first, content fenced", () => {

@@ -219,6 +219,9 @@ function choiceOf(context: unknown): Choice | null {
  */
 export type LogRun = {
   model?: string;
+  /** What the run was told by its model (variants.py): the variant and the family. */
+  variant?: string;
+  family?: string;
   status?: string;
   stopReason?: string;
   stored?: boolean;
@@ -232,6 +235,8 @@ export function traceRecord(
   version: number,
   {
     model = "gpt-oss:120b",
+    variant = "compact",
+    family = "gpt-oss",
     status = "success",
     stopReason,
     stored = true,
@@ -285,6 +290,12 @@ export function traceRecord(
       tool_seconds: 2.5,
       truncated: !stored,
       detail_note: true,
+      variant,
+      variant_reason: variant === "compact" ? "local model" : "hosted model",
+      family,
+      family_key: model.replace(/[:.]/g, "-"),
+      small_window: false,
+      family_note: true,
     },
     tools,
     // A run logged while the log was full has no call stored whole: no segment.
@@ -334,9 +345,9 @@ export function traceRecord(
   };
 }
 
-/** The models that answered a logged run, as trace_runs and library report them. */
-const modelsOf = (record: Record<string, unknown>): string[] =>
-  (record.run as { provider_models: string[] }).provider_models;
+/** The models that answered a logged run and what it was told, as trace_runs and library report them. */
+const runOf = (record: Record<string, unknown>) =>
+  record.run as { provider_models: string[]; variant: string; family: string };
 
 /** An injected failure of an action (`messages`, `run_status`): the Gateway answers 500. */
 class Unavailable extends Error {}
@@ -901,8 +912,16 @@ export class DesignBackend {
                 last_at: logged.length ? design.updated_at : null,
                 provider_models: [
                   ...new Set(
-                    logged.map(({ record }) => modelsOf(record)).flat(),
+                    logged.flatMap(
+                      ({ record }) => runOf(record).provider_models,
+                    ),
                   ),
+                ],
+                variants: [
+                  ...new Set(logged.map(({ record }) => runOf(record).variant)),
+                ],
+                families: [
+                  ...new Set(logged.map(({ record }) => runOf(record).family)),
                 ],
                 full: logged.length > 0 && design.logFull === true,
               };
@@ -914,7 +933,9 @@ export class DesignBackend {
           runs: (this.logs.get(design.id) ?? []).map(({ run_id, record }) => ({
             run_id,
             thread_id: design.thread_id,
-            provider_models: modelsOf(record),
+            provider_models: runOf(record).provider_models,
+            variant: runOf(record).variant,
+            family: runOf(record).family,
           })),
         };
       }

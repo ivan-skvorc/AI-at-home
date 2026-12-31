@@ -756,6 +756,20 @@ class Designs:
         await self._runs(context).cancel(thread_id=design["thread_id"], run_id=_run_id(payload))
         return {"cancelled": True}
 
+    async def set_variant(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        """Set what the design's next runs are told, whatever their model (variants.py); null leaves it to the configuration.
+
+        For comparing two texts on one task. The page has no control for it. It is
+        stored with the design and never read from a run's options.
+        """
+        owner = self._owner(context)
+        design_id = _id(payload, "design_id")
+        if not {"variant", "notes"} <= set(payload):
+            raise ValueError("variant and notes are required (null for what the configuration says)")
+        variant, notes = payload["variant"], payload["notes"]
+        await self._call(self.store.set_variant, owner, design_id, variant, notes)
+        return {"variant": variant, "notes": notes}
+
     # -- the detailed log and the Library ----------------------------------------
 
     async def set_detailed(self, payload: Mapping[str, Any], context: Any) -> dict[str, Any]:
@@ -846,6 +860,7 @@ ACTIONS = (
     "messages",
     "run_status",
     "cancel",
+    "set_variant",
     "set_detailed",
     "library",
     "trace_runs",

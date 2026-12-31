@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { describe, expect, it } from "@rstest/core";
 
 import {
@@ -273,6 +276,33 @@ describe("the run context", () => {
     expect(second.mode).toBe("ultracode");
     expect(second.plugin_options![ULTRACODE_NAMESPACE]!.mode).toBe("ultracode");
   });
+
+  // The CAD bench builds the same context in Python; its test reads the same cases.
+  const bench = JSON.parse(
+    readFileSync(
+      resolve(__dirname, "../../../../../contracts/cad_bench_run_context.json"),
+      "utf-8",
+    ),
+  ) as {
+    models: Record<string, Model["reasoning"]>;
+    cases: {
+      model: string;
+      mode: "flash" | "thinking" | "pro";
+      context: object;
+    }[];
+  };
+
+  it.each(bench.cases)(
+    "is what the CAD bench sends: $model in $mode",
+    ({ model: name, mode, context: expected }) => {
+      const models = Object.entries(bench.models).map(([key, reasoning]) =>
+        model(key, { reasoning }),
+      );
+      expect(
+        pluginRunContext(context({ model_name: name, mode }), models, LOADED),
+      ).toEqual(expected);
+    },
+  );
 
   it("names no model while none is known, so the server default applies", () => {
     expect(pluginRunContext(context(), [], LOADED)).toEqual({

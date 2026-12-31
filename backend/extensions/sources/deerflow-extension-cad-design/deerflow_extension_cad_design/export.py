@@ -52,8 +52,14 @@ reason), so a filter on finished runs can leave such runs out.
 
 What the student model will not see is removed by default: secrets in the
 shapes of API keys, tokens and PEM private keys (``redact``), the user's
-``<memory>`` facts (``strip_memory``) and the detailed-log note itself
-(``strip_detail_note``); images become ``[image]`` unless ``images`` is set.
+``<memory>`` facts (``strip_memory``), and the detailed-log note and the note
+for the model's family (``strip_detail_note``); images become ``[image]``
+unless ``images`` is set. The family's note goes because the student is usually
+of another family; the reading line and the loop card stay, because it gets
+those too. ``run.variant``, ``variant_reason``, ``family``, ``family_key`` and
+``small_window`` say what the run was told and why (variants.py), and are None
+on a run logged before that was chosen; ``run.family_note`` says whether it got
+its family's note.
 Images are stored apart from their messages (trace_middleware.stored_message)
 and read only when ``images`` is set (``image_refs``).
 """
@@ -112,8 +118,11 @@ def strip_memory(text: str) -> str:
     return MEMORY.sub("", text)
 
 
-def strip_detail_note(text: str) -> str:
-    return text.replace("\n\n" + DETAIL_NOTE, "").replace(DETAIL_NOTE, "")
+def strip_notes(text: str, family_note: str | None) -> str:
+    """The system text without the detailed-log note and the family's note this run was sent."""
+    for note in filter(None, (DETAIL_NOTE, family_note)):
+        text = text.replace("\n\n" + note, "").replace(note, "")
+    return text
 
 
 def check_options(payload: Mapping[str, Any]) -> dict[str, bool]:
@@ -415,7 +424,7 @@ def build_record(
     stop_reason: str | None = None,
 ) -> dict[str, Any]:
     clean = _Clean(options)
-    note: Callable[[str], str] = strip_detail_note if options["strip_detail_note"] else (lambda text: text)
+    note: Callable[[str], str] = (lambda text: strip_notes(text, run["family_note"])) if options["strip_detail_note"] else (lambda text: text)
     groups = _groups(calls, bodies)
     # Each answer as recorded, by message id: the request copies of earlier
     # answers may have lost their reasoning, or been rewritten.
@@ -493,6 +502,8 @@ def build_record(
             "tool_seconds": round(tool_ms / 1000, 3),
             "truncated": bool(run["truncated"]) or any(not call["complete"] for call in calls),
             "detail_note": run["detail_note"],
+            **{key: run[key] for key in ("variant", "variant_reason", "family", "family_key", "small_window")},
+            "family_note": bool(run["family_note"]),
         },
         "tools": clean.data(bodies[tools_sha]) if tools_sha else [],
         "segments": segments,

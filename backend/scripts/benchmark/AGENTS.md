@@ -40,3 +40,10 @@ the tests.
   `analyze_document_text` offline; `agent` mode drives the Gateway over HTTP and
   needs `make dev`. Do not add a second analysis implementation here. Protocol:
   [drift_eval/README.md](drift_eval/README.md).
+- **The CAD bench (`cad_bench/`, fork) spends the owner's money or GPU**, so no
+  test, schedule or agent starts it; `--dry-run` starts nothing. It grades from
+  cadkit's files only, never with a model. Its run context is a copy of the
+  page's, held to it by `contracts/cad_bench_run_context.json`; change both
+  together. With a login it needs the owner's session token, because the Gateway
+  starts no design run for a personal access token on purpose. Protocol:
+  [cad_bench/README.md](cad_bench/README.md).

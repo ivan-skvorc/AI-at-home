@@ -269,7 +269,7 @@ def test_the_heaviest_mode_fits_with_every_workflows_option_the_example_document
     assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"double_ultracode with shared_workspace={shared_workspace}: ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
 
 
-def _cad_design_additions(container: bool = False):
+def _cad_design_additions(container: bool = False, family: str | None = None):
     """The CAD design page's brief middleware, taken from the extension itself.
 
     It contributes no model tool. On a design run it appends the design brief to
@@ -277,8 +277,12 @@ def _cad_design_additions(container: bool = False):
     per-thread CAD container, or the detailed log's note on a logged run that can;
     every other model call passes unchanged (FORK.md §58). The extension's other
     contribution, the detailed log's recorder, only observes (MODEL_PHYSICAL).
+
+    With *family* the agent is built for a local model of that family, so a run
+    that can render also gets the compact variant and the family's note. Without
+    it the model is unknown to the extension, as on a host older than API 0.2.22.
     """
-    from deerflow_extension_api import AgentBuildContext, AgentScope, HostPolicySnapshot, Placement
+    from deerflow_extension_api import AgentBuildContext, AgentScope, HostPolicySnapshot, ModelTraits, Placement
     from deerflow_extension_cad_design import install
 
     contributed: dict = {}
@@ -296,7 +300,8 @@ def _cad_design_additions(container: bool = False):
 
     install(Registry(), {"enabled": True, "storage_path": "cad-design/designs.sqlite"})
     assert contributed["plugin"].tools == ()
-    context = AgentBuildContext(scope=AgentScope.LEAD, agent_name=None, model_name=MODEL_NAME, policy=HostPolicySnapshot(sandbox_container=container))
+    traits = ModelTraits(name=MODEL_NAME, model_id=family, family=family, local=True, tools=True, small_window=True) if family else ModelTraits()
+    context = AgentBuildContext(scope=AgentScope.LEAD, agent_name=None, model_name=MODEL_NAME, policy=HostPolicySnapshot(sandbox_container=container), model=traits)
     (placed,) = [placed for placed in contributed["contributor"].contribute_middlewares(None, context) if placed.placement == Placement.MODEL_LOGICAL]
     return placed
 
@@ -440,6 +445,35 @@ def test_a_detailed_cad_design_run_fits_in_every_mode(stock_config, mode, langua
         return
     fixed = _fixed_tokens(sent)
     assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"{mode}: a logged CAD design run costs ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
+
+
+@pytest.mark.parametrize("language", ["openscad", "cadquery", "solidcraft"])
+@pytest.mark.parametrize("mode", list(MODES))
+def test_a_local_models_cad_design_run_fits_with_all_it_is_told(stock_config, mode, language):
+    """The most a design run can be told: the brief, the compact variant, the longest family note and the log's note.
+
+    A synced 32K model is local, so it gets the compact variant (roadmap item 69).
+    An Ultracode run gets none of it: its brief leaves no room, and such a run
+    sends exactly what it sent before the variants, the known gap of
+    test_a_detailed_cad_design_run_fits_in_every_mode included.
+    """
+    from deerflow_extension_cad_design.notes import COMPACT_READING, DETAIL_NOTE, FAMILY_NOTES, LOOP_CARD, brief
+
+    family = max(FAMILY_NOTES, key=lambda name: estimate_tokens(FAMILY_NOTES[name]))
+    placed = _cad_design_additions(container=True, family=family)
+    ultracode = mode in ("ultracode", "double_ultracode")
+    context = _design_run_context(mode, detail=True, workflows=ultracode)
+    placed.middleware.store.create_design("critical", "a" * 32, "Bracket", context["thread_id"], language=language)
+    request = _with_container_bash(_fresh_request(mode, workflow_brief=ultracode, context=context))
+
+    sent = _through(placed, request, context)
+    if ultracode:
+        assert sent.system_message.content == f"{request.system_message.content}\n\n{brief(language)}", "an Ultracode design run was told more than its brief"
+        return
+    told = [brief(language), COMPACT_READING[language], LOOP_CARD, FAMILY_NOTES[family], DETAIL_NOTE]
+    assert sent.system_message.content.endswith("\n\n".join(told)), "the compact variant or the family's note did not render"
+    fixed = _fixed_tokens(sent)
+    assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"{mode}: a local model's CAD design run costs ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
 
 
 def test_compaction_fires_before_the_guard_would_refuse_a_long_chat(stock_config, monkeypatch):

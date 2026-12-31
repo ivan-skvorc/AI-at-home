@@ -236,6 +236,22 @@ each version's bodies in 3D, its view images, its checks and its files.
   with "No new version:" and why when a turn that should have made a version
   made none. It does not ask for `present_files`: the run names the design
   folder as shown by the page.
+- **What a run is told follows its model** (`variants.py`). The host describes
+  the model the agent was built for (`AgentBuildContext.model`, extension API
+  0.2.22; an older host does not, and its runs get the brief alone). A local
+  model gets the `compact` variant after the brief: a line on what to read
+  before the first write, and a card with the check loop, which outlives a
+  summary of the conversation. Any other gets `standard`, the brief. A model of
+  a known family (`FAMILIES`) also gets that family's note, at most 320
+  characters (`FAMILY_NOTES` in `notes.py`). A model without tools is told to
+  ask for another one. A run with the workflows options gets the brief alone,
+  and so does every run with `variants.routing: off`. The choice is made at a
+  run's first call and kept. A logged run keeps it (`trace_choices`), the
+  export carries it (`run.variant`, `variant_reason`, `family`, `family_key`,
+  `small_window`, and `family_note`: whether the run got one) and leaves the
+  family's note out as it does the log's, and the Library lists and filters by it.
+  A run told to stop because it cannot render is recorded as `standard` with the
+  reason "no CAD container".
 - **Designs and the trash.** Designs are stored per user in SQLite under
   `DEER_FLOW_HOME` (`storage_path`, default `cad-design/designs.sqlite`);
   deleted designs go to a trash inside the page. "Delete forever" also deletes
@@ -257,7 +273,9 @@ asks for the design's step budget and may carry attached images),
 `run_status` (`status`, the host's `stop_reason` for a run it capped, the
 host's `error` for a failed run, cut at 2,000 characters, the run's
 `started_at` when it is the design's last run, and `log_full` once it
-ended), `cancel`, `set_detailed`, `library`, `trace_runs`, `export_run`
+ended), `cancel`, `set_variant` (what the design's next runs are told whatever
+their model: `variant` and `notes`, each null for what the configuration says;
+the page has no control for it), `set_detailed`, `library`, `trace_runs`, `export_run`
 (one run as the record `cad-design.trace/1`, each call's `model` with the
 effort that model was built with, when it has one) and `clear_trace`. It needs
 extension API 0.2.18 (`HostPolicySnapshot.sandbox_container`,
@@ -270,6 +288,10 @@ Configuration (`plugins:` record `cad-design` in `config.yaml`):
 config:
   enabled: true
   storage_path: cad-design/designs.sqlite
+  variants:            # optional; these are the defaults
+    routing: auto      # off: every model gets the brief alone
+    pins: {}           # a model's config name, the start of its id or a family: standard | compact
+    notes: true        # false: no family notes
 ```
 
 `max_source_bytes`, which sized the retired `scad_draft` tool, is still

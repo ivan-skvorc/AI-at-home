@@ -1,7 +1,9 @@
 """What the model is told about the design.
 
 The brief rides the system message only on design runs (middleware.py), so
-ordinary conversations pay nothing for it. It is static text: the version
+ordinary conversations pay nothing for it. What may follow it depends on the
+model that runs the design (variants.py): a reading line and the loop card for a
+local model, and a short note for its family. It is static text: the version
 folders are the record, and the brief tells the model to read the newest one
 instead of repeating it, which also keeps the system message cacheable.
 
@@ -81,7 +83,58 @@ NO_CONTAINER = (
     "Tell the user to turn on per-thread container mode: `make sandbox-enable MODE=container`, then restart the Gateway; the CAD image builds itself. Then stop."
 )
 
-#: Added after the brief on a run of a design whose detailed log is on (middleware.py), so
+#: Added in place of all that follows when the run's model cannot call tools (variants.py): it
+#: could only describe a part. The host binds the tools all the same, so this helps a model that
+#: accepts the list and ignores it; Ollama refuses such a request before the model reads it.
+NO_TOOLS = "The model of this conversation cannot call tools, so it can neither render nor check a part here: write no CAD code. Tell the user to pick a model that supports tools and send the message again. Then stop."
+
+#: The first line of the ``compact`` variant (variants.py), by the design's language: what to read
+#: before the first write, and nothing else yet. On a synced 32K Ollama entry the conversation is
+#: summarized from about 5,000 tokens of messages, less than SKILL.md and every reference take.
+_REFERENCES = "/mnt/skills/public/cad-modeling/references"
+_READ_LATER = "Open any other reference only at the step that names it, and read only the part you need."
+COMPACT_READING = {
+    OPENSCAD: f"After SKILL.md read {_REFERENCES}/openscad.md and {_REFERENCES}/example.md before the first write. OpenSCAD is not Python: draw shapes in modules; no return, no +=. {_READ_LATER}",
+    CADQUERY: f"After SKILL.md read {_REFERENCES}/cadquery.md before the first write. {_READ_LATER}",
+    SOLIDCRAFT: f"After SKILL.md read {_REFERENCES}/solidcraft.md before the first write. {_READ_LATER}",
+}
+
+#: The loop on one card, the rest of the ``compact`` variant: a small window loses SKILL.md at its
+#: first summary, and the system message stays. Under 600 characters, and every word in backticks
+#: is a cadkit subcommand (both tested), so it cannot grow or drift unseen.
+LOOP_CARD = """## Loop card
+- `cycle` runs every check. Exit 0: all that ran pass; without spec.json no requirement was checked. Exit 1: a check failed. Exit 2: it could not run; fix its ERROR line and run it again.
+- Each SPEC FAIL, CLASH, TIPS, FLOATING, PROBLEM, WARNING or ERROR line is a defect until you can name why it is not. Say its cause, change the geometry, never the check, and run `cycle` again.
+- On an ATTEMPT 3 line, stop and ask the user.
+- Before files go out: `robust`, `guide`, `export`.
+- When earlier messages were summarized, read SKILL.md again before the next command."""
+
+#: One short note per model family (``variants.FAMILIES``), at most 320 characters each: what this
+#: family needs told in a long tool loop, for every version and re-tuned copy of it. The export
+#: strips a run's note, like ``DETAIL_NOTE``: the model trained on the log is of another family.
+#: ``deepseek``, ``qwen``, ``nemotron`` and ``muse-glimmer`` have none on purpose: no wording is
+#: known to help them. docs/model-family-notes.md has the evidence behind each line.
+FAMILY_NOTES: dict[str, str] = {
+    "claude-opus": (
+        "While a check fails or something asked for is not done, keep working in this turn: "
+        "a summary that announces the next step, an offer to carry on or a question that blocks nothing does not end it. "
+        "Stop when the checks pass, an ATTEMPT line prints or only the user can decide."
+    ),
+    "grok": (
+        "While a check fails or something asked for is not done, keep working in this turn without asking whether to go on. "
+        "When you say you will edit, render or check, make that tool call in the same message. "
+        "Stop when the checks pass, an ATTEMPT line prints or only the user can decide."
+    ),
+    "gpt-sol": (
+        "While a check fails or something asked for is not done, keep working in this turn: a partial pass, a plan or a suggested next step does not end it. Stop when the checks pass, an ATTEMPT line prints or only the user can decide."
+    ),
+    "gpt-astra": ("When a change request is unclear, take the likeliest reading, say what you assumed, and build and render it in this turn; do not propose it and wait. Write the closing message for a reader who saw none of the run."),
+    "kimi": "On a later turn, change only what the user asked for and what a failing check forces. Offer any other improvement in the closing message instead of building it.",
+    "gpt-oss": "There is no apply_patch, container.exec or repo_browser tool here: edit files as this brief says and run commands with bash.",
+    "gemma": "A call or command typed in your text does not run: make every call a real tool call.",
+}
+
+#: Added last, after the brief and what the variant adds, on a run of a design whose detailed log is on (middleware.py), so
 #: the recorded run explains each step. Left out when the workflows extension's Ultracode
 #: brief rides the run: with it the request has no room to spare on a 32K model
 #: (backend/tests/test_context_fit_critical.py). The export strips this exact text, since

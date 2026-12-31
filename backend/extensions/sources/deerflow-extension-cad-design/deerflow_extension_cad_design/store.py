@@ -13,8 +13,9 @@ dropped, so a downgrade still opens the file. New data goes in new tables
 only: ``design_choices`` holds the model, mode and effort of each design's last
 prompt, ``design_runs`` the id and start time of the last run a prompt started,
 ``design_languages`` the language a design was created in (none: OpenSCAD),
-``design_steps`` the step limit its owner chose (none: the page's default), and
-a downgrade's ``SELECT *`` on ``designs`` never sees any of them.
+``design_steps`` the step limit its owner chose (none: the page's default),
+``design_variants`` the variant and note switch it was set to (none: the
+configuration decides, variants.py), and a downgrade's ``SELECT *`` on ``designs`` never sees any of them.
 
 The file is created on first use, not at install, so a Gateway that never opens
 the page never touches DEER_FLOW_HOME. Every query that a caller reaches names
@@ -34,7 +35,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .constants import CHOICE_KEYS, LANGUAGES, OPENSCAD
+from .constants import CHOICE_KEYS, LANGUAGES, OPENSCAD, VARIANTS
 
 #: Bounds that keep one owner's page loadable and the file small.
 MAX_DESIGNS_PER_OWNER = 200
@@ -111,6 +112,8 @@ class Store:
             db.execute("CREATE TABLE IF NOT EXISTS design_languages (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, language TEXT NOT NULL)")
             # The step limit the owner chose for the design's runs; no row means the page's default.
             db.execute("CREATE TABLE IF NOT EXISTS design_steps (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, steps INTEGER NOT NULL)")
+            # What the design's runs are told whatever their model, for comparing two texts on one task.
+            db.execute("CREATE TABLE IF NOT EXISTS design_variants (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, variant TEXT, notes INTEGER)")
 
     # -- reading ---------------------------------------------------------------
 
@@ -204,6 +207,19 @@ class Store:
             row = db.execute(f"{self.SELECT} WHERE d.id=? AND d.thread_id=? AND d.deleted_at IS NULL", (design_id, thread_id)).fetchone()
         return self._design(row) if row is not None else None
 
+    def variant(self, design_id: str) -> tuple[str | None, bool | None]:
+        """The variant and the note switch the design is set to, each None when the configuration decides.
+
+        A malformed value reads as None. Never creates the file.
+        """
+        if not self.exists():
+            return None, None
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT variant, notes FROM design_variants WHERE design_id=?", (design_id,)).fetchone()
+        if row is None:
+            return None, None
+        return row["variant"] if row["variant"] in VARIANTS else None, bool(row["notes"]) if row["notes"] in (0, 1) else None
+
     # -- writing ---------------------------------------------------------------
 
     @staticmethod
@@ -263,6 +279,18 @@ class Store:
             else:
                 db.execute("INSERT OR REPLACE INTO design_steps (design_id, steps) VALUES (?,?)", (design_id, steps))
         return self.get_design(owner, design_id)
+
+    def set_variant(self, owner: str, design_id: str, variant: str | None, notes: bool | None) -> None:
+        """Set the text of the design's next runs, whatever their model; None leaves it to the configuration."""
+        if variant is not None and variant not in VARIANTS:
+            raise ValueError(f"variant must be one of {', '.join(VARIANTS)}, or null")
+        if notes is not None and type(notes) is not bool:
+            raise ValueError("notes must be true, false or null")
+        with closing(self.connect()) as db, db:
+            self._owned(db, owner, design_id)
+            db.execute("DELETE FROM design_variants WHERE design_id=?", (design_id,))
+            if variant is not None or notes is not None:
+                db.execute("INSERT INTO design_variants (design_id, variant, notes) VALUES (?,?,?)", (design_id, variant, notes))
 
     def delete(self, owner: str, design_id: str) -> dict[str, Any]:
         with closing(self.connect()) as db, db:

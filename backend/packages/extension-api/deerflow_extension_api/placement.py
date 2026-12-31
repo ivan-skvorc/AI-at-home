@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from enum import Flag, StrEnum, auto
 from typing import Any
 
-from deerflow_extension_api.contracts import HostPolicySnapshot
+from deerflow_extension_api.contracts import HostPolicySnapshot, ModelTraits
 
 
 class Placement(StrEnum):
@@ -54,6 +54,10 @@ class AgentBuildContext:
     agent_name: str | None = None
     model_name: str | None = None
     policy: HostPolicySnapshot = field(default_factory=HostPolicySnapshot)
+    #: What the host knows about the model named above (API 0.2.22): all unknown
+    #: when it resolved none. An older host's context has no such field, so read
+    #: it with ``getattr(ctx, "model", None)`` to keep working there.
+    model: ModelTraits = field(default_factory=ModelTraits)
 
 
 @dataclass(frozen=True)

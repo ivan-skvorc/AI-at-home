@@ -60,6 +60,7 @@ def install(registry, config):
 | `agent_name` | The custom agent or subagent name, when there is one                                 |
 | `model_name` | The resolved model name                                                              |
 | `policy`     | A `HostPolicySnapshot`: token-budget limits and, for the Lead Agent, `max_subagents_per_run` |
+| `model`      | A [`ModelTraits`](/docs/harness/extensions/reference#modeltraits): what the host knows about that model. This fork only, since 0.2.22 |
 
 The contributor may return different middleware, or none, depending on the context. It runs on every agent assembly, which normally means once per run and once per delegated subagent, so keep it cheap.
 

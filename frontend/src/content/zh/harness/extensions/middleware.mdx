@@ -60,6 +60,7 @@ def install(registry, config):
 | `agent_name` | 自定义 Agent 或子 Agent 的名称（如果有）                                     |
 | `model_name` | 解析后的模型名                                                               |
 | `policy`     | 一个 `HostPolicySnapshot`：token 预算限制，以及 Lead Agent 的 `max_subagents_per_run` |
+| `model`      | 一个 [`ModelTraits`](/docs/harness/extensions/reference#modeltraits)：宿主对该模型的了解。仅本 fork 提供，自 0.2.22 起 |
 
 贡献者可以根据上下文返回不同的中间件，或者什么都不返回。每次组装 Agent 都会调用它，通常是每次运行一次、每个被委派的子 Agent 一次，所以要保持轻量。
 
