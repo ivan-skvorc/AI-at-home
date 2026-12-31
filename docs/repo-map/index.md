@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-31, level 2, "fix the logged bugs and switching a chat between providers"
+Synced by change cycle: 2026-12-31, level 2, "fix the five bugs found beside the logged ones"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -491,6 +491,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/utils/chat_organize.py` | Clean-up mode |
 | `backend/packages/harness/deerflow/utils/context_budget.py` | No request bigger than the window, Big documents on small models |
 | `backend/packages/harness/deerflow/utils/custom_events.py` | Chat with the agent |
+| `backend/packages/harness/deerflow/utils/damaged_file.py` | Multi-user mode toggle, Spend caps and run limits, Sidebar chat folders, Conversation titles |
 | `backend/packages/harness/deerflow/utils/file_conversion.py` | Upload files |
 | `backend/packages/harness/deerflow/utils/goal_objective.py` | Session goals and todos |
 | `backend/packages/harness/deerflow/utils/image_format.py` | IM channels, Chat with the agent |

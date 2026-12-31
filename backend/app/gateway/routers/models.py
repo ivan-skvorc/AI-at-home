@@ -17,7 +17,7 @@ from deerflow.config.app_config import AppConfig
 from deerflow.config.model_config import ModelConfig
 from deerflow.models.reasoning import reasoning_capabilities_payload, resolve_reasoning_contract
 from deerflow.models.selection import ModelScope, resolve_model_control
-from deerflow.pricing import build_pricing_map, lookup_pricing
+from deerflow.pricing import build_pricing_map, model_price
 
 logger = logging.getLogger(__name__)
 
@@ -106,9 +106,7 @@ def _price_response(pricing: dict, model: Any) -> ModelPriceResponse | None:
     with what actually gets billed — including the one-currency rule, which
     disables cost reporting wholesale when configured models mix currencies.
     """
-    if getattr(model, "subscription_provider", None) in {"chatgpt", "grok", "kimi"}:
-        return None
-    entry = lookup_pricing(pricing, model.name) or lookup_pricing(pricing, getattr(model, "model", None))
+    entry = model_price(pricing, model)
     if entry is None:
         return None
     promo = entry.promo()

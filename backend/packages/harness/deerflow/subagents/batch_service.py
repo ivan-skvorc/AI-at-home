@@ -22,6 +22,7 @@ from deerflow.config.subagent_batches_config import SubagentBatchesConfig
 from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
 from deerflow.extensions import LoadedExtensions, get_loaded_extensions
 from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
+from deerflow.models.fallback import without_priced_fallbacks
 from deerflow.runtime.user_context import bind_authenticated_user, bind_embedded_user, resolve_runtime_owner, resolve_runtime_user_id
 from deerflow.sandbox.exceptions import SandboxAuthorizationError
 from deerflow.skills.projection import ThreadSkillViewPin, ThreadSkillViewRevision, pin_thread_skill_view
@@ -1040,6 +1041,9 @@ class SubagentBatchService:
                 config_data = {**config_data, "prompt_overlay": PromptOverlay.model_validate(config_data["prompt_overlay"])}
             config = SubagentConfig(**config_data)
             app_config = self._app_config or await run_assembly(get_app_config)
+            if spec.get("free_models_only") is True:
+                # Fork: submitted while the spend cap was used up (FORK.md §10).
+                app_config = without_priced_fallbacks(app_config)
             from deerflow.tools import get_available_tools
 
             effective_model = resolve_subagent_model_name(

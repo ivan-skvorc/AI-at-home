@@ -375,6 +375,33 @@ def _authorize_model_name(
     return model_name
 
 
+def resolve_lead_model_name(cfg: Mapping[str, Any], agent_model_name: str | None, *, app_config: AppConfig) -> str:
+    """The model that a run's lead agent answers with.
+
+    *cfg* is the run's merged configurable and context, *agent_model_name* the
+    custom agent's own model. The Gateway's spend-cap admission calls this too:
+    it must judge the model that the run really uses (FORK.md §10).
+    """
+    requested_model_name: str | None = cfg.get("model_name") or cfg.get("model")
+    # Request → agent config → global default, with fallback for unknown names
+    model_name = _resolve_model_name(requested_model_name or agent_model_name, app_config=app_config)
+
+    # Phase 3: enforce model:use authorization. On deny, fall back to the first
+    # allowed model (graceful) rather than crashing the run (RFC §9).
+    explicit_selection = cfg.get("model_selection_requested")
+    if explicit_selection is None:
+        return _authorize_model_name(model_name, context=cfg, app_config=app_config)
+
+    from deerflow.models.selection import authorize_selected_model
+
+    if not isinstance(explicit_selection, str) or explicit_selection != requested_model_name:
+        raise ValueError("An explicit model selection must carry the same model_name.")
+    if explicit_selection != model_name:
+        raise ValueError("The explicitly selected model is not configured.")
+    authorize_selected_model(model_name, context=cfg, app_config=app_config)
+    return model_name
+
+
 def _create_summarization_middleware(
     *,
     app_config: AppConfig | None = None,
@@ -1373,22 +1400,7 @@ def _assemble_lead_agent(
     agent_model_settings = getattr(agent_config, "model_settings", None) if agent_config else None
     agent_model_overrides = agent_model_settings.model_dump(exclude_none=True) if agent_model_settings else None
 
-    # Final model name resolution: request → agent config → global default, with fallback for unknown names
-    model_name = _resolve_model_name(requested_model_name or agent_model_name, app_config=resolved_app_config)
-
-    # Phase 3: enforce model:use authorization. On deny, fall back to the first
-    # allowed model (graceful) rather than crashing the run (RFC §9).
-    explicit_selection = cfg.get("model_selection_requested")
-    if explicit_selection is not None:
-        from deerflow.models.selection import authorize_selected_model
-
-        if not isinstance(explicit_selection, str) or explicit_selection != requested_model_name:
-            raise ValueError("An explicit model selection must carry the same model_name.")
-        if explicit_selection != model_name:
-            raise ValueError("The explicitly selected model is not configured.")
-        authorize_selected_model(model_name, context=cfg, app_config=resolved_app_config)
-    else:
-        model_name = _authorize_model_name(model_name, context=cfg, app_config=resolved_app_config)
+    model_name = resolve_lead_model_name(cfg, agent_model_name, app_config=resolved_app_config)
 
     model_config = resolved_app_config.get_model_config(model_name)
 

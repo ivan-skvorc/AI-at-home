@@ -534,7 +534,8 @@ def test_task_tool_forwards_the_run_extension_snapshot_to_executor(monkeypatch):
 _TEST_VIEW_REVISION = ThreadSkillViewRevision(("specialist-skill",), "source-signature", "view-signature")
 
 
-def _capture_task_executor_kwargs(monkeypatch, runtime, *, result=None):
+def _capture_task_executor(monkeypatch, *, result=None) -> dict:
+    """Replace the executor; the returned dict holds the kwargs of a child once one was built."""
     captured = {}
     if result is None:
         result = _make_result(FakeSubagentStatus.COMPLETED, result="done")
@@ -557,9 +558,48 @@ def _capture_task_executor_kwargs(monkeypatch, runtime, *, result=None):
     monkeypatch.setattr(task_tool_module, "get_stream_writer", lambda: lambda _event: None)
     monkeypatch.setattr(task_tool_module.asyncio, "sleep", _no_sleep)
     monkeypatch.setattr("deerflow.tools.get_available_tools", lambda **_kwargs: [])
+    return captured
 
+
+def _capture_task_executor_kwargs(monkeypatch, runtime, *, result=None):
+    captured = _capture_task_executor(monkeypatch, result=result)
     _run_task_tool(runtime=runtime, description="test", prompt="p", subagent_type="general-purpose", tool_call_id="tc-view")
     return captured["executor_kwargs"]
+
+
+@pytest.mark.parametrize("chosen_by", ["parent", "panel", "dropdown", "routing"])
+@pytest.mark.parametrize(("used_up", "model", "refused"), [(True, "premium", True), (True, "local", False), (False, "premium", False)])
+def test_a_used_up_spend_window_refuses_only_a_child_on_a_priced_model(monkeypatch, chosen_by, used_up, model, refused):
+    """A free lead may run in a used-up window; a paid child would spend before the in-run cap sees it (FORK.md §10)."""
+    from deerflow.config.app_config import AppConfig
+
+    models = [
+        {"name": "premium", "use": "x:Y", "model": "premium-1", "pricing": {"input_per_million": 10.0, "output_per_million": 50.0}},
+        {"name": "local", "use": "x:Y", "model": "qwen3:8b"},
+    ]
+    app_config = AppConfig.model_validate({"models": models, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    runtime = _make_runtime(app_config=app_config)
+    runtime.context["__spend_budget"] = {"limits": [{"period": "daily", "limit": 10.0, "spent": 10.0}], "used_up": used_up}
+    runtime.config["metadata"]["model_name"] = model if chosen_by == "parent" else "local"
+    if chosen_by == "dropdown":
+        runtime.context["subagent_model_name"] = model
+    if chosen_by == "routing":
+        monkeypatch.setattr(task_tool_module, "resolve_routed_model", lambda *_args, **_kwargs: task_tool_module.RoutingDecision(model, "rule", "policy"))
+    executor = _capture_task_executor(monkeypatch)
+
+    message = _task_tool_message(
+        _run_task_tool(runtime=runtime, description="test", prompt="p", subagent_type="general-purpose", tool_call_id="tc-cap", **({"model": model} if chosen_by == "panel" else {})),
+    )
+
+    if refused:
+        assert message.additional_kwargs["subagent_status"] == "failed"
+        assert "The spend cap is used up" in message.content
+        assert executor == {}
+    else:
+        assert message.additional_kwargs["subagent_status"] == "completed"
+        assert executor["executor_kwargs"]["parent_model"] == model
+        # A free child can still call a tool that picks its own model, so it must know as well.
+        assert executor["executor_kwargs"].get("spend_window_used_up", False) is used_up
 
 
 @pytest.mark.parametrize(

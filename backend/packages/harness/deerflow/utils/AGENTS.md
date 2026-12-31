@@ -20,7 +20,8 @@ make test-blocking-io
 
 - **Publish bytes with `atomic_write.publish_bytes_atomically`.** A reader then
   sees the old file or the new one, never a partial write. On failure, or when you
-  discard an owned temporary, call `cleanup_failed_atomic_write`.
+  discard an owned temporary, call `cleanup_failed_atomic_write`. Before you
+  replace a file that did not parse, call `damaged_file.keep_damaged_copy`.
 - **Do not read the process umask by changing it.** The runtime is threaded, and
   another thread would create a file with the temporary mask.
 - **Retry a file lock only on contention**, through

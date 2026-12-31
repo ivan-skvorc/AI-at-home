@@ -12,10 +12,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.gateway import spend_budget as sb
+from deerflow.config.app_config import AppConfig
 from deerflow.config.spend_budget_config import SpendBudgetConfig
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunRow
@@ -212,6 +214,40 @@ class TestLocalModelsAreFree:
         status = _resolve(monkeypatch, session_factory, config=SpendBudgetConfig(enabled=True, daily_limit=1), models=(PRICED, LOCAL))
         assert status.limits[0].spent == 0.0
 
+    @pytest.mark.parametrize(
+        ("name", "refused"),
+        [
+            ("premium", True),
+            ("local", False),
+            # A plan pays for a subscription, whatever the same model costs over the API.
+            ("plan", False),
+            # Billing goes by the provider's id, so this entry is not free.
+            ("alias", True),
+            # A model that nobody can price is not waved through.
+            ("removed", True),
+            (None, True),
+        ],
+    )
+    def test_a_used_up_window_admits_only_a_model_without_a_price(self, name, refused):
+        models = [
+            {"name": "premium", "use": "x:Y", "model": "premium-1", "pricing": PRICED.pricing},
+            {"name": "local", "use": "x:Y", "model": "qwen3:8b", "fallback": ["premium"]},
+            {"name": "plan", "use": "x:Y", "model": "premium-1", "subscription_provider": "chatgpt"},
+            {"name": "alias", "use": "x:Y", "model": "vendor/premium-1"},
+        ]
+        config = AppConfig.model_validate({"models": models, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+
+        def status(spent: float) -> sb.SpendBudgetStatus:
+            return sb.SpendBudgetStatus(active=True, currency="USD", limits=(sb.SpendLimitStatus("daily", 10.0, spent),))
+
+        assert sb.admit_spend(status(9.99), config, name) is config
+        if refused:
+            with pytest.raises(HTTPException) as error:
+                sb.admit_spend(status(10.0), config, name)
+            assert error.value.status_code == 402
+        else:
+            assert sb.admit_spend(status(10.0), config, name).get_model_config("local").fallback == []
+
 
 class TestAuxiliarySpendCounts:
     def test_memory_and_suggestions_spend_counts_against_the_cap(self, monkeypatch, session_factory, aux_db):
@@ -353,6 +389,8 @@ class TestStatusHelpers:
         baseline = self._status(1.5).to_baseline()
         assert baseline["currency"] == "USD"
         assert baseline["limits"][0] == {"period": "daily", "limit": 10.0, "spent": 1.5}
+        assert baseline["used_up"] is False
+        assert self._status(1.5, 50.0).to_baseline()["used_up"] is True
 
     def test_exhausted_message_names_the_period_and_the_fix(self):
         message = sb.exhausted_message(sb.SpendLimitStatus("daily", 10.0, 12.0), "USD")
@@ -360,3 +398,5 @@ class TestStatusHelpers:
         assert "10 USD" in message
         # The fix is the Settings page now, not a config.yaml edit (FORK.md §46).
         assert "Settings → Run limits" in message
+        # A model without a price still runs, so the text must not read as "everything is blocked".
+        assert "without a price" in message

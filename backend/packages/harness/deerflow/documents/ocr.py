@@ -17,9 +17,12 @@ The pipeline is deliberately two-staged:
    asked to summarise while reading is a model choosing what to drop before
    anyone has seen the whole document.
 
-The transcript is written next to the source as ``<name>.ocr.md`` with page
-anchors, so the expensive part happens once and every later question reads the
-cache.
+The transcript keeps page anchors and is cached (``analyze_document`` keeps it
+beside the upload as ``<name>.ocr.md``), so the expensive part happens once and
+every later question reads the cache.
+
+The paths are read and written as given, links included: a caller that works for
+a sandbox passes private ones.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from pathlib import Path
 
 from deerflow.documents.analysis import response_text
 from deerflow.documents.extraction import page_anchor
+from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +76,7 @@ class OcrResult:
     pages_transcribed: int
     pages_failed: int
     cache_path: Path | None = None
+    from_cache: bool = False
 
     @property
     def complete(self) -> bool:
@@ -196,9 +201,10 @@ async def ocr_pdf_to_markdown(
         cached = cache_path.read_text(encoding="utf-8", errors="replace")
         if cached.strip():
             logger.info("Using cached OCR transcript for %s", pdf_path.name)
-            return OcrResult(text=cached, pages_transcribed=cached.count("<!-- page:"), pages_failed=0, cache_path=cache_path)
+            return OcrResult(text=cached, pages_transcribed=cached.count("<!-- page:"), pages_failed=0, cache_path=cache_path, from_cache=True)
 
-    pages = await asyncio.to_thread(render_pdf_pages, pdf_path, work_dir, dpi=dpi, max_pages=max_pages)
+    # Drained, because the caller removes *work_dir* right after it returns.
+    pages = await await_drained(asyncio.to_thread(render_pdf_pages, pdf_path, work_dir, dpi=dpi, max_pages=max_pages))
     if not pages:
         return OcrResult(text="", pages_transcribed=0, pages_failed=0, cache_path=None)
 

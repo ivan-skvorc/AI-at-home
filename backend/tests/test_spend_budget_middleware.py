@@ -176,14 +176,27 @@ class TestLocalRunsAreNeverBlocked:
         runtime = _journal_runtime({"qwen3:8b": {"input_tokens": 50_000_000, "output_tokens": 50_000_000, "total_tokens": 100_000_000}}, _baseline(0.0))
         assert mw._apply({"messages": [_ai(model="qwen3:8b")]}, runtime) is None
 
-    def test_a_thread_already_at_the_cap_still_stops_a_local_run(self):
-        # The baseline is what the window already cost; a local run adds nothing
-        # to it, but if the window is already over the limit the cap still bites.
-        # That is admission's job, not this middleware's — here we only assert
-        # the local run itself contributes zero.
+    @pytest.mark.parametrize("prior", [9.0, 10.0, 12.0])
+    def test_an_earlier_spend_neither_stops_nor_warns_a_run_that_spent_nothing(self, prior):
+        # Past the warning, at the cap and over it: earlier money is no reason to
+        # end a run that costs none.
         mw = _mw()
-        runtime = _journal_runtime({"qwen3:8b": {"input_tokens": 1_000_000, "output_tokens": 0, "total_tokens": 1_000_000}}, _baseline(9.0))
+        runtime = _journal_runtime({"qwen3:8b": {"input_tokens": 1_000_000, "output_tokens": 0, "total_tokens": 1_000_000}}, _baseline(prior))
         assert mw._apply({"messages": [_ai(model="qwen3:8b")]}, runtime) is None
+        assert mw._drain_pending_warnings(runtime) == []
+
+    def test_the_first_paid_tokens_in_a_used_up_window_stop_the_run_at_once(self):
+        # A local lead is no way around the cap: one paid call by the run ends it.
+        mw = _mw()
+        usage = {"qwen3:8b": {"input_tokens": 1_000_000, "output_tokens": 0, "total_tokens": 1_000_000}}
+        runtime = _journal_runtime(usage, _baseline(10.0))
+        calls = [{"name": "bash", "args": {}, "id": "c1"}]
+        assert mw._apply({"messages": [_ai(tool_calls=calls, model="qwen3:8b")]}, runtime) is None
+
+        usage["premium-1"] = {"input_tokens": 1, "output_tokens": 0, "total_tokens": 1}
+        update = mw._apply({"messages": [_ai(tool_calls=calls, model="qwen3:8b")]}, runtime)
+        assert update["messages"][0].tool_calls == []
+        assert mw.consume_stop_reason("run-1") == STOP_REASON
 
 
 class TestPerModelAttribution:

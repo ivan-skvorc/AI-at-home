@@ -86,8 +86,8 @@ def _state_path(user_id: str) -> Path:
     return get_paths().user_dir(make_safe_user_id(user_id)) / UI_STATE_FILENAME
 
 
-def _read_state(user_id: str) -> dict[str, Any]:
-    return _store.read(_state_path(user_id))
+def _read_state(user_id: str, *, strict: bool = False) -> dict[str, Any]:
+    return _store.read(_state_path(user_id), strict=strict)
 
 
 def _clean_text(value: Any, limit: int) -> str | None:
@@ -217,8 +217,13 @@ def normalize_chat_folders(raw: Any) -> list[dict[str, Any]]:
 
 
 def get_chat_folders(user_id: str) -> list[dict[str, Any]]:
-    """The user's sidebar folders in display order (empty when never set)."""
-    return normalize_chat_folders(_read_state(user_id).get(CHAT_FOLDERS_KEY))
+    """The user's sidebar folders in display order (empty when never set).
+
+    Raises ``OSError`` when the file cannot be read. The browser then keeps its
+    last good list; an empty answer would replace it, and the next folder change
+    would save that emptiness.
+    """
+    return normalize_chat_folders(_read_state(user_id, strict=True).get(CHAT_FOLDERS_KEY))
 
 
 def set_chat_folders(user_id: str, folders: Any) -> list[dict[str, Any]]:
@@ -344,9 +349,13 @@ def normalize_push_subscriptions(raw: Any) -> list[dict[str, Any]]:
     return subscriptions
 
 
-def get_push_subscriptions(user_id: str) -> list[dict[str, Any]]:
-    """The user's registered push subscriptions (empty when none)."""
-    return normalize_push_subscriptions(_read_state(user_id).get(PUSH_SUBSCRIPTIONS_KEY))
+def get_push_subscriptions(user_id: str, *, strict: bool = False) -> list[dict[str, Any]]:
+    """The user's registered push subscriptions (empty when none).
+
+    *strict* raises ``OSError`` when the file cannot be read. A caller that
+    writes the list back needs it, or it would drop every other device.
+    """
+    return normalize_push_subscriptions(_read_state(user_id, strict=strict).get(PUSH_SUBSCRIPTIONS_KEY))
 
 
 def set_push_subscriptions(user_id: str, subscriptions: Any) -> list[dict[str, Any]]:
@@ -362,7 +371,7 @@ def add_push_subscription(user_id: str, subscription: Any) -> list[dict[str, Any
     Oldest-first eviction at the cap: the device the user just opted in from is
     the one they are looking at, so it must never be the one dropped.
     """
-    existing = get_push_subscriptions(user_id)
+    existing = get_push_subscriptions(user_id, strict=True)
     incoming = normalize_push_subscriptions([subscription])
     if not incoming:
         return existing
@@ -374,5 +383,5 @@ def add_push_subscription(user_id: str, subscription: Any) -> list[dict[str, Any
 
 def remove_push_subscription(user_id: str, endpoint: str) -> list[dict[str, Any]]:
     """Drop one subscription by endpoint (used on unsubscribe and on a 404/410)."""
-    remaining = [entry for entry in get_push_subscriptions(user_id) if entry["endpoint"] != endpoint]
+    remaining = [entry for entry in get_push_subscriptions(user_id, strict=True) if entry["endpoint"] != endpoint]
     return set_push_subscriptions(user_id, remaining)

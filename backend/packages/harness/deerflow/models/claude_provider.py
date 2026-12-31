@@ -362,6 +362,11 @@ class ClaudeChatModel(PreservedThinkingMixin, GuardedChatAnthropic):
         Thinking and redacted-thinking blocks cannot carry cache_control.
         Preserve them in the cached prefix, but exclude them as breakpoints.
 
+        A string gets a one-block list here, because only a block takes a
+        marker, and is a string again once it leaves the newest messages. The
+        preserved-thinking guard counts the two as the same prefix. Any other
+        difference between two requests would drop Claude's earlier thinking.
+
         The budget covers the whole request, so markers already present are
         dropped first.  Checkpoints written before breakpoints were placed on
         copies can still carry markers on old blocks, and those would otherwise

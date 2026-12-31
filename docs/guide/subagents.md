@@ -642,7 +642,8 @@ The fork ships 6 and 18; upstream DeerFlow ships 3 and 6, which is also what an
 install without these keys gets, a Helm install included. An update raises only
 the stock values (3 and 6, or the key missing) and keeps the file's comments; a
 value you chose stays. On a local model the GPU gate still decides how many run
-together, and the spend caps still apply to each helper. The AIO sandbox needs
+together, and the spend caps still apply to each helper: while a cap is used up,
+a helper or batch on a model with a price does not start. The AIO sandbox needs
 `max_running + 1` shell sessions; its image has 10, and above 9 DeerFlow raises
 the container limit itself.
 

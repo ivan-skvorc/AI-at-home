@@ -112,7 +112,10 @@ unmet goal continues the run, later continuation turns still get todo reminders.
 
 Optional `pii_redaction.enabled` redacts detected identifiers in user messages,
 remote tool results, compaction input, reinjected summaries, configured
-LLM title input (automatic titles and **Auto rename**), and the `/goal` evaluator's input. Memory admission,
+LLM title input (automatic titles and **Auto rename**), the `/goal` evaluator's input, and what
+**Generate from history** reads: the chosen conversations and scheduled tasks, your goal and the
+descriptions of your agents. A draft it writes can therefore hold placeholders, which you see in the
+form before you create the agent; **Refine** sends the draft as it stands there. Memory admission,
 including pre-compaction flushes, also redacts
 detected identifiers in supported text/JSON content, parsed and invalid call arguments/error text,
 provider-raw/legacy function calls and supported user-content provenance.

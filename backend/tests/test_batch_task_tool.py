@@ -1001,6 +1001,63 @@ async def test_batch_task_resolves_subagent_skills_tri_state(
     assert request.execution_spec["subagent_config"]["skills"] == expected_skills
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("used_up", "model", "status"),
+    [(True, "premium", "error"), (True, "local", "success"), (False, "premium", "success")],
+)
+async def test_a_used_up_spend_window_accepts_only_a_batch_on_a_free_model(monkeypatch, used_up, model, status) -> None:
+    """Items run outside the run, so nothing stops them once the batch exists (FORK.md §10)."""
+    submitter = _explicit_submitter()
+    submitter.has_submission = AsyncMock(return_value=False)
+    monkeypatch.setattr(tool_module, "get_subagent_batch_submitter", lambda: submitter)
+    _mock_subagent_catalog(monkeypatch)
+    runtime = _capped_runtime(model, used_up=used_up)
+
+    command = await _submit_one(runtime)
+
+    message = _message(command)
+    assert message.status == status
+    if status == "error":
+        assert "The spend cap is used up" in message.content
+        submitter.submit.assert_not_awaited()
+    else:
+        # The items load their own config later, so the batch itself records that it must stay free.
+        assert submitter.submit.await_args.args[0].execution_spec.get("free_models_only", False) is used_up
+
+
+@pytest.mark.asyncio
+async def test_a_replayed_batch_is_found_again_in_a_used_up_spend_window(batch_service, monkeypatch) -> None:
+    service, repository = batch_service
+    monkeypatch.setattr(tool_module, "get_subagent_batch_submitter", lambda: service)
+    first = _message(await _submit_one(_capped_runtime("premium", used_up=False)))
+    replay = _message(await _submit_one(_capped_runtime("premium", used_up=True)))
+    assert (first.status, replay.status) == ("success", "success")
+    assert replay.additional_kwargs["subagent_batch_id"] == first.additional_kwargs["subagent_batch_id"]
+
+
+def _capped_runtime(model: str, *, used_up: bool):
+    models = [
+        {"name": "premium", "use": "x:Y", "model": "premium-1", "pricing": {"input_per_million": 10.0, "output_per_million": 50.0}},
+        {"name": "local", "use": "x:Y", "model": "qwen3:8b"},
+    ]
+    runtime = _runtime(call_id="call-cap")
+    runtime.context["app_config"] = AppConfig.model_validate({"models": models, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    runtime.context["__spend_budget"] = {"limits": [{"period": "daily", "limit": 10.0, "spent": 10.0}], "used_up": used_up}
+    runtime.config["metadata"]["model_name"] = model
+    return runtime
+
+
+async def _submit_one(runtime) -> Command:
+    return await tool_module.batch_task.coroutine(
+        runtime=runtime,
+        title="Capped",
+        items=[BatchTaskItem(key="record-1", prompt="Process one")],
+        subagent_type="general-purpose",
+        tool_call_id="call-cap",
+    )
+
+
 def _revision():
     from deerflow.skills.projection import ThreadSkillViewRevision
 

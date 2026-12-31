@@ -26,6 +26,7 @@ from string import Formatter
 
 from deerflow.config.paths import get_paths
 from deerflow.utils.atomic_write import publish_bytes_atomically
+from deerflow.utils.damaged_file import keep_damaged_copy
 
 logger = logging.getLogger(__name__)
 
@@ -101,14 +102,15 @@ def validate_system_prompt_template(template: str, *, allowed: Iterable[str]) ->
 def load_custom_system_prompt() -> str | None:
     """Return the stored override, or ``None`` when there is none.
 
-    A missing file, an unreadable file, and a blank file are all "no override".
+    A missing file, an unreadable file, one that is not UTF-8, and a blank file
+    are all "no override".
     """
     path = custom_system_prompt_path()
     try:
         if not path.exists():
             return None
         content = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         logger.warning("Could not read the custom system prompt at %s: %s", path, exc)
         return None
     return content if content.strip() else None
@@ -119,10 +121,20 @@ def save_custom_system_prompt(content: str, *, allowed: Iterable[str]) -> None:
 
     Raises :class:`SystemPromptTemplateError` before touching the filesystem, so
     a rejected edit never leaves a partial or invalid file behind.
+
+    The settings page shows the built-in prompt for a file it could not read, so
+    a save must not destroy that file: one that cannot be read fails the save,
+    and one that is not UTF-8 is first kept beside the new one.
     """
     validate_system_prompt_template(content, allowed=allowed)
     path = custom_system_prompt_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    previous = path.read_bytes() if path.exists() else b""
+    try:
+        previous.decode("utf-8")
+    except UnicodeDecodeError:
+        kept = keep_damaged_copy(path, previous)
+        logger.error("The custom system prompt at %s is not UTF-8 text; kept it as %s and saving the new one", path, kept)
     publish_bytes_atomically(path, content.encode("utf-8"))
     logger.info("Saved a custom lead-agent system prompt to %s (%d characters)", path, len(content))
 

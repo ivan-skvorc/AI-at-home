@@ -6427,6 +6427,123 @@ async def test_spend_cap_drops_a_background_update_instead_of_retrying_it(worker
     assert [(item["task"]["id"], item["task"]["status"], item["result_summary"]) for item in listed["tasks"]] == [(finished["task"]["id"], "succeeded", "Report is ready")]
 
 
+@pytest.fixture
+def priced_and_free_models(runtime):
+    """Fork: a catalog with one priced and one free model, and a chain from every model to the priced one."""
+    from deerflow.config.app_config import AppConfig, get_app_config, set_app_config
+
+    models = {
+        "premium": {"name": "premium", "use": "langchain_openai:ChatOpenAI", "model": "premium-1", "pricing": {"currency": "USD", "input_per_million": 10.0, "output_per_million": 50.0}},
+        "local": {"name": "local", "use": "langchain_openai:ChatOpenAI", "model": "qwen3:8b", "fallbacks": ["premium"]},
+    }
+
+    def install(default):
+        ordered = [models[default], *(model for name, model in models.items() if name != default)]
+        config = AppConfig.model_validate({"models": ordered, "model_fallback": {"enabled": True, "chain": ["premium"]}, "sandbox": get_app_config().sandbox.model_dump()})
+        set_app_config(config)
+        return config
+
+    return install
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("default", "agent_model", "context", "admitted"),
+    [
+        ("local", None, {}, True),
+        ("premium", None, {}, False),
+        ("premium", None, {"model_name": "local"}, True),
+        ("local", None, {"model_name": "premium"}, False),
+        ("premium", "local", {}, True),
+        ("local", "premium", {}, False),
+        # The request outranks the agent's own model, and an unknown agent model means the default.
+        ("premium", "premium", {"model_name": "local"}, True),
+        ("premium", "removed", {}, False),
+    ],
+)
+async def test_a_used_up_spend_cap_refuses_only_a_lead_model_with_a_price(runtime, spend_cap, priced_and_free_models, monkeypatch, default, agent_model, context, admitted):
+    from app.gateway import services
+    from deerflow.config.agents_config import AgentConfig
+
+    runs, state, _, _, _ = runtime
+    config = priced_and_free_models(default)
+    monkeypatch.setattr(services, "load_agent_config", lambda name, **_: AgentConfig(name=name, model=agent_model))
+    seen = []
+
+    async def observe(_messages, run_runtime):
+        seen.append(run_runtime.context)
+
+    state.observe_model_request = observe
+    spend_cap.exhausted = True
+    thread = await runs.create_thread(thread_id="capped-thread", assistant_id="researcher" if agent_model else None)
+    message = {"messages": [{"role": "user", "content": "hi"}]}
+    if not admitted:
+        with pytest.raises(AgentRunError, match="Spend budget exhausted") as refused:
+            await runs.start(thread_id=thread, input=message, context=context)
+        assert refused.value.status_code == 402
+        assert await state.run_manager.list_by_thread(thread) == []
+    else:
+        run = await runs.start(thread_id=thread, input=message, context=context)
+        assert (await runs.wait(thread_id=thread, run_id=run.run_id, timeout=5)).status == "success"
+        # The run knows that the window is used up, and cannot fall over to the paid model.
+        assert seen[0]["__spend_budget"]["used_up"] is True
+        run_config = seen[0]["app_config"]
+        assert (run_config.model_fallback.chain, run_config.get_model_config("local").fallbacks) == ([], [])
+        assert (config.model_fallback.chain, config.get_model_config("local").fallbacks) == (["premium"], ["premium"])
+    assert spend_cap.checks == 1
+
+
+@pytest.mark.asyncio
+async def test_a_used_up_spend_cap_follows_the_model_that_authorization_picks(runtime, spend_cap, priced_and_free_models):
+    """The run falls back to a model the role may use, so admission must price that one."""
+    from deerflow.config.app_config import set_app_config
+    from deerflow.config.authorization_config import AuthorizationConfig
+
+    runs, _, request, _, _ = runtime
+    config = priced_and_free_models("local")
+    roles = {request.state.user.system_role: {"models": {"allow": ["premium"]}, "tools": {"allow": ["*"]}}}
+    provider = {"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": roles}}
+    set_app_config(config.model_copy(update={"authorization": AuthorizationConfig(enabled=True, provider=provider)}))
+    spend_cap.exhausted = True
+    thread = await runs.create_thread(thread_id="capped-role")
+    with pytest.raises(AgentRunError, match="Spend budget exhausted"):
+        await runs.start(thread_id=thread, input={"messages": [{"role": "user", "content": "hi"}]})
+
+
+@pytest.mark.asyncio
+async def test_an_open_spend_cap_leaves_the_fallback_chains_alone(runtime, spend_cap, priced_and_free_models):
+    runs, state, _, _, _ = runtime
+    config = priced_and_free_models("local")
+    seen = []
+
+    async def observe(_messages, run_runtime):
+        seen.append(run_runtime.context)
+
+    state.observe_model_request = observe
+    thread = await runs.create_thread(thread_id="open-cap")
+    run = await runs.start(thread_id=thread, input={"messages": [{"role": "user", "content": "hi"}]})
+    assert (await runs.wait(thread_id=thread, run_id=run.run_id, timeout=5)).status == "success"
+    assert seen[0]["app_config"] is config
+    assert seen[0]["__spend_budget"]["used_up"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_used_up_spend_cap_leaves_a_worker_alone_on_a_direct_run(worker_gateway, spend_cap):
+    """The worker's saved settings name its model, so the run route cannot tell that it is free."""
+    client, runs, state, _, owner = worker_gateway
+    workers = state.coordination_workers
+    created = await workers.create_and_dispatch(runs, owner, "lead_agent", request_id="direct", objective="First turn", background=True)
+    task_id = created["task"]["id"]
+    await workers.recover_once()
+    before = await _wait_for_worker(client, task_id, "task", "status", "succeeded")
+    spend_cap.exhausted = True
+    spend_cap.checks = 0
+    response = await client.post(f"/api/threads/{created['assignment']['thread_id']}/runs", json={"input": {"messages": [{"role": "user", "content": "More"}]}})
+    assert response.status_code == 402
+    assert spend_cap.checks == 1
+    assert (await workers.repo.view(owner, task_id))["execution"]["id"] == before["execution"]["id"]
+
+
 @pytest.mark.asyncio
 async def test_parent_conversation_reports_background_worker_spend(worker_gateway):
     """Fork: a worker's cost is the parent's delegated spend, counted once (FORK.md §7)."""

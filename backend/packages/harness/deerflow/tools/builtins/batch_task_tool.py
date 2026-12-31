@@ -19,6 +19,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, create_model
 
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
+from deerflow.agents.middlewares.spend_budget_middleware import priced_delegate_refusal, spend_window_used_up
 from deerflow.agents.middlewares.turn_budget_middleware import inheritable_recursion_limit
 from deerflow.authz.principal import normalize_authz_attributes
 from deerflow.config.subagent_batches_config import MAX_ITEMS_PER_BATCH_CEILING
@@ -39,7 +40,7 @@ from deerflow.subagents.batch_runtime import (
     SubagentBatchSubmitter,
     get_subagent_batch_submitter,
 )
-from deerflow.subagents.config import resolve_subagent_skills
+from deerflow.subagents.config import resolve_subagent_model_name, resolve_subagent_skills
 from deerflow.subagents.registry import get_available_subagent_names, get_subagent_config
 from deerflow.subagents.report_contract import MAX_ACCEPTANCE_CRITERIA, MAX_CRITERION_CHARS
 from deerflow.tools.sync import make_sync_tool_wrapper
@@ -398,6 +399,15 @@ async def batch_task(
     user_id = owner or DEFAULT_USER_ID
     identity = json.dumps((str(thread_id), context.get(THREAD_INCARNATION_CONTEXT_KEY), dispatch.id, tool_call_id), separators=(",", ":"))
     submission_key = BATCH_SUBMISSION_KEY_PREFIX + hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    # Fork: batch items run outside this run, so the in-run spend cap never sees
+    # them. In a used-up window a new batch on a priced model is refused here, and
+    # a free one is marked, because each item loads its own config (FORK.md §10).
+    free_models_only = spend_window_used_up(context)
+    if free_models_only:
+        item_model = resolve_subagent_model_name(config, metadata.get("model_name"), app_config=app_config)
+        refusal = priced_delegate_refusal(context, app_config.models, item_model)
+        if refusal is not None and not await _submission_exists(submitter, user_id=user_id, thread_id=str(thread_id), submission_key=submission_key):
+            return _result(tool_call_id, content=refusal, error=True)
     if item_template is not None:
         # Built and serialized after the cheap checks and off the event loop.
         # The configured limit is checked before any item exists and the size
@@ -449,6 +459,8 @@ async def batch_task(
     }
     if owner is None:
         execution_spec["anonymous"] = True
+    if free_models_only:
+        execution_spec["free_models_only"] = True
     if THREAD_INCARNATION_CONTEXT_KEY in context:
         execution_spec[THREAD_INCARNATION_CONTEXT_KEY] = context[THREAD_INCARNATION_CONTEXT_KEY]
     # The lead's skill view of the thread sandbox and the projection revision

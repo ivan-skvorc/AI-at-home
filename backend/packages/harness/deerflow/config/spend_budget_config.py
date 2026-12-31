@@ -11,6 +11,8 @@ The shape deliberately mirrors :class:`~deerflow.config.token_budget_config.Toke
 (``enabled``, limits, ``warn_threshold``, ``hard_stop_threshold``) so the two
 read the same way in ``config.yaml`` and the middleware behaviour is familiar:
 warn in-context at the warn threshold, force a final answer at the hard stop.
+Neither touches a run that has spent nothing: a model without a price, or on a
+subscription, is free and works although a cap is used up.
 
 The feature self-disables when no model is priced — there is nothing to
 denominate a budget in — and ``make doctor`` says so.
@@ -57,7 +59,7 @@ class SpendBudgetConfig(BaseModel):
         default=1.0,
         ge=0.0,
         le=1.0,
-        description="Fraction of a limit at which tool calls are stripped and the agent is forced to produce a final answer, and at which new runs are refused.",
+        description="Fraction of a limit at which tool calls are stripped and the agent is forced to produce a final answer, and at which new runs on a model with a price are refused.",
     )
 
     @model_validator(mode="after")

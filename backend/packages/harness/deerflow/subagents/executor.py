@@ -1205,6 +1205,7 @@ class SubagentExecutor:
         parent_sandbox_skills: tuple[str, ...] | None = None,
         *,
         guardrail_recorder: Any | None = None,
+        spend_window_used_up: bool = False,
     ):
         """Initialize the executor.
 
@@ -1282,9 +1283,13 @@ class SubagentExecutor:
                 context so loop detection and the token budget stand down.
                 The caller lifts ``config.timeout_seconds`` itself, because
                 the task tool's poll loop reads the same value.
+            spend_window_used_up: Delegated from a free run in a used-up spend
+                window (FORK.md §10). The child's context says so too, because
+                ``analyze_document`` picks a model of its own.
         """
         self.config = config
         self.limits_suspended = limits_suspended
+        self.spend_window_used_up = spend_window_used_up
         self.app_config = app_config
         self._resolved_app_config = app_config
         self.parent_model = parent_model
@@ -2403,6 +2408,10 @@ class SubagentExecutor:
             if self.limits_suspended:
                 # Read by LoopDetectionMiddleware and TokenBudgetMiddleware.
                 context["mode"] = DOUBLE_ULTRACODE_MODE
+            if self.spend_window_used_up:
+                from deerflow.agents.middlewares.spend_budget_middleware import SPEND_BUDGET_BASELINE_KEY
+
+                context[SPEND_BUDGET_BASELINE_KEY] = {"used_up": True}
             if self.approval_runtime is not None:
                 context["__tool_approval_runtime"] = self.approval_runtime
                 context["tool_approval_mode"] = self.approval_runtime.mode

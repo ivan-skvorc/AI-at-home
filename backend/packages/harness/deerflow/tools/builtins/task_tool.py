@@ -21,6 +21,7 @@ from pydantic import Field
 
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.middlewares.receipt_verification import verify_receipt_citations
+from deerflow.agents.middlewares.spend_budget_middleware import priced_delegate_refusal, spend_window_used_up
 from deerflow.authz.principal import normalize_authz_attributes
 from deerflow.community.ragflow.sources import cited_source_artifact
 from deerflow.config import get_app_config
@@ -1418,6 +1419,13 @@ async def _delegate_task(
         # re-resolution discards it for a subagent that pins a config.model.
         subagent_model_override = routing_decision.model_name
 
+    # Fork: a free lead may run although the spend cap is used up, but a child on
+    # a priced model would spend before the in-run cap sees it (FORK.md §10).
+    # Checked here, once the choice above is final.
+    spend_refusal = priced_delegate_refusal(parent_context, routing_models, effective_model)
+    if spend_refusal is not None:
+        return result_command(tool_call_id=tool_call_id, status="failed", error=spend_refusal)
+
     # Subagents should not have subagent tools enabled (prevent recursive
     # nesting). Ordinary task subagents receive a snapshot of the parent's
     # current-run uploads below, so historical upload discovery is safe when
@@ -1513,6 +1521,8 @@ async def _delegate_task(
         executor_kwargs["input_gate"] = input_gate
     if limits_suspended:
         executor_kwargs["limits_suspended"] = True
+    if spend_window_used_up(parent_context):
+        executor_kwargs["spend_window_used_up"] = True
     # Poll for task completion in backend (removes need for LLM to poll)
     poll_count = 0
     last_status = None

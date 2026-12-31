@@ -2718,7 +2718,8 @@ export const zhCN: Translations = {
           : period === "monthly"
             ? "本月"
             : period,
-    budgetExceeded: "已达支出上限——在窗口重置前将暂停新的运行。",
+    budgetExceeded:
+      "已达支出上限——在窗口重置前，使用已定价模型的新运行将暂停；未定价的模型仍可运行。",
     budgetHint:
       "已配置的 spend_budget 上限在当前窗口内的剩余额度，涵盖窗口内的所有运行与后台调用。未配置价格的模型（如本地 Ollama）不计费用，因此纯本地运行永远不会被拦截。",
     memory: "记忆",
@@ -3226,7 +3227,7 @@ export const zhCN: Translations = {
       appliesNext: "修改从下一次运行开始生效；正在进行的运行保留启动时的限制。",
       spendTitle: "花费上限",
       spendDescription:
-        "在时间窗口内花费达到此金额后，阻止新的运行，并让正在进行的运行收尾。未定价的模型（例如本地 Ollama 模型）不计费用。",
+        "在时间窗口内花费达到此金额后，阻止使用已定价模型的新运行，并让正在进行的运行收尾。未定价的模型（例如本地 Ollama 模型）不计费用，仍可继续使用。",
       spendDaily: "每天",
       spendWeekly: "每周",
       spendMonthly: "每月",

@@ -35,6 +35,13 @@ make test-blocking-io
   removed at any age. A lone young `.part` file can be in flight on another
   replica and is kept.
 
+## Reading an upload on the Gateway
+
+- **Open it without following a link, and read that descriptor or a private
+  copy.** The sandbox owns the folder and can put a link there that leads to any
+  file the Gateway can read, also between a check and an open. The model for this is
+  `_open_upload` in `tools/builtins/analyze_document_tool.py`.
+
 ## Companions
 
 - **An existing file name does not prove companion ownership.** Ownership is the

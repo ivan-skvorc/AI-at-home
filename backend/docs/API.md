@@ -2860,8 +2860,9 @@ merged. A reply that cannot be used returns the deterministic plan (200), still
 billed.
 
 **Errors (both):** `400` unknown model; `403` model not allowed for the caller,
-checked before any conversation is read or probed; `402` spend cap exceeded (the
-run-admission check; for consolidate only when a model call is needed); `404`
+checked before any conversation is read or probed; `402` spend cap exceeded and
+the model has a price (the run-admission check; for consolidate only when a model
+call is needed); `404`
 thread missing or not the caller's; `409 {"code": "empty"}` nothing to organize
 (suggest); `422 {"code": "no_targets"}` targets mode without targets, `422
 {"code": "too_many_for_model"}` the prompt cannot fit the model's window; `502

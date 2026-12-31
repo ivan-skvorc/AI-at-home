@@ -27,9 +27,15 @@ two extra ingredients:
   tokens that ``TokenUsageMiddleware`` folded into the dispatching message
   (they get the lead's rate). Over-estimating is the safe direction for a cap.
 
-**Unpriced models contribute zero.** A fully local run costs nothing and must
-never be blocked by a spend cap — that is a hard requirement of the fork's
-"free local models" premise, not an accident of the pricing map being sparse.
+**Unpriced models contribute zero, and a run that spent nothing is left alone.**
+A fully local run costs nothing and must never be blocked by a spend cap — that
+is a hard requirement of the fork's "free local models" premise, not an accident
+of the pricing map being sparse. The Gateway therefore admits a run on a free
+model although its window is used up, and the baseline counts only once this run
+has spent something itself: its first paid tokens then stop it at once. A
+delegate on a priced model would spend before this middleware sees it, so the
+delegation tools refuse it first (:func:`priced_delegate_refusal`), and
+``analyze_document``, whose models the config picks, does the same for itself.
 
 Stop-reason surfacing mirrors the token budget: the hard stop records
 ``spend_capped`` for :meth:`consume_stop_reason` and on ``runtime.context`` so
@@ -55,7 +61,7 @@ from deerflow.agents.middlewares.token_budget_middleware import TokenBudgetMiddl
 from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
 from deerflow.config.spend_budget_config import SpendBudgetConfig
 from deerflow.model_ids import normalize_reported_model_name
-from deerflow.pricing import ModelPricing, lookup_pricing, token_cost
+from deerflow.pricing import ModelPricing, is_priced_model, lookup_pricing, token_cost
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +75,19 @@ STOP_REASON = "spend_capped"
 
 _WARNING_MSG = "[SPEND BUDGET WARNING] This {period} budget is {percent:.0f}% spent ({spent:.4g} of {limit:g}{unit}). Wrap up your current work and produce a final answer. Avoid starting new tool calls unless absolutely necessary."
 _EXCEEDED_MSG = "[SPEND BUDGET EXCEEDED] The {period} spend limit ({limit:g}{unit}) has been reached ({spent:.4g}{unit}). Producing a final answer with the results collected so far."
+
+
+def spend_window_used_up(context: Any) -> bool:
+    """Whether this run was admitted, on a free model, with its spend window used up."""
+    baseline = context.get(SPEND_BUDGET_BASELINE_KEY) if isinstance(context, dict) else None
+    return isinstance(baseline, dict) and baseline.get("used_up") is True
+
+
+def priced_delegate_refusal(context: Any, models: Any, model_name: str) -> str | None:
+    """Why this run may not start a delegate on *model_name*, or ``None`` when it may."""
+    if not spend_window_used_up(context) or not is_priced_model(models, model_name):
+        return None
+    return f"The spend cap is used up, and the model {model_name} costs money, so nothing was started. Use a subagent on a model without a price, such as a local one, or do this work yourself."
 
 
 def _find_usage_journal(runtime: Runtime) -> Any | None:
@@ -265,6 +284,8 @@ class SpendBudgetMiddleware(AgentMiddleware[AgentState]):
             return None
 
         spend = self._run_spend(state, runtime)
+        if spend <= 0:
+            return None
         run_id = self._get_run_id(runtime)
         unit = f" {baseline.currency}" if baseline.currency else ""
 

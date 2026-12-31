@@ -6,7 +6,7 @@ through OCR, and only then runs the map-reduce pass.
 
 The properties under test:
 - containment — the tool reads uploads and nothing else, whatever path it is
-  handed;
+  handed and whatever link the sandbox puts in the uploads folder;
 - the text of a document comes from the document: a Markdown file beside it is
   read only when the ownership record says it is its conversion;
 - a scanned PDF is transcribed rather than summarised into nothing, and a
@@ -20,14 +20,20 @@ The properties under test:
 from __future__ import annotations
 
 import asyncio
+import os
+import tempfile
 import threading
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from support.symlinks import symlink_or_skip
 
+from deerflow.config.app_config import AppConfig
 from deerflow.config.documents_config import DocumentsConfig
+from deerflow.documents.ocr import RenderedPage
+from deerflow.tools.builtins import analyze_document_tool
 from deerflow.tools.builtins.analyze_document_tool import _analyze_document_impl, _filename_from
 from deerflow.uploads.companions import register_companion, resolve_companion
 
@@ -107,6 +113,180 @@ class TestPathContainment:
 
     def test_an_empty_path_is_rejected(self):
         assert _filename_from("   ") is None
+
+
+class TestLinksInTheThreadsFolders:
+    """The sandbox owns the thread's folders, so it can put a link in them that
+    leads to any file the Gateway can read or write. A link at an upload, its
+    conversion, its transcript, its notes or the folder of one of them is not
+    followed, also not one that replaces a file after it was checked."""
+
+    SECRET = "host secret " * 100
+
+    @pytest.fixture
+    def outside(self, tmp_path) -> Path:
+        folder = tmp_path / "outside"
+        folder.mkdir()
+        return folder
+
+    @pytest.fixture
+    def model(self, monkeypatch) -> _Model:
+        """Answers every question, transcribes every page, and records what it was given."""
+        model = _Model(reply="a finding " * 30)
+        monkeypatch.setattr(analyze_document_tool, "_model_for", lambda name, cfg: model)
+        monkeypatch.setattr("deerflow.utils.file_conversion._do_convert", lambda path, _converter: path.read_text(encoding="utf-8"))
+        return model
+
+    @pytest.fixture
+    def scan(self, uploads, monkeypatch) -> Path:
+        """scan.pdf, with one page to render and a conversion that holds no text."""
+
+        def render(_pdf_path, out_dir, **_limits):
+            out_dir.mkdir(parents=True, exist_ok=True)
+            page = out_dir / "page-0001.png"
+            page.write_bytes(b"page image")
+            return [RenderedPage(page_number=1, path=page)]
+
+        monkeypatch.setattr("deerflow.documents.ocr.render_pdf_pages", render)
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "scan.pdf").write_bytes(b"<!-- page: 1 -->")
+        return up / "scan.pdf"
+
+    @staticmethod
+    async def _ask(uploads, name: str) -> str:
+        return await _analyze_document_impl(name, "q", runtime=_runtime(), _paths=uploads, _app_config=_app_config(vision=True))
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("name", ["notes.txt", "report.pdf", "book.html", "book.zip"])
+    async def test_a_linked_upload_is_answered_like_a_missing_one(self, uploads, outside, model, name):
+        target = outside / name
+        if name == "book.zip":
+            with zipfile.ZipFile(target, "w") as archive:
+                archive.writestr("secret.txt", self.SECRET)
+        else:
+            target.write_text(self.SECRET, encoding="utf-8")
+        up = uploads.sandbox_uploads_dir(THREAD)
+        symlink_or_skip(up / name, target)
+        assert await self._ask(uploads, name) == f"Error: {name} is not in this thread's uploads."
+        assert model.prompts == []
+        assert [entry.name for entry in up.iterdir()] == [name]
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("linked", ["the notes file", "the notes folder"])
+    async def test_the_notes_are_not_written_through_a_link(self, uploads, outside, model, linked):
+        (uploads.sandbox_uploads_dir(THREAD) / "a.txt").write_text("the uploaded text " * 100, encoding="utf-8")
+        victim = outside / "a.txt.notes.md"
+        victim.write_text("host file", encoding="utf-8")
+        notes_dir = uploads.sandbox_outputs_dir(THREAD) / "document-analysis"
+        if linked == "the notes file":
+            notes_dir.mkdir(parents=True)
+            symlink_or_skip(notes_dir / victim.name, victim)
+        else:
+            symlink_or_skip(notes_dir, outside, target_is_directory=True)
+
+        out = await self._ask(uploads, "a.txt")
+
+        assert "a finding" in out
+        assert victim.read_text(encoding="utf-8") == "host file"
+        if linked == "the notes file":
+            assert (notes_dir / victim.name).read_text(encoding="utf-8").startswith("# Notes for a.txt")
+        else:
+            assert "per-part notes" not in out
+
+    @pytest.mark.anyio
+    async def test_an_uploads_folder_that_is_a_link_is_refused(self, uploads, outside, model):
+        (outside / "notes.txt").write_text(self.SECRET, encoding="utf-8")
+        up = uploads.sandbox_uploads_dir(THREAD)
+        up.rmdir()
+        symlink_or_skip(up, outside, target_is_directory=True)
+        assert "is not in this thread's uploads" in await self._ask(uploads, "notes.txt")
+        assert model.prompts == []
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("name", ["notes.txt", "report.pdf", "book.html"])
+    async def test_an_upload_swapped_for_a_link_after_the_check_is_not_followed(self, uploads, outside, model, monkeypatch, name):
+        (outside / "secret").write_text(self.SECRET, encoding="utf-8")
+        upload = uploads.sandbox_uploads_dir(THREAD) / name
+        upload.write_text("the uploaded text " * 100, encoding="utf-8")
+
+        def swap(source):
+            upload.unlink()
+            symlink_or_skip(upload, outside / "secret")
+            return resolve_companion(source)
+
+        monkeypatch.setattr(analyze_document_tool, "resolve_companion", swap)
+        await self._ask(uploads, name)
+        read = "\n".join(map(str, model.prompts))
+        assert "the uploaded text" in read and "host secret" not in read
+
+    @pytest.mark.anyio
+    async def test_a_companion_swapped_for_a_link_after_the_check_is_not_followed(self, uploads, outside, model, monkeypatch):
+        (outside / "secret").write_text(self.SECRET, encoding="utf-8")
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "report.pdf").write_text("the uploaded text " * 100, encoding="utf-8")
+        (up / "report.md").write_text("the conversion " * 100, encoding="utf-8")
+        register_companion(up / "report.pdf", up / "report.md")
+
+        def swap(source):
+            companion = resolve_companion(source)
+            if companion is not None:
+                companion.unlink()
+                symlink_or_skip(companion, outside / "secret")
+            return companion
+
+        monkeypatch.setattr(analyze_document_tool, "resolve_companion", swap)
+        await self._ask(uploads, "report.pdf")
+        read = "\n".join(map(str, model.prompts))
+        assert "the uploaded text" in read and "host secret" not in read
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("held", [SECRET, "   "], ids=["read", "written"])
+    async def test_a_linked_transcript_is_neither_read_nor_written_through(self, uploads, outside, model, scan, held):
+        target = outside / "secret"
+        target.write_text(held, encoding="utf-8")
+        transcript = scan.with_name("scan.pdf.ocr.md")
+        symlink_or_skip(transcript, target)
+        out = await self._ask(uploads, "scan.pdf")
+        assert "1 page(s) were transcribed" in out
+        assert "host secret" not in "\n".join(map(str, model.prompts))
+        assert target.read_text(encoding="utf-8") == held
+        assert not transcript.is_symlink() and "a finding" in transcript.read_text(encoding="utf-8")
+
+    @pytest.mark.anyio
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes are a POSIX primitive")
+    @pytest.mark.parametrize("name", ["notes.txt", "scan.pdf.ocr.md"], ids=["upload", "transcript"])
+    async def test_a_named_pipe_is_not_waited_for(self, uploads, model, scan, name):
+        """Opening a pipe waits for its other end, so one planted here could hold a Gateway thread for good."""
+        pipe = scan.with_name(name)
+        os.mkfifo(pipe)
+        question = asyncio.ensure_future(self._ask(uploads, name.removesuffix(".ocr.md")))
+        answered, _ = await asyncio.wait({question}, timeout=10)
+        if not answered:
+            # Open the write end, so that the blocked reader returns and the test can end.
+            os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+        answer = await question
+        assert answered, "the question waited for the other end of a pipe"
+        assert ("1 page(s) were transcribed" if pipe.name.startswith("scan") else "is not in this thread's uploads") in answer
+
+    @pytest.mark.anyio
+    async def test_page_images_never_go_through_the_workspace(self, uploads, outside, model, scan, monkeypatch, tmp_path):
+        private = tmp_path / "private"
+        private.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(private))
+        work = uploads.sandbox_work_dir(THREAD)
+        symlink_or_skip(work / ".ocr", outside, target_is_directory=True)
+        assert "1 page(s) were transcribed" in await self._ask(uploads, "scan.pdf")
+        assert list(outside.iterdir()) == []
+        assert list(private.iterdir()) == [], "the private copy and its page images must not outlive the question"
+
+    @pytest.mark.anyio
+    async def test_a_transcript_is_kept_and_answers_the_next_question(self, uploads, model, scan):
+        """The transcript is the expensive part; it is still paid for once."""
+        await self._ask(uploads, "scan.pdf")
+        transcribed = sum(isinstance(prompt, list) for prompt in model.prompts)
+        assert transcribed == 1
+        await self._ask(uploads, "scan.pdf")
+        assert sum(isinstance(prompt, list) for prompt in model.prompts) == transcribed
 
 
 class TestReadingTheDocument:
@@ -234,7 +414,7 @@ class TestConvertingAnUpload:
         def parse(path, _converter):
             text = f"# {path.read_text(encoding='utf-8')}\n\n" + ("figures " * 100)
             if "old report" in text:
-                path.write_bytes(b"new report from a second upload")
+                (up / "report.pdf").write_bytes(b"new report from a second upload")
             return text
 
         monkeypatch.setattr("deerflow.utils.file_conversion._do_convert", parse)
@@ -412,3 +592,58 @@ class TestScannedDocuments:
         config = _app_config(DocumentsConfig(ocr={"max_pages": 10}), vision=True)
         await _analyze_document_impl("scan.pdf", "q", max_pages=500, runtime=_runtime(), _paths=uploads, _app_config=config)
         assert seen["max_pages"] == 10
+
+
+class TestUsedUpSpendWindow:
+    """The config picks the reader and vision models, not the run, so a free run could still pay for a book (FORK.md §10)."""
+
+    @staticmethod
+    def _capped_config(*, reader: str | None, vision: str) -> AppConfig:
+        """``premium``, the default model, has a price. ``local`` is free and would fall back to it."""
+        models = [
+            {"name": "premium", "use": "x:Y", "model": "premium-1", "supports_vision": True, "pricing": {"input_per_million": 10.0, "output_per_million": 50.0}},
+            {"name": "local", "use": "x:Y", "model": "qwen3-vl:8b", "supports_vision": True, "fallback": ["premium"]},
+        ]
+        documents = {"model_name": reader, "ocr": {"model_name": vision}}
+        return AppConfig.model_validate({"models": models, "documents": documents, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+
+    async def _ask(self, uploads, monkeypatch, *, used_up: bool, config: AppConfig) -> tuple[str, list]:
+        """Ask about a scan; returns the answer and the (model, its fallback chain) of every model that was built."""
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "scan.pdf").write_bytes(b"%PDF-1.4")
+        (up / "scan.md").write_text("<!-- page: 1 -->", encoding="utf-8")
+        register_companion(up / "scan.pdf", up / "scan.md")
+        built = []
+
+        def build(name, app_config):
+            entry = app_config.get_model_config(name) if name else app_config.models[0]
+            built.append((entry.name, list(entry.fallback or [])))
+            return _Model()
+
+        async def transcribe(*_args, **_kwargs):
+            return SimpleNamespace(text="<!-- page: 1 -->\n" + ("word " * 300), pages_transcribed=1, pages_failed=0, cache_path=None, complete=True)
+
+        monkeypatch.setattr("deerflow.tools.builtins.analyze_document_tool.ocr_pdf_to_markdown", transcribe)
+        monkeypatch.setattr("deerflow.tools.builtins.analyze_document_tool._model_for", build)
+        runtime = _runtime()
+        runtime.context["__spend_budget"] = {"limits": [{"period": "daily", "limit": 10.0, "spent": 10.0}], "used_up": used_up}
+        return await _analyze_document_impl("scan.pdf", "q", runtime=runtime, _paths=uploads, _app_config=config), built
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(("reader", "vision"), [(None, "local"), ("premium", "local"), ("local", "premium")], ids=["default-reader", "configured-reader", "vision"])
+    async def test_a_model_with_a_price_reads_nothing(self, uploads, monkeypatch, reader, vision):
+        out, built = await self._ask(uploads, monkeypatch, used_up=True, config=self._capped_config(reader=reader, vision=vision))
+        assert built == []
+        assert "the spend cap is used up" in out and "premium" in out
+
+    @pytest.mark.anyio
+    async def test_free_models_read_without_their_paid_fallback(self, uploads, monkeypatch):
+        out, built = await self._ask(uploads, monkeypatch, used_up=True, config=self._capped_config(reader="local", vision="local"))
+        assert "a finding" in out
+        assert built == [("local", []), ("local", [])]
+
+    @pytest.mark.anyio
+    async def test_an_open_window_changes_nothing(self, uploads, monkeypatch):
+        out, built = await self._ask(uploads, monkeypatch, used_up=False, config=self._capped_config(reader=None, vision="local"))
+        assert "a finding" in out
+        assert built == [("local", ["premium"]), ("premium", [])]

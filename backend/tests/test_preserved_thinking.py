@@ -1,8 +1,9 @@
 """The preserved-thinking guard keeps Claude thinking blocks valid across prefix edits.
 
-Each test drives the public model calls through an offline HTTP transport and
-reads the request bodies DeerFlow sends, because the guard's whole job is what
-reaches Anthropic.
+The tests of a conversation drive the public model calls through an offline HTTP
+transport and read the request bodies DeerFlow sends, because the guard's whole
+job is what reaches Anthropic. What counts as the same prefix is checked on
+``guard_payload``.
 """
 
 import json
@@ -10,6 +11,7 @@ import json
 import httpx
 import pytest
 from langchain.agents import create_agent
+from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
@@ -17,8 +19,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 from deerflow.agents.middlewares.artifact_capture_middleware import ArtifactCaptureMiddleware
 from deerflow.agents.middlewares.durable_context_middleware import DurableContextMiddleware
 from deerflow.agents.thread_state import ThreadState
-from deerflow.models.claude_provider import PreservedThinkingChatAnthropic
-from deerflow.models.preserved_thinking import BINDING_BETA, RECORD_KEY, has_preserved_thinking
+from deerflow.models.claude_provider import ClaudeChatModel, PreservedThinkingChatAnthropic
+from deerflow.models.preserved_thinking import BINDING_BETA, RECORD_KEY, guard_payload, has_preserved_thinking
 
 THINKING = {"type": "adaptive", "display": "summarized"}
 BOUND_ERROR = 'messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to "drop_block".'
@@ -54,8 +56,14 @@ class _Anthropic:
         return self.responses.pop(0)
 
 
-def _model(endpoint: _Anthropic, model: str = "claude-fable-5-2") -> PreservedThinkingChatAnthropic:
-    chat = PreservedThinkingChatAnthropic(model=model, anthropic_api_key="sk-ant-fake", max_tokens=2048, thinking=dict(THINKING))
+@pytest.fixture(params=[PreservedThinkingChatAnthropic, ClaudeChatModel], ids=["plain", "prompt-caching"])
+def provider(request) -> type[ChatAnthropic]:
+    """Both guarded clients. ``ClaudeChatModel`` adds cache markers on an API key, its default."""
+    return request.param
+
+
+def _model(endpoint: _Anthropic, model: str = "claude-fable-5-2", provider: type[ChatAnthropic] = PreservedThinkingChatAnthropic) -> ChatAnthropic:
+    chat = provider(model=model, anthropic_api_key="sk-ant-fake", max_tokens=2048, thinking=dict(THINKING))
     chat.__dict__["_client"] = chat._client.with_options(http_client=httpx.Client(transport=httpx.MockTransport(endpoint)), max_retries=0)
     return chat
 
@@ -74,9 +82,9 @@ def _sent_thinking(body: dict) -> list[str]:
     return [block["signature"] for message in body["messages"] if message["role"] == "assistant" for block in message["content"] if block["type"] == "thinking"]
 
 
-def test_an_unchanged_prefix_sends_the_thinking_back():
+def test_an_unchanged_prefix_sends_the_thinking_back(provider):
     endpoint = _Anthropic(_ok("sig1", "toolu_1"), _ok("sig2", "toolu_2"))
-    model = _model(endpoint)
+    model = _model(endpoint, provider=provider)
 
     first = model.invoke(_turn("context v1"))
     assert first.response_metadata[RECORD_KEY]["previous"] is None
@@ -85,9 +93,9 @@ def test_an_unchanged_prefix_sends_the_thinking_back():
     assert _sent_thinking(endpoint.bodies[1]) == ["sig1"]
 
 
-def test_a_changed_earlier_message_leaves_the_thinking_after_it_out():
+def test_a_changed_earlier_message_leaves_the_thinking_after_it_out(provider):
     endpoint = _Anthropic(_ok("sig1", "toolu_1"), _ok("sig2", "toolu_2"))
-    model = _model(endpoint)
+    model = _model(endpoint, provider=provider)
 
     first = model.invoke(_turn("context v1"))
     model.invoke([*_turn("context v2"), first, ToolMessage("42", tool_call_id="toolu_1")])
@@ -99,9 +107,9 @@ def test_a_changed_earlier_message_leaves_the_thinking_after_it_out():
     assert first.content[0]["type"] == "thinking"
 
 
-def test_the_newest_valid_run_is_kept_after_a_change():
+def test_the_newest_valid_run_is_kept_after_a_change(provider):
     endpoint = _Anthropic(_ok("sig1", "toolu_1"), _ok("sig2", "toolu_2"), _ok("sig3", "toolu_3"))
-    model = _model(endpoint)
+    model = _model(endpoint, provider=provider)
 
     first = model.invoke(_turn("context v1"))
     history = [first, ToolMessage("42", tool_call_id="toolu_1")]
@@ -110,6 +118,76 @@ def test_the_newest_valid_run_is_kept_after_a_change():
 
     # sig1 is still bound to "context v1"; sig2 was produced without it and stays valid.
     assert _sent_thinking(endpoint.bodies[2]) == ["sig2"]
+
+
+def _as_blocks(content: str | list) -> list[dict]:
+    """The blocks a content stands for, without cache markers. A string is one text block."""
+    blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
+    return [{key: value for key, value in block.items() if key != "cache_control"} for block in blocks]
+
+
+def test_a_tool_loop_keeps_the_thinking_of_every_step(provider):
+    """Prompt caching gives the newest messages a block list and leaves older ones a string.
+
+    The first message is therefore a list in the first two requests and a
+    string in the third. The guard read that as a changed prefix, and left out
+    the thinking of every step before it.
+    """
+    endpoint = _Anthropic(*(_ok(f"sig{step}", f"toolu_{step}") for step in range(1, 6)))
+    model = _model(endpoint, provider=provider).bind_tools([{"name": "lookup", "description": "Look it up.", "input_schema": {"type": "object", "properties": {}}}])
+
+    history = [SystemMessage("You are DeerFlow."), HumanMessage("Look it up.")]
+    for step in range(1, 6):
+        history += [model.invoke(history), ToolMessage(f"result {step}", tool_call_id=f"toolu_{step}")]
+        if step == 2:
+            # What the user sends mid-run joins the tool results.
+            history.append(HumanMessage("Check the price too."))
+
+    assert [_sent_thinking(body) for body in endpoint.bodies] == [[f"sig{step}" for step in range(1, sent + 1)] for sent in range(5)]
+    # Anthropic reads its cache, and accepts the thinking, only when a request
+    # starts with the request before it.
+    for earlier, later in zip(endpoint.bodies, endpoint.bodies[1:]):
+        assert _as_blocks(later["system"]) == _as_blocks(earlier["system"])
+        assert _as_blocks(later["tools"]) == _as_blocks(earlier["tools"])
+        shared = later["messages"][: len(earlier["messages"])]
+        assert [(message["role"], _as_blocks(message["content"])) for message in shared] == [(message["role"], _as_blocks(message["content"])) for message in earlier["messages"]]
+
+
+def _text(text: str, **extra) -> dict:
+    return {"type": "text", "text": text, **extra}
+
+
+def _prefix(system: str | list, *messages: dict) -> str:
+    return guard_payload({"model": "claude-fable-5-2", "system": system, "messages": list(messages)}, {})["prefix"]
+
+
+def test_a_string_and_its_one_text_block_are_the_same_prefix():
+    marker = {"cache_control": {"type": "ephemeral"}}
+
+    as_strings = _prefix("rules", {"role": "user", "content": "ask"}, {"role": "assistant", "content": "answer"})
+    as_blocks = _prefix([_text("rules", **marker)], {"role": "user", "content": [_text("ask", **marker)]}, {"role": "assistant", "content": [_text("answer")]})
+
+    assert as_strings == as_blocks
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("ask", [_text("ask again")]),
+        ("ask", [_text("ask"), _text("again")]),
+        ("ask again", [_text("ask "), _text("again")]),
+        ([_text("ask"), _text("again")], [_text("again"), _text("ask")]),
+        ("ask", [_text("ask", citations=[{"type": "char_location", "cited_text": "ask"}])]),
+        ("ask", [{"type": "document", "text": "ask"}]),
+        # The API reads these two as different arguments: only a content has a string form.
+        ([{"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"q": "ask"}}], [{"type": "tool_use", "id": "toolu_1", "name": "lookup", "input": {"q": [_text("ask")]}}]),
+    ],
+    ids=["changed text", "added block", "split text", "other order", "citations", "other block type", "tool arguments"],
+)
+def test_every_other_difference_is_a_changed_prefix(before, after):
+    assert _prefix("rules", {"role": "user", "content": before}) != _prefix("rules", {"role": "user", "content": after})
+    if all(block["type"] == "text" for block in after):
+        assert _prefix(before, {"role": "user", "content": "ask"}) != _prefix(after, {"role": "user", "content": "ask"})
 
 
 def test_a_render_that_prints_its_path_keeps_the_earlier_thinking():
@@ -245,9 +323,9 @@ async def test_a_streamed_answer_carries_one_intact_record():
     assert set(record) == {"prefix", "previous"} and len(record["prefix"]) == 64
 
 
-def test_a_rejected_request_is_retried_once_with_drop_block():
+def test_a_rejected_request_is_retried_once_with_drop_block(provider):
     endpoint = _Anthropic(_ok("sig1", "toolu_1"), httpx.Response(400, json={"type": "error", "error": {"type": "invalid_request_error", "message": BOUND_ERROR}}), _ok("sig2", "toolu_2"))
-    model = _model(endpoint)
+    model = _model(endpoint, provider=provider)
 
     first = model.invoke(_turn("context v1"))
     # The endpoint refuses sig1 as if the guard had missed a change.

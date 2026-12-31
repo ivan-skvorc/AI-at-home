@@ -16,25 +16,37 @@ same summarisation pass runs over the transcript.
 The full per-part notes are always written to the thread's outputs directory:
 the answer that comes back into the agent's context is bounded, and the working
 is preserved where it can be read.
+
+The sandbox owns the uploads folder, so it can put a link there that leads to any
+file the Gateway can read, also after a check. The document is therefore opened
+once without following a link and copied into a private directory, and every
+parser reads that copy.
 """
 
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
+import os
+import shutil
 import tempfile
 from contextlib import suppress
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, BinaryIO
 
 from langchain.tools import tool
 
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
+from deerflow.agents.middlewares.spend_budget_middleware import spend_window_used_up
+from deerflow.agents.middlewares.tool_output_budget_middleware import _StorageDir, _write_restored_output
 from deerflow.config.paths import get_paths
 from deerflow.documents.analysis import AnalysisResult, analyze_document_text
 from deerflow.documents.extraction import assess_extraction
 from deerflow.documents.formats import CONTAINER_SUFFIXES, UnreadableDocument, read_container_text
 from deerflow.documents.ocr import ocr_pdf_to_markdown
+from deerflow.models.fallback import without_priced_fallbacks
+from deerflow.pricing import is_priced_model
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.tools.types import Runtime
 from deerflow.uploads.companions import register_companion, resolve_companion
@@ -77,48 +89,91 @@ def _filename_from(path: str) -> str | None:
     return name
 
 
-def _file_version(path: Path) -> tuple[int, ...]:
+def _open_upload(path: Path) -> BinaryIO:
+    """Open a file of the uploads folder without following a link, at the file or at the folder."""
+    folder = _StorageDir.open(str(path.parent), create=False)
+    try:
+        return folder.open_read(path.name)
+    finally:
+        folder.close()
+
+
+def _capture_upload(upload: Path, copy: Path) -> tuple[int, ...] | None:
+    """Worker-thread: copy *upload* to *copy* and return the version that was read.
+
+    ``None`` when it is missing or not a regular file of the uploads folder.
+    """
+    try:
+        source = _open_upload(upload)
+    except (FileNotFoundError, ValueError):  # ValueError: a name no file can have
+        return None
+    except OSError:
+        logger.warning("Could not open %s as a regular file of the uploads folder", upload, exc_info=True)
+        return None
+    with source:
+        copy.parent.mkdir(exist_ok=True)
+        with copy.open("wb") as target:
+            shutil.copyfileobj(source, target)
+        return _file_version(os.fstat(source.fileno()))
+
+
+def _file_version(stat: os.stat_result) -> tuple[int, ...]:
     """What tells one version of a file from the next; any write changes it."""
-    stat = path.stat()
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def _convert_upload(source: Path) -> str | None:
-    """Worker-thread: convert *source*, keep the Markdown beside it, return the text.
+def _read_companion(upload: Path) -> str | None:
+    """Worker-thread: the text of the Markdown recorded as the conversion of *upload*."""
+    companion = resolve_companion(upload)
+    if companion is None:
+        return None
+    try:
+        with io.TextIOWrapper(_open_upload(companion), encoding="utf-8", errors="replace") as text:
+            return text.read()
+    except OSError:
+        logger.warning("Could not read the conversion of %s; converting it again", upload.name, exc_info=True)
+        return None
+
+
+def _convert_upload(upload: Path, copy: Path, version: tuple[int, ...]) -> str | None:
+    """Worker-thread: convert *copy*, keep the Markdown beside *upload*, return the text.
 
     A file that already has the companion's name can be the user's own. So the
-    conversion is written to a private directory first and published from there
+    conversion is written beside the private copy first and published from there
     without replacing anything; the record then names the file it became.
     """
-    converted_version = _file_version(source)
-    with tempfile.TemporaryDirectory(prefix="deerflow-analyze-") as private_dir:
-        output = Path(private_dir) / source.with_suffix(".md").name
-        if asyncio.run(convert_file_to_markdown(source, output_path=output)) is None:
-            return None
-        try:
-            with upload_copy_lock(source.parent):
-                # A conversion can take minutes. The record holds the file as it is
-                # now, so a document replaced in the meantime would keep the old
-                # text. A second question asked at the same time keeps nothing
-                # either, or each one would leave its own copy.
-                if _file_version(source) == converted_version and resolve_companion(source) is None:
-                    companion = publish_upload_copy(source.parent, output.name, output, claim_seed=output.name, seen_names=set())
-                    register_companion(source, companion)
-                    # The second name convert_file_to_markdown gives a conversion,
-                    # left out when it is taken or too long.
-                    with suppress(FileExistsError, ValueError):
-                        copy_upload_file_no_replace(source.parent, f"{source.name}.md", output)
-        except (OSError, ValueError):
-            logger.warning("Could not keep the conversion of %s; the next question converts it again", source.name, exc_info=True)
-        return output.read_text(encoding="utf-8")
+    output = copy.with_suffix(".md")
+    if asyncio.run(convert_file_to_markdown(copy, output_path=output)) is None:
+        return None
+    try:
+        with upload_copy_lock(upload.parent):
+            # A conversion can take minutes. The record holds the file as it is
+            # now, so a document replaced in the meantime would keep the old
+            # text. A second question asked at the same time keeps nothing
+            # either, or each one would leave its own copy.
+            if _file_version(upload.stat(follow_symlinks=False)) == version and resolve_companion(upload) is None:
+                companion = publish_upload_copy(upload.parent, output.name, output, claim_seed=output.name, seen_names=set())
+                register_companion(upload, companion)
+                # The second name convert_file_to_markdown gives a conversion,
+                # left out when it is taken or too long.
+                with suppress(FileExistsError, ValueError):
+                    copy_upload_file_no_replace(upload.parent, f"{upload.name}.md", output)
+    except (OSError, ValueError):
+        logger.warning("Could not keep the conversion of %s; the next question converts it again", upload.name, exc_info=True)
+    return output.read_text(encoding="utf-8")
 
 
 def _model_for(name: str | None, app_config: Any):
     from deerflow.models import create_chat_model
 
-    if name is None and app_config.models:
-        name = app_config.models[0].name
     return create_chat_model(name, app_config=app_config)
+
+
+def _reader_model_name(app_config: Any) -> str | None:
+    configured = app_config.documents.model_name
+    if configured is None and app_config.models:
+        return app_config.models[0].name
+    return configured
 
 
 def _vision_model_name(app_config: Any) -> str | None:
@@ -137,17 +192,16 @@ def _write_notes(result: AnalysisResult, outputs_dir: Path, source_name: str) ->
     A resumed call (``start_part`` > 1) writes its own file: overwriting the
     first pass's notes would destroy the only record of the pages it read.
     """
-    try:
-        notes_dir = outputs_dir / _NOTES_DIRNAME
-        notes_dir.mkdir(parents=True, exist_ok=True)
-        suffix = f".from-part-{result.start_part}" if result.start_part > 1 else ""
-        notes_path = notes_dir / f"{source_name}{suffix}.notes.md"
-        body = "\n\n".join(note.render() for note in result.notes)
-        notes_path.write_text(f"# Notes for {source_name}\n\n{result.coverage_line()}\n\n{body}\n", encoding="utf-8")
-        return f"/mnt/user-data/outputs/{_NOTES_DIRNAME}/{notes_path.name}"
-    except OSError:
+    suffix = f".from-part-{result.start_part}" if result.start_part > 1 else ""
+    name = f"{source_name}{suffix}.notes.md"
+    body = "\n\n".join(note.render() for note in result.notes)
+    text = f"# Notes for {source_name}\n\n{result.coverage_line()}\n\n{body}\n"
+    # The sandbox can write to outputs too. A link at the notes' name is replaced
+    # and one at their folder is refused, so neither leads to another file.
+    if not _write_restored_output(str(outputs_dir / _NOTES_DIRNAME / name), text.encode("utf-8")):
         logger.warning("Could not write analysis notes for %s", source_name)
         return None
+    return f"/mnt/user-data/outputs/{_NOTES_DIRNAME}/{name}"
 
 
 async def _analyze_document_impl(
@@ -176,34 +230,54 @@ async def _analyze_document_impl(
 
     user_id = _resolve_user_id(runtime)
     paths = _paths or get_paths()
-    uploads_dir = paths.sandbox_uploads_dir(thread_id, user_id=user_id)
-    source = uploads_dir / filename
-    if not source.is_file():
-        return f"Error: {neutralize_untrusted_tags(filename)} is not in this thread's uploads."
+    upload = paths.sandbox_uploads_dir(thread_id, user_id=user_id) / filename
 
-    # 1. Get Markdown for the document: an existing companion, a fresh
-    #    conversion, or the file itself when it is already text.
+    # Fork: a free run may work while the spend cap is used up, but the config
+    # picks the models here, and one call can read a whole book before the in-run
+    # cap sees it. So neither they nor their fallbacks may cost money then
+    # (FORK.md §10).
+    reader_model_name = _reader_model_name(app_config)
+    free_models_only = spend_window_used_up(getattr(runtime, "context", None))
+    if free_models_only:
+        app_config = without_priced_fallbacks(app_config)
+        if is_priced_model(app_config.models, reader_model_name):
+            return (
+                f"Error: the spend cap is used up, and {reader_model_name}, the model that reads documents, costs money, so nothing was read. "
+                "Read the file yourself with `read_file` and `grep`, or ask the user to set `documents.model_name` to a model without a price."
+            )
+
+    private_dir = Path(await run_file_io(tempfile.mkdtemp, prefix="deerflow-analyze-"))
     try:
-        text, origin = await _load_text(source, settings)
-    except UnreadableDocument as refusal:
-        return f"{neutralize_untrusted_tags(filename)} was not read: {neutralize_untrusted_tags(str(refusal))}. Ask the user to upload the document itself."
+        copy = private_dir / "upload" / filename
+        version = await await_drained(run_file_io(_capture_upload, upload, copy))
+        if version is None:
+            return f"Error: {neutralize_untrusted_tags(filename)} is not in this thread's uploads."
 
-    quality = assess_extraction(text)
-    ocr_note = ""
-    # 2. A missing text layer is not a short document — it is a scan. Route it
-    #    through page images before concluding anything about the content.
-    if quality.is_sparse and source.suffix.lower() == ".pdf":
-        text, ocr_note = await _ocr_text(source, paths, thread_id, user_id, app_config, max_pages)
-        origin = "OCR transcript of the page images"
-        if not text.strip():
-            return f"{quality.describe()} {ocr_note}".strip()
+        # 1. Get Markdown for the document: an existing companion, a fresh
+        #    conversion, or the file itself when it is already text.
+        try:
+            text, origin = await _load_text(upload, copy, version)
+        except UnreadableDocument as refusal:
+            return f"{neutralize_untrusted_tags(filename)} was not read: {neutralize_untrusted_tags(str(refusal))}. Ask the user to upload the document itself."
+
+        quality = assess_extraction(text)
+        ocr_note = ""
+        # 2. A missing text layer is not a short document — it is a scan. Route it
+        #    through page images before concluding anything about the content.
+        if quality.is_sparse and upload.suffix.lower() == ".pdf":
+            text, ocr_note = await _ocr_text(upload, copy, private_dir, app_config, max_pages, free_models_only=free_models_only)
+            origin = "OCR transcript of the page images"
+            if not text.strip():
+                return f"{quality.describe()} {ocr_note}".strip()
+    finally:
+        await run_file_io(shutil.rmtree, private_dir, ignore_errors=True)
 
     if not text.strip():
         return f"{neutralize_untrusted_tags(filename)} contains no readable text. {quality.describe()}"
 
     # 3. Map-reduce over the text, with the chunk size set by the model that
     #    will actually read it.
-    model = _model_for(settings.model_name, app_config)
+    model = _model_for(reader_model_name, app_config)
     result = await analyze_document_text(
         text,
         question,
@@ -216,7 +290,7 @@ async def _analyze_document_impl(
     )
 
     outputs_dir = paths.sandbox_outputs_dir(thread_id, user_id=user_id)
-    notes_path = _write_notes(result, outputs_dir, filename)
+    notes_path = await await_drained(run_file_io(_write_notes, result, outputs_dir, filename))
 
     answer = result.answer
     if len(answer) > settings.answer_max_chars:
@@ -230,40 +304,42 @@ async def _analyze_document_impl(
     return "\n".join(lines)
 
 
-async def _load_text(source: Path, settings: Any) -> tuple[str, str]:
+async def _load_text(upload: Path, copy: Path, version: tuple[int, ...]) -> tuple[str, str]:
     """Return the document's Markdown and a short description of where it came from."""
     # The ownership record, never a file name: report.md beside report.pdf can
     # be the user's own. An upload converted before the record existed has none
     # and is converted once more.
-    companion = await run_file_io(resolve_companion, source)
+    companion = await run_file_io(_read_companion, upload)
     if companion is not None:
-        return companion.read_text(encoding="utf-8", errors="replace"), "converted Markdown"
+        return companion, "converted Markdown"
 
     # HTML, EPUB and zip are converted in memory, never into a companion beside
     # the upload: a companion would be reused as the document on every later
     # read, and its name could collide with a file the user uploaded.
-    if source.suffix.lower() in CONTAINER_SUFFIXES:
-        return await await_drained(asyncio.to_thread(read_container_text, source))
+    if copy.suffix.lower() in CONTAINER_SUFFIXES:
+        return await await_drained(asyncio.to_thread(read_container_text, copy))
 
-    if source.suffix.lower() in CONVERTIBLE_EXTENSIONS:
-        converted = await await_drained(asyncio.to_thread(_convert_upload, source))
+    if copy.suffix.lower() in CONVERTIBLE_EXTENSIONS:
+        converted = await await_drained(asyncio.to_thread(_convert_upload, upload, copy, version))
         return (converted, "converted Markdown") if converted is not None else ("", "conversion failed")
 
-    try:
-        return source.read_text(encoding="utf-8", errors="replace"), "plain text"
-    except OSError:
-        return "", "unreadable"
+    return await await_drained(run_file_io(copy.read_text, encoding="utf-8", errors="replace")), "plain text"
 
 
 async def _ocr_text(
-    source: Path,
-    paths: Any,
-    thread_id: str,
-    user_id: str,
+    upload: Path,
+    copy: Path,
+    private_dir: Path,
     app_config: Any,
     max_pages: int | None,
+    *,
+    free_models_only: bool = False,
 ) -> tuple[str, str]:
-    """Transcribe a scanned PDF, returning the text and a note about the attempt."""
+    """Transcribe a scanned PDF, returning the text and a note about the attempt.
+
+    The page images and the working copy of the transcript stay in *private_dir*;
+    the transcript is kept beside the upload as ``<name>.ocr.md``.
+    """
     ocr_settings = app_config.documents.ocr
     if not ocr_settings.enabled:
         return "", "OCR is disabled (`documents.ocr.enabled`), so a scanned document cannot be read."
@@ -271,6 +347,8 @@ async def _ocr_text(
     vision_model_name = _vision_model_name(app_config)
     if vision_model_name is None:
         return "", "no vision-capable model is configured, so the scanned pages cannot be transcribed. Add a model with `supports_vision: true`."
+    if free_models_only and is_priced_model(app_config.models, vision_model_name):
+        return "", f"the spend cap is used up, and the vision model {vision_model_name} costs money, so the scanned pages were not transcribed. `documents.ocr.model_name` can name a model without a price."
 
     try:
         model = _model_for(vision_model_name, app_config)
@@ -278,14 +356,15 @@ async def _ocr_text(
         logger.exception("Could not build the OCR vision model %s", vision_model_name)
         return "", f"the configured vision model ({vision_model_name}) could not be loaded."
 
-    work_dir = paths.sandbox_work_dir(thread_id, user_id=user_id) / ".ocr" / source.stem
-    cache_path = source.with_name(source.name + ".ocr.md")
+    kept_transcript = upload.with_name(upload.name + ".ocr.md")
+    transcript = private_dir / "transcript.md"
+    await await_drained(run_file_io(_capture_upload, kept_transcript, transcript))
     try:
         result = await ocr_pdf_to_markdown(
-            source,
+            copy,
             model,
-            work_dir=work_dir,
-            cache_path=cache_path,
+            work_dir=private_dir / "pages",
+            cache_path=transcript,
             dpi=ocr_settings.dpi,
             max_pages=min(max_pages, ocr_settings.max_pages) if max_pages else ocr_settings.max_pages,
             concurrency=ocr_settings.concurrency,
@@ -293,8 +372,12 @@ async def _ocr_text(
     except RuntimeError as exc:
         return "", str(exc)
     except Exception:
-        logger.exception("OCR failed for %s", source.name)
+        logger.exception("OCR failed for %s", upload.name)
         return "", "the OCR pass failed; see the Gateway log."
+    if result.cache_path is not None and not result.from_cache:
+        # Replaces a link at this name instead of writing through it.
+        if not await await_drained(run_file_io(_write_restored_output, str(kept_transcript), result.text.encode("utf-8"))):
+            logger.warning("Could not keep the OCR transcript of %s; the next question transcribes it again", upload.name)
 
     note = f"text layer was empty, so {result.pages_transcribed} page(s) were transcribed with {vision_model_name}"
     if result.pages_failed:

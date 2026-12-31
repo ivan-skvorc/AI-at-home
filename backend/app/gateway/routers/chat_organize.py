@@ -14,10 +14,10 @@ place.
 Both calls spend model tokens on the user's behalf, so they pass the same gates
 a run does, in this order: the model must be in the operator's catalog (400),
 the caller's role must be allowed to use it (403, checked before any
-conversation text is read), and the spend cap must not be exhausted (402, the
-run-admission check). The model call has a time limit (504) and its usage is
-billed to the real conversations under the ``organize`` aux category *before*
-the reply is parsed: an unusable reply (502) was paid for too.
+conversation text is read), and a used-up spend cap refuses a model that has a
+price (402, the run-admission check). The model call has a time limit (504) and
+its usage is billed to the real conversations under the ``organize`` aux category
+*before* the reply is parsed: an unusable reply (502) was paid for too.
 
 The pure parts -- digests, prompts, parsing, the deterministic merge and the
 folder cap -- live in ``deerflow.utils.chat_organize``.
@@ -36,7 +36,7 @@ from app.gateway.authz import _is_internal_caller, authorize_model_use, require_
 from app.gateway.deps import get_config, get_current_user_from_request, get_thread_store
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.oneshot_requests import read_thread_snapshot, resolve_title_model_name
-from app.gateway.spend_budget import exhausted_message, resolve_run_spend_budget
+from app.gateway.spend_budget import admit_spend, resolve_run_spend_budget
 from app.gateway.utils import sanitize_log_param
 from deerflow.config.app_config import AppConfig
 from deerflow.runtime.aux_usage import AUX_CATEGORY_ORGANIZE, arecord_aux_usage_metadata
@@ -116,12 +116,15 @@ async def _authorize_model(request: Request, config: AppConfig, model_name: str 
     return user
 
 
-async def _require_spend_room(request: Request, config: AppConfig) -> None:
-    """The run-admission spend check: one number, one rule (FORK.md §10)."""
+async def _require_spend_room(request: Request, config: AppConfig, model_name: str | None) -> AppConfig:
+    """The run-admission spend check: one number, one rule (FORK.md §10).
+
+    Returns the config for the call, which keeps a free model from falling back
+    to a paid one while the cap is used up.
+    """
     status = await resolve_run_spend_budget(request, owner_user_id=get_trusted_internal_owner_user_id(request), app_config=config)
-    exceeded = status.exceeded
-    if exceeded is not None:
-        raise HTTPException(status_code=402, detail=exhausted_message(exceeded, status.currency))
+    # Without a name the call uses the first configured model (create_chat_model).
+    return admit_spend(status, config, model_name or next((model.name for model in config.models), None))
 
 
 async def _call_model(*, system: str, user_content: str, run_name: str, config: AppConfig, model_name: str | None, thread_id: str | None) -> OneshotResult:
@@ -187,7 +190,7 @@ async def suggest_thread_organization(
 
     model_name = resolve_title_model_name(config, body.model_name)
     await _authorize_model(request, config, model_name)
-    await _require_spend_room(request, config)
+    config = await _require_spend_room(request, config, model_name)
 
     snapshot = await read_thread_snapshot(request, thread_id)
     values = snapshot.values or {}
@@ -303,7 +306,7 @@ async def consolidate_chat_categories(
             )
         except organize.OrganizePromptTooLargeError:
             raise _error(422, "too_many_for_model", "Too many categories for this model's context window. Select fewer conversations or pick a larger model.") from None
-        await _require_spend_room(request, config)
+        config = await _require_spend_room(request, config, model_name)
         result = await _call_model(system=prompt.system, user_content=prompt.user, run_name=organize.CONSOLIDATE_RUN_NAME, config=config, model_name=model_name, thread_id=None)
         # One call served every conversation whose label it merged: split the
         # bill across them. A synthetic thread id would drop out of the

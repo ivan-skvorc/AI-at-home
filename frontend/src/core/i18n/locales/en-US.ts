@@ -2913,7 +2913,7 @@ export const enUS: Translations = {
             ? "this month"
             : period,
     budgetExceeded:
-      "Spend cap reached — new runs are paused until the window resets.",
+      "Spend cap reached — new runs on models with a price are paused until the window resets. Models without a price still run.",
     budgetHint:
       "What is left of your configured spend_budget cap, across every run and background call in the window. Unpriced models (like local Ollama) cost nothing, so a fully local run is never blocked.",
     memory: "Memory",
@@ -3485,7 +3485,7 @@ export const enUS: Translations = {
         "Changes apply from the next run; runs already going keep the limits they started with.",
       spendTitle: "Spend cap",
       spendDescription:
-        "Stops new runs, and makes a running one wrap up, once this much has been spent in the window. Unpriced models, such as local Ollama ones, cost nothing.",
+        "Stops new runs on models with a price, and makes a running one wrap up, once this much has been spent in the window. Models without a price, such as local Ollama ones, cost nothing and keep working.",
       spendDaily: "Per day",
       spendWeekly: "Per week",
       spendMonthly: "Per month",

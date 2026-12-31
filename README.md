@@ -52,7 +52,7 @@
 > **Knowing what it costs**
 >
 > - 💵 **Live cost overview in the chat header** — an estimated cost per conversation, priced per model from `config.yaml`, including the LLM calls that never become a run of their own (memory, suggestions, prompt polish) and the per-turn goal check. Persisted across restarts; hidden entirely if you configure no pricing.
-> - 🛑 **Spend caps in real money** — a daily / weekly / monthly limit in your own currency. The agent is warned as it approaches, then refused. Unpriced local models count as $0, so a fully local session is never blocked.
+> - 🛑 **Spend caps in real money** — a daily / weekly / monthly limit in your own currency. The agent is warned as it approaches, then a run on a paid model is refused. A model without a price, such as a local one, or on a subscription counts as $0, so a fully local session is never blocked, not even when the cap is used up; in that state it uses no paid helper, fallback or document reader.
 > - 🧾 **Spend page** — where the money went this month, broken down by model, conversation and feature over 7, 30 or 90 days.
 > - 📈 **Price graph** — the cost of every step of a conversation, as columns or a running total. A turn on an unpriced local model draws **no** column rather than a zero-height one.
 > - 📊 **Input and output apart on the Token usage page** — every total on **Token usage** in the sidebar (the headline, each day's bar, each model, each run) is split into input and output, with the cache-hit part of input marked. A provider that reported only a total shows the gap as **unattributed** instead of quietly counting it as input, so the parts always add up. Nothing to turn on.
@@ -70,7 +70,7 @@
 > - 🤖 **Generate a custom agent from your history** — point a model at past conversations and let it decide whether a new agent is even worth adding. It is allowed to say **no**, naming the agent that already covers the work. You get an editable **SOUL.md** draft; nothing is saved until you press Create.
 > - 🧵 **Sub-agents that respect what your GPU can hold** — local dispatch asks the card instead of using a fixed number, so five sub-agents on a model that fits once run one at a time rather than queueing invisibly inside Ollama. On by default.
 > - 🧩 **Per-thread subagent model** — in Ultra mode, route `task` subagents to a cheaper or local model (defaults to "Follow lead").
-> - 🪃 **Model fallback chains** — a retryable failure (daemon down, context overflow, no tool support, provider 5xx) degrades to the next model you listed. Cancels, spend caps and guardrail refusals never fall back.
+> - 🪃 **Model fallback chains** — a retryable failure (daemon down, context overflow, no tool support, provider 5xx) degrades to the next model you listed. Cancels, spend caps and guardrail refusals never fall back, and a local run in a used-up spend window skips the paid models in its chain.
 > - 📜 **The system prompt is visible and editable** — Settings → System prompt shows the template in force, an Edit tab, and a Preview with every placeholder filled in. Saved beside your other state, applied with no restart, admin-gated. The built-in prompt answers **overview-first** in every mode — the result, then detail only when you ask — and puts every command in its own copy-pasteable block.
 > - 🔃 **A sortable, grouped model picker on every screen that picks a model** — sort by name or price, group by provider, search, with prices as one right-aligned column, and under its id a local model's weights and context window and *reads images* on a model that can look at an image. Remembered per browser and shared across all of them.
 > - 🎙️ **Dictation that stops shipping your voice to Google** — Chrome's on-device recognition first, then a Whisper-compatible service on **your** machine. The vendor cloud is `voice.allow_cloud_fallback: true`, off by default.
@@ -1137,7 +1137,9 @@ said it "stopped before" the work you asked for:
 Each limit shows whether it comes from `config.yaml` or was set on the page, and
 **Use config.yaml** puts it back. The page never edits `config.yaml`: its values
 are stored server-wide beside it (`runtime_settings.json` in the DeerFlow home)
-and win until you switch back. A change applies from the next run, with no
+and win until you switch back. If that file cannot be read, a change fails; a
+damaged one is kept beside the new file as
+`runtime_settings.json.damaged-<UTC time>`. A change applies from the next run, with no
 restart; runs already going keep the limits they started with. Anyone signed in
 can read the effective limits through `GET /api/settings/run-limits`; only an
 administrator can change them.
@@ -1241,7 +1243,9 @@ about is changed; everything else survives verbatim, and the agent is not rename
 
 Transcripts are digested before they are sent: tool-result bodies are dropped (the calling
 turn still names the tools), only the most recent turns of each conversation are kept, and
-per-message / per-source character caps apply. Every source is ownership-checked against
+per-message / per-source character caps apply. With `pii_redaction.enabled`, personal data in
+the sources, your goal and your agents' descriptions is redacted before it is cut; the draft
+is still sent as it stands in the form. Every source is ownership-checked against
 the caller, so the analysis can only read your own history. A model you pick that is not
 in `config.yaml`, or any model your role may not use, is refused before anything is read. The call is billed to the
 `agent_generation` category on the Spend page.
@@ -1553,7 +1557,7 @@ Every run starts from a system prompt — roughly 30,000 characters with the bun
 - **Edit** — the template in force, in a monospace editor. The sixteen placeholders the runtime fills in (`{skills_section}`, `{subagent_section}`, `{soul}`, `{memory_tool_section}`, …) are listed as one-click insert buttons, with a character budget and a *Discard edits* escape hatch.
 - **Preview** — the same prompt with every placeholder substituted: the exact text the lead agent receives, not an approximation. A switch toggles the Ultra-mode sub-agent block, which is also where the available sub-agents are written into the prompt, including any you defined under `subagents.custom_agents` (**Settings → Subagents** lists the same agents).
 
-Edits are saved to `SYSTEM_PROMPT.md` beside your other DeerFlow state and re-read on every agent build, so **a change applies from your next run with no restart**. `make backup` carries it along with the rest of your instance. **Reset to default** restores the built-in prompt at any time.
+Edits are saved to `SYSTEM_PROMPT.md` beside your other DeerFlow state and re-read on every agent build, so **a change applies from your next run with no restart**. `make backup` carries it along with the rest of your instance. If the saved file cannot be read, a save fails and leaves it as it was; a file that is not valid text is kept beside the new one as `SYSTEM_PROMPT.md.damaged-<UTC time>`. **Reset to default** restores the built-in prompt at any time.
 
 Templates are validated before they are saved, not after: an unknown placeholder is refused with the offending name rather than accepted and then silently ignored. Because saving proves the template renders, anything the editor accepts is guaranteed to work on the next run. Leaving a placeholder *out* is not an error — it is how you remove that section from the prompt, and the page tells you which blocks a given template omits.
 
@@ -1894,7 +1898,8 @@ each page to an image and has a vision model transcribe it. Transcription and
 summarisation stay separate steps: the vision pass is told to transcribe and
 nothing else, because a model asked to summarise while reading is choosing what
 to drop before anyone has seen the document. The transcript is cached next to the
-upload as `<name>.ocr.md`, so the expensive pass happens once.
+upload as `<name>.ocr.md`, so the expensive pass happens once. The tool reads only files that
+are in the uploads folder itself: a symbolic link there is answered like a missing file.
 
 The same window-awareness runs underneath the whole agent loop. The truncation
 caps on `read_file`, `bash` and `ls`, and the `tool_output` externalization

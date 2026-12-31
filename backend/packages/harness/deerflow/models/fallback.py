@@ -33,7 +33,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Sequence
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -43,6 +43,10 @@ from langchain_core.runnables import RunnableBinding
 from langchain_openai.chat_models.base import BaseChatOpenAI
 
 from deerflow.models.foreign_content import without_foreign_blocks
+from deerflow.pricing import build_pricing_map, model_price
+
+if TYPE_CHECKING:
+    from deerflow.config.app_config import AppConfig
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +203,31 @@ def resolve_fallback_chain(
             continue
         resolved.append(candidate)
     return resolved[:MAX_CHAIN]
+
+
+def without_priced_fallbacks(app_config: AppConfig) -> AppConfig:
+    """*app_config* with every model that has a price removed from all fallback chains.
+
+    A used-up spend cap still lets a free model work (FORK.md §10). When that
+    model fails, its chain must not turn the call into a paid one. The answer
+    is a copy: a config that other runs hold is never changed.
+    """
+    pricing = build_pricing_map(app_config.models)
+    priced = {model.name for model in app_config.models if model_price(pricing, model) is not None}
+
+    def free(names: Sequence[str] | None) -> list[str]:
+        return [name for name in names or () if name.strip() not in priced]
+
+    models = [model.model_copy(update={"fallback": free(model.fallback), "fallbacks": free(model.fallbacks)}) for model in app_config.models]
+    result = app_config.model_copy(
+        update={
+            "models": models,
+            "model_fallback": app_config.model_fallback.model_copy(update={"chain": free(app_config.model_fallback.chain)}),
+        }
+    )
+    # A copy keeps the old name index, and duplicate names resolve to the first entry.
+    result._models_by_name = {model.name: model for model in reversed(models)}
+    return result
 
 
 def _history_for(model: Any, messages: list[BaseMessage], params: dict[str, Any]) -> list[BaseMessage]:
