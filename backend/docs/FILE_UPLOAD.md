@@ -150,6 +150,8 @@ DELETE /api/threads/{thread_id}/uploads/{filename}
 
 新转换会在沙箱挂载目录之外保存原文件与转换文件的归属记录。Agent 的历史文件列表只隐藏归属已验证的转换文件；文档大纲也只读取这份记录指定的 Markdown。原文件校验包含修改时间戳，即使修改前后大小相同，也会拒绝使用旧转换结果。旧版本没有归属记录或记录缺少原文件时间戳的转换文件，升级后会作为独立 Markdown 显示，原文件也不会再从这些文件读取大纲。系统不会自动补建记录或填入当前时间戳，以免将过期转换结果认定为有效；需要大纲时，可在启用 `uploads.auto_convert_documents: true` 后重新上传原文件。原文件和转换文件都会保留。
 
+`analyze_document` 和上传提示中的 `Extracted text:` 使用同一份归属记录：`report.pdf` 旁边由用户自己上传的 `report.md` 不会被当作该 PDF 的文本。没有有效记录的文档由 `analyze_document` 重新转换一次并登记，之后的提问直接复用；`report.md` 已被占用时，结果保存为 `report_1.md`，不会覆盖已有文件。
+
 时间戳校验是保守的元数据校验，不能保证文件内容完全一致。Windows 上的 `st_ctime_ns` 可能表示创建时间，因此等长度覆盖后若恢复原 `mtime`，校验可能无法识别变化。
 
 默认情况下，自动转换是关闭的，以避免在网关主机上对不受信任的 Office/PDF 上传执行解析。只有在受信任部署中明确接受此风险时，才应将 `uploads.auto_convert_documents` 设置为 `true`。

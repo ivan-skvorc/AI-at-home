@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from deerflow.documents.extraction import (
     MIN_CHARS_PER_PAGE,
     ExtractionQuality,
@@ -21,6 +23,7 @@ from deerflow.documents.extraction import (
     first_page_in,
     page_anchor,
 )
+from deerflow.uploads.companions import register_companion
 from deerflow.utils.file_conversion import _anchor_page_chunks, assess_converted_markdown
 
 
@@ -151,10 +154,7 @@ class TestUploadsMiddlewareWarning:
     """
 
     def _entry(self, tmp_path: Path, md_body: str) -> str:
-        source = tmp_path / "scan.pdf"
-        source.write_bytes(b"%PDF-1.4")
-        (tmp_path / "scan.pdf.md").write_text(md_body, encoding="utf-8")
-        return _rendered_entry(source, size=1024)
+        return _rendered_entry(_converted_upload(tmp_path, "scan", md_body), size=1024)
 
     def test_a_scanned_upload_is_flagged_and_routed_to_the_tool(self, tmp_path: Path):
         rendered = self._entry(tmp_path, "\n".join(page_anchor(n) for n in range(1, 41)))
@@ -170,6 +170,27 @@ class TestUploadsMiddlewareWarning:
         source = tmp_path / "lonely.pdf"
         source.write_bytes(b"%PDF-1.4")
         assert "image-based" not in _rendered_entry(source, size=1024)
+
+    @pytest.mark.parametrize("name", ["report.md", "report.pdf.md"])
+    @pytest.mark.parametrize("notes", ["buy eggs", "word " * 30_000], ids=["short", "long"])
+    def test_a_users_markdown_of_the_same_name_says_nothing_about_the_document(self, tmp_path: Path, name: str, notes: str):
+        source = tmp_path / "report.pdf"
+        source.write_bytes(b"%PDF-1.4")
+        alone = _rendered_entry(source, size=1024)
+        (tmp_path / name).write_text(notes, encoding="utf-8")
+        assert _rendered_entry(source, size=1024) == alone
+
+
+def _converted_upload(tmp_path: Path, stem: str, md_body: str) -> Path:
+    """A PDF upload and the Markdown the ownership record names as its conversion."""
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    source = uploads / f"{stem}.pdf"
+    source.write_bytes(b"%PDF-1.4")
+    companion = uploads / f"{stem}.md"
+    companion.write_text(md_body, encoding="utf-8")
+    register_companion(source, companion)
+    return source
 
 
 def _rendered_entry(source: Path, *, size: int) -> str:
@@ -195,10 +216,7 @@ class TestUploadsMiddlewareExtent:
     """
 
     def _entry(self, tmp_path: Path, md_body: str) -> str:
-        source = tmp_path / "report.pdf"
-        source.write_bytes(b"%PDF-1.4")
-        (tmp_path / "report.pdf.md").write_text(md_body, encoding="utf-8")
-        return _rendered_entry(source, size=216_605)
+        return _rendered_entry(_converted_upload(tmp_path, "report", md_body), size=216_605)
 
     def _body(self, pages: int) -> str:
         return "\n".join(f"{page_anchor(n)}\n## Section {n}\n\n" + ("word " * 200) for n in range(1, pages + 1))
@@ -261,9 +279,11 @@ class TestUploadsMiddlewareEstimatedExtent:
         source.write_text("word " * 30_000, encoding="utf-8")
         assert "does not fit in one context window" in _rendered_entry(source, size=150_000)
 
-    def test_a_small_text_upload_is_neither_flagged_as_a_scan_nor_routed(self, tmp_path: Path):
+    @pytest.mark.parametrize("name", ["note.txt", "note.md"])
+    def test_a_small_text_upload_is_neither_flagged_as_a_scan_nor_routed(self, tmp_path: Path, name: str):
         # A tiny file is short, not image-based: the OCR warning belongs to PDFs.
-        source = tmp_path / "note.txt"
+        # A Markdown upload is not its own conversion either.
+        source = tmp_path / name
         source.write_text("buy eggs", encoding="utf-8")
         rendered = _rendered_entry(source, size=8)
         assert "image-based" not in rendered

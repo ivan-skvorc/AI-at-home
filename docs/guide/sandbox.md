@@ -697,6 +697,10 @@ re-upload the source with `uploads.auto_convert_documents: true` to restore
 conversion-backed outlines. Debug logs distinguish these legacy records, which need
 re-registration, from a changed file. Files remain available, and unvalidated Markdown
 conversions appear as standalone files in the agent's historical listing.
+`analyze_document` and the extracted size in the upload notice use the same records, so
+your own `report.md` beside `report.pdf` is never read as the text of the PDF.
+`analyze_document` converts a document without a valid record once more and records the
+result, under a new name such as `report_1.md` when `report.md` is taken.
 On Windows, `st_ctime_ns` may represent creation time; a same-size rewrite of either
 file that restores the original `mtime` can evade validation. Timestamp checks are
 conservative metadata validation, not a guarantee of content equality or tamper resistance.

@@ -38,7 +38,9 @@ make test-blocking-io
 ## Companions
 
 - **An existing file name does not prove companion ownership.** Ownership is the
-  recorded identity of the source and of the Markdown file.
+  recorded identity of the source and of the Markdown file. Ask
+  `resolve_companion` before you read a companion, because `report.md` beside
+  `report.pdf` can be the user's own file.
 - **A legacy identity record fails closed.** Do not backfill missing timestamps on
   read; a new upload or conversion registers a new association.
 - **The identity check detects ordinary edits only.** A sandbox writer can restore
