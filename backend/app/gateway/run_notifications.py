@@ -10,7 +10,8 @@ Two judgement calls live here rather than in the transport layer:
 **Only runs worth interrupting for.** A notification for a two-second question
 is noise, and noise is how a user turns notifications off for good. Only runs
 past :data:`MIN_RUN_SECONDS` are announced — by then the user has almost
-certainly switched away, which is exactly when a push is useful.
+certainly switched away, which is exactly when a push is useful. It must also be
+a run the user started and did not stop: see :func:`_is_the_users_own_run`.
 
 **Never fail a run.** This hook runs on the completion path; a push service
 outage, a missing dependency, or a malformed subscription must leave the run
@@ -20,7 +21,12 @@ exactly as successful as it was.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
+from urllib.parse import quote
+
+from deerflow.runtime import RunRecord, RunStatus, ThreadOperationKind
+from deerflow.runtime.run_origin import origin_kind_of
 
 logger = logging.getLogger(__name__)
 
@@ -32,36 +38,61 @@ MIN_RUN_SECONDS = 30.0
 MAX_TITLE_CHARS = 80
 MAX_BODY_CHARS = 200
 
+# The agent id admission records for a chat without a custom agent.
+_DEFAULT_AGENT_ID = "lead_agent"
 
-def _elapsed_seconds(record: Any) -> float | None:
-    started, finished = getattr(record, "created_at", None), getattr(record, "updated_at", None)
-    if started is None or finished is None:
-        return None
+
+def _is_the_users_own_run(record: RunRecord) -> bool:
+    """Whether the user started this run and is still waiting for it to end."""
+    if record.operation_kind != ThreadOperationKind.run:
+        return False
+    # The server marks every run it starts itself. A schedule and an IM or GitHub
+    # chat report through their own channel; the other kinds are helper runs.
+    if origin_kind_of(record.metadata) is not None:
+        return False
+    # Stopping with undo ends as ``error``, so the status alone misses it.
+    return record.status != RunStatus.interrupted and not record.abort_event.is_set()
+
+
+def _elapsed_seconds(record: RunRecord) -> float | None:
+    """From admission to the final status: the duration the chat shows."""
     try:
-        return max(0.0, (finished - started).total_seconds())
-    except (TypeError, AttributeError):
+        return (datetime.fromisoformat(record.updated_at) - datetime.fromisoformat(record.created_at)).total_seconds()
+    except (TypeError, ValueError):
+        logger.warning("run notification skipped: run %s has unreadable times (%r to %r)", record.run_id, record.created_at, record.updated_at)
         return None
 
 
-def build_run_notification(record: Any, *, min_seconds: float = MIN_RUN_SECONDS) -> dict[str, Any] | None:
+def _conversation_url(record: RunRecord) -> str:
+    """The page ``pathOfThread`` (frontend/src/core/threads/utils.ts) opens."""
+    chat = f"chats/{quote(record.thread_id, safe='')}"
+    agent = record.evidence_agent_id
+    if agent is None or agent == _DEFAULT_AGENT_ID:
+        return f"/workspace/{chat}"
+    return f"/workspace/agents/{quote(agent, safe='')}/{chat}"
+
+
+def build_run_notification(record: RunRecord, *, min_seconds: float = MIN_RUN_SECONDS) -> dict[str, Any] | None:
     """The payload for a finished run, or ``None`` when it is not worth sending.
 
-    Returns ``None`` for short runs and for runs whose elapsed time cannot be
-    determined — an unknown duration is treated as "probably short", because a
-    missed notification costs less than a stream of unwanted ones.
+    Returns ``None`` for runs the user did not start or stopped, for short runs
+    and for runs whose elapsed time cannot be determined — an unknown duration is
+    treated as "probably short", because a missed notification costs less than a
+    stream of unwanted ones.
     """
+    if not _is_the_users_own_run(record):
+        return None
     elapsed = _elapsed_seconds(record)
     if elapsed is None or elapsed < min_seconds:
         return None
 
-    status = getattr(getattr(record, "status", None), "value", None) or str(getattr(record, "status", "") or "")
-    thread_id = getattr(record, "thread_id", None)
-    title = "Run finished" if status == "success" else f"Run {status or 'ended'}"
+    status = record.status.value
+    title = "Run finished" if status == "success" else f"Run {status}"
 
     minutes = int(elapsed // 60)
     duration = f"{minutes} min" if minutes else f"{int(elapsed)}s"
     body = f"Your conversation finished after {duration}."
-    if status and status != "success":
+    if status != "success":
         body = f"Your conversation ended with status '{status}' after {duration}."
 
     return {
@@ -69,24 +100,23 @@ def build_run_notification(record: Any, *, min_seconds: float = MIN_RUN_SECONDS)
         "body": body[:MAX_BODY_CHARS],
         # Deep-link straight to the conversation: a notification that only opens
         # the app makes the user hunt for what it was about.
-        "url": f"/chat/{thread_id}" if thread_id else "/",
+        "url": _conversation_url(record),
         # One notification per thread — a re-run replaces rather than stacks.
-        "tag": f"deerflow-run-{thread_id}" if thread_id else "deerflow-run",
+        "tag": f"deerflow-run-{record.thread_id}",
     }
 
 
-def notify_run_completed(record: Any) -> int:
+def notify_run_completed(record: RunRecord) -> int:
     """Deliver the finished-run notification. Never raises."""
     try:
         payload = build_run_notification(record)
         if payload is None:
             return 0
-        user_id = getattr(record, "user_id", None)
-        if not user_id:
+        if not record.user_id:
             return 0
         from app.gateway.web_push import notify_user
 
-        return notify_user(user_id, payload)
+        return notify_user(record.user_id, payload)
     except Exception:
         logger.warning("run notification failed (non-fatal)", exc_info=True)
         return 0

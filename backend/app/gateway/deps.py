@@ -1904,7 +1904,9 @@ def _build_run_completion_hook(*, scheduled_task_service: Any | None, batch_cont
         await scheduled_hook(record)
         from app.gateway.run_notifications import notify_run_completed
 
-        await asyncio.to_thread(notify_run_completed, record)
+        # Not awaited: the worker ends the run's stream only after this hook, so
+        # a slow push service would keep a finished run looking busy in the chat.
+        asyncio.get_running_loop().run_in_executor(None, notify_run_completed, record)
 
     return _on_run_completed
 
