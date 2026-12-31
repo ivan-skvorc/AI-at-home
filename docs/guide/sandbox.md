@@ -700,7 +700,9 @@ conversions appear as standalone files in the agent's historical listing.
 `analyze_document` and the extracted size in the upload notice use the same records, so
 your own `report.md` beside `report.pdf` is never read as the text of the PDF.
 `analyze_document` converts a document without a valid record once more and records the
-result, under a new name such as `report_1.md` when `report.md` is taken.
+result, under a new name such as `report_1.md` when `report.md` is taken. It reads
+only files that are in the uploads folder itself: a symbolic link there is answered like
+a missing file, because it can lead out of the conversation's folder.
 On Windows, `st_ctime_ns` may represent creation time; a same-size rewrite of either
 file that restores the original `mtime` can evade validation. Timestamp checks are
 conservative metadata validation, not a guarantee of content equality or tamper resistance.
