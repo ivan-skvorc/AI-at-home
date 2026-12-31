@@ -66,9 +66,8 @@ _TYPESCRIPT_SUFFIXES = frozenset({".ts", ".tsx", ".mts", ".cts"})
 # ``gofmt -l`` exits 0 after it listed a file.
 _REPORTING_CODES = {"ruff": {1}, "eslint": {1}, "tsc": {1, 2}, "gofmt": {0, 2}}
 # A checker that used up its time or its memory and would do so at every edit.
-# ``timeout -s KILL`` ends with its own process group, so the shell reports 137,
-# as it does after the kernel's out-of-memory kill. Node aborts with 134 when its
-# heap is full.
+# ``timeout`` reports 124, or 137 when it had to send KILL, which is also the code
+# after the kernel's out-of-memory kill. Node aborts with 134 when its heap is full.
 _GAVE_OUT_CODES = {124, 134, 137}
 
 # A non-empty per-call env is also what makes the AIO sandbox run a command in a
@@ -134,7 +133,9 @@ check() {
   name=$1 project=$2
   shift 2
   case "$newline$slow$newline" in *"$newline$name $project$newline"*) return ;; esac
-  output=$(CDPATH= cd -- "$project" && timeout -s KILL "$limit" "$@" 2>&1 </dev/null)
+  # TERM first: the Rust timeout of Ubuntu 26.04 sends TERM to the whole process
+  # group but KILL to the checker alone, and a child that lives on keeps $() waiting.
+  output=$(CDPATH= cd -- "$project" && timeout -k 1 "$limit" "$@" 2>&1 </dev/null)
   code=$?
   if [ "$name" = tsc ]; then
     output=$(printf '%s\n' "$output" | grep -F -- "${file#"$project"/}(")
