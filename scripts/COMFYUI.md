@@ -10,18 +10,26 @@ Split out of [`AGENTS.md`](AGENTS.md) to keep it within its guidance budget
 machine (Docker **and** a detected GPU, overridable in both directions with
 `DEER_FLOW_COMFYUI_AUTOSTART`). The CLI prints `skip`, `external <url>`,
 `bundled start`, or `bundled hold` — the launch scripts branch on those exact
-words, and any failure must degrade to `bundled hold`, the branch that changes
-nothing. `gpu_present()` reuses `wizard/steps/ollama.py::detect_vram_gb` rather
-than adding a second detector.
+words, and after a failure they start nothing and change no address.
+`gpu_present()` reuses `wizard/steps/ollama.py::detect_vram_gb` rather than
+adding a second detector.
+
+The printed address overrides `media.comfyui.base_url` in the Gateway. That is
+why `resolve()` reads that key too: an address the owner wrote there wins over an
+instance the detector finds, and only the detector can translate its `localhost`
+for a container. The Docker launchers export the address and both compose files
+pass it on. On `bundled hold` they export the bundled container's name, because
+`make comfy-up` makes that name resolve later without a Gateway restart.
 
 `comfyui.sh` owns the container for every caller (launch scripts and
 `make comfy-up` alike) under its own compose project, `deer-flow-comfyui`. It is
 deliberately not a service of the main compose project: `deploy.sh` runs
 `up --remove-orphans`, which would delete a container the passed compose files
 do not mention. `up` is idempotent by inspection (`docker inspect` first) —
-recreating a running instance evicts the model weights it is holding — and the
-Docker launch paths call `attach <network>` afterwards so the gateway container
-can resolve `http://deer-flow-comfyui:8188`.
+recreating a running instance evicts the model weights it is holding. It also
+joins the stack networks that exist, and the Docker launch paths call
+`attach <network>` for theirs, so the gateway container can resolve
+`http://deer-flow-comfyui:8188`.
 
 `comfyui_models.py` installs model files into whichever instance is in use and
 is stdlib-only (the root Makefile runs it with the system interpreter, not the

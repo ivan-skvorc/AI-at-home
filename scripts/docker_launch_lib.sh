@@ -152,35 +152,44 @@ resolve_searxng_service() {
 # (`up --remove-orphans` would delete a container it does not know about), so
 # start_bundled_comfyui starts it once the stack network exists. See
 # detect_comfyui.py, which answers `bundled hold` when this machine cannot run
-# it; so does a host without Python, rather than start a GPU container on a guess.
+# it. Without an answer nothing is started or exported, so an address in .env or
+# config.yaml stays in use. Both compose files hand the exported address to the
+# gateway, where it overrides media.comfyui.base_url.
 # Sets COMFYUI_START to "yes" or "no". Same arguments as resolve_searxng_service.
 resolve_comfyui_service() {
     local scripts_dir="$1" config="$2"
-    local detect_python resolution="bundled hold"
+    local detect_python resolution=""
     local args=(--context docker --config "$config")
 
     detect_python="$(pick_detector_python || true)"
     if [ -n "$detect_python" ]; then
         [ -f "$DOCKER_LAUNCH_ENV_FILE" ] && args+=(--env-file "$DOCKER_LAUNCH_ENV_FILE")
-        resolution="$("$detect_python" "$scripts_dir/detect_comfyui.py" "${args[@]}" || echo "bundled hold")"
+        resolution="$("$detect_python" "$scripts_dir/detect_comfyui.py" "${args[@]}" || true)"
     fi
 
     COMFYUI_START="no"
     case "$resolution" in
+        skip)
+            ;;
         external\ *)
             export DEER_FLOW_COMFYUI_BASE_URL="${resolution#external }"
             echo -e "${GREEN}✓ ComfyUI: using existing instance at $DEER_FLOW_COMFYUI_BASE_URL${NC}"
             ;;
         "bundled start")
             COMFYUI_START="yes"
-            # The name only has to resolve at chat time, not at boot. No compose
-            # file passes the variable to the gateway yet: a known bug
-            # (docs/quality-exceptions.md).
+            # The name only has to resolve at chat time, not at boot.
             export DEER_FLOW_COMFYUI_BASE_URL="http://deer-flow-comfyui:8188"
-            echo -e "${BLUE}ComfyUI: no existing instance found — starting the bundled container${NC}"
+            echo -e "${BLUE}ComfyUI: using the bundled container, which is started if it does not run yet${NC}"
             ;;
         "bundled hold")
+            # The same name: 'make comfy-up' attaches the container to this stack,
+            # and it resolves from then on. A localhost address from .env or
+            # config.yaml would be the gateway container itself.
+            export DEER_FLOW_COMFYUI_BASE_URL="http://deer-flow-comfyui:8188"
             echo -e "${BLUE}ComfyUI: nothing answered on :8188 and none was started (reason above, if any) — run 'make comfy-up' to start one; local image/video generation stays unavailable until then${NC}"
+            ;;
+        *)
+            echo -e "${YELLOW}⚠ ComfyUI: could not look for an instance — the address in .env or config.yaml stays in use${NC}" >&2
             ;;
     esac
 }

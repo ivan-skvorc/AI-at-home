@@ -14,8 +14,8 @@ Called by the launch scripts before starting services, exactly like
     external <url>    a reachable ComfyUI already exists — do not start a
                       second one; point the gateway at <url>
 
-Human-readable diagnostics go to stderr. Callers should treat any non-zero exit
-or unparseable output as `bundled hold` — the branch that changes nothing.
+Human-readable diagnostics go to stderr. After a non-zero exit or unparseable
+output, callers should start nothing and change no address.
 
 Why reuse matters more here than for SearXNG: a second ComfyUI is not a second
 lightweight web service, it is a second process that will try to put model
@@ -35,9 +35,11 @@ passthrough this script cannot see is a real case, e.g. WSL or a rented box).
 
 Detection rules:
   1. DEER_FLOW_COMFYUI_BASE_URL (env or --env-file) wins when set to anything
-     other than the in-network default. Loopback URLs are verified and, for
-     --context docker, translated to host.docker.internal. Non-loopback URLs
-     are respected even when unverifiable from this machine.
+     other than the in-network default, then `media.comfyui.base_url` in
+     config.yaml when it names an instance that rule 2 would not find: the
+     printed URL overrides config.yaml in the Gateway. Loopback URLs are
+     verified and, for --context docker, translated to host.docker.internal.
+     Non-loopback URLs are respected even when unverifiable from this machine.
   2. Otherwise the well-known port is probed (8188, ComfyUI's default). A
      candidate counts only when it answers `GET /system_stats` like ComfyUI.
   3. An instance served by our own `deer-flow-comfyui` container resolves to
@@ -72,6 +74,7 @@ from detect_searxng import (  # noqa: E402 - path bootstrap above
     translate_for_docker,
     url_port,
 )
+from detect_uv_extras import nested_section_value  # noqa: E402 - path bootstrap above
 from dotenv_exports import read_dotenv  # noqa: E402 - path bootstrap above
 
 ENV_VAR = "DEER_FLOW_COMFYUI_BASE_URL"
@@ -129,6 +132,18 @@ def bundled_container_publishes(port: int, docker: Callable[[list[str]], str | N
     return BUNDLED_CONTAINER in out.split()
 
 
+def configured_base_url(config_text: str, env: Mapping[str, str]) -> str:
+    """config.yaml's base_url, or "" when `resolve` probes that address anyway."""
+    value = nested_section_value(config_text.splitlines(), "media.comfyui", "base_url") or ""
+    if value.startswith("$"):
+        value = env.get(value[1:], "")
+    # The same port on this machine, as a container names it.
+    value = value.strip().replace("//host.docker.internal", "//localhost", 1)
+    if is_loopback_url(value) and url_port(value) in CANDIDATE_PORTS:
+        return ""
+    return value
+
+
 def resolve(
     *,
     context: str,
@@ -146,21 +161,26 @@ def resolve(
         log("config does not use the ComfyUI media tools")
         return ("skip", None)
 
-    explicit = env.get(ENV_VAR, "").strip()
+    explicit, source = env.get(ENV_VAR, "").strip(), ENV_VAR
+    if not explicit and config_text is not None:
+        explicit, source = configured_base_url(config_text, env), "media.comfyui.base_url"
     if explicit and explicit != IN_NETWORK_URL:
-        if is_loopback_url(explicit):
+        if not is_loopback_url(explicit):
             if not probe(explicit):
-                log(f"{ENV_VAR}={explicit} did not answer as a ComfyUI; falling back to the bundled instance")
-                return ("bundled", None)
-            if context == "host":
-                return ("external", explicit)
-            if container_can_reach_host_port(url_port(explicit), probe, docker):
-                return ("external", translate_for_docker(explicit))
-            log(f"{ENV_VAR}={explicit} answers on the host but is not reachable from containers (loopback-only bind?); falling back to the bundled instance")
-            return ("bundled", None)
+                log(f"could not verify {source}={explicit} from this machine; using it anyway")
+            return ("external", explicit)
         if not probe(explicit):
-            log(f"could not verify {ENV_VAR}={explicit} from this machine; using it anyway")
-        return ("external", explicit)
+            problem = "did not answer as a ComfyUI"
+        elif context == "host":
+            return ("external", explicit)
+        elif container_can_reach_host_port(url_port(explicit), probe, docker):
+            return ("external", translate_for_docker(explicit))
+        else:
+            problem = "answers on the host but is not reachable from containers (loopback-only bind?)"
+        if source == ENV_VAR:
+            log(f"{source}={explicit} {problem}; falling back to the bundled instance")
+            return ("bundled", None)
+        log(f"{source}={explicit} {problem}; looking for another instance")
 
     for port in CANDIDATE_PORTS:
         local_url = f"http://127.0.0.1:{port}"
@@ -228,6 +248,10 @@ def autostart_decision(
     if gpu is None:
         gpu = gpu_present
 
+    if BUNDLED_CONTAINER in (docker(["ps", "--filter", f"name={BUNDLED_CONTAINER}", "--format", "{{.Names}}"]) or "").split():
+        # `up` leaves it alone, and a Docker launch attaches it to its network.
+        return (True, f"{BUNDLED_CONTAINER} is already running")
+
     raw = env.get(AUTOSTART_ENV, "").strip().lower()
     if raw in AUTOSTART_NEVER:
         return (False, f"{AUTOSTART_ENV}={raw}: auto-start is switched off")
@@ -257,10 +281,8 @@ def main(argv: list[str] | None = None) -> int:
     env: dict[str, str] = {}
     if args.env_file is not None:
         env.update(read_dotenv(args.env_file))
-    if os.environ.get(ENV_VAR, "").strip():
-        env[ENV_VAR] = os.environ[ENV_VAR]
-    if os.environ.get(AUTOSTART_ENV, "").strip():
-        env[AUTOSTART_ENV] = os.environ[AUTOSTART_ENV]
+    # All of them: config.yaml can name any variable (`base_url: $MY_COMFYUI`).
+    env.update({key: value for key, value in os.environ.items() if value.strip()})
 
     config_text: str | None = None
     if args.config is not None:

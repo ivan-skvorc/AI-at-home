@@ -2454,7 +2454,9 @@ media:
   default_checkpoint: null
 
   comfyui:
-    base_url: http://localhost:8188 # DEER_FLOW_COMFYUI_BASE_URL overrides this
+    # Another address here wins over an instance that the launch scripts find, and
+    # DEER_FLOW_COMFYUI_BASE_URL overrides both.
+    base_url: http://localhost:8188
     # SSRF opt-out for the shared URL guard. A loopback / LAN ComfyUI is the
     # intentional-internal-target case, so this is true by default here (web
     # tools default it to false). Set false when base_url is a public host.

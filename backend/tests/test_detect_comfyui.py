@@ -10,9 +10,12 @@ Run from repo root:
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 import detect_comfyui
+import pytest
 from detect_comfyui import (
     AUTOSTART_ENV,
     ENV_VAR,
@@ -22,8 +25,10 @@ from detect_comfyui import (
     resolve,
     translate_for_docker,
 )
+from support.shell import find_script_bash
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+BASH = find_script_bash()
 
 COMFY_CONFIG = """
 tools:
@@ -114,6 +119,53 @@ class TestEnvOverride:
         assert resolve(context="docker", env=env, config_text=COMFY_CONFIG, probe=_probe(set()), docker=_docker()) == ("bundled", None)
 
 
+class TestConfiguredBaseUrl:
+    """``media.comfyui.base_url`` wins over an instance that the detector merely finds.
+
+    The launchers export the detector's answer, and the exported variable
+    overrides config.yaml in the Gateway.
+    """
+
+    FOUND = "http://127.0.0.1:8188"
+
+    def _resolve(self, base_url: str, *, context: str = "docker", answering: set[str] = frozenset(), env: dict[str, str] | None = None, desktop: bool = True):
+        config = f"{COMFY_CONFIG}\nmedia:\n  comfyui:\n    base_url: {base_url} # mine\n    request_timeout: 30\n"
+        docker = _docker({"info": "Docker Desktop" if desktop else "Docker Engine", "network": "172.17.0.1\n"})
+        return resolve(context=context, env=env or {}, config_text=config, probe=_probe({self.FOUND, *answering}), docker=docker)
+
+    @pytest.mark.parametrize("context", ["docker", "host"])
+    def test_an_instance_elsewhere_is_kept(self, context):
+        assert self._resolve("http://gpu-box:8188", context=context) == ("external", "http://gpu-box:8188")
+
+    @pytest.mark.parametrize(("context", "url"), [("docker", "http://host.docker.internal:8000"), ("host", "http://localhost:8000")])
+    def test_another_port_on_this_machine_is_kept_and_translated(self, context, url):
+        assert self._resolve('"http://localhost:8000"', context=context, answering={"http://localhost:8000"}) == ("external", url)
+
+    @pytest.mark.parametrize("base_url", ["http://localhost:8188", "http://127.0.0.1:8188/", "http://host.docker.internal:8188", IN_NETWORK_URL])
+    def test_the_address_the_detector_checks_anyway_is_not_a_choice(self, base_url):
+        assert self._resolve(base_url) == ("external", "http://host.docker.internal:8188")
+
+    def test_an_address_that_cannot_work_from_a_container_does_not_win(self):
+        # Loopback-only on Linux: exporting it would point the Gateway at itself.
+        assert self._resolve("http://localhost:8000", answering={"http://localhost:8000"}, desktop=False) == ("bundled", None)
+
+    def test_a_variable_reference_is_followed(self):
+        assert self._resolve("$MY_COMFYUI", env={"MY_COMFYUI": "http://gpu-box:8188"}) == ("external", "http://gpu-box:8188")
+
+    @pytest.mark.parametrize(("value", "url"), [("http://other-box:8188", "http://other-box:8188"), (IN_NETWORK_URL, "http://host.docker.internal:8188")])
+    def test_the_environment_variable_still_wins(self, value, url):
+        assert self._resolve("http://gpu-box:8188", env={ENV_VAR: value}) == ("external", url)
+
+    def test_the_command_line_reads_it_from_the_config_file(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.delenv(ENV_VAR, raising=False)
+        monkeypatch.setenv("MY_COMFYUI", "http://gpu-box:8188")
+        monkeypatch.setattr(detect_comfyui, "probe_comfyui", _probe({self.FOUND}))
+        config = tmp_path / "config.yaml"
+        config.write_text(f"{COMFY_CONFIG}\nmedia:\n  comfyui:\n    base_url: $MY_COMFYUI\n", encoding="utf-8")
+        assert detect_comfyui.main(["--context", "host", "--config", str(config)]) == 0
+        assert capsys.readouterr().out.strip() == "external http://gpu-box:8188"
+
+
 class TestTranslation:
     def test_loopback_hosts_become_host_docker_internal(self):
         assert translate_for_docker("http://localhost:8188") == "http://host.docker.internal:8188"
@@ -166,6 +218,14 @@ class TestAutostartDecision:
         assert start is False
         assert "switched off" in reason
 
+    @pytest.mark.parametrize("env", [{}, {AUTOSTART_ENV: "0"}])
+    def test_a_container_that_already_runs_is_used_and_attached(self, env):
+        # `make comfy-up` started it. The launch only has to attach it to its network.
+        docker = _docker({**self._DOCKER_UP, "ps": "deer-flow-comfyui\n"})
+        start, reason = autostart_decision(env=env, docker=docker, gpu=lambda: False)
+        assert start is True
+        assert "already running" in reason
+
     def test_forcing_starts_it_without_a_detected_gpu(self):
         start, _ = autostart_decision(env={AUTOSTART_ENV: "true"}, docker=_docker(self._DOCKER_UP), gpu=lambda: False)
         assert start is True
@@ -204,6 +264,39 @@ class TestCLIOutput:
         # that no compose file defines. deploy.sh / docker.sh export this exact
         # value, and `resolve` must keep treating it as "no override".
         assert IN_NETWORK_URL == "http://deer-flow-comfyui:8188"
+
+
+@pytest.mark.skipif(BASH is None, reason="bash is required to run scripts/comfyui.sh")
+class TestComfyuiUp:
+    """``make comfy-up`` is how the launchers tell the owner to get a ComfyUI later."""
+
+    def _up(self, tmp_path: Path, *, state: str, start_fails: bool = False) -> tuple[int, list[str]]:
+        log = tmp_path / "docker.log"
+        docker = tmp_path / "docker"
+        docker.write_text(
+            f"#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$*\" in\n  inspect*) echo '{state}' ;;\n  *' up -d '*|start*) exit {int(start_fails)} ;;\n  *' deer-flow-dev_deer-flow-dev '*) exit 1 ;;\nesac\n",
+            encoding="utf-8",
+        )
+        docker.chmod(0o755)
+        env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
+        result = subprocess.run([BASH, str(REPO_ROOT / "scripts" / "comfyui.sh"), "up"], env=env, capture_output=True, text=True, timeout=60, check=False)
+        return result.returncode, log.read_text(encoding="utf-8").splitlines()
+
+    @pytest.mark.parametrize("state", ["running", "exited", ""])
+    def test_it_joins_the_stack_that_already_runs(self, tmp_path, state):
+        # Otherwise http://deer-flow-comfyui:8188 stays unknown to a running Gateway.
+        # The network of the stack that is not up does not exist: not an error.
+        code, calls = self._up(tmp_path, state=state)
+        assert code == 0
+        assert [call for call in calls if call.startswith("network connect")] == [
+            "network connect deer-flow_deer-flow deer-flow-comfyui",
+            "network connect deer-flow-dev_deer-flow-dev deer-flow-comfyui",
+        ]
+
+    @pytest.mark.parametrize("state", ["exited", ""])
+    def test_a_failed_start_is_still_reported(self, tmp_path, state):
+        code, _ = self._up(tmp_path, state=state, start_fails=True)
+        assert code != 0
 
 
 class TestLaunchScriptWiring:

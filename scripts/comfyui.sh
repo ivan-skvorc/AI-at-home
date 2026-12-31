@@ -45,6 +45,17 @@ container_state() {
     docker inspect -f '{{.State.Status}}' "$CONTAINER" 2>/dev/null || true
 }
 
+# Join the stacks that run now, so the gateway resolves the container's name also
+# when it was started before this container. A stack that is not up has no network,
+# and connecting twice fails: neither is an error. The names are the ones deploy.sh
+# and docker.sh pass to `attach`.
+join_running_stacks() {
+    local network
+    for network in deer-flow_deer-flow deer-flow-dev_deer-flow-dev; do
+        docker network connect "$network" "$CONTAINER" >/dev/null 2>&1 || true
+    done
+}
+
 case "$CMD" in
     up)
         state="$(container_state)"
@@ -53,16 +64,16 @@ case "$CMD" in
             # an older checkout that used a different compose project. Reusing it
             # is the whole point; recreating would evict the weights it is holding.
             echo "ComfyUI: container '$CONTAINER' is already running."
-            exit 0
-        fi
-        if [ -n "$state" ]; then
+        elif [ -n "$state" ]; then
             # A stopped container with our name may belong to another compose
             # project (the project used to default to the checkout directory).
             # `compose up` would fail on the name; start what is there instead.
             echo "ComfyUI: starting the existing '$CONTAINER' container..."
-            exec docker start "$CONTAINER"
+            docker start "$CONTAINER"
+        else
+            compose up -d comfyui
         fi
-        exec compose up -d comfyui
+        join_running_stacks
         ;;
     stop)
         exec compose stop comfyui
