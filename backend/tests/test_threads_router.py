@@ -22,6 +22,8 @@ from app.gateway import services as gateway_services
 from app.gateway.auth.models import User
 from app.gateway.routers import thread_runs, threads
 from deerflow.config.paths import Paths
+from deerflow.models.patched_grok import REASONING_ITEMS_KEY
+from deerflow.models.subscription_providers import _REASONING_ITEMS
 from deerflow.persistence.engine import close_engine, get_session_factory, init_engine
 from deerflow.persistence.projects import ProjectRepository
 from deerflow.persistence.thread_meta import (
@@ -6211,12 +6213,16 @@ def test_update_thread_state_inserts_new_checkpoint_each_call() -> None:
 # ── gaslight mode: branch with the answer rewritten ───────────────────────────
 
 
+# As the Grok clients and the ChatGPT-plan client store it.
+_SEALED_REASONING = {key: [{"type": "reasoning", "encrypted_content": "about Paris"}] for key in (REASONING_ITEMS_KEY, _REASONING_ITEMS)}
+
+
 def _seed_two_turn_thread(checkpointer, store, thread_id: str, initial_config: dict) -> None:
     """Two settled turns, so ``ai-2`` is a terminal answer that can be rewritten."""
     human_1 = HumanMessage(id="human-1", content="First question")
     ai_1 = AIMessage(id="ai-1", content="First answer")
     human_2 = HumanMessage(id="human-2", content="What is the capital of France?")
-    ai_2 = AIMessage(id="ai-2", content="Paris.")
+    ai_2 = AIMessage(id="ai-2", content="Paris.", additional_kwargs={**_SEALED_REASONING, "reasoning_content": "Shown to the user"})
 
     async def _seed(parent_config: dict) -> None:
         after_human_1 = await _write_checkpoint(checkpointer, thread_id, str(uuid6()), [human_1], step=1, parent_config=parent_config)
@@ -6293,6 +6299,8 @@ def test_branch_rewrites_the_edited_answer_and_leaves_every_other_message_alone(
     by_id = {message["id"]: message for message in messages}
     # The edited answer carries the new text ...
     assert by_id["ai-2"]["content"] == "Lyon."
+    # ... without the sealed reasoning that led to the old one ...
+    assert by_id["ai-2"]["additional_kwargs"] == {"reasoning_content": "Shown to the user"}
     # ... and nothing else moved: the prompt that produced it is untouched, so
     # the version reads as "it answered this", not "I asked something else".
     assert by_id["human-2"]["content"] == "What is the capital of France?"

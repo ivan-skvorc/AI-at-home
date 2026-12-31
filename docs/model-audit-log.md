@@ -11,6 +11,44 @@ Newest first. Append a pass; never rewrite one. A dated line is what tells the
 next person whether the roster was checked last week or last year, and _which_
 providers that pass could actually reach.
 
+- **2026-12-31 — the client of the two xAI entries only (roadmap item 79, B4). No price, slug,
+  window or roster was checked and none changed. No `config_version` bump.** `xai-grok-4.7` and
+  `xai-grok-4.3` moved from `langchain_openai:ChatOpenAI` to
+  `deerflow.models.patched_grok:PatchedChatGrok`, in both synced sources: xAI's pages
+  (`docs.grok.com`, read that day) call Chat Completions deprecated and say it cannot carry
+  Grok's encrypted reasoning, which the Responses API takes back. An entry already in a
+  `config.yaml` keeps the old client. No key was at hand, so nothing was sent to xAI
+  (`docs/cad-parity-fixes.md`, B4).
+
+  **Seen on the way, not changed.** xAI's pages now show the base URL `https://api.grok.com/v1`.
+  The entries keep `https://api.x.ai/v1`; the pages that were read do not say that it goes away.
+
+- **2026-12-31 — context windows only (roadmap item 79, A1). No price, slug or roster was
+  checked and none changed. No `config_version` bump.** The six home entries that had no window
+  got one, in both synced sources. Haiku 5.5 is now the only stock entry without one, on purpose.
+
+  | Entry | Window | Read from |
+  | --- | --- | --- |
+  | GPT-6.1 Terra | 1,050,000 | OpenAI's model page (`developers.openai.com`) |
+  | GPT-6 Luna | 1,050,000 | OpenAI's model page |
+  | Gemini 3.5 Flash-Lite | 1,048,576 | Google's own host on OpenRouter; `ai.google.dev` now redirects to `aistudio.google.com`, which this network refuses |
+  | Mistral Small 4 | 262,144 | "256K" on Mistral's model page; Mistral's own host on OpenRouter gives the exact figure |
+  | Kimi K3 | 1,048,576 | Moonshot's pricing page: "All K3 series models" |
+  | Qwen3.7 Plus | 1,000,000 | Alibaba's model page (max input 991,808) |
+
+  A declared window lets compaction wait until 150,000 tokens, which stays below the prompt
+  sizes at which GPT-6.1 Terra (272K) and Qwen3.7 Plus (256K) bill more.
+
+  **Seen on the way, not changed.**
+  - `deepseek-flash` serves DeepSeek-V4.1-Flash-1214 now, and DeepSeek's page still marks vision
+    ✓ for it and "Not supported" for V4 Pro. The home entry still says `supports_vision: false`,
+    while the bundle's OpenRouter entry for the same snapshot says `true`.
+  - Alibaba's page lists image input for Qwen3.7 Plus; the home entry says
+    `supports_vision: false`. Both need one image sent with a live key.
+  - xAI's reasoning page names the efforts: Grok 4.7 takes low to xhigh, Grok 4.3 none to medium
+    by its text and none to xhigh by the model data inside the page (`docs/cad-parity-fixes.md`,
+    F2).
+
 - **2026-12-25 (branch `claude/confident-hopper-gfnkn2`) — closes the two gaps of the
   2026-12-24 pass, once the owner allowed `docs.grok.com`, `dev.meta.ai`,
   `llama.developer.meta.com` and `ai.meta.com`. xAI's prices are tier 1 again and unchanged.

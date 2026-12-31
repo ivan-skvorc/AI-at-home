@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-31, level 1, "CAD instructions that follow the model, and their bench"
+Synced by change cycle: 2026-12-31, level 1, "Grok keeps its reasoning, and one command for the endpoint checks"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -144,6 +144,7 @@ flowchart LR
 | `backend/docs/memory-settings-sample.json` | Long-term memory |
 | `backend/samples/**` | Long-term memory |
 | `backend/scripts/**` | none (dev tooling) |
+| `backend/scripts/cad_endpoint_checks.py` | Subscription models |
 | `backend/scripts/benchmark/cad_bench/**` | CAD design page |
 | `backend/scripts/benchmark/drift_eval/**` | Big documents on small models |
 | `backend/scripts/migrate_*.py` | Install and configure |
@@ -395,6 +396,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/models/fallbacks.py` | Model fallback chains |
 | `backend/packages/harness/deerflow/models/openai_codex_provider.py` | Subscription models |
 | `backend/packages/harness/deerflow/models/selection.py` | Per-conversation model and mode |
+| `backend/packages/harness/deerflow/models/patched_grok.py` | Model providers, Subscription models |
 | `backend/packages/harness/deerflow/models/subscription_providers.py` | Subscription models |
 | `backend/packages/harness/deerflow/models/subscriptions.py` | Subscription models |
 | `backend/packages/harness/deerflow/openai_decisions/**` | Guardrails and safety checks |

@@ -10,6 +10,7 @@ import httpx
 import pytest
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
+from support import xai_responses
 
 from deerflow.models import subscription_providers as providers
 
@@ -326,7 +327,7 @@ async def test_a_tool_call_cut_off_mid_stream_is_not_run(monkeypatch, cls_name, 
     def respond(request):
         body = json.loads(request.content)
         # The Responses stream stops before ``output_item.done`` and ``response.completed``.
-        events = _responses_events(body)[:5] if "input" in body else _chat_events_cut_in_a_tool_call(body)
+        events = xai_responses.stream_events(body["model"], xai_responses.REASONING, xai_responses.CALL)[:-2] if "input" in body else _chat_events_cut_in_a_tool_call(body)
         data = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
         return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=data.encode())
 
@@ -386,36 +387,6 @@ def test_chatgpt_sends_the_catalog_effort_chosen_in_a_thinking_mode(wire, effort
     assert wire.requests[0][1]["reasoning"] == {"effort": effort}
 
 
-def _responses_events(body: dict) -> list[dict]:
-    """A minimal OpenAI-compatible Responses stream: reasoning + tool call, then text."""
-    follow = any(item.get("type") == "function_call_output" for item in body["input"])
-    response = {"id": "resp-one", "object": "response", "created_at": 1, "model": body["model"], "status": "in_progress", "parallel_tool_calls": True, "tool_choice": "auto", "tools": [], "output": []}
-    events = [{"type": "response.created", "sequence_number": 0, "response": response}]
-    if follow:
-        item = {"type": "message", "id": "msg-one", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "Done", "annotations": []}]}
-        events += [
-            {"type": "response.output_item.added", "sequence_number": 1, "output_index": 0, "item": {**item, "content": [], "status": "in_progress"}},
-            {"type": "response.content_part.added", "sequence_number": 2, "output_index": 0, "item_id": "msg-one", "content_index": 0, "part": {"type": "output_text", "text": "", "annotations": []}},
-            {"type": "response.output_text.delta", "sequence_number": 3, "output_index": 0, "item_id": "msg-one", "content_index": 0, "delta": "Done", "logprobs": []},
-            {"type": "response.output_item.done", "sequence_number": 4, "output_index": 0, "item": item},
-        ]
-        output = [item]
-    else:
-        reasoning = {"type": "reasoning", "id": "rs-one", "summary": [], "encrypted_content": "opaque-reasoning"}
-        call = {"type": "function_call", "id": "fc-one", "call_id": "call-one", "name": "lookup", "arguments": "{}", "status": "completed"}
-        events += [
-            {"type": "response.output_item.added", "sequence_number": 1, "output_index": 0, "item": reasoning},
-            {"type": "response.output_item.done", "sequence_number": 2, "output_index": 0, "item": reasoning},
-            {"type": "response.output_item.added", "sequence_number": 3, "output_index": 1, "item": {**call, "arguments": "", "status": "in_progress"}},
-            {"type": "response.function_call_arguments.delta", "sequence_number": 4, "output_index": 1, "item_id": "fc-one", "delta": "{}"},
-            {"type": "response.output_item.done", "sequence_number": 5, "output_index": 1, "item": call},
-        ]
-        output = [reasoning, call]
-    usage = {"input_tokens": 5, "output_tokens": 3, "total_tokens": 8, "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 1}}
-    events.append({"type": "response.completed", "sequence_number": 9, "response": {**response, "status": "completed", "output": output, "usage": usage}})
-    return events
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["invoke", "astream"])
 async def test_grok_responses_models_replay_reasoning_on_xais_public_api(monkeypatch, mode):
@@ -425,8 +396,10 @@ async def test_grok_responses_models_replay_reasoning_on_xais_public_api(monkeyp
     def respond(request):
         body = json.loads(request.content)
         requests.append((request, body))
-        data = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in _responses_events(body))
-        return httpx.Response(200, request=request, headers={"content-type": "text/event-stream"}, content=data.encode())
+        answered = any(item.get("type") == "function_call_output" for item in body["input"])
+        response = xai_responses.reply(body, *([xai_responses.message("Done")] if answered else [xai_responses.REASONING, xai_responses.CALL]))
+        response.request = request
+        return response
 
     async def asend(client, request, **kwargs):
         return respond(request)
@@ -452,7 +425,8 @@ async def test_grok_responses_models_replay_reasoning_on_xais_public_api(monkeyp
     second = await call(history)
     # Plan usage keeps a subscription identity, never the paid API alias.
     assert second.response_metadata["model_name"] == "subscription-grok-grok-agentic"
-    assert {"id": "rs-one", "summary": [], "type": "reasoning", "encrypted_content": "opaque-reasoning"} in requests[1][1]["input"]
+    assert second.content == "Done"
+    assert xai_responses.REASONING in requests[1][1]["input"]
     for index, (request, body) in enumerate(requests):
         assert str(request.url) == "https://api.x.ai/v1/responses"
         assert request.headers["authorization"] == f"Bearer grok-secret-{'one' if index == 0 else 'two'}"

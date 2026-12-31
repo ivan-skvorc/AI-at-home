@@ -37,6 +37,17 @@ GROK_BASE = "https://cli-chat-proxy.grok.com/v1"
 XAI_API = "https://api.x.ai/v1"
 GROK_FEATURES = ("image", "video", "x_search", "voice")
 KIMI_BASE = "https://api.kimi.ai/coding/v1"
+# The catalog key that says a model reads images, per provider. A key goes in only
+# after scripts/cad_endpoint_checks.py has seen it in that provider's live catalog
+# (docs/cad-parity-fixes.md, C1 and C2): a guess would offer view_image to an
+# endpoint that rejects images, and every run would fail after its first look.
+# ``a.b`` reaches into a nested object. Grok's and Kimi's names are older than that
+# script, and no live catalog has confirmed them yet.
+_VISION_KEYS: dict[str, tuple[str, ...]] = {
+    "chatgpt": (),
+    "grok": ("supports_image_in", "supports_vision"),
+    "kimi": ("supports_image_in", "supports_vision"),
+}
 USER_AGENT = "DeerFlow/2 subscription-connect"
 _LOCK = threading.RLock()
 _HELD = threading.local()
@@ -460,6 +471,21 @@ def _probe_grok(token: str, previous: dict | None = None) -> dict:
     return probe
 
 
+def catalog_reads_images(provider: str, item: dict) -> bool:
+    """Whether a catalog entry says the model reads images; anything unclear is a no.
+
+    A flag counts only when it is literally ``true``, and a list of input types
+    only when it holds ``"image"``.
+    """
+    for key in _VISION_KEYS[provider]:
+        value: object = item
+        for part in key.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        if value is True or (isinstance(value, list) and "image" in value):
+            return True
+    return False
+
+
 def _catalog(provider: str, token: str, include_responses: bool = False) -> list[dict]:
     if provider == "chatgpt":
         from deerflow.models.chatgpt_subscription_auth import discover_chatgpt_models
@@ -507,7 +533,7 @@ def _catalog(provider: str, token: str, include_responses: bool = False) -> list
         context = next((value for value in (item.get("contextWindow"), item.get("context_window"), item.get("context_length"), meta.get("contextWindow"), meta.get("totalContextTokens")) if type(value) is int and value > 0), None)
         if type(context) is int and context > 0:
             profile["context_window"] = context
-        if item.get("supports_image_in") is True or item.get("supports_vision") is True:
+        if catalog_reads_images(provider, item):
             profile["supports_vision"] = True
         if item.get("supports_reasoning") is True:
             # Reasoning history must survive tool follow-ups, but that does not

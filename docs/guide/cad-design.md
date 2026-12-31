@@ -474,7 +474,8 @@ the model is sent on its next turn; the page still shows everything.
   declares a large `context_window` (the stock Claude Fable, Opus and Sonnet
   entries, for example) compaction starts at 150,000 tokens, keeps the newest 30,000
   and shows the summary whole up to 32,000 characters. On a model with no
-  declared window (GPT-6.2 Astra today) it starts at 32,000 tokens, keeps 16,000
+  declared window (Claude Haiku 5.5, whose long prompts cost five times as much, or
+  a ChatGPT-plan model, for example) it starts at 32,000 tokens, keeps 16,000
   and cuts a summary over 6,000 characters in the middle; adding the model's
   `context_window` to its entry lifts all three.
   The skill's reminder line keeps the path of its `SKILL.md` and, after a

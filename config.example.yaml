@@ -1020,6 +1020,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32000
+  #   context_window: 1050000      # OpenAI's model page, 2026-12-31
   #   use_responses_api: true        # gpt-6 tools 400 on /v1/chat/completions
   #   output_version: responses/v1
   #   supports_vision: true
@@ -1048,6 +1049,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 16000
+  #   context_window: 1050000      # OpenAI's model page, 2026-12-31
   #   use_responses_api: true        # gpt-6 tools 400 on /v1/chat/completions
   #   output_version: responses/v1
   #   supports_vision: true
@@ -1075,12 +1077,17 @@ models:
   # same as 4.6 — so 4.3 is the actual cheaper tier. "Grok 4.7 Fast" is the same
   # model on faster serving at 2x, not a cheaper tier. Both prices below are the
   # <200K-prompt base tier on the default endpoint; xAI doubles both at 200K+.)
+  # `PatchedChatGrok` calls xAI's Responses API, because Chat Completions, which
+  # xAI deprecates, has no field for Grok's encrypted reasoning: every tool call
+  # would lose it without an error (docs/cad-parity-fixes.md, B4). It sets
+  # `use_responses_api`, `store: false` and `include` itself. In an entry added
+  # before 2026-12-31, change `use:` by hand; nothing rewrites it.
   # The startup auto-config (scripts/sync-api-key-models.py) uncomments the
   # entries below when it finds a real XAI_API_KEY in your .env.
   # === BEGIN auto-model-config: xai (uncommented at startup when XAI_API_KEY is set) ===
   # - name: xai-grok-4.7
   #   display_name: Grok 4.7 (xAI)
-  #   use: langchain_openai:ChatOpenAI
+  #   use: deerflow.models.patched_grok:PatchedChatGrok   # Responses API
   #   model: grok-4.7
   #   api_key: $XAI_API_KEY
   #   base_url: https://api.x.ai/v1
@@ -1097,7 +1104,7 @@ models:
   #
   # - name: xai-grok-4.3
   #   display_name: Grok 4.3 (xAI)
-  #   use: langchain_openai:ChatOpenAI
+  #   use: deerflow.models.patched_grok:PatchedChatGrok   # Responses API
   #   model: grok-4.3
   #   api_key: $XAI_API_KEY
   #   base_url: https://api.x.ai/v1
@@ -1166,6 +1173,7 @@ models:
   #   timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 8192
+  #   context_window: 1048576      # Google's own host on OpenRouter, 2026-12-31
   #   supports_vision: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
@@ -1276,6 +1284,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 16000
+  #   context_window: 262144       # 256K on Mistral's model page; its own host on OpenRouter, 2026-12-31
   #   supports_vision: true
   
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -1318,6 +1327,7 @@ models:
   #   timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 32768
+  #   context_window: 1048576      # Moonshot's pricing page, 2026-12-31
   #   supports_vision: true
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
@@ -1360,6 +1370,7 @@ models:
   #   request_timeout: 600.0
   #   max_retries: 2
   #   max_tokens: 16000
+  #   context_window: 1000000      # Alibaba's model page, 2026-12-31
   #   supports_vision: false
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
