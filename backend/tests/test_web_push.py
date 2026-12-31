@@ -16,10 +16,12 @@ from __future__ import annotations
 import asyncio
 import json
 import stat
+import sys
 import threading
 import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -161,6 +163,14 @@ class TestNotifyUser:
         user_ui_state.add_push_subscription("default", {**SUBSCRIPTION, "endpoint": "https://push.example.com/phone"})
         monkeypatch.setattr(web_push, "send_push", lambda *a, **k: (True, False))
         assert web_push.notify_user("default", {"title": "x"}) == 2
+
+    def test_the_push_service_keeps_a_notification_for_a_sleeping_phone(self, monkeypatch):
+        """``pywebpush`` defaults to a TTL of 0: deliver now or drop it."""
+        user_ui_state.add_push_subscription("default", SUBSCRIPTION)
+        sent = []
+        monkeypatch.setitem(sys.modules, "pywebpush", SimpleNamespace(WebPushException=RuntimeError, webpush=lambda **kwargs: sent.append(kwargs)))
+        assert web_push.notify_user("default", {"title": "x"}) == 1
+        assert sent[0]["ttl"] == 24 * 60 * 60
 
     def test_a_dead_subscription_is_pruned(self, monkeypatch):
         user_ui_state.add_push_subscription("default", SUBSCRIPTION)
