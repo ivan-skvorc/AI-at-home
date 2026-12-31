@@ -2491,6 +2491,11 @@ This section accumulates work toward the **2.3.0** milestone
 
 ### Fixed
 
+- **models:** Claude on an Anthropic API key keeps its earlier thinking through a whole run. Prompt caching changed the form of plain text messages, so chat channels, scheduled runs and subagents lost it from the third request on. (FORK.md §62)
+- **spend caps:** a used-up cap refuses only runs that cost money; a chat on a local model goes on. In that state it starts no paid subagent, batch, fallback or document reader, and the first paid tokens of its own stop it. (FORK.md §10)
+- **settings:** a settings file that cannot be read is no longer overwritten by the next change. The change fails instead, and a damaged file is kept beside the new one as `<name>.damaged-<time>`. This covers the chat folders, push devices, run limits and the system prompt.
+- **security:** `analyze_document` no longer follows a link that the sandbox put in the uploads or notes folder, so it cannot read or overwrite a file outside the conversation.
+- **privacy:** Generate from history redacts personal data in the sources, the goal and the agents' descriptions when `pii_redaction.enabled` is on. A draft can show placeholders, which you can replace before you create the agent.
 - **models:** a chat can go on with a model of another provider. After a reply by Claude or GPT with reasoning, every further message to an Ollama model or to Gemini failed. The other provider's private blocks are left out of the request only, so switching back works too, and a chat that stays on one model is sent unchanged. (FORK.md §14)
 - **threads:** a failed read of the chat folders no longer lets the next folder change overwrite the stored list, and a change that could not be saved is undone with a message. (FORK.md §32)
 - **spend caps:** a chat that was stopped at the cap can be continued on Claude and GPT; the stop left a tool call without a result in the history. (FORK.md §10)

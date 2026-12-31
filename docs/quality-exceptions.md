@@ -318,41 +318,6 @@ Why kept: The pages are upstream's, and the fix changes what a visitor sees.
 Fix when: Upstream adds the check, or one of the two pages is changed in the fork for another reason.
 Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
 
-### Prompt caching drops Claude's earlier thinking during a run
-Where: backend/packages/harness/deerflow/models/preserved_thinking.py `_canonical`; claude_provider.py `_apply_prompt_caching`
-What: Caching turns the text of the newest messages into a block list, and the fingerprint that decides which thinking is still valid does not treat the two forms as equal. On an Anthropic API key, where caching is on by default, the thinking of earlier tool steps is therefore left out of most later requests. Verified offline for four tool steps: with caching the blocks sent per step are 1, 0 0, 0 0 1; without it 1, 1 1, 1 1 1. A subscription sign-in switches caching off and is not affected. No error is shown.
-Why kept: needs owner decision: it is a behaviour bug found while the logged ones were fixed, and the fix changes what is sent to Claude and what it costs.
-Fix when: The owner agrees. Then `_canonical` treats a string and a list with one text block of the same text as equal, and test_preserved_thinking.py covers a tool loop with caching on.
-Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
-
-### A used-up spend cap also refuses runs on free local models
-Where: backend/app/gateway/services.py `start_run` (the 402); FORK.md §10 and the README bullet "Spend caps in real money"
-What: The admission check does not look at the model. Once paid runs have used up a window, a new run on an unpriced local model is refused too, although both documents say that a local model is never blocked.
-Why kept: needs owner decision: it is a behaviour bug found while the logged ones were fixed, and letting a local run start needs a rule for a lead model that is free while a subagent or a fallback is not.
-Fix when: The owner agrees. Then a run whose lead model has no price is admitted, the in-run middleware stays on for priced subagents, and test_spend_budget.py covers a full window with a local model.
-Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
-
-### An unreadable settings file counts as empty and is then overwritten
-Where: backend/packages/harness/deerflow/config/json_file_store.py `_load` and `update` (ui_state.json, runtime settings, system prompt)
-What: A file that exists but cannot be read or parsed is treated as `{}`. The next change writes a file with that one change, so the folders, push devices and settings it held are lost. The chat-folder fix in the browser cannot see this, because the Gateway answers "no folders" as a success.
-Why kept: needs owner decision: it is a behaviour bug found while the logged ones were fixed. The rule is older than the shared store.
-Fix when: The owner agrees. Then `update` refuses to write, or first keeps the damaged file under another name, and test_runtime_settings.py covers a damaged file.
-Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
-
-### analyze_document follows a link in the uploads folder
-Where: backend/packages/harness/deerflow/tools/builtins/analyze_document_tool.py (the `source.is_file()` check)
-What: Uploaded names are checked, but a symbolic link that was created inside the sandbox is followed by the Gateway. `resolve_companion` already refuses links.
-Why kept: needs owner decision: it is a behaviour bug found while the logged ones were fixed.
-Fix when: The owner agrees. Then the tool refuses a link the way resolve_companion does, with a test.
-Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
-
-### Generate from history sends text without redaction
-Where: backend/app/gateway/routers/agent_generation.py; backend/packages/harness/deerflow/agents/generation/
-What: With pii_redaction on, titles, Auto rename and the clean-up mode redact text before a model sees it. The digests of the chosen conversations are sent as they are.
-Why kept: needs owner decision: it is a behaviour bug found while the logged ones were fixed.
-Fix when: The owner agrees. Then the digests pass through redact_texts before the prompt is built, with a test in test_agent_generation_router.py.
-Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
-
 ### In Docker the GPU arbiter looks for Ollama inside the Gateway container
 Where: backend/packages/harness/deerflow/config/media_config.py:129; config.example.yaml `media.gpu` tenant `ollama`; community/comfyui/arbiter.py
 What: The default address http://localhost:11434 is the container itself, so Ollama models are probably not unloaded before ComfyUI makes a picture. Found by reading the code, not reproduced.
@@ -361,8 +326,22 @@ Fix when: Someone confirms it on a Docker install. Then the launchers or the arb
 Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
 
 ### Smaller bugs found while the logged ones were fixed
-Where: frontend/public/sw.js (notification click); docker/docker-compose.yaml and docker-compose-dev.yaml `DEER_FLOW_SEARXNG_BASE_URL`; scripts/doctor.py `check_spend_budget`; scripts/deploy.sh `UV_EXTRAS`; backend/packages/harness/deerflow/pricing.py `run_cost`; backend/app/gateway/routers/threads.py `suggest_thread_title` and routers/agent_generation.py; tools/builtins/analyze_document_tool.py `_ocr_text`; models/gemini.py; the completion hook in backend/app/gateway/deps.py
-What: (1) Tapping a notification always reloads the open tab, because an absolute address is compared with a relative one. (2) `docker compose` run by hand without --env-file replaces a SearXNG address from .env with the default. (3) `make doctor` does not see a `price:` field and warns that the spend cap has no price. (4) A comment behind UV_EXTRAS in .env becomes part of the value. (5) When a priced model falls back to a free one for a whole run, the run is charged at the priced model's rate. (6) Auto rename and Generate from history do not check the spend cap, and Auto rename reads config.yaml on the event loop. (7) The OCR text of a scan is found by its name, without an ownership record. (8) langchain-google-genai leaves out the text of a turn that also calls a tool, so Gemini does not see it. (9) A run that waits for an approval, and a scheduled run, send no push notification.
+Where: frontend/public/sw.js (notification click); docker/docker-compose.yaml and docker-compose-dev.yaml `DEER_FLOW_SEARXNG_BASE_URL`; scripts/doctor.py `check_spend_budget`; scripts/exposure.py `read_multi_user_mode`; scripts/deploy.sh `UV_EXTRAS`; backend/packages/harness/deerflow/pricing.py `run_cost`; backend/app/gateway/routers/threads.py `suggest_thread_title` and routers/agent_generation.py; tools/builtins/analyze_document_tool.py `_ocr_text`; models/gemini.py; the completion hook in backend/app/gateway/deps.py
+What: (1) Tapping a notification always reloads the open tab, because an absolute address is compared with a relative one. (2) `docker compose` run by hand without --env-file replaces a SearXNG address from .env with the default. (3) `make doctor` does not see a `price:` field and warns that the spend cap has no price. (4) A comment behind UV_EXTRAS in .env becomes part of the value. (5) When a priced model falls back to a free one for a whole run, the run is charged at the priced model's rate. (6) Auto rename and Generate from history do not check the spend cap, and Auto rename reads config.yaml on the event loop. (7) The OCR text of a scan is found by its name, without an ownership record. (8) langchain-google-genai leaves out the text of a turn that also calls a tool, so Gemini does not see it. (9) A run that waits for an approval, and a scheduled run, send no push notification. (10) The multi-user part of scripts/exposure.py stops with an error when runtime_settings.json is not valid text. (11) In a used-up spend window, a free background worker that is messaged in its own thread is refused, and the text advises a free model, which does not help there.
 Why kept: Each is small, and none was part of the approved list. Together they touch more than 10 files.
 Fix when: One of these files is changed for another reason, or the owner asks for a batch. Remove each number here when it is fixed.
 Added: 2026-12-31, [#237](https://github.com/ivan-skvorc/AI-at-home/pull/237)
+
+### Other Gateway code opens thread files by path after a check
+Where: backend/packages/harness/deerflow/utils/file_outline.py `extract_outline`; the artifacts route; tools/builtins/view_image_tool.py; community/xai source-image reader; community/browser_automation step frames; `DeerFlowClient.get_artifact`
+What: The upload outline follows a link that is already there. The others refuse such a link but open the file later by path, so a file that the sandbox swaps in between is followed. Browser step pictures are written through a link at their folder. Links that are in place were checked and refused everywhere else that was looked at (upload lists, downloads, thread files, branches, present_files).
+Why kept: needs owner decision: it touches upstream files in several areas and was found while analyze_document was fixed.
+Fix when: The owner agrees, or upstream adds a shared no-follow opener. Then each reader opens through it, as analyze_document does with `_StorageDir`.
+Added: 2026-12-31, [#238](https://github.com/ivan-skvorc/AI-at-home/pull/238)
+
+### Some one-shot model calls and in-chat agent creation do not follow the redaction setting
+Where: backend/app/gateway/routers/suggestions.py and input_polish.py; backend/packages/harness/deerflow/projects/summaries.py; tools/builtins/setup_agent_tool.py and update_agent_tool.py
+What: With pii_redaction on, follow-up suggestions, input polish and project document summaries send text as it is. An agent created inside a chat can save a placeholder, because the model only saw the placeholder. Found by reading the code, not run.
+Why kept: needs owner decision: polished text that comes back with placeholders would replace what the user typed.
+Fix when: The owner decides per call whether it redacts. Then it uses redact_texts as the title routes do.
+Added: 2026-12-31, [#238](https://github.com/ivan-skvorc/AI-at-home/pull/238)
