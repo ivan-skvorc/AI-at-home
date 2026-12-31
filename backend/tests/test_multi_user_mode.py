@@ -42,6 +42,15 @@ class TestRuntimeSettings:
         runtime_settings.set_multi_user_mode(True)
         assert runtime_settings.is_multi_user_mode_enabled() is True
 
+    def test_a_damaged_file_means_isolation_and_a_save_keeps_it(self, settings_file):
+        # The settings every request reads: bytes that are not UTF-8 must not
+        # turn each of them into an error, nor be lost on the next save.
+        settings_file.write_bytes(b'{"multi_user_mode": false, "note": "\xff"}')
+        assert runtime_settings.is_multi_user_mode_enabled() is True
+        runtime_settings.set_runtime_setting("ollama_vram_gb", 24)
+        [kept] = settings_file.parent.glob("runtime_settings.json.damaged-*")
+        assert kept.read_bytes() == b'{"multi_user_mode": false, "note": "\xff"}'
+
     def test_resolve_owner_scope_on_uses_real_user(self, settings_file):
         # ON: explicit id passes through; AUTO resolves the request user.
         assert runtime_settings.resolve_owner_scope("user-1") == "user-1"

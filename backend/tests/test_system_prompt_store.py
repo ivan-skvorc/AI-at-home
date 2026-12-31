@@ -6,6 +6,8 @@ override may change the prompt but must never be able to *break a run*: an
 override that cannot be rendered falls back to the built-in template.
 """
 
+import logging
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -142,6 +144,39 @@ class TestPersistence:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("   \n", encoding="utf-8")
         assert store.load_custom_system_prompt() is None
+
+    def test_a_file_that_is_not_utf8_reads_as_no_override(self, base_dir, app_config):
+        path = store.custom_system_prompt_path()
+        path.write_bytes(b"You are \xff\xfe")
+        assert store.load_custom_system_prompt() is None
+        assert "<role>" in apply_prompt_template(agent_name="Tester", app_config=app_config)
+
+    def test_a_save_keeps_a_file_that_is_not_utf8(self, base_dir, caplog):
+        path = store.custom_system_prompt_path()
+        path.write_bytes(b"You are \xff\xfe")
+        with caplog.at_level(logging.ERROR):
+            store.save_custom_system_prompt("You are {agent_name}.", allowed=SYSTEM_PROMPT_PLACEHOLDERS)
+        assert store.load_custom_system_prompt() == "You are {agent_name}."
+        [kept] = base_dir.glob(f"{path.name}.damaged-*")
+        assert kept.read_bytes() == b"You are \xff\xfe"
+        [record] = caplog.records
+        assert str(path) in record.getMessage() and str(kept) in record.getMessage()
+
+    def test_a_save_over_an_unreadable_file_fails_and_leaves_it_alone(self, base_dir, monkeypatch):
+        store.save_custom_system_prompt("Mine", allowed=SYSTEM_PROMPT_PLACEHOLDERS)
+        path = store.custom_system_prompt_path()
+        real_open = Path.open
+
+        def _open(self, *args, **kwargs):
+            if self == path:
+                raise PermissionError(13, "Permission denied", str(self))
+            return real_open(self, *args, **kwargs)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "open", _open)
+            with pytest.raises(PermissionError):
+                store.save_custom_system_prompt("New", allowed=SYSTEM_PROMPT_PLACEHOLDERS)
+        assert path.read_text(encoding="utf-8") == "Mine"
 
 
 class TestResolution:

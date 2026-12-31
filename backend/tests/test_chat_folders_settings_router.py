@@ -10,12 +10,17 @@ the same router.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from app.gateway.routers.settings import (
     ChatFolder,
     ChatFoldersUpdate,
     get_chat_folders_setting,
+    router,
     update_chat_folders_setting,
 )
 from deerflow.config import paths as paths_module
@@ -181,3 +186,31 @@ async def test_a_broken_parent_link_is_repaired_in_the_authoritative_response():
     assert parents["f3"] is None
     # The cycle is broken by promoting exactly one of its members.
     assert None in (parents["f1"], parents["f2"])
+
+
+def test_an_unreadable_file_is_a_failed_load_and_a_failed_save(monkeypatch):
+    """The browser keeps its last good list on a failed load and reports a
+    failed save; a 200 with an empty list would make it save that emptiness."""
+    user_id = user_context.get_effective_user_id()
+    user_ui_state.set_chat_folders(user_id, [{"id": "f1", "name": "Work"}])
+    user_ui_state.reset_cache_for_tests()
+    path = user_ui_state._state_path(user_id)
+    before = path.read_bytes()
+    real_open = Path.open
+
+    def _open(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_open(self, *args, **kwargs)
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app, raise_server_exceptions=False)
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "open", _open)
+        load = client.get("/api/settings/chat-folders")
+        save = client.put("/api/settings/chat-folders", json={"chat_folders": [{"id": "f2", "name": "New"}]})
+
+    assert (load.status_code, save.status_code) == (500, 500)
+    assert str(path) not in load.text + save.text
+    assert path.read_bytes() == before

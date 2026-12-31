@@ -11,11 +11,16 @@ fork). This store is the durable source of truth the browser reconciles against.
 from __future__ import annotations
 
 import json
+import logging
+import stat
+import threading
+from pathlib import Path
 
 import pytest
 
+from deerflow.config import json_file_store, user_ui_state
 from deerflow.config import paths as paths_module
-from deerflow.config import user_ui_state
+from deerflow.config.json_file_store import JsonFileStore
 from deerflow.config.paths import get_paths
 
 
@@ -35,6 +40,187 @@ def test_corrupt_state_file_degrades_to_empty(caplog):
     path.write_text("{not json", encoding="utf-8")
     user_ui_state.reset_cache_for_tests()
     assert user_ui_state.get_chat_folders("default") == []
+
+
+# ---------------------------------------------------------------------------
+# A file that cannot be read, or not as a JSON object
+# ---------------------------------------------------------------------------
+
+DAMAGED = pytest.mark.parametrize(
+    "damaged",
+    [b'{"chat_folders": [{"id": "f1", "na', b'{"chat_folders": "\xff\xfe"}', b'["not", "an", "object"]', b""],
+    ids=["cut short", "not UTF-8", "not an object", "empty"],
+)
+
+
+def _state_file(content: bytes) -> Path:
+    path = get_paths().user_dir("default") / user_ui_state.UI_STATE_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    user_ui_state.reset_cache_for_tests()
+    return path
+
+
+def _damaged_copies(path: Path) -> list[Path]:
+    return sorted(path.parent.glob(f"{path.name}.damaged-*"))
+
+
+@pytest.fixture
+def unreadable(monkeypatch):
+    """Make one file fail to open for reading, as a wrong owner or a bad disk does.
+
+    A patch and not ``chmod``: a permission bit does not stop root.
+    """
+    blocked: set[Path] = set()
+    real_open = Path.open
+
+    def _open(self, mode="r", *args, **kwargs):
+        if self in blocked and "r" in mode:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", _open)
+    return blocked
+
+
+@DAMAGED
+def test_a_read_of_a_damaged_file_gives_the_defaults_and_leaves_it_alone(damaged):
+    path = _state_file(damaged)
+    assert user_ui_state.get_chat_folders("default") == []
+    assert user_ui_state.get_auto_title_preference("default") == {"enabled": True}
+    assert path.read_bytes() == damaged
+    assert _damaged_copies(path) == []
+
+
+@DAMAGED
+def test_a_write_keeps_a_damaged_file_beside_the_new_one(damaged, caplog):
+    path = _state_file(damaged)
+    path.chmod(0o600)
+    mode = stat.S_IMODE(path.stat().st_mode)
+
+    with caplog.at_level(logging.ERROR):
+        user_ui_state.set_chat_folders("default", [{"id": "f2", "name": "New"}])
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"chat_folders": [{"id": "f2", "name": "New"}]}
+    [kept] = _damaged_copies(path)
+    assert kept.read_bytes() == damaged
+    assert stat.S_IMODE(kept.stat().st_mode) & ~mode == 0
+    [record] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert str(path) in record.getMessage() and str(kept) in record.getMessage()
+
+
+def test_a_second_damaged_file_never_replaces_the_first_copy():
+    path = _state_file(b"{first")
+    user_ui_state.set_chat_folders("default", [])
+    path.write_bytes(b"{second")
+    user_ui_state.set_chat_folders("default", [])
+    assert sorted(kept.read_bytes() for kept in _damaged_copies(path)) == [b"{first", b"{second"]
+
+
+def test_a_write_fails_when_the_damaged_file_cannot_be_kept(monkeypatch):
+    path = _state_file(b"{not json")
+
+    def _full(*args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(json_file_store, "keep_damaged_copy", _full)
+    with pytest.raises(OSError, match="No space left"):
+        user_ui_state.set_chat_folders("default", [{"id": "f1", "name": "Work"}])
+    assert path.read_bytes() == b"{not json"
+
+
+def test_a_save_retried_after_a_failed_publish_keeps_one_copy(monkeypatch):
+    path = _state_file(b"{not json")
+
+    def _full(*args):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(json_file_store, "publish_bytes_atomically", _full)
+        for _ in range(3):
+            with pytest.raises(OSError, match="No space left"):
+                user_ui_state.set_chat_folders("default", [])
+    user_ui_state.set_chat_folders("default", [])
+    assert [kept.read_bytes() for kept in _damaged_copies(path)] == [b"{not json"]
+
+
+def test_several_workers_that_meet_one_damaged_file_keep_one_copy(monkeypatch):
+    """Each Gateway worker has its own store, so its in-process lock does not order them."""
+    path = _state_file(b"{not json")
+    all_read_it = threading.Barrier(4)
+    real_keep = json_file_store.keep_damaged_copy
+
+    def _keep(*args):
+        all_read_it.wait(timeout=10)
+        return real_keep(*args)
+
+    monkeypatch.setattr(json_file_store, "keep_damaged_copy", _keep)
+    workers = [threading.Thread(target=JsonFileStore("worker").update, args=(path, lambda data: data.update(a=1))) for _ in range(4)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(timeout=10)
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 1}
+    assert [kept.read_bytes() for kept in _damaged_copies(path)] == [b"{not json"]
+
+
+def test_a_write_to_an_unreadable_file_fails_and_leaves_it_alone(unreadable):
+    content = b'{"chat_folders": [{"id": "f1", "name": "Work"}]}'
+    path = _state_file(content)
+    unreadable.add(path)
+    with pytest.raises(PermissionError):
+        user_ui_state.set_auto_title_preference("default", {"enabled": False})
+    unreadable.clear()
+    assert path.read_bytes() == content
+    assert _damaged_copies(path) == []
+
+
+def test_an_unreadable_file_answers_defaults_until_it_can_be_read_again(unreadable, caplog):
+    """Repairing a permission changes neither the time nor the size of a file,
+    so a failure that were cached like an answer would last until a restart."""
+    path = _state_file(b'{"auto_title": {"enabled": false}}')
+    unreadable.add(path)
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):
+            assert user_ui_state.get_auto_title_preference("default") == {"enabled": True}
+    assert len(caplog.records) == 1
+    unreadable.clear()
+    assert user_ui_state.get_auto_title_preference("default") == {"enabled": False}
+
+
+def test_a_folder_list_that_cannot_be_read_is_an_error_and_not_an_empty_list(unreadable):
+    """The browser keeps its last good list on a failed read; an empty answer
+    would replace that list, and the next folder change would then save it."""
+    path = _state_file(b'{"chat_folders": [{"id": "f1", "name": "Work"}]}')
+    unreadable.add(path)
+    user_ui_state.get_auto_title_preference("default")  # a forgiving read before it must not hide the failure
+    with pytest.raises(PermissionError):
+        user_ui_state.get_chat_folders("default")
+
+
+def test_a_device_change_fails_when_the_stored_devices_cannot_be_read(monkeypatch):
+    """Adding or removing one device rewrites the whole list from a read of it."""
+    device = {"endpoint": "https://push.example/1", "keys": {"p256dh": "a", "auth": "b"}}
+    user_ui_state.set_push_subscriptions("default", [device])
+    user_ui_state.reset_cache_for_tests()
+    path = get_paths().user_dir("default") / user_ui_state.UI_STATE_FILENAME
+    real_open = Path.open
+    for change in (
+        lambda: user_ui_state.add_push_subscription("default", {**device, "endpoint": "https://push.example/2"}),
+        lambda: user_ui_state.remove_push_subscription("default", "https://push.example/2"),
+    ):
+        failures = iter([True])  # only the first read fails, as in a short outage
+
+        def _open(self, *args, _failures=failures, **kwargs):
+            if self == path and next(_failures, False):
+                raise OSError(5, "Input/output error", str(self))
+            return real_open(self, *args, **kwargs)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "open", _open)
+            with pytest.raises(OSError, match="Input/output error"):
+                change()
+    assert user_ui_state.get_push_subscriptions("default") == [device]
 
 
 def test_write_preserves_unrelated_keys():

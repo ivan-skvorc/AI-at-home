@@ -12,7 +12,9 @@ before changing `prompt.py` or `system_prompt_store.py`.
   user-authored override at `{base_dir}/SYSTEM_PROMPT.md` when one is saved (see
   `lead_agent/system_prompt_store.py`), otherwise the built-in
   `SYSTEM_PROMPT_TEMPLATE`. It is read on every agent build, so an edit saved from
-  **Settings → System prompt** applies from the next run with no Gateway restart.
+  **Settings → System prompt** applies from the next run with no Gateway restart. A
+  save fails when the file cannot be read, and keeps one that is not UTF-8 beside the
+  new one, because the page shows the built-in prompt in both cases.
   Fork feature; full rationale in [FORK.md](../../../../../../FORK.md) (§19).
 - **The allowed placeholder set is derived, never duplicated.**
   `SYSTEM_PROMPT_PLACEHOLDERS = extract_placeholders(SYSTEM_PROMPT_TEMPLATE)`. Adding a

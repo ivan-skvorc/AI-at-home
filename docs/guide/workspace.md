@@ -234,6 +234,15 @@ count as activity, so it keeps its place in the recency order. Nothing to
 configure. A folder change the server could not save is undone with a message,
 and until your folders have loaded once, changes to them are refused.
 
+The folders are in `users/<user>/ui_state.json` in the DeerFlow home. If the
+server cannot read that file, the sidebar keeps the folders it already shows and
+a change fails with the same message. If the file can be read but is damaged,
+the sidebar shows no folders. The next change then starts a new file, keeps the
+damaged one beside it as `ui_state.json.damaged-<UTC time>` and logs an error
+with both paths, so you can copy the old names back by hand. The other settings
+that the server saves for these pages (`runtime_settings.json`,
+`SYSTEM_PROMPT.md`) are kept in the same way.
+
 ## Sub-conversations
 
 Some extensions run work for a conversation in conversations of their own: each
