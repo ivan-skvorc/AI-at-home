@@ -158,7 +158,7 @@ they resolve from the `secrets` map):
 
 ```yaml
 config: |
-  config_version: 85
+  config_version: 86
   models:
     - name: gpt-4
       use: langchain_openai:ChatOpenAI

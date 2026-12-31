@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from langchain_core.messages import ToolMessage
 from markdown_it.helpers import parseLinkDestination
 
+from deerflow.agents.middlewares.tool_transform_meta import is_masked_tool_result
 from deerflow.agents.thread_state import ArtifactEntry
 
 _HANDLE_PREFIX = "art_"
@@ -667,6 +668,10 @@ def artifacts_out_of_view(entries: list[ArtifactEntry], messages: list[Any]) -> 
     or its reference is not in the result's text (structured content, file and
     image blocks, resource links). A provider that reuses a call id only keeps
     an entry in view while some result with that id shows the reference.
+
+    A masked result (roadmap item 70) counts as in view: its line names the
+    file that holds the text, references included. Listing the hundred paths of
+    one file search again would cost more than masking it saved.
     """
 
     def key(entry: Any) -> tuple[str, str] | None:
@@ -679,17 +684,21 @@ def artifacts_out_of_view(entries: list[ArtifactEntry], messages: list[Any]) -> 
     # with no reference in it is never joined.
     wanted = {found[0] for entry in entries if (found := key(entry))}
     shown: dict[str, list[str]] = {}
+    masked: set[str] = set()
     for message in messages:
         if isinstance(message, ToolMessage) and message.tool_call_id in wanted:
+            if is_masked_tool_result(message):
+                masked.add(message.tool_call_id)
+                continue
             text = _model_visible_text(message.content)
             if text:
                 shown.setdefault(message.tool_call_id, []).append(text)
-    if not shown:
+    if not shown and not masked:
         return list(entries)
 
     def in_view(entry: Any) -> bool:
         found = key(entry)
-        return found is not None and any(found[1] in text for text in shown.get(found[0], ()))
+        return found is not None and (found[0] in masked or any(found[1] in text for text in shown.get(found[0], ())))
 
     return [entry for entry in entries if not in_view(entry)]
 

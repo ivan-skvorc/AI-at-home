@@ -1098,6 +1098,18 @@ def test_an_entry_is_listed_only_once_its_result_leaves_the_request():
     assert artifacts_out_of_view(entries, []) == entries
 
 
+def test_a_masked_result_does_not_list_its_references_again():
+    """Fork, roadmap item 70: the pointer names the file that holds them, and a
+    file search can hold a hundred, each of which would be appended to the run."""
+    result = _rendered(f"-> {_RENDER}")
+    entries = extract_artifacts_from_result(result, thread_id="t")
+    masked = result.model_copy(update={"content": "[Old tool result masked]", "additional_kwargs": {"deerflow_tool_transforms": [{"kind": "masked", "by": "ToolResultMaskingMiddleware"}]}})
+
+    assert artifacts_out_of_view(entries, [masked]) == []
+    # Any other shortened result hides the path, so its handle is listed.
+    assert artifacts_out_of_view(entries, [masked.model_copy(update={"additional_kwargs": {}})]) == entries
+
+
 def test_the_text_blocks_of_a_list_result_are_what_the_model_reads():
     result = _rendered([{"type": "text", "text": "rendered"}, {"type": "text", "text": f"-> {_RENDER}"}])
     entries = extract_artifacts_from_result(result, thread_id="t")

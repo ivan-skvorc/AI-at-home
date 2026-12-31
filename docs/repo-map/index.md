@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-31, level 1, "checks that run themselves after an edit"
+Synced by change cycle: 2026-12-31, level 1, "old tool results as pointers"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -308,6 +308,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py` | Spend caps and run limits |
 | `backend/packages/harness/deerflow/agents/middlewares/token_usage_middleware.py` | Live cost overview, Token usage page |
 | `backend/packages/harness/deerflow/agents/middlewares/tool_output_*.py` | No request bigger than the window |
+| `backend/packages/harness/deerflow/agents/middlewares/tool_result_masking*.py` | No request bigger than the window |
 | `backend/packages/harness/deerflow/agents/middlewares/turn_budget_middleware.py` | Spend caps and run limits, Delegate to subagents, Background workers |
 | `backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py` | Upload files |
 | `backend/packages/harness/deerflow/approvals/**` | Clarifications and tool approvals |

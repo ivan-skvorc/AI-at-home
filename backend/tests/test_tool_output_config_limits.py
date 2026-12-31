@@ -1,5 +1,6 @@
 """Reject ambiguous output budgets before they reach the runtime middleware."""
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -68,6 +69,26 @@ def test_yaml_loading_rejects_boolean_budgets(tmp_path, section):
 
     assert exc.value.errors()[0]["loc"][0] == "tool_output"
     assert "boolean" in exc.value.errors()[0]["msg"]
+
+
+MASKING_FIELDS = {"keep_turns": 1, "step_turns": 1, "min_chars": 0, "max_window_tokens": 0}
+
+
+@pytest.mark.parametrize("field", MASKING_FIELDS)
+def test_masking_limits_reject_booleans_and_values_below_their_floor(field):
+    floor = MASKING_FIELDS[field]
+    for value, reason in ((True, "boolean"), (floor - 1, "greater than or equal")):
+        with pytest.raises(ValidationError) as exc:
+            ToolOutputConfig(masking={field: value})
+        assert exc.value.errors()[0]["loc"] == ("masking", field)
+        assert reason in exc.value.errors()[0]["msg"]
+    assert getattr(ToolOutputConfig(masking={field: str(floor)}).masking, field) == floor
+
+
+def test_the_example_config_documents_the_masking_defaults():
+    example = Path(__file__).resolve().parents[2] / "config.example.yaml"
+    section = yaml.safe_load(example.read_text(encoding="utf-8"))["tool_output"]["masking"]
+    assert section == ToolOutputConfig().masking.model_dump()
 
 
 def test_environment_numeric_strings_and_switches_remain_supported(tmp_path, monkeypatch):
