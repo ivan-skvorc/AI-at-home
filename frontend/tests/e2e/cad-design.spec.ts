@@ -1745,7 +1745,11 @@ test("the Library shows each design's render, select all ticks every design with
   const alpha = await backend.seed("Alpha bracket");
   backend.seedLog(alpha, 2);
   // A third Alpha run, stopped, answered by the student after a first fine-tune.
-  backend.seedLog(alpha, 1, { model: "qwen3.5:9b", status: "interrupted" });
+  backend.seedLog(alpha, 1, {
+    model: "qwen3.5:9b",
+    family: "qwen",
+    status: "interrupted",
+  });
   const beta = await backend.seed("Beta hinge", 2);
   backend.seedLog(beta, 1);
   await backend.seed("Gamma plain");
@@ -1761,7 +1765,7 @@ test("the Library shows each design's render, select all ticks every design with
   await expect(thumbnail(page, "Beta hinge")).toHaveAttribute("src", render(2));
   await expect(
     card(page, "Alpha bracket").getByText(
-      "3 runs · 117.19 KiB · gpt-oss:120b, qwen3.5:9b",
+      "3 runs · 117.19 KiB · gpt-oss:120b, qwen3.5:9b · variant: compact · family: gpt-oss, qwen",
     ),
   ).toBeVisible();
   await expect(
@@ -1863,6 +1867,73 @@ test("the Library shows each design's render, select all ticks every design with
   expect(markdown.text).toContain("### Run 1");
   expect(markdown.text).toContain("| Versions | v1 |");
   expect(markdown.text).not.toContain("## Alpha bracket");
+});
+
+test("the Library lists and exports only the runs told as the chosen variant or family", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  const alpha = await backend.seed("Alpha bracket");
+  backend.seedLog(alpha, 1);
+  backend.seedLog(alpha, 1, {
+    model: "claude-opus-5-6",
+    variant: "standard",
+    family: "claude-opus",
+  });
+  const beta = await backend.seed("Beta hinge", 2);
+  backend.seedLog(beta, 1);
+  await backend.seed("Gamma plain");
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: "Library" }).click();
+  await page.getByRole("checkbox", { name: "Select all" }).check();
+  await expect(page.getByText(/^2 selected/)).toBeVisible();
+
+  const told = page.getByRole("combobox", { name: "Variant or family" });
+  await expect(told.getByRole("option")).toHaveText([
+    "Any",
+    "compact",
+    "standard",
+    "claude-opus",
+    "gpt-oss",
+  ]);
+  // Both designs hold a compact run; the design without a log is not listed.
+  await told.selectOption("compact");
+  await expect(card(page, "Alpha bracket")).toBeVisible();
+  await expect(card(page, "Gamma plain")).toHaveCount(0);
+  await expect(page.getByText(/^2 selected/)).toBeVisible();
+  // Only Alpha has a Claude run: Beta leaves the list, and its tick with it.
+  await told.selectOption("claude-opus");
+  await expect(card(page, "Beta hinge")).toHaveCount(0);
+  await expect(page.getByText(/^1 selected/)).toBeVisible();
+  const markdown = await exportFile(page, "markdown");
+  expect(markdown.name).toBe("alpha-bracket-log.md");
+  expect(markdown.text).toContain("| Variant | standard (hosted model) |");
+  expect(markdown.text).toContain("| Family | claude-opus (claude-opus-5-6) |");
+  // Alpha's other run was told otherwise: never fetched.
+  expect(backend.calledWith("export_run")).toHaveLength(1);
+  await told.selectOption("");
+  await expect(card(page, "Gamma plain")).toBeVisible();
+
+  // Chosen while the list loads again: the answer still draws, not what was listed before.
+  backend.logs.delete(beta.id);
+  let held = false;
+  let release: () => void = () => undefined;
+  await page.route(
+    "**/api/plugins/cad-design/actions/library",
+    async (route) => {
+      held = true;
+      await new Promise<void>((resolve) => (release = resolve));
+      await route.fallback();
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Library" }).click();
+  await page.getByRole("button", { name: "Library" }).click();
+  await expect.poll(() => held).toBe(true);
+  await told.selectOption("compact");
+  release();
+  await expect(card(page, "Alpha bracket")).toBeVisible();
+  await expect(card(page, "Beta hinge")).toHaveCount(0);
 });
 
 test("Clear logs deletes the ticked designs' logs after a confirm and keeps their switches", async ({

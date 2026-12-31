@@ -130,6 +130,7 @@ Frozen dataclass passed to `contribute_middlewares()`.
 | `agent_name` | `str \| None`        | `None`                 |
 | `model_name` | `str \| None`        | `None`                 |
 | `policy`     | `HostPolicySnapshot` | `HostPolicySnapshot()` |
+| `model`      | `ModelTraits`        | `ModelTraits()`        |
 
 ### `HostPolicySnapshot`
 
@@ -145,6 +146,28 @@ Frozen dataclass: the limits the host enforces, projected so extensions do not d
 | `budget_hard_fraction`  | `float \| None` | `None`  |
 | `max_subagents_per_run` | `int \| None`   | `None`  |
 | `sandbox_container`     | `bool`          | `False` |
+
+### `ModelTraits`
+
+This fork only, since 0.2.22. Frozen dataclass: what the host knows about the model the agent was built for. Every field defaults to `None`, which means unknown, so test `model.tools is False` rather than `not model.tools`. It describes the configured model left after authorization, not a fallback that answers later in the run.
+
+| Field               | Type           | Meaning |
+| ------------------- | -------------- | ------- |
+| `name`              | `str \| None`  | The entry's name in `config.yaml` |
+| `model_id`          | `str \| None`  | The id its provider is sent |
+| `family`            | `str \| None`  | `model_family_key(model_id)` |
+| `local`             | `bool \| None` | Served through the host's Ollama client |
+| `tools`             | `bool \| None` | Calls tools |
+| `vision`            | `bool \| None` | Sees images |
+| `thinking`          | `bool \| None` | Can think |
+| `small_window`      | `bool \| None` | The host builds its smaller request for a window this size |
+| `context_window`    | `int \| None`  | The whole window in tokens, prompt and reply together, that this entry declares |
+| `compaction_tokens` | `int \| None`  | Token count at which the host compacts the conversation. Not the room left for messages: where replies report their usage, it is compared with the whole last request, system prompt and tool schemas included |
+| `size_bytes`        | `int \| None`  | Size of a local model's weights on disk |
+
+### `model_family_key(model_id: str | None) -> str | None`
+
+This fork only, since 0.2.22. The key that is equal for one model behind different providers: `anthropic/claude-opus-5.6` and `claude-opus-5-6` both give `claude-opus-5-6`. It lower-cases the id, drops the vendor prefix and a leading `~`, and turns `:`, `.`, `_` and spaces into `-`. Compare whole keys, never prefixes. A provider's alias and the dated build behind it have different keys.
 
 ## State
 
@@ -637,7 +660,7 @@ Do not remove or silently change the existing registry methods to adopt this pat
 
 ## Version history
 
-The numbers in this table are upstream DeerFlow's. In this fork, 0.2.13 to 0.2.20 added other things, described in [Full-stack plugins](https://github.com/ivan-skvorc/AI-at-home/blob/main/docs/full-stack-plugins.md), and what upstream added in 0.2.13 to 0.2.16 (task-stop details, run-event stores, optional capabilities and document converters) arrived together in 0.2.21. An extension written for upstream's 0.2.16 loads on a 0.2.21 host. One that needs both sets declares `@extension(api="0.2.21")`.
+The numbers in this table are upstream DeerFlow's. In this fork, 0.2.13 to 0.2.20 added other things, described in [Full-stack plugins](https://github.com/ivan-skvorc/AI-at-home/blob/main/docs/full-stack-plugins.md), and what upstream added in 0.2.13 to 0.2.16 (task-stop details, run-event stores, optional capabilities and document converters) arrived together in 0.2.21. An extension written for upstream's 0.2.16 loads on a 0.2.21 host. One that needs both sets declares `@extension(api="0.2.21")`. 0.2.22 is this fork's: `AgentBuildContext.model` with [`ModelTraits`](#modeltraits), and `model_family_key`.
 
 | Version | PR | Added |
 | ------- | -- | ----- |

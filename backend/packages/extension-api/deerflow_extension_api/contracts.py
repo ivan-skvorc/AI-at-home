@@ -9,6 +9,7 @@ Compatibility rules enforced throughout this module:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -61,6 +62,69 @@ class HostPolicySnapshot:
     #: call. ``None`` on hosts older than API 0.2.19. Double Plus Ultracode
     #: runs have no step limit at all.
     max_recursion_limit: int | None = None
+
+
+def model_family_key(model_id: str | None) -> str | None:
+    """The key that is equal for one model reached through different providers (API 0.2.22).
+
+    ``anthropic/claude-opus-5.6`` and ``claude-opus-5-6`` give one key. The id is
+    lower-cased, everything up to the last ``/`` and a leading ``~`` are dropped,
+    and ``:``, ``.``, ``_`` and spaces become ``-``. ``None`` for an empty id.
+
+    Compare whole keys, never a prefix or a part: ``gpt-6-2-astra`` and
+    ``gpt-6-2-astra-pro`` are two models. The key only reads the spelling, so a
+    provider's alias (``deepseek-flash``) and the dated build it serves today
+    (``deepseek-v4.1-flash-1214``) are two keys. Which of them belong together is
+    a fact about the provider that can change; whoever needs it names both keys.
+    The reverse also happens: an upload that keeps the stock name in its own
+    Ollama namespace (``someone/qwen3.8:27b``) has the stock model's key.
+    """
+    if not isinstance(model_id, str):
+        return None
+    bare = model_id.strip().lower().rsplit("/", 1)[-1].removeprefix("~")
+    return re.sub(r"[:._\s]", "-", bare) or None
+
+
+@dataclass(frozen=True)
+class ModelTraits:
+    """What the host knows about the model a run was built for (API 0.2.22).
+
+    ``AgentBuildContext.model`` carries it, so an extension can fit its text to
+    the model without a table of config names. It describes the configured model
+    left after authorization, not a fallback that answers later in the run.
+
+    A narrow projection for the reason ``HostPolicySnapshot`` is one: plain
+    derived values, never the host's AppConfig. ``None`` means unknown, so test
+    ``traits.tools is False`` rather than ``not traits.tools``.
+    """
+
+    #: The entry's name in the host's config, and the id its provider is sent.
+    name: str | None = None
+    model_id: str | None = None
+    #: ``model_family_key(model_id)``.
+    family: str | None = None
+    #: True for a model the host reaches through its Ollama client, wherever that
+    #: Ollama runs it. Ollama behind an OpenAI-compatible entry reads as False.
+    local: bool | None = None
+    #: Whether the model calls tools, sees images and can think.
+    tools: bool | None = None
+    vision: bool | None = None
+    thinking: bool | None = None
+    #: Whether the host builds its smaller request for this model, because the
+    #: window is the size a local GPU serves.
+    small_window: bool | None = None
+    #: The whole window in tokens, prompt and reply together, that this entry
+    #: declares. ``None`` when it declares none, even if the host sized the
+    #: request by another entry of the same model id.
+    context_window: int | None = None
+    #: Token count at which the host compacts the conversation, already lowered to
+    #: the model's window. It is not the room left for messages: where replies
+    #: report their usage (the Ollama, OpenAI and Anthropic clients do), the host
+    #: compares it with the whole last request, system prompt and tool schemas
+    #: included. ``None`` also when no token count triggers compaction.
+    compaction_tokens: int | None = None
+    #: Size of the weights on disk. Local models only.
+    size_bytes: int | None = None
 
 
 # --- Task lifecycle ---------------------------------------------------------

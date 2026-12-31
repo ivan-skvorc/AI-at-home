@@ -1,0 +1,20 @@
+{
+  "id": "funnel",
+  "title": "Funnel with an even wall",
+  "kind": "single",
+  "prompt": "Make one printable part, a single body. It is a funnel, round about a vertical axis and open at both ends. The spout is a tube of 16 mm outside and 12 mm inside diameter from Z = 0 to Z = 25. From there the cone widens in a straight line to 80 mm outside and 76 mm inside diameter at Z = 60, and a straight collar of that size goes on to Z = 65, where the funnel ends in a flat rim. The wall is 2 mm everywhere, measured horizontally. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes with at least 48 segments.",
+  "expect": {
+    "bodies": {
+      "part": {
+        "size_mm": [
+          80,
+          80,
+          65
+        ],
+        "volume_mm3": 14765,
+        "through_holes": 1
+      }
+    },
+    "max_print_problems": 0
+  }
+}

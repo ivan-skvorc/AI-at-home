@@ -31,8 +31,15 @@ RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 #: The run-context keys a design remembers from its last prompt and a new design starts
 #: from: the model, mode and effort the host's composer controls show for it.
 CHOICE_KEYS = ("model_name", "mode", "reasoning_effort", "subagent_model_name")
+#: What a design run is told besides its brief (variants.py): nothing, the reading line and the
+#: loop card, or, for a model that cannot call tools, to stop. The last is found, never chosen.
+STANDARD = "standard"
+COMPACT = "compact"
+VARIANTS = (STANDARD, COMPACT)
+TOOLLESS = "no-tools"
 #: The workflows extension's run-option namespace. Its Ultracode brief rides any run
-#: that carries these options, which leaves no room for the detailed log's note.
+#: that carries these options, which leaves no room for the detailed log's note, the loop
+#: card or a family's note.
 WORKFLOWS_NAMESPACE = "community.workflows"
 #: The detailed log's own file, beside ``designs.sqlite`` (traces.py).
 TRACES_FILE = "traces.sqlite"

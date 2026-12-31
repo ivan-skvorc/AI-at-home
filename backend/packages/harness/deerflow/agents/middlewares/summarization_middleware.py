@@ -951,6 +951,17 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
                         budgets.append(max(int(max_input_tokens * value), 1))
         return min(budgets) if budgets else None
 
+    @property
+    def token_trigger(self) -> int | None:
+        """Token count at which this instance compacts, or ``None`` when no token count does.
+
+        Compared with the estimate of the messages, and with the whole request
+        where the last reply reports its usage (``_should_summarize``).
+
+        Fork: read by ``extensions.policy.project_model_traits``.
+        """
+        return self._token_trigger_budget()
+
     def _reserve_cutoff_for_replay(self, messages: list[AnyMessage], cutoff_index: int, replay_tokens: int) -> int:
         """Move the cutoff later so the retained tail leaves room for a replayed slash skill.
 
@@ -1535,6 +1546,26 @@ def _clamp_token_triggers_to_window(trigger: Any, run_model: Any, app_config: An
         return clause
 
     return [clamp(clause) for clause in trigger] if isinstance(trigger, list) else clamp(trigger)
+
+
+def configured_token_trigger(run_model: Any, app_config: Any) -> int | None:
+    """The token trigger that the config alone gives a run on *run_model*, a config entry.
+
+    For a caller without a built middleware; a build reads ``token_trigger``. The
+    two can differ, because the built client may know a window the entry does not
+    declare (its LangChain profile) or ignore a key the entry has (``ChatOllama``
+    reads no ``max_tokens``). ``None`` when compaction is off or no token count
+    triggers it, and also when a ``fraction`` clause does, whose count comes from
+    the built model's profile.
+    """
+    config = app_config.summarization
+    if not config.enabled or config.trigger is None:
+        return None
+    configured = config.trigger if isinstance(config.trigger, list) else [config.trigger]
+    clauses = _clamp_token_triggers_to_window([clause.to_tuple() for clause in configured], run_model, app_config)
+    if any(kind == "fraction" for kind, _ in clauses):
+        return None
+    return min((int(value) for kind, value in clauses if kind == "tokens"), default=None)
 
 
 def _is_token_count(value: Any) -> bool:

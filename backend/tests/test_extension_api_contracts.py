@@ -34,6 +34,7 @@ from deerflow_extension_api import (
     InvalidRunEvidenceCursor,
     MiddlewareContributor,
     MiddlewarePlacement,
+    ModelTraits,
     Placement,
     RunEventPage,
     RunEventStoreRegistry,
@@ -51,6 +52,7 @@ from deerflow_extension_api import (
     TestRegistry,
     extension,
     lookup_capability,
+    model_family_key,
     require_capability,
 )
 from deerflow_extension_api.runtime_bridge import (
@@ -82,6 +84,7 @@ def test_middleware_placement_defaults():
     "cls",
     [
         HostPolicySnapshot,
+        ModelTraits,
         ExtensionRuntimeDeps,
         AgentBuildContext,
         TaskInfo,
@@ -101,13 +104,13 @@ def test_every_dataclass_is_frozen(cls):
 
 @pytest.mark.parametrize(
     "cls",
-    [HostPolicySnapshot, ExtensionRuntimeDeps, TaskInfo, SystemModelRequest, SystemModelResult],
+    [HostPolicySnapshot, ModelTraits, ExtensionRuntimeDeps, TaskInfo, SystemModelRequest, SystemModelResult],
 )
 def test_additive_dataclasses_are_constructible_with_required_fields_only(cls):
     """Fields added later must carry defaults, or old extensions break on upgrade.
 
-    HostPolicySnapshot and the two system-call snapshots are host-constructed
-    and fully optional. TaskInfo has a required identity core and optional
+    HostPolicySnapshot, ModelTraits and the two system-call snapshots are
+    host-constructed and fully optional. TaskInfo has a required identity core and optional
     remainder. AgentBuildContext gets its own dedicated test below because its
     scope is legitimately required.
     """
@@ -132,6 +135,49 @@ def test_agent_build_context_optional_fields_keep_their_defaults():
     assert ctx.agent_name is None
     assert ctx.model_name is None
     assert isinstance(ctx.policy, HostPolicySnapshot)
+
+
+def test_model_traits_default_to_unknown():
+    """API 0.2.22: ``None`` is unknown, so a context built by an older caller says nothing about the model."""
+    traits = AgentBuildContext(scope=AgentScope.LEAD).model
+    assert traits == ModelTraits()
+    assert set(dataclasses.asdict(traits).values()) == {None}
+    assert [field.name for field in dataclasses.fields(AgentBuildContext)][-1] == "model", "positional construction from 0.2.21 keeps working"
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        traits.local = True
+
+
+@pytest.mark.parametrize(
+    ("key", "same", "others"),
+    [
+        ("claude-opus-5-6", ["anthropic/claude-opus-5.6", "claude-opus-5-6", "~anthropic/claude-opus-5.6", "~claude-opus-5-6"], ["claude-opus-5-5"]),
+        ("claude-opus-5-5", ["anthropic/claude-opus-5.5", "claude-opus-5-5"], ["claude-opus-5-6"]),
+        ("gpt-6-2-astra", ["gpt-6.2-astra", "openai/gpt-6.2-astra"], ["gpt-6.2-astra-pro", "gpt-6.3-astra"]),
+        ("gpt-6-3-astra", ["gpt-6.3-astra", "openai/gpt-6.3-astra"], ["gpt-6.2-astra"]),
+        ("gpt-6-2-sol", ["gpt-6.2-sol", "openai/gpt-6.2-sol"], ["gpt-6.2-astra"]),
+        ("grok-4-7", ["grok-4.7", "x-ai/grok-4.7"], ["grok-4.20", "grok-4.7-fast"]),
+        ("kimi-k3-1-pro", ["kimi-k3.1-pro", "moonshotai/kimi-k3.1-pro"], ["kimi-k3"]),
+        ("gpt-oss-120b", ["gpt-oss:120b", "gpt-oss-120b"], ["gpt-oss:20b"]),
+        ("qwen3-8-27b", ["qwen3.8:27b", "Qwen/Qwen3.8 27B"], ["qwen3.8-mtp2:27b", "qwen3.6:27b", "orcarouter/Qwen3.8-27B-Uncensored:q5_K_S"]),
+        ("qwen3-6-27b", ["qwen3.6:27b"], ["qwen3.6:35b-a3b"]),
+        ("qwen3-5-4b", ["qwen3.5:4b", "Qwen/Qwen3.5-4B"], ["qwen3.5:9b", "fr-qwen3.5-4b-flowlang:q1", "fr-qwen3.5-4b-flowlang:q2"]),
+        ("gemma4-26b", ["gemma4:26b"], ["gemma4:27b"]),
+        ("nemotron-3-5-lightning-30b", ["nemotron-3.5-lightning:30b"], ["nvidia/nemotron-3.5-super-vl-120b-a12b"]),
+        # A local tag names a size that the hosted id leaves out.
+        ("muse-glimmer-1-5-30b", ["muse-glimmer-1.5:30b"], ["meta/muse-glimmer-1.5"]),
+        ("muse-glimmer-1-5", ["meta/muse-glimmer-1.5"], ["muse-glimmer-1.5:30b"]),
+        # A provider's alias and the dated build it serves today are not known to be one model.
+        ("deepseek-v4-1-flash-1214", ["deepseek/deepseek-v4.1-flash-1214"], ["deepseek-flash"]),
+    ],
+)
+def test_the_family_key_is_equal_across_providers_and_compares_whole(key, same, others):
+    assert {model_family_key(model_id) for model_id in same} == {key}
+    assert key not in {model_family_key(model_id) for model_id in others}
+
+
+@pytest.mark.parametrize("model_id", [None, "", "   ", "vendor/", 7])
+def test_an_id_without_a_name_has_no_family_key(model_id):
+    assert model_family_key(model_id) is None
 
 
 def _dummy_args_for_protocol_method(func):
@@ -461,7 +507,8 @@ def test_runtime_api_version_matches_the_installed_contract_package():
 
     # Fork: 0.2.13 to 0.2.20 are the fork's own slices; upstream used 0.2.13 to
     # 0.2.16 for others, and all of those arrive here together in 0.2.21.
-    assert API_VERSION == "0.2.21"
+    # 0.2.22 is the fork's AgentBuildContext.model.
+    assert API_VERSION == "0.2.22"
     assert API_VERSION == version("deerflow-extension-api")
 
 

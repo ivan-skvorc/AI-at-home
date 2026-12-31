@@ -128,6 +128,7 @@ class MiddlewareContributor(Protocol):
 | `agent_name` | `str \| None`        | `None`                 |
 | `model_name` | `str \| None`        | `None`                 |
 | `policy`     | `HostPolicySnapshot` | `HostPolicySnapshot()` |
+| `model`      | `ModelTraits`        | `ModelTraits()`        |
 
 ### `HostPolicySnapshot`
 
@@ -143,6 +144,28 @@ class MiddlewareContributor(Protocol):
 | `budget_hard_fraction`  | `float \| None` | `None`  |
 | `max_subagents_per_run` | `int \| None`   | `None`  |
 | `sandbox_container`     | `bool`          | `False` |
+
+### `ModelTraits`
+
+仅本 fork 提供，自 0.2.22 起。冻结的 dataclass：宿主对构建该 Agent 所用模型的了解。每个字段默认都是 `None`，表示未知，所以应判断 `model.tools is False`，而不是 `not model.tools`。它描述的是授权之后留下的已配置模型，而不是运行中途接替回答的备用模型。
+
+| 字段                | 类型           | 含义 |
+| ------------------- | -------------- | ---- |
+| `name`              | `str \| None`  | `config.yaml` 中该条目的名称 |
+| `model_id`          | `str \| None`  | 发送给提供商的模型 id |
+| `family`            | `str \| None`  | `model_family_key(model_id)` |
+| `local`             | `bool \| None` | 通过宿主的 Ollama 客户端提供服务 |
+| `tools`             | `bool \| None` | 支持工具调用 |
+| `vision`            | `bool \| None` | 支持图像输入 |
+| `thinking`          | `bool \| None` | 支持思考 |
+| `small_window`      | `bool \| None` | 窗口较小，宿主会为它构建更小的请求 |
+| `context_window`    | `int \| None`  | 该条目声明的整个窗口的 token 数，包含提示和回复 |
+| `compaction_tokens` | `int \| None`  | 达到多少 token 时宿主会压缩对话。这不是留给消息的空间：如果回复带有用量信息，宿主会用上一次的整个请求（包含系统提示和工具 schema）与它比较 |
+| `size_bytes`        | `int \| None`  | 本地模型权重在磁盘上的大小 |
+
+### `model_family_key(model_id: str | None) -> str | None`
+
+仅本 fork 提供，自 0.2.22 起。同一个模型经由不同提供商时得到相同的键：`anthropic/claude-opus-5.6` 和 `claude-opus-5-6` 都得到 `claude-opus-5-6`。它把 id 转为小写，去掉厂商前缀和开头的 `~`，并把 `:`、`.`、`_` 和空格换成 `-`。请比较完整的键，不要比较前缀。提供商的别名和它背后带日期的版本，键是不同的。
 
 ## 状态
 
@@ -586,7 +609,7 @@ class ReleasePolicyProvider(Protocol):
 
 ## 版本历史
 
-本表使用上游 DeerFlow 的版本号。在本 fork 中，0.2.13 至 0.2.20 新增的是其他内容，见 [Full-stack plugins](https://github.com/ivan-skvorc/AI-at-home/blob/main/docs/full-stack-plugins.md)；上游在 0.2.13 至 0.2.16 中新增的内容（任务停止详情、运行事件存储、可选能力和文档转换器）在 0.2.21 中一并提供。为上游 0.2.16 编写的扩展可以在 0.2.21 宿主上加载；同时需要两部分内容的扩展应声明 `@extension(api="0.2.21")`。
+本表使用上游 DeerFlow 的版本号。在本 fork 中，0.2.13 至 0.2.20 新增的是其他内容，见 [Full-stack plugins](https://github.com/ivan-skvorc/AI-at-home/blob/main/docs/full-stack-plugins.md)；上游在 0.2.13 至 0.2.16 中新增的内容（任务停止详情、运行事件存储、可选能力和文档转换器）在 0.2.21 中一并提供。为上游 0.2.16 编写的扩展可以在 0.2.21 宿主上加载；同时需要两部分内容的扩展应声明 `@extension(api="0.2.21")`。0.2.22 是本 fork 的版本：`AgentBuildContext.model` 及 [`ModelTraits`](#modeltraits)，以及 `model_family_key`。
 
 | 版本  | PR | 新增内容 |
 | ----- | -- | -------- |

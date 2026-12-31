@@ -118,6 +118,8 @@ transport, so they check the payload that DeerFlow sends.
   and `kv_bytes_per_token` stay in `create_chat_model`'s exclude set.**
   `ModelConfig` allows extra keys, so an unexcluded one reaches the provider
   request.
+- **`local.py::is_ollama_model` is the one test for a local model**; the GPU gate
+  and `ModelTraits.local` must agree.
 - **A model has one fallback chain**: `fallback:` and the global chain inside the
   model (`fallback.py`), or `fallbacks:` in the error middleware (`fallbacks.py`).
 - The pricing, discount-expiry, model-id and subscription rules and their tests

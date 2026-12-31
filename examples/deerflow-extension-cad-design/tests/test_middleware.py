@@ -10,14 +10,15 @@ import sqlite3
 from types import SimpleNamespace
 
 import pytest
-from deerflow_extension_api import AgentBuildContext, AgentScope, HostPolicySnapshot, Placement
+from deerflow_extension_api import AgentBuildContext, AgentScope, HostPolicySnapshot, ModelTraits, Placement, model_family_key
 from langchain.agents.middleware.types import ModelRequest
 from langchain_core.messages import SystemMessage
 
 from deerflow_extension_cad_design.middleware import Contributor, DesignMode
-from deerflow_extension_cad_design.notes import CADQUERY_BRIEF, DESIGN_BRIEF, DETAIL_NOTE, NO_CONTAINER, SOLIDCRAFT_BRIEF
+from deerflow_extension_cad_design.notes import BRIEFS, CADQUERY_BRIEF, COMPACT_READING, DESIGN_BRIEF, DETAIL_NOTE, FAMILY_NOTES, LOOP_CARD, NO_CONTAINER, NO_TOOLS, SOLIDCRAFT_BRIEF
 from deerflow_extension_cad_design.store import Store
 from deerflow_extension_cad_design.trace_middleware import DesignTrace
+from deerflow_extension_cad_design.variants import DEFAULTS
 
 DESIGN = "a" * 32
 OTHER_TOOL = {"type": "function", "function": {"name": "web_search", "description": "", "parameters": {}}}
@@ -57,21 +58,22 @@ async def arun(middleware, req):
     return seen[0]
 
 
-def lead(container):
-    """The build context of a lead agent on a host with or without per-thread containers."""
-    return AgentBuildContext(scope=AgentScope.LEAD, policy=HostPolicySnapshot(sandbox_container=container))
+def lead(container, model=None):
+    """The build context of a lead agent on a host with or without per-thread containers, for one model."""
+    return AgentBuildContext(scope=AgentScope.LEAD, policy=HostPolicySnapshot(sandbox_container=container), model=model or ModelTraits())
 
 
-def brief(store, context):
+def brief(store, context, **variants):
     """The contribution that carries the brief: the one at MODEL_LOGICAL."""
-    (placed,) = [placed for placed in Contributor(store).contribute_middlewares(None, context) if placed.placement == Placement.MODEL_LOGICAL]
+    contributor = Contributor(store, variants={**DEFAULTS, **variants})
+    (placed,) = [placed for placed in contributor.contribute_middlewares(None, context) if placed.placement == Placement.MODEL_LOGICAL]
     return placed
 
 
-def wrapped(store, container=True):
+def wrapped(store, container=True, model=None, **variants):
     """DesignMode as the host injects it."""
     injection = pytest.importorskip("deerflow.extensions.injection")
-    placed = brief(store, lead(container))
+    placed = brief(store, lead(container, model), **variants)
     diagnostics = []
     return injection.isolate(placed, "cad-design", diagnostics.append), diagnostics
 
@@ -333,3 +335,101 @@ def test_through_the_host_wrapper_the_detail_note_reaches_the_model(store):
 def test_the_detail_note_stays_short():
     # About 60 tokens; backend/tests/test_context_fit_critical.py measures the whole request.
     assert len(DETAIL_NOTE) <= 400
+
+
+# -- what the model decides (variants.py) -----------------------------------------------
+
+
+def model(model_id, **others):
+    return ModelTraits(**{"name": model_id, "model_id": model_id, "family": model_family_key(model_id), "local": True, "tools": True, **others})
+
+
+LOCAL, CLOUD = model("gpt-oss:120b"), model("claude-opus-5-6", local=False)
+
+
+def told(middleware, context=None, tools=(OTHER_TOOL, BASH)):
+    """The passages a run's system text gained."""
+    sent = run(middleware, request(context or flagged(), tools=tools)).system_message.content
+    assert sent.startswith("BASE\n\n")
+    return sent.removeprefix("BASE\n\n")
+
+
+@pytest.mark.parametrize("language", list(BRIEFS))
+def test_through_the_host_wrapper_a_local_model_gets_the_card_and_its_familys_note(store, language):
+    store.create_design("alice", "c" * 32, "Part", "thread-c", language=language)
+    middleware, diagnostics = wrapped(store, model=LOCAL)
+    context = flagged("thread-c", "c" * 32, detail=True)
+    # The detailed-log note stays last, so a run reads the same with its log on or off up to there.
+    assert told(middleware, context) == "\n\n".join([BRIEFS[language], COMPACT_READING[language], LOOP_CARD, FAMILY_NOTES["gpt-oss"], DETAIL_NOTE])
+    assert not diagnostics
+
+
+def test_through_the_host_wrapper_a_hosted_model_gets_its_familys_note_only(store):
+    middleware, diagnostics = wrapped(store, model=CLOUD)
+    assert told(middleware) == DESIGN_BRIEF + "\n\n" + FAMILY_NOTES["claude-opus"] and not diagnostics
+
+
+def test_without_a_known_model_or_with_routing_off_the_brief_is_as_it_was(store):
+    for given, variants in ((None, {}), (LOCAL, {"routing": "off"}), (CLOUD, {"routing": "off"}), (model("some-hosted-model", local=False), {})):
+        assert told(wrapped(store, model=given, **variants)[0]) == DESIGN_BRIEF
+    # A host older than API 0.2.22 has no such field on its build context.
+    older = SimpleNamespace(scope=AgentScope.LEAD, policy=SimpleNamespace(sandbox_container=True))
+    assert told(brief(store, older).middleware) == DESIGN_BRIEF
+
+
+def test_a_run_that_cannot_render_is_told_to_stop_and_nothing_else(store):
+    # A model without tools is not sent to the container setup, unless the server has no container either.
+    toolless = model("gemma4:e4b", tools=False)
+    assert told(wrapped(store, model=toolless)[0]) == DESIGN_BRIEF + "\n\n" + NO_TOOLS
+    assert told(wrapped(store, container=False, model=toolless)[0]) == DESIGN_BRIEF + "\n\n" + NO_CONTAINER
+    assert told(wrapped(store, container=False, model=LOCAL)[0]) == DESIGN_BRIEF + "\n\n" + NO_CONTAINER
+    assert told(wrapped(store, model=LOCAL)[0], tools=(OTHER_TOOL,)) == DESIGN_BRIEF + "\n\n" + NO_CONTAINER
+
+
+def test_beside_the_ultracode_brief_every_model_gets_the_brief_alone(store):
+    workflows = {"community.workflows": {"mode": "ultracode"}}
+    for given in (LOCAL, CLOUD):
+        assert told(wrapped(store, model=given)[0], flagged(detail=True, **workflows)) == DESIGN_BRIEF
+
+
+def test_a_designs_own_variant_wins_over_a_pin_and_not_over_the_switch(store):
+    store.set_variant("alice", DESIGN, "standard", False)
+    pins = {"pins": {"gpt-oss": "compact"}}
+    assert told(wrapped(store, model=LOCAL, **pins)[0]) == DESIGN_BRIEF
+    store.set_variant("alice", DESIGN, "compact", True)
+    assert told(wrapped(store, model=CLOUD)[0]) == "\n\n".join([DESIGN_BRIEF, COMPACT_READING["openscad"], LOOP_CARD, FAMILY_NOTES["claude-opus"]])
+    assert told(wrapped(store, model=CLOUD, routing="off")[0]) == DESIGN_BRIEF
+
+
+def test_a_variant_in_the_run_options_is_ignored(store):
+    """The options are client input: a page or a script must not choose what the model is told."""
+    context = flagged()
+    context["plugin_options"]["cad-design"].update(variant="compact", notes=True, variants={"routing": "off"})
+    assert told(wrapped(store, model=CLOUD, notes=False)[0], context) == DESIGN_BRIEF
+
+
+async def test_a_run_keeps_its_text_when_its_design_is_set_to_another_variant(store):
+    """The system text leads every request: a change in it part-way makes a local provider read it all again."""
+    middleware, _ = wrapped(store, model=LOCAL)
+    first = told(middleware, {**flagged(), "run_id": "run-1"})
+    store.set_variant("alice", DESIGN, "standard", False)
+    assert told(middleware, {**flagged(), "run_id": "run-1"}) == first and LOOP_CARD in first
+    assert (await arun(middleware, request({**flagged(), "run_id": "run-1"}))).system_message.content == "BASE\n\n" + first
+    assert told(middleware, {**flagged(), "run_id": "run-2"}) == DESIGN_BRIEF
+
+
+def test_whether_a_run_can_render_is_settled_at_its_first_call_too(store):
+    """A request without the shell part-way must not swap the card for the container setup, nor back."""
+    middleware, _ = wrapped(store, model=LOCAL)
+    for run_id, first, later in (("run-1", (BASH,), ()), ("run-2", (), (BASH,))):
+        context = {**flagged(), "run_id": run_id}
+        assert told(middleware, context, tools=first) == told(middleware, context, tools=later)
+
+
+def test_an_unreadable_variant_never_fails_the_run(store, monkeypatch, caplog):
+    def broken(design_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store, "variant", broken)
+    assert told(DesignMode(store, container=True, traits=CLOUD)) == DESIGN_BRIEF + "\n\n" + FAMILY_NOTES["claude-opus"]
+    assert "the configuration decides" in caplog.text

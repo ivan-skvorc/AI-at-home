@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from deerflow_extension_cad_design import install, resolve_config
+from deerflow_extension_cad_design import DEFAULTS, install, resolve_config
 from deerflow_extension_cad_design.actions import ACTIONS, HostSandbox
 
 PACKAGE = Path(__file__).resolve().parents[1] / "deerflow_extension_cad_design"
@@ -66,7 +66,7 @@ def test_a_disabled_record_still_scopes_the_brief():
 def test_configuration_is_checked(home, monkeypatch):
     assert resolve_config({})["storage_path"] == str(home / "cad-design/designs.sqlite")
     assert resolve_config({"storage_path": "/srv/d.sqlite"})["storage_path"] == "/srv/d.sqlite"
-    for bad in ({"enabled": "yes"}, {"storage_path": ""}, {"storage_path": 3}, {"surprise": 1}):
+    for bad in ({"enabled": "yes"}, {"storage_path": ""}, {"storage_path": 3}, {"surprise": 1}, {"variants": {"routing": True}}, {"variants": {"surprise": 1}}, {"variants": "off"}):
         with pytest.raises(ValueError):
             resolve_config(bad)
     monkeypatch.setenv("DEER_FLOW_HOME", "relative")
@@ -77,10 +77,23 @@ def test_configuration_is_checked(home, monkeypatch):
 def test_a_config_from_the_first_release_still_loads(home):
     """max_source_bytes sized the retired scad_draft tool; migration 79 removes it, and until then it is ignored."""
     resolved = resolve_config({"enabled": True, "storage_path": "cad-design/designs.sqlite", "max_source_bytes": 65536})
-    assert resolved == {"enabled": True, "storage_path": str(home / "cad-design/designs.sqlite")}
+    # A record without a variants key takes the defaults, in containers of its own.
+    assert resolved == {"enabled": True, "storage_path": str(home / "cad-design/designs.sqlite"), "variants": DEFAULTS["variants"]}
+    assert resolved["variants"] is not DEFAULTS["variants"] and resolved["variants"]["pins"] is not DEFAULTS["variants"]["pins"]
     registry = Registry()
     install(registry, {"max_source_bytes": "anything"})
     assert registry.plugins[0].enabled is True
+
+
+def test_the_kill_switch_works_as_an_owner_types_it():
+    """Unquoted, YAML 1.1 hands ``off`` over as False: refusing that would keep the whole extension from loading."""
+    guard = pytest.importorskip("deerflow.config.yaml_guard")
+    loaded = guard.safe_load_guarded("plugins:\n  - name: cad-design\n    config:\n      variants:\n        routing: off\n")
+    (record,) = loaded["plugins"]
+    assert record["config"]["variants"]["routing"] is False
+    registry = Registry()
+    install(registry, record["config"])
+    assert registry.contributors[0].variants["routing"] == "off"
 
 
 def test_an_unsupported_host_fails_clearly():

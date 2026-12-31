@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import action_context
-from deerflow_extension_api import AgentBuildContext, AgentRunError, AgentScope, HostPolicySnapshot, Placement
+from deerflow_extension_api import AgentBuildContext, AgentRunError, AgentScope, HostPolicySnapshot, ModelTraits, Placement, model_family_key
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
@@ -23,7 +23,7 @@ from langchain_core.tools import tool
 import deerflow_extension_cad_design.traces as traces_module
 from deerflow_extension_cad_design.export import SCHEMA, grew, redact, strip_memory
 from deerflow_extension_cad_design.middleware import Contributor, DesignMode
-from deerflow_extension_cad_design.notes import DESIGN_BRIEF, DETAIL_NOTE
+from deerflow_extension_cad_design.notes import COMPACT_READING, DESIGN_BRIEF, DETAIL_NOTE, FAMILY_NOTES, LOOP_CARD
 from deerflow_extension_cad_design.store import Store
 from deerflow_extension_cad_design.trace_middleware import DesignTrace
 from deerflow_extension_cad_design.traces import Traces
@@ -499,6 +499,67 @@ async def test_the_export_can_keep_what_it_removes_by_default(designs, runs, log
     assert second["messages"][2]["content"] == [{"type": "text", "text": "Make it taller, like this:"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]
 
 
+async def a_call_of(designs, design, model_id, *, run="run-1", local=True, container=True, **traits):
+    """One call of a logged run as the host sends it: the brief's middleware, then the recorder, both in its wrapper."""
+    injection = pytest.importorskip("deerflow.extensions.injection")
+    model = ModelTraits(name=model_id, model_id=model_id, family=model_family_key(model_id), local=local, tools=True, **traits)
+    context = AgentBuildContext(scope=AgentScope.LEAD, policy=HostPolicySnapshot(sandbox_container=container), model=model)
+    diagnostics = []
+    mode, recorder = [injection.isolate(placed, "cad-design", diagnostics.append) for placed in Contributor(designs.store, designs.traces).contribute_middlewares(None, context)]
+    provider = answer(AIMessage(content="v1 is ready.", id="ai-1"))
+    await mode.awrap_model_call(model_request([PROMPT], run_context(design, run=run), system="BASE"), lambda request: recorder.awrap_model_call(request, provider))
+    assert not diagnostics
+    return provider.seen[0].system_message.content
+
+
+async def test_the_record_says_what_the_model_was_told_and_keeps_only_what_the_student_gets_too(designs, runs, logged, monkeypatch):
+    """Teacher and student are of two families: the family's note goes with the detailed-log note, and the card stays."""
+    design = await logged()
+    sent = await a_call_of(designs, design, "gpt-oss:120b", small_window=False)
+    note = FAMILY_NOTES["gpt-oss"]
+    assert note in sent and DETAIL_NOTE in sent
+    # The export takes out what this run was sent, also once the note reads otherwise.
+    monkeypatch.setitem(FAMILY_NOTES, "gpt-oss", "Another wording.")
+    context = action_context("alice", runs)
+    payload = {"design_id": design["id"], "run_id": "run-1"}
+    record = (await designs.export_run(payload, context))["record"]
+    assert record["segments"][0]["system"] == "\n\n".join(["BASE", DESIGN_BRIEF, COMPACT_READING["openscad"], LOOP_CARD])
+    told = {"variant": "compact", "variant_reason": "local model", "family": "gpt-oss", "family_key": "gpt-oss-120b", "small_window": False}
+    assert {key: record["run"][key] for key in told} == told and record["run"]["family_note"] is True
+    assert (await designs.export_run({**payload, "strip_detail_note": False}, context))["record"]["segments"][0]["system"] == sent
+    # A hosted model's run of the same design: another variant, and the Library offers both.
+    await a_call_of(designs, design, "claude-opus-5-6", run="run-2", local=False)
+    listed = (await designs.trace_runs({"design_id": design["id"]}, context))["runs"]
+    assert [(run["variant"], run["family"], run["family_key"], run["small_window"]) for run in listed] == [("compact", "gpt-oss", "gpt-oss-120b", False), ("standard", "claude-opus", "claude-opus-5-6", None)]
+    (entry,) = (await designs.library({}, context))["designs"]
+    assert (entry["variants"], entry["families"]) == (["compact", "standard"], ["gpt-oss", "claude-opus"])
+
+
+async def test_a_run_told_to_stop_is_recorded_as_told_nothing_else(designs, runs, logged):
+    """The Library filters by the variant: a run that never saw the card must not count as a compact one."""
+    design = await logged()
+    await a_call_of(designs, design, "gpt-oss:120b", container=False)
+    record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, action_context("alice", runs)))["record"]
+    assert [record["run"][key] for key in ("variant", "variant_reason", "family", "family_note")] == ["standard", "no CAD container", "gpt-oss", False]
+
+
+async def test_a_log_from_before_the_variants_opens_and_goes_on(designs, runs, logged):
+    design = await logged()
+    wrapper, _ = recorder(designs)
+    await wrapper.awrap_model_call(model_request([PROMPT], run_context(design)), answer(FIRST))
+    with sqlite3.connect(designs.traces.path) as db:
+        db.execute("DROP TABLE trace_choices")
+    designs.traces = Traces(designs.traces.path)
+    context = action_context("alice", runs)
+    record = (await designs.export_run({"design_id": design["id"], "run_id": "run-1"}, context))["record"]
+    assert [record["run"][key] for key in ("variant", "variant_reason", "family", "family_key", "small_window", "family_note")] == [None] * 5 + [False]
+    assert record["segments"][0]["system"] == "BASE\n\n" + DESIGN_BRIEF
+    await a_call_of(designs, design, "qwen3.5:4b", run="run-2")
+    assert [run["variant"] for run in (await designs.trace_runs({"design_id": design["id"]}, context))["runs"]] == [None, "compact"]
+    (entry,) = (await designs.library({}, context))["designs"]
+    assert (entry["runs"], entry["variants"], entry["families"]) == (2, ["compact"], ["qwen"])
+
+
 def view_context(*names):
     """The host's view-image message (ViewImageMiddleware): built for each request, with a fresh id."""
     blocks = [{"type": "text", "text": "Here are the images you've viewed:"}]
@@ -854,7 +915,7 @@ async def test_trace_runs_clear_and_the_library_counts(designs, runs, logged):
     design = await logged()
     wrapper, _ = recorder(designs)
     await record_a_run(designs, design, wrapper)
-    await wrapper.awrap_model_call(model_request([PROMPT], run_context(design, run="run-2")), answer(FIRST))
+    await a_call_of(designs, design, "gpt-oss:120b", run="run-2")
     context = action_context("alice", runs)
     listed = (await designs.trace_runs({"design_id": design["id"]}, context))["runs"]
     assert [r["run_id"] for r in listed] == ["run-1", "run-2"] and listed[0]["calls"] == 4
@@ -869,19 +930,21 @@ async def test_trace_runs_clear_and_the_library_counts(designs, runs, logged):
     (entry,) = (await designs.library({}, context))["designs"]
     assert (entry["detailed"], entry["runs"], entry["bytes"]) == (True, 0, 0), "clearing keeps the switch"
     with sqlite3.connect(designs.traces.path) as db:
-        assert db.execute("SELECT count(*) FROM trace_blobs").fetchone()[0] == 0
+        for table in ("trace_blobs", "trace_choices"):
+            assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0, table
 
 
 async def test_purge_leaves_no_log_rows(designs, runs, logged):
     design, kept = await logged(), await logged()
     wrapper, _ = recorder(designs)
     await record_a_run(designs, design, wrapper)
-    await wrapper.awrap_model_call(model_request([PROMPT], run_context(kept, run="run-2")), answer(FIRST))
+    for each in (design, kept):
+        await a_call_of(designs, each, "gpt-oss:120b", run="run-2")
     context = action_context("alice", runs)
     await designs.delete_design({"design_id": design["id"]}, context)
     await designs.purge_design({"design_id": design["id"]}, context)
     with sqlite3.connect(designs.traces.path) as db:
-        for table in ("trace_designs", "trace_runs", "trace_calls", "trace_blobs"):
+        for table in ("trace_designs", "trace_runs", "trace_choices", "trace_calls", "trace_blobs"):
             assert {row[0] for row in db.execute(f"SELECT DISTINCT design_id FROM {table}")} == {kept["id"]}, table
 
 

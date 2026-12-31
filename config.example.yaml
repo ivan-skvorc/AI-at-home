@@ -6366,3 +6366,11 @@ plugins:
     config:
       enabled: true
       storage_path: cad-design/designs.sqlite  # relative = under DEER_FLOW_HOME (local and Docker alike)
+      # What a design run is told besides the design brief follows the model that
+      # runs it (docs/guide/cad-design.md, "What follows the model"). Uncomment to
+      # change it; these are the defaults:
+      # variants:
+      #   routing: auto   # off = every model gets the brief alone
+      #   pins: {}        # a model's `name:`, a version or a family -> standard | compact,
+      #                   # as in {"gpt-oss:120b": standard, qwen3.8: standard, claude-opus: compact}
+      #   notes: true     # false = no short note for the model's family

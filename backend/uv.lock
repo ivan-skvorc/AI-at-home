@@ -1127,7 +1127,7 @@ extensions = [
 
 [[package]]
 name = "deerflow-extension-api"
-version = "0.2.21"
+version = "0.2.22"
 source = { editable = "packages/extension-api" }
 
 [[package]]

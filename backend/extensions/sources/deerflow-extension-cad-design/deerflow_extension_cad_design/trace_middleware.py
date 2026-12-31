@@ -25,7 +25,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from deerflow_extension_api import plugin_run_options
@@ -210,10 +210,12 @@ def _context(runtime: Any) -> Mapping[str, Any]:
 
 
 class DesignTrace(AgentMiddleware):
-    def __init__(self, store: Store, traces: Traces):
+    def __init__(self, store: Store, traces: Traces, *, chosen: Callable[[str, str], dict[str, Any]] | None = None):
         super().__init__()
         self.store = store
         self.traces = traces
+        #: What the brief's middleware chose for a run (DesignMode.chosen), by design and run.
+        self.chosen = chosen
 
     @staticmethod
     def target(runtime: Any) -> tuple[str, str, str, Mapping[str, Any]] | None:
@@ -258,6 +260,7 @@ class DesignTrace(AgentMiddleware):
             images=images,
             request_sha=request_sha,
             detail_note=DETAIL_NOTE in system,
+            choice=self.chosen(design_id, run_id) if self.chosen is not None else {},
             started_ms=int(time.time() * 1000),
         )
 

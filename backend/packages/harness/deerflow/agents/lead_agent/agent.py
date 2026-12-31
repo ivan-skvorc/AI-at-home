@@ -937,7 +937,7 @@ def build_middlewares(
     if resolved_extensions.has_middleware_contributors:
         from deerflow_extension_api import AgentBuildContext
 
-        from deerflow.extensions.policy import project_host_policy
+        from deerflow.extensions.policy import project_host_policy, project_model_traits
 
         extension_context = AgentBuildContext(
             scope=AgentScope.LEAD,
@@ -948,6 +948,9 @@ def build_middlewares(
                 token_budget_config=token_budget_config,
                 max_subagents_per_run=effective_max_subagents_per_run,
             ),
+            # Of the model named above, which is the one left after the
+            # authorization fallback, never the one that was asked for.
+            model=project_model_traits(model_config, resolved_app_config, summarization=summarization_middleware),
         )
 
     stack = compose_with_extensions(middlewares, AgentScope.LEAD, extension_context, resolved_extensions)

@@ -74,10 +74,11 @@ def test_zero_extensions_skip_policy_projection(monkeypatch):
     )
     from deerflow.extensions import policy as policy_module
 
-    def _unexpected_projection(app_config):
+    def _unexpected_projection(*args, **kwargs):
         raise AssertionError("zero-extension path constructed an extension payload")
 
     monkeypatch.setattr(policy_module, "project_host_policy", _unexpected_projection)
+    monkeypatch.setattr(policy_module, "project_model_traits", _unexpected_projection)
     empty = ExtensionRegistry().build()
 
     _lead_stack(empty)
@@ -438,3 +439,84 @@ def test_lead_build_context_projects_the_enforced_delegation_cap(requested, proj
 
     assert capture.ctx is not None
     assert capture.ctx.policy.max_subagents_per_run == projected
+
+
+# --- AgentBuildContext.model --------------------------------------------------
+#
+# Extensions read ctx.model to fit their text to the model. The field defaults
+# to all-unknown traits, so a builder that leaves it out, or fills it from the
+# wrong model, is silent as well.
+
+
+def _models_config(*names_and_windows: tuple[str, int]) -> AppConfig:
+    from deerflow.config.model_config import ModelConfig
+    from deerflow.config.summarization_config import SummarizationConfig
+
+    models = [ModelConfig(name=name, use="langchain_ollama:ChatOllama", model=name, num_ctx=window, context_window=window, num_predict=8_192, supports_tools=name != "toolless", supports_vision=False) for name, window in names_and_windows]
+    return AppConfig(
+        models=models,
+        sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"),
+        summarization=SummarizationConfig(enabled=True, trigger={"type": "tokens", "value": 150_000}),
+    )
+
+
+def test_the_lead_context_carries_the_model_left_after_the_authorization_fallback(monkeypatch):
+    """The asked-for model is denied, so its traits would describe a model that never runs."""
+    from deerflow.agents.lead_agent import agent as lead_agent_module
+    from deerflow.authz.rbac import RbacAuthorizationProvider
+    from deerflow.config.authorization_config import AuthorizationConfig
+    from deerflow.extensions import bind_agent_build_extensions
+
+    config = _models_config(("denied:120b", 131_072), ("allowed:8b", 32_768))
+    config.authorization = AuthorizationConfig(enabled=True, fail_closed=True, default_role="user")
+    provider = RbacAuthorizationProvider(roles={"user": {"models": {"allow": ["allowed:8b"]}, "tools": {"allow": "*"}, "skills": {"allow": "*"}}})
+    for module in ("deerflow.agents.lead_agent.agent", "deerflow.authz.tool_filter", "deerflow.authz.skill_filter"):
+        monkeypatch.setattr(f"{module}.resolve_authorization_provider", lambda config: provider)
+    monkeypatch.setattr("deerflow.tools.get_available_tools", lambda **kwargs: [])
+    monkeypatch.setattr(lead_agent_module, "apply_prompt_template", lambda **kwargs: "system prompt")
+    monkeypatch.setattr(lead_agent_module, "create_agent", lambda **kwargs: kwargs)
+
+    capture = _CtxCapture()
+    with bind_agent_build_extensions(_extensions_with_contributor(capture)):
+        lead_agent_module._make_lead_agent({"context": {"model_name": "denied:120b", "user_id": "user-1", "user_role": "user"}}, app_config=config)
+
+    assert capture.ctx is not None, "the contributor was never consulted"
+    assert (capture.ctx.model_name, capture.ctx.model.name, capture.ctx.model.family) == ("allowed:8b", "allowed:8b", "allowed-8b")
+    assert (capture.ctx.model.context_window, capture.ctx.model.small_window, capture.ctx.model.compaction_tokens) == (32_768, True, 10_118)
+
+
+def test_the_subagent_context_carries_the_subagents_own_model():
+    from deerflow.agents.middlewares.tool_error_handling_middleware import build_subagent_runtime_middlewares
+
+    config = _models_config(("lead:120b", 131_072), ("toolless", 32_768))
+    lead, subagent = _CtxCapture(), _CtxCapture()
+    build_middlewares(config={"configurable": {}}, model_name="lead:120b", app_config=config, extensions=_extensions_with_contributor(lead))
+    build_subagent_runtime_middlewares(app_config=config, model_name="toolless", extensions=_extensions_with_contributor(subagent))
+
+    assert (lead.ctx.model.name, lead.ctx.model.tools, lead.ctx.model.compaction_tokens) == ("lead:120b", True, 61_440)
+    assert (subagent.ctx.model.name, subagent.ctx.model.tools, subagent.ctx.model.compaction_tokens) == ("toolless", False, 10_118)
+
+
+def test_both_contexts_report_the_trigger_of_the_middleware_they_built():
+    """A fraction trigger is counted on the built model, which the config entry alone cannot do."""
+    from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware
+    from deerflow.agents.middlewares.tool_error_handling_middleware import build_subagent_runtime_middlewares
+    from deerflow.config.summarization_config import SummarizationConfig
+
+    config = _models_config(("local", 100_000))
+    config.summarization = SummarizationConfig(enabled=True, trigger={"type": "fraction", "value": 0.3}, max_trigger_tokens=None)
+    for build in (
+        lambda extensions: build_middlewares(config={"configurable": {}}, model_name="local", app_config=config, extensions=extensions),
+        lambda extensions: build_subagent_runtime_middlewares(app_config=config, model_name="local", extensions=extensions),
+    ):
+        capture = _CtxCapture()
+        (built,) = [middleware for middleware in build(_extensions_with_contributor(capture)) if isinstance(middleware, DeerFlowSummarizationMiddleware)]
+        assert capture.ctx.model.compaction_tokens == built.token_trigger == 30_000
+
+
+def test_a_build_without_a_configured_model_leaves_the_traits_unknown():
+    from deerflow_extension_api import ModelTraits
+
+    capture = _CtxCapture()
+    _lead_stack(extensions=_extensions_with_contributor(capture))
+    assert capture.ctx.model == ModelTraits()

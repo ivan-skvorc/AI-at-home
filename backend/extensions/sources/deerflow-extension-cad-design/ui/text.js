@@ -71,8 +71,16 @@ const EN = {
   selectAll: "Select all",
   selection: (count, size) =>
     count ? `${count} selected · ≈ ${size} of logs` : "None selected",
-  logStats: (runs, size, models) =>
-    `${runs === 1 ? "1 run" : `${runs} runs`} · ${size}${models ? ` · ${models}` : ""}`,
+  logStats: (runs, size, models, variants, families) =>
+    [
+      runs === 1 ? "1 run" : `${runs} runs`,
+      size,
+      models,
+      variants && `variant: ${variants}`,
+      families && `family: ${families}`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
   noLog: "No detailed log",
   logOnNoRuns: "Detailed log on · no run recorded yet",
   logFull:
@@ -93,6 +101,9 @@ const EN = {
   onlyFinished: "Only finished runs",
   answeredBy: "Answered by",
   anyModel: "Any model",
+  toldAs: "Variant or family",
+  anyTold: "Any",
+  told: { variants: "Variant", families: "Family" },
   exportLogs: "Export",
   cancel: "Cancel",
   listingRuns: "Listing the logged runs…",
@@ -367,8 +378,16 @@ const ZH = {
   selectAll: "全选",
   selection: (count, size) =>
     count ? `已选 ${count} 个 · 日志约 ${size}` : "未选择",
-  logStats: (runs, size, models) =>
-    `${runs} 次运行 · ${size}${models ? ` · ${models}` : ""}`,
+  logStats: (runs, size, models, variants, families) =>
+    [
+      `${runs} 次运行`,
+      size,
+      models,
+      variants && `变体：${variants}`,
+      families && `系列：${families}`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
   noLog: "没有详细日志",
   logOnNoRuns: "详细日志已开启 · 尚无运行记录",
   logFull:
@@ -388,6 +407,9 @@ const ZH = {
   onlyFinished: "仅已完成的运行",
   answeredBy: "回答模型",
   anyModel: "任意模型",
+  toldAs: "变体或系列",
+  anyTold: "任意",
+  told: { variants: "变体", families: "系列" },
   exportLogs: "导出",
   cancel: "取消",
   listingRuns: "正在列出记录的运行…",

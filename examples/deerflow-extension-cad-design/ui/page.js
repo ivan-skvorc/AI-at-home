@@ -64,6 +64,8 @@ import {
   selectionState,
   toOpenAI,
   toShareGPT,
+  toldAs,
+  toldNames,
 } from "./library.js";
 import {
   MAX_RUN_FILES,
@@ -231,7 +233,15 @@ export function mountPage(root, context) {
     // The open design's log is full: its calls are counted but no longer stored.
     logFull: false,
     // The Library's designs, and the trashed designs whose logs still take space.
-    library: { designs: [], trash: [], selected: new Set(), job: null },
+    // `designs` are the listed ones, those of `all` the variant or family filter lets through.
+    library: {
+      all: [],
+      designs: [],
+      trash: [],
+      selected: new Set(),
+      loading: false,
+      job: null,
+    },
     tab: "preview",
     phone: "preview",
     narrow: false,
@@ -409,6 +419,18 @@ export function mountPage(root, context) {
   modelSelect.setAttribute("aria-label", text.answeredBy);
   modelSelect.append(new Option(text.anyModel, ""));
   modelLabel.append(element("span", "muted", text.answeredBy), modelSelect);
+  // Filters the listed designs, and with them the exported runs, by the variant the
+  // runs were told or by their model's family (variants.py).
+  const toldLabel = element("label", "field");
+  const toldSelect = element("select");
+  toldSelect.setAttribute("aria-label", text.toldAs);
+  toldSelect.append(new Option(text.anyTold, ""));
+  toldSelect.addEventListener("change", () => {
+    // While the list loads, its answer draws with this choice; drawing now would drop the answer.
+    if (!S.library.loading)
+      renderLibrary(startThumbs(), S.library.all, S.library.trash);
+  });
+  toldLabel.append(element("span", "muted", text.toldAs), toldSelect);
   const exportButton = button(text.exportLogs, () => exportLogs(), "primary");
   const cancelExport = button(text.cancel, () => {
     if (S.library.job) S.library.job.cancelled = true;
@@ -431,6 +453,7 @@ export function mountPage(root, context) {
   const optionsRow = element("div", "row");
   optionsRow.append(
     modelLabel,
+    toldLabel,
     reasoningOption.node,
     redactOption.node,
     versionsOption.node,
@@ -943,6 +966,7 @@ export function mountPage(root, context) {
     // answer never draws over a newer one, whichever view asked.
     const work = startThumbs();
     const shown = S.view;
+    S.library.loading = shown === "library";
     setNotice(listNotice, null);
     libraryBar.hidden = shown !== "library";
     list.replaceChildren(element("li", "empty", text.loading));
@@ -1047,8 +1071,27 @@ export function mountPage(root, context) {
    * whose logs still count toward the owner's space, each with Clear log.
    */
   function renderLibrary(work, designs, trash = []) {
-    S.library.designs = (Array.isArray(designs) ? designs : []).filter(
+    S.library.loading = false;
+    S.library.all = (Array.isArray(designs) ? designs : []).filter(
       (design) => isRecord(design) && ID.test(design.id ?? ""),
+    );
+    // The filters offer what the logged runs hold; a choice still offered stays.
+    const told = toldSelect.value;
+    const offered = toldNames(S.library.all);
+    toldSelect.replaceChildren(
+      new Option(text.anyTold, ""),
+      ...Object.entries(offered)
+        .filter(([, names]) => names.length)
+        .map(([kind, names]) => {
+          const group = element("optgroup");
+          group.label = text.told[kind];
+          group.append(...names.map((name) => new Option(name, name)));
+          return group;
+        }),
+    );
+    toldSelect.value = Object.values(offered).flat().includes(told) ? told : "";
+    S.library.designs = S.library.all.filter((design) =>
+      toldAs(design, toldSelect.value),
     );
     S.library.trash = (Array.isArray(trash) ? trash : []).filter(
       (design) => isRecord(design) && ID.test(design.id ?? ""),
@@ -1059,9 +1102,8 @@ export function mountPage(root, context) {
     S.library.selected = new Set(
       [...S.library.selected].filter((id) => kept.has(id)),
     );
-    // The model filter offers the models that answered; a choice still offered stays.
     const chosen = modelSelect.value;
-    const names = answeringModels(S.library.designs);
+    const names = answeringModels(S.library.all);
     modelSelect.replaceChildren(
       new Option(text.anyModel, ""),
       ...names.map((name) => new Option(name, name)),
@@ -1097,9 +1139,10 @@ export function mountPage(root, context) {
       pick.append(...[thumb, row].filter(Boolean));
       const time = formatTime(design.last_at ?? design.updated_at);
       const meta = element("span", "meta", time);
-      const models = Array.isArray(design.provider_models)
-        ? design.provider_models.filter((m) => typeof m === "string")
-        : [];
+      const names = (value) =>
+        (Array.isArray(value) ? value : [])
+          .filter((name) => typeof name === "string")
+          .join(", ");
       const stats = element(
         "span",
         ok ? "meta stats" : "meta stats muted",
@@ -1107,7 +1150,9 @@ export function mountPage(root, context) {
           ? text.logStats(
               design.runs,
               bytes(design.bytes) || "0 B",
-              models.join(", "),
+              names(design.provider_models),
+              names(design.variants),
+              names(design.families),
             )
           : design.detailed === true
             ? text.logOnNoRuns
@@ -1140,7 +1185,7 @@ export function mountPage(root, context) {
         element(
           "span",
           "meta stats",
-          text.logStats(design.runs, bytes(design.bytes) || "0 B", ""),
+          text.logStats(design.runs, bytes(design.bytes) || "0 B"),
         ),
         actions,
       );
@@ -1193,6 +1238,7 @@ export function mountPage(root, context) {
     for (const input of [
       formatSelect,
       modelSelect,
+      toldSelect,
       reasoningOption.input,
       redactOption.input,
       versionsOption.input,
@@ -1244,6 +1290,7 @@ export function mountPage(root, context) {
     const redact = redactOption.input.checked;
     const filters = {
       model: modelSelect.value,
+      told: toldSelect.value,
       finished: finishedOption.input.checked,
       versions: versionsOption.input.checked,
     };
@@ -1258,11 +1305,12 @@ export function mountPage(root, context) {
         EXPORT_CONCURRENCY,
         async (design) => {
           const answer = await call("trace_runs", { design_id: design.id });
-          // A run another model answered is not fetched at all.
+          // A run another model answered, or told otherwise, is not fetched at all.
           return (Array.isArray(answer?.runs) ? answer.runs : []).filter(
             (run) =>
               isRecord(run) &&
               ID.test(run.run_id ?? "") &&
+              toldAs(run, filters.told) &&
               (!filters.model ||
                 answeredOnlyBy(run.provider_models, filters.model)),
           );

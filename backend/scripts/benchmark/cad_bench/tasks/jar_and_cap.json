@@ -1,0 +1,39 @@
+{
+  "id": "jar_and_cap",
+  "title": "Round jar with a plug-in cap",
+  "kind": "multi",
+  "prompt": "Make a round jar and the cap that plugs into it: two separate printable bodies named jar and cap. The jar is a cylinder of 50 mm outside diameter and 40 mm height, open at the top, with a wall of 2.5 mm and a floor of 2.5 mm, so its opening is 45 mm wide. The cap is a disc of 50 mm diameter and 3 mm thickness with a ring under it that plugs into the jar: the ring is 6 mm tall, 44.5 mm outside and 40.5 mm inside diameter, which leaves a gap of 0.25 mm all round in the opening. Draw the cap where it sits when the jar is closed, with its disc 0.2 mm above the rim of the jar, and show that it lifts straight out. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes with at least 48 segments.",
+  "expect": {
+    "bodies": {
+      "jar": {
+        "size_mm": [
+          50,
+          50,
+          40
+        ],
+        "volume_mm3": 18899,
+        "through_holes": 0
+      },
+      "cap": {
+        "size_mm": [
+          50,
+          50,
+          9
+        ],
+        "volume_mm3": 7493,
+        "through_holes": 0
+      }
+    },
+    "max_print_problems": 0,
+    "gaps": [
+      {
+        "pair": [
+          "jar",
+          "cap"
+        ],
+        "min_mm": 0.15,
+        "max_mm": 0.3
+      }
+    ]
+  }
+}

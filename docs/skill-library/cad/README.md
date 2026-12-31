@@ -2,7 +2,7 @@
 
 Published CAD skills and prompt texts, collected on 2026-12-01, with additions on
 2026-12-06, as inputs for
-[roadmap item 69](../../../roadmap.md#69-skills-chosen-by-model), *Skills chosen by
+[roadmap item 69](../../../roadmap.md#69-cad-instructions-by-model-measure-them), *Skills chosen by
 model*. The design that will use them is [docs/model-aware-skills.md](../../model-aware-skills.md).
 
 **Nothing in this folder is used by the agent yet.** DeerFlow does not load, list, project

@@ -90,6 +90,8 @@ class Call:
     request_sha: str
     detail_note: bool
     started_ms: int
+    #: What was chosen for the run by its model (DesignMode.chosen); kept from its first call.
+    choice: dict[str, Any] = field(default_factory=dict)
     #: The images the messages refer to (trace_middleware.stored_message), each its own body.
     images: list[Body] = field(default_factory=list)
     latency_ms: int = 0
@@ -121,6 +123,8 @@ _RUN_FIELDS = (
     "truncated",
     "detail_note",
 )
+#: What each run was told by its model (variants.py). A run logged before that reads as None.
+_CHOICE_FIELDS = ("variant", "variant_reason", "family", "family_key", "small_window", "family_note")
 
 
 class Traces:
@@ -162,6 +166,8 @@ class Traces:
                 "input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, reasoning_chars INTEGER NOT NULL DEFAULT 0, model_ms INTEGER NOT NULL DEFAULT 0, "
                 "bytes INTEGER NOT NULL DEFAULT 0, truncated INTEGER NOT NULL DEFAULT 0, detail_note INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (design_id, run_id))"
             )
+            # Added after the first release, beside trace_runs: a file of an earlier one opens as it is.
+            db.execute("CREATE TABLE IF NOT EXISTS trace_choices (design_id TEXT NOT NULL, run_id TEXT NOT NULL, choice TEXT NOT NULL, PRIMARY KEY (design_id, run_id))")
             db.execute("CREATE TABLE IF NOT EXISTS trace_blobs (design_id TEXT NOT NULL, sha256 TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (design_id, sha256))")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS trace_calls (design_id TEXT NOT NULL, run_id TEXT NOT NULL, seq INTEGER NOT NULL, attempt INTEGER NOT NULL, ok INTEGER NOT NULL, complete INTEGER NOT NULL, "
@@ -265,6 +271,8 @@ class Traces:
                 "INSERT OR IGNORE INTO trace_runs (design_id, run_id, thread_id, started_at, ended_at, requested, provider_models) VALUES (?,?,?,?,?,?,?)",
                 (call.design_id, call.run_id, call.thread_id, begun, ended, json.dumps(call.requested, sort_keys=True), "[]"),
             )
+            if call.choice:
+                db.execute("INSERT OR IGNORE INTO trace_choices (design_id, run_id, choice) VALUES (?,?,?)", (call.design_id, call.run_id, json.dumps(call.choice, sort_keys=True)))
             run = db.execute("SELECT provider_models FROM trace_runs WHERE design_id=? AND run_id=?", (call.design_id, call.run_id)).fetchone()
             providers = json.loads(run["provider_models"])
             if call.provider_model and call.provider_model not in providers:
@@ -361,11 +369,15 @@ class Traces:
         run["provider_models"] = _json(run["provider_models"], [])
         run["truncated"] = bool(run["truncated"])
         run["detail_note"] = bool(run["detail_note"])
-        return run
+        choice = _json(row["choice"], {})
+        return {**run, **{key: choice.get(key) for key in _CHOICE_FIELDS}}
+
+    #: Every read of runs carries what was chosen for them.
+    SELECT_RUNS = "SELECT r.*, c.choice FROM trace_runs r LEFT JOIN trace_choices c ON c.design_id=r.design_id AND c.run_id=r.run_id"
 
     def stats(self, design_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         """Each design's switch, log size and whether its log is full, for the Library. Never creates the file."""
-        empty = {design_id: {"detailed": False, "runs": 0, "calls": 0, "bytes": 0, "first_at": None, "last_at": None, "provider_models": [], "full": False} for design_id in design_ids}
+        empty = {design_id: {"detailed": False, "runs": 0, "calls": 0, "bytes": 0, "first_at": None, "last_at": None, "provider_models": [], "variants": [], "families": [], "full": False} for design_id in design_ids}
         if not design_ids or not self.exists():
             return empty
         with closing(self.connect()) as db:
@@ -373,13 +385,15 @@ class Traces:
                 marks = ",".join("?" * len(chunk))
                 for row in db.execute(f"SELECT design_id, detailed, bytes FROM trace_designs WHERE design_id IN ({marks})", chunk):
                     empty[row["design_id"]].update(detailed=bool(row["detailed"]), bytes=row["bytes"])
-                for row in db.execute(f"SELECT design_id, started_at, ended_at, calls, provider_models FROM trace_runs WHERE design_id IN ({marks}) ORDER BY started_at", chunk):
+                for row in db.execute(f"{self.SELECT_RUNS} WHERE r.design_id IN ({marks}) ORDER BY r.started_at", chunk):
+                    run = self._run(row)
                     entry = empty[row["design_id"]]
                     entry["runs"] += 1
-                    entry["calls"] += row["calls"]
-                    entry["first_at"] = entry["first_at"] or row["started_at"]
-                    entry["last_at"] = max(entry["last_at"] or "", row["ended_at"])
-                    entry["provider_models"].extend(name for name in _json(row["provider_models"], []) if name not in entry["provider_models"])
+                    entry["calls"] += run["calls"]
+                    entry["first_at"] = entry["first_at"] or run["started_at"]
+                    entry["last_at"] = max(entry["last_at"] or "", run["ended_at"])
+                    for key, values in (("provider_models", run["provider_models"]), ("variants", [run["variant"]]), ("families", [run["family"]])):
+                        entry[key].extend(value for value in values if value and value not in entry[key])
             owners: dict[str, bool] = {}
             for design_id, entry in empty.items():
                 entry["full"] = self._full(db, design_id, owners)
@@ -390,13 +404,13 @@ class Traces:
         if not self.exists():
             return []
         with closing(self.connect()) as db:
-            rows = db.execute("SELECT * FROM trace_runs WHERE design_id=? ORDER BY started_at, rowid", (design_id,)).fetchall()
+            rows = db.execute(f"{self.SELECT_RUNS} WHERE r.design_id=? ORDER BY r.started_at, r.rowid", (design_id,)).fetchall()
         return [self._run(row) for row in rows]
 
     def run(self, design_id: str, run_id: str) -> dict[str, Any]:
         if self.exists():
             with closing(self.connect()) as db:
-                row = db.execute("SELECT * FROM trace_runs WHERE design_id=? AND run_id=?", (design_id, run_id)).fetchone()
+                row = db.execute(f"{self.SELECT_RUNS} WHERE r.design_id=? AND r.run_id=?", (design_id, run_id)).fetchone()
             if row is not None:
                 return self._run(row)
         raise NotFound("no detailed log for this run")
@@ -436,7 +450,7 @@ class Traces:
         if not self.exists():
             return
         with closing(self.connect()) as db, db:
-            for table in ("trace_calls", "trace_blobs", "trace_runs"):
+            for table in ("trace_calls", "trace_blobs", "trace_runs", "trace_choices"):
                 db.execute(f"DELETE FROM {table} WHERE design_id=?", (design_id,))
             db.execute("UPDATE trace_designs SET bytes=0, updated_at=? WHERE design_id=?", (stamp(), design_id))
 
@@ -445,7 +459,7 @@ class Traces:
         if not self.exists():
             return
         with closing(self.connect()) as db, db:
-            for table in ("trace_calls", "trace_blobs", "trace_runs", "trace_designs"):
+            for table in ("trace_calls", "trace_blobs", "trace_runs", "trace_choices", "trace_designs"):
                 db.execute(f"DELETE FROM {table} WHERE design_id=?", (design_id,))
 
 

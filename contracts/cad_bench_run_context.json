@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "description": "Cross-language contract fixture for the run context the Designs page sends for a model and a mode with no remembered effort (frontend pluginRunContext). The CAD bench (backend/scripts/benchmark/cad_bench/gateway.py run_context) sends the same, so its runs are the page's runs. models maps a name to the reasoning contract /api/models gives for it.",
+  "models": {
+    "plain": {
+      "thinking": "unsupported",
+      "effort": null,
+      "history": null,
+      "source": "legacy"
+    },
+    "legacy": {
+      "thinking": "optional",
+      "effort": {
+        "values": ["minimal", "low", "medium", "high"],
+        "default": null,
+        "aliases": {}
+      },
+      "history": null,
+      "source": "legacy"
+    },
+    "thinks-only": {
+      "thinking": "optional",
+      "effort": null,
+      "history": null,
+      "source": "legacy"
+    },
+    "always-thinks": {
+      "thinking": "required",
+      "effort": {
+        "values": ["low", "medium", "high", "xhigh", "max"],
+        "default": null,
+        "aliases": { "minimal": "low" }
+      },
+      "history": null,
+      "source": "contract"
+    },
+    "levels": {
+      "thinking": "optional",
+      "effort": {
+        "values": ["low", "high"],
+        "default": "high",
+        "aliases": { "minimal": "low" }
+      },
+      "history": null,
+      "source": "contract"
+    },
+    "no-levels": {
+      "thinking": "optional",
+      "effort": null,
+      "history": null,
+      "source": "contract"
+    }
+  },
+  "cases": [
+    {
+      "model": "plain",
+      "mode": "flash",
+      "context": {
+        "model_name": "plain",
+        "mode": "flash",
+        "thinking_enabled": false,
+        "is_plan_mode": false,
+        "subagent_enabled": false
+      }
+    },
+    {
+      "model": "plain",
+      "mode": "thinking",
+      "context": {
+        "model_name": "plain",
+        "mode": "flash",
+        "thinking_enabled": false,
+        "is_plan_mode": false,
+        "subagent_enabled": false
+      }
+    },
+    {
+      "model": "plain",
+      "mode": "pro",
+      "context": {
+        "model_name": "plain",
+        "mode": "pro",
+        "thinking_enabled": true,
+        "is_plan_mode": true,
+        "subagent_enabled": false,
+        "reasoning_effort": "medium"
+      }
+    },
+    {
+      "model": "legacy",
+      "mode": "flash",
+      "context": {
+        "model_name": "legacy",
+        "mode": "flash",
+        "thinking_enabled": false,
+        "is_plan_mode": false,
+        "subagent_enabled": false
+      }
+    },
+    {
+      "model": "legacy",
+      "mode": "thinking",
+      "context": {
+        "model_name": "legacy",
+        "mode": "thinking",
+        "thinking_enabled": true,
+        "is_plan_mode": false,
+        "subagent_enabled": false,
+        "reasoning_effort": "low"
+      }
+    },
+    {
+      "model": "legacy",
+      "mode": "pro",
+      "context": {
+        "model_name": "legacy",
+        "mode": "pro",
+        "thinking_enabled": true,
+        "is_plan_mode": true,
+        "subagent_enabled": false,
+        "reasoning_effort": "medium"
+      }
+    },
+    {
+      "model": "thinks-only",
+      "mode": "pro",
+      "context": {
+        "model_name": "thinks-only",
+        "mode": "pro",
+        "thinking_enabled": true,
+        "is_plan_mode": true,
+        "subagent_enabled": false,
+        "reasoning_effort": "medium"
+      }
+    },
+    {
+      "model": "always-thinks",
+      "mode": "flash",
+      "context": {
+        "model_name": "always-thinks",
+        "mode": "thinking",
+        "thinking_enabled": true,
+        "is_plan_mode": false,
+        "subagent_enabled": false,
+        "reasoning_effort": "medium"
+      }
+    },
+    {
+      "model": "always-thinks",
+      "mode": "thinking",
+      "context": {
+        "model_name": "always-thinks",
+        "mode": "thinking",
+        "thinking_enabled": true,
+        "is_plan_mode": false,
+        "subagent_enabled": false,
+        "reasoning_effort": "medium"
+      }
+    },
+    {
+      "model": "always-thinks",
+      "mode": "pro",
+      "context": {
+        "model_name": "always-thinks",
+        "mode": "pro",
+        "thinking_enabled": true,
+        "is_plan_mode": true,
+        "subagent_enabled": false,
+        "reasoning_effort": "high"
+      }
+    },
+    {
+      "model": "levels",
+      "mode": "flash",
+      "context": {
+        "model_name": "levels",
+        "mode": "flash",
+        "thinking_enabled": false,
+        "is_plan_mode": false,
+        "subagent_enabled": false,
+        "reasoning_effort": "low"
+      }
+    },
+    {
+      "model": "levels",
+      "mode": "thinking",
+      "context": {
+        "model_name": "levels",
+        "mode": "thinking",
+        "thinking_enabled": true,
+        "is_plan_mode": false,
+        "subagent_enabled": false,
+        "reasoning_effort": "low"
+      }
+    },
+    {
+      "model": "levels",
+      "mode": "pro",
+      "context": {
+        "model_name": "levels",
+        "mode": "pro",
+        "thinking_enabled": true,
+        "is_plan_mode": true,
+        "subagent_enabled": false,
+        "reasoning_effort": "high"
+      }
+    },
+    {
+      "model": "no-levels",
+      "mode": "thinking",
+      "context": {
+        "model_name": "no-levels",
+        "mode": "thinking",
+        "thinking_enabled": true,
+        "is_plan_mode": false,
+        "subagent_enabled": false,
+        "reasoning_effort": "low"
+      }
+    },
+    {
+      "model": "no-levels",
+      "mode": "pro",
+      "context": {
+        "model_name": "no-levels",
+        "mode": "pro",
+        "thinking_enabled": true,
+        "is_plan_mode": true,
+        "subagent_enabled": false,
+        "reasoning_effort": "medium"
+      }
+    }
+  ]
+}

@@ -385,6 +385,71 @@ on the model you picked for another one.
   ask for none, so it changes neither chats nor designs. Double Plus Ultracode has no step limit
   here either and runs until it is done; only a spending cap stops it.
 
+## What follows the model
+
+Every design run gets the same short design brief. What it is told besides
+follows the model that runs it, because one text does not suit a small local
+model and a large hosted one. There is no list of models to keep: the server
+already knows whether a model runs on your Ollama and what it is called.
+
+| The model | Is told, after the brief |
+| --- | --- |
+| A local one (Ollama) | The **compact** variant: which pages of the skill to read before the first write, and a card with the check loop, which stays when a long run is summarized and the skill's own page does not |
+| A hosted one | The **standard** variant: nothing more |
+| Of a known family | A note of at most 320 characters on what that family tends to get wrong in a long tool run, such as ending the turn on a plan |
+| One marked `supports_tools: false` | To ask you for a model that can call tools, and stop. A provider that refuses the tool list outright, as Ollama does, ends the run with its own error instead |
+
+- **Families, not models.** The notes are written per family, so a new version
+  or a re-tuned copy needs no change here. The families are `claude-opus`,
+  `grok`, `gpt-sol`, `gpt-astra`, `kimi`, `deepseek`, `qwen`, `muse-glimmer`,
+  `nemotron`, `gemma` and `gpt-oss`. A family is read from the start of the
+  model's id, whatever version or uploader's name is around it, so
+  `qwen3.8:27b`, `qwen3-coder-next` and `huihui_ai/Qwen4-abliterated` are all
+  `qwen`. A model of another family, or a family without a note (`qwen`,
+  `deepseek`, `muse-glimmer` and `nemotron` today), gets the general text. Why each
+  family has its note, or none, is in
+  [what each family is told](../model-family-notes.md).
+- **What it costs.** On a synced 32K model the compact variant and the longest
+  note add about 295 tokens to each model call of a design run, and the longest
+  note alone about 70 on a hosted model. Ordinary chats pay nothing.
+- **Settled per run.** The choice is made at a run's first model call and holds
+  to its end. In Plus and Double Plus Ultracode every model gets the brief alone,
+  because the Ultracode instructions leave no room.
+- **A fallback model** that answers in the chosen model's place is told what the
+  chosen model is told.
+- **A server without per-thread containers** tells every model only that, as
+  before.
+
+Change it under `variants:` in the extension's record in `config.yaml` (see
+[Configuration](#configuration)) and restart the Gateway:
+
+- **Pin a model, a version or a family** to `standard` or `compact`, for example a local
+  model large enough to need no card, or an Ollama model you reach through an
+  OpenAI-compatible entry, which the server takes for a hosted one. A model is
+  named by its `name:` in `models:`. A version is the start of the model's id up to
+  a whole word: `qwen3.8` covers every Qwen 3.8, re-tuned copies included, and
+  `qwen` every Qwen. The closest pin wins: the model's own name, then the longest
+  start, then the family. A pin that fits no model changes nothing, without an
+  error: a logged run says "pinned as ..." as its variant's reason when one applied.
+- **`notes: false`** leaves the family notes out and keeps the variants.
+- **`routing: off`** switches all of it off: every model gets the brief alone, as
+  before this existed.
+
+To compare two texts on one task, one design can be set to a variant of its own:
+the backend action `set_variant` takes `design_id`, `variant` (`"standard"`,
+`"compact"` or null) and `notes` (true, false or null), null leaving that half
+to the configuration. It wins over a pin, not over `routing: off`, and holds for
+the design's next runs. The page has no control for it.
+
+A logged run records what it was told and why, and the Library shows and filters
+by it (below).
+
+To see whether the text helps one of your models, run
+`make cad-bench MODEL=<config name> DRY_RUN=1`, and then without `DRY_RUN`
+([how it works](../../backend/scripts/benchmark/cad_bench/README.md)). It costs
+model calls and changes no setting. While it runs, set `memory: enabled: false` in
+`config.yaml` if memory is on, or one version's runs can teach the other's.
+
 ## The whole conversation
 
 The conversation comes from the design conversation's message history, the one
@@ -483,8 +548,9 @@ server, so it holds in every browser, and only the design's owner can turn it on
 ## The Library: exporting logs
 
 **Library**, next to Trash on the Designs list, shows each of your designs (not
-the Trash) with its thumbnail, a tick box and its log: the runs, the size and
-the models that answered, and "Log full" when the log has reached its size
+the Trash) with its thumbnail, a tick box and its log: the runs, the size, the
+models that answered, the variants the runs were told and the families of their
+models ([What follows the model](#what-follows-the-model)), and "Log full" when the log has reached its size
 limit. A design without a logged run cannot be ticked and says "No detailed
 log", or "Detailed log on · no run recorded yet". Below them, the trashed
 designs that still hold a log, each with its size and **Clear log**.
@@ -495,7 +561,7 @@ designs that still hold a log, each with its size and **Clear log**.
    - **Markdown (.md)**: one file to read. A section per design (runs, models,
      tokens, versions), then each run: a table of what was asked and what
      answered (requested model, mode and effort, configured model, answering
-     models, status, calls, tokens, model and tool time, versions, tools), the
+     models, the variant with its reason, the family, status, calls, tokens, model and tool time, versions, tools), the
      system prompt, and each turn from the run's prompt on, with reasoning
      folded in `<details>` and all text in code fences. A run whose last model
      call failed or was stopped ends with that call's error and the tool
@@ -506,6 +572,11 @@ designs that still hold a log, each with its size and **Clear log**.
      ShareGPT layout, holding only that run's own turns as turns.
    - **Answered by** (any model): only runs whose every call that model
      answered, so a fallback model's answers stay out.
+   - **Variant or family** (any): lists only the designs with a run that was told
+     that variant, or that was started on a model of that family, whether or not
+     the family has a note, and exports only those runs. A design that leaves the
+     list loses its tick; **Clear logs** still clears every run of a ticked design.
+     A run logged before the variants existed has neither.
    - **Include reasoning** (on), **Redact secrets** (on), **Only runs that
      made a version** (off): a run counts when its own `cadkit` render output
      reports a version with at least one body rendered, and **Only finished
@@ -539,8 +610,14 @@ AWS `AKIA…`, Google `AIza…`, Hugging Face `hf_…`), a `Bearer` token and a 
 private key becomes `[REDACTED]`. That is pattern matching: a password, a
 private address or a name in your messages stays, so read the Markdown export
 before you share a dataset. Every Library export also drops the `<memory>`
-facts from the system prompt and the detailed log's own note (the trained model
-will run without it), and shows an image as `[image]`.
+facts from the system prompt, the detailed log's own note and the note for the
+chosen model's family (the model you train is usually of another family), and
+shows an image as `[image]`. The compact variant's reading line and loop card
+stay, because a local model trained on the log gets them too. A hosted model's
+runs do not hold them: to train a local model on those, pin that family to
+`compact` before you record. The trained model gets the note of the family its
+own name starts with: call it `cad-4b` rather than `qwen3.5-cad` if it should run
+on exactly the text it was trained on.
 
 **The JSONL lines.**
 
@@ -586,7 +663,9 @@ will run without it), and shows an image as `[image]`.
   templates write the reasoning. `metadata` has the same keys on every
   line: the design, the run, the requested model, mode and effort,
   `effective_model` (the configured model), `provider_models` (the names the
-  provider answered with), `status`, `stop_reason` (why one of DeerFlow's caps
+  provider answered with), `variant`, `variant_reason`, `family`, `family_key`
+  (the exact id the family was read from) and `small_window` (what the run was
+  told and why, `null` on an older log), `status`, `stop_reason` (why one of DeerFlow's caps
   ended the run, else `null`), `finished` (what **Only finished runs** keeps),
   the times, the versions and `truncated`.
 - **ShareGPT JSONL**: `{"id", "conversations": [{"from", "value"}], "system",
@@ -901,6 +980,11 @@ plugins:
     config:
       enabled: true
       storage_path: cad-design/designs.sqlite  # relative = under DEER_FLOW_HOME
+      # Optional, these are the defaults (see "What follows the model"):
+      # variants:
+      #   routing: auto   # off = every model gets the brief alone
+      #   pins: {}        # a model's name, a version (qwen3.8) or a family -> standard | compact
+      #   notes: true     # false = no short note for the model's family
 ```
 
 The design store lives under `DEER_FLOW_HOME`, so `make backup` includes it,

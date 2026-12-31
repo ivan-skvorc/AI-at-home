@@ -57,6 +57,7 @@ from dataclasses import dataclass, field
 
 from deerflow.config.ollama_config import effective_vram_gb
 from deerflow.config.subagent_runtime_config import LocalModelCapacityConfig
+from deerflow.models.local import is_ollama_model
 from deerflow.subagents.capacity import SubagentCapacityTimeout
 
 logger = logging.getLogger(__name__)
@@ -69,11 +70,6 @@ GIB = 1024**3
 # amount. Divergence here would make the gate disagree with the num_ctx it is
 # reading.
 VRAM_OVERHEAD_BYTES = int(1.5 * GIB)
-
-# The provider class the sync writes for every local entry. Matched on the class
-# name so a `use:` written with either separator (`module:Class`, `module.Class`)
-# resolves the same way.
-_OLLAMA_CHAT_CLASS = "ChatOllama"
 
 
 class LocalModelResidencyTimeout(SubagentCapacityTimeout):
@@ -123,13 +119,6 @@ def _positive_int(value: object) -> int | None:
     except (TypeError, ValueError):
         return None
     return number if number > 0 else None
-
-
-def _is_ollama_model(model: object) -> bool:
-    use = getattr(model, "use", None)
-    if not isinstance(use, str):
-        return False
-    return use.rsplit(":", 1)[-1].rsplit(".", 1)[-1] == _OLLAMA_CHAT_CLASS
 
 
 def model_footprint_bytes(model: object, *, num_parallel: int) -> tuple[int, bool] | None:
@@ -190,7 +179,7 @@ def build_local_residency_plan(app_config: object) -> LocalResidencyPlan | None:
     weights_only: dict[str, bool] = {}
     aliases: list[tuple[str, str]] = []
     for model in models:
-        if not _is_ollama_model(model):
+        if not is_ollama_model(model):
             continue
         config_name = getattr(model, "name", None)
         daemon_model = getattr(model, "model", None) or config_name

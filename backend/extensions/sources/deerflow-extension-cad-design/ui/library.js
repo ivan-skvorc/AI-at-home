@@ -198,6 +198,13 @@ export function runSummary(rec) {
     provider_models: list(run.provider_models).filter(
       (name) => typeof name === "string",
     ),
+    // What the run was told by its model (variants.py); null on a run logged before that.
+    variant: str(run.variant) || null,
+    variant_reason: str(run.variant_reason) || null,
+    family: str(run.family) || null,
+    family_key: str(run.family_key) || null,
+    small_window:
+      typeof run.small_window === "boolean" ? run.small_window : null,
     calls: number(run.calls),
     attempts: number(run.attempts),
     tool_calls: number(run.tool_calls),
@@ -230,6 +237,11 @@ function metadataOf(rec, index, count, trainableFrom) {
     requested: summary.requested,
     effective_model: summary.effective_model,
     provider_models: summary.provider_models,
+    variant: summary.variant,
+    variant_reason: summary.variant_reason,
+    family: summary.family,
+    family_key: summary.family_key,
+    small_window: summary.small_window,
     status: summary.status,
     stop_reason: summary.stop_reason,
     finished: finished(summary),
@@ -567,6 +579,10 @@ export function markdownHead({ designs, runs, exportedAt }) {
   return `# CAD design logs\n\nExported ${exportedAt} · ${count(designs, "design", "designs")} · ${count(runs, "run", "runs")} · detailed logs (${SCHEMA}).\n\n`;
 }
 
+/** The runs' different values of one field, in order. */
+const distinct = (summaries, key) =>
+  [...new Set(summaries.map((s) => s[key]).filter(Boolean))].join(", ");
+
 /** A design's section head: what its exported runs add up to. */
 export function markdownDesign(design, summaries) {
   const models = [...new Set(summaries.flatMap((s) => s.provider_models))];
@@ -582,6 +598,8 @@ export function markdownDesign(design, summaries) {
     ["Design", design?.id ?? ""],
     ["Runs", summaries.length],
     ["Answered by", models.join(", ") || "unknown"],
+    ["Variant", distinct(summaries, "variant") || "not recorded"],
+    ["Family", distinct(summaries, "family") || "none"],
     ["Tokens", `${tokens.input} in · ${tokens.output} out`],
     [
       "Versions",
@@ -663,6 +681,16 @@ export function markdownRun(rec, { reasoning = true, index = 1 } = {}) {
       ["Asked for", asked],
       ["Configured model", s.effective_model ?? "unknown"],
       ["Answered by", s.provider_models.join(", ") || "unknown"],
+      [
+        "Variant",
+        s.variant
+          ? `${s.variant}${s.variant_reason ? ` (${s.variant_reason})` : ""}`
+          : "not recorded",
+      ],
+      [
+        "Family",
+        `${s.family ?? "none"}${s.family_key ? ` (${s.family_key})` : ""}`,
+      ],
       [
         "Status",
         `${s.status ?? "unknown"}${s.stop_reason ? ` (stopped by the host: ${s.stop_reason})` : ""}${s.cut_off ? " (last answer cut off at the output limit)" : ""}`,
@@ -783,6 +811,33 @@ export function answeringModels(designs) {
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
+/** The variants and the families of the Library's logged runs, for its filter: each name once, sorted. */
+export function toldNames(designs) {
+  const names = (key) =>
+    [
+      ...new Set(
+        list(designs)
+          .filter(exportable)
+          .flatMap((design) => list(design[key]))
+          .filter((name) => typeof name === "string" && name),
+      ),
+    ].sort((a, b) => a.localeCompare(b));
+  return { variants: names("variants"), families: names("families") };
+}
+
+/**
+ * Whether a design has a logged run of `name`, a variant or a model's family
+ * (no name is both), or whether one run is; an empty name lets all through.
+ */
+export const toldAs = (entry, name) =>
+  !name ||
+  [
+    ...list(entry?.variants),
+    ...list(entry?.families),
+    entry?.variant,
+    entry?.family,
+  ].includes(name);
+
 /**
  * Whether a run finished on its own with its whole log: it ended in success,
  * the host did not stop it at a cap (`stop_reason`: model length, loop,
@@ -815,13 +870,14 @@ export const noLineReason = (rec) =>
 
 /**
  * Whether a run passes the export's filters: answered only by `model` when
- * one is chosen (the teacher, not a fallback), `finished` (`finished`), with
- * a version when `versions` is set.
+ * one is chosen (the teacher, not a fallback), told as `told` (`toldAs`),
+ * `finished` (`finished`), with a version when `versions` is set.
  */
 export function keepRun(
   summary,
-  { model = "", finished: whole = false, versions = false } = {},
+  { model = "", told = "", finished: whole = false, versions = false } = {},
 ) {
+  if (!toldAs(summary, told)) return false;
   if (model && !answeredOnlyBy(summary.provider_models, model)) return false;
   if (whole && !finished(summary)) return false;
   return !versions || summary.versions.length > 0;

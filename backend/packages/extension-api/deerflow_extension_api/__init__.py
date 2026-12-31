@@ -51,6 +51,7 @@ from deerflow_extension_api.contracts import (
     ExtensionService,
     HostPolicySnapshot,
     MiddlewareContributor,
+    ModelTraits,
     ReadOnlyDict,
     RunEventStoreFactory,
     SystemModelCallObserver,
@@ -62,6 +63,7 @@ from deerflow_extension_api.contracts import (
     TaskOutcome,
     TaskStopDetail,
     extension,
+    model_family_key,
 )
 from deerflow_extension_api.host_capabilities import HostCapabilityError
 from deerflow_extension_api.model_invocation import (
@@ -121,7 +123,7 @@ from deerflow_extension_api.testing import TestRegistry
 
 #: Contract version. Before 1.0, minors may break and patches are additive.
 #: From 1.0 on, bump the major for breaking changes.
-API_VERSION = "0.2.21"
+API_VERSION = "0.2.22"
 
 __all__ = [
     "AGENT_RUNS_CONTEXT_KEY",
@@ -207,6 +209,7 @@ __all__ = [
     "InvalidRunEvidenceCursor",
     "MessageProvenance",
     "MiddlewareContributor",
+    "ModelTraits",
     "ReadOnlyDict",
     "MiddlewareDescriptor",
     "MiddlewarePlacement",
@@ -236,6 +239,7 @@ __all__ = [
     "collect_release_policies",
     "arequire_plugin_management",
     "extension",
+    "model_family_key",
     "provenance_kwargs",
     "read_provenance",
     "require_admin",

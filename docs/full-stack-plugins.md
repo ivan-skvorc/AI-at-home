@@ -15,14 +15,15 @@ demonstrates capability-aware ingestion and status views using existing APIs.
 A deployment-installed Python extension can register a `PluginContribution` with
 optional browser code, authenticated backend actions and model tools. This extends
 the existing `install(registry, config)` workflow. MCP and Skills keep their existing
-APIs and lifecycles. Public contracts live in `deerflow_extension_api` (0.2.21 in
+APIs and lifecycles. Public contracts live in `deerflow_extension_api` (0.2.22 in
 this fork).
 
 The API numbers 0.2.13 to 0.2.20 below are this fork's and differ from upstream's:
 upstream used 0.2.13 to 0.2.16 for task-stop details, run-event stores, optional
 capability lookup and document converters. All four arrive here together in 0.2.21,
 so an extension written for upstream's 0.2.16 loads on this host, and one that needs
-both sets declares `@extension(api="0.2.21")`.
+both sets declares `@extension(api="0.2.21")`. 0.2.22 is this fork's again
+(`AgentBuildContext.model`).
 
 Backend actions and model tools may use the optional host-bound
 `context.agent_runs` capability to create, continue, inspect, resume, and cancel
@@ -400,6 +401,24 @@ while the Gateway runs, so since API 0.2.20 every backend action also gets
 `ActionContext.policy`, the same snapshot taken for that call: read limits from it,
 and fall back to `ExtensionRuntimeDeps.policy` (taken at start) when it is `None`,
 as it is for model tool calls and on older hosts.
+
+Since extension API 0.2.22, `AgentBuildContext.model` is a `ModelTraits`: what the host
+knows about the model this agent was built for, so a contributor can fit its text to the
+model without a table of config names. It has the entry's `name`, `model_id` and `family`;
+`local` (served through the host's Ollama client), `tools`, `vision` and `thinking`;
+`context_window` (what this entry declares), `small_window` and `compaction_tokens`; and
+`size_bytes` for a local model. `compaction_tokens` is the count at which the host compacts
+the conversation, not the room left for messages: where replies report their usage (the
+Ollama, OpenAI and Anthropic clients do), the host compares it with the whole last request,
+system prompt and tool schemas included. Every field is `None`
+when the host does not know it, so test `model.tools is False`, not `not model.tools`. The
+lead gets the model left after authorization and a subagent gets its own. A fallback model
+that answers later in the run is not described. `family` is
+`model_family_key(model_id)`: equal for one model behind two providers
+(`anthropic/claude-opus-5.6` and `claude-opus-5-6`), compared whole, and different for a
+provider's alias and the dated build behind it. Declare `@extension(api="0.2.22")` when the
+extension needs the traits, or read them with `getattr(ctx, "model", None)` to keep loading
+on an older host.
 
 A thread whose metadata has `deerflow_listed: false` is left out of the chat lists
 in the sidebar and the chats page, like Side Chat threads, because an extension page

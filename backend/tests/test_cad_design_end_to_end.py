@@ -21,6 +21,7 @@ host policy for the AIO provider, whose containers a test cannot start.
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import time
 import uuid
@@ -69,6 +70,27 @@ ISOLATED_SANDBOX = "  use: support.isolated_sandbox:IsolatedTestSandboxProvider\
 BASH_TOOL = "tools:\n  - name: bash\n    group: bash\n    use: deerflow.sandbox.tools:bash_tool\n"
 #: config.example.yaml's read_file entry, for a run that reads the cad-modeling skill first.
 READ_FILE_TOOL = "  - name: read_file\n    group: file:read\n    use: deerflow.sandbox.tools:read_file_tool\n"
+
+#: A hosted entry of config.example.yaml's kind.
+HOSTED_MODEL = """\
+  - name: claude-opus-5-6
+    display_name: Claude Opus 5.6
+    use: langchain_anthropic:ChatAnthropic
+    model: claude-opus-5-6
+    api_key: not-used
+    context_window: 1000000
+    supports_thinking: true
+    supports_vision: true
+"""
+
+
+def _synced_model() -> str:
+    """``gpt-oss:120b`` as the Ollama sync writes it, from the script itself, with the window it gives a GPU it cannot size."""
+    spec = importlib.util.spec_from_file_location("sync_ollama_models_e2e", REPO_ROOT / "scripts" / "sync-ollama-models.py")
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    return script.render_entry("gpt-oss:120b", ["completion", "tools", "thinking"], num_ctx=32_768, size_bytes=65_369_818_941)
+
 
 #: Every model call of the test: the bound tool names, the system message's text and
 #: the step budget (``recursion_limit``) LangGraph runs the call's graph with.
@@ -166,7 +188,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixt
     the way the container sandbox does, or with
     "container" to also project the host policy of the AIO provider's local
     container mode (``HostPolicySnapshot.sandbox_container``); "container-files"
-    adds the ``read_file`` tool the brief's first step uses.
+    adds the ``read_file`` tool the brief's first step uses, and "container-models"
+    a synced Ollama entry and a hosted one.
     """
     from starlette.testclient import TestClient
 
@@ -181,10 +204,13 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixt
     assert {record["name"] for record in plugins} >= {"workflows", "cad-design"}
     config = tmp_path / "config.yaml"
     mode = getattr(request, "param", None)
-    sandbox = CONFIG.replace(LOCAL_SANDBOX, ISOLATED_SANDBOX) + BASH_TOOL if mode in ("other-sandbox", "container", "container-files") else CONFIG
+    containers = ("container", "container-files", "container-models")
+    sandbox = CONFIG.replace(LOCAL_SANDBOX, ISOLATED_SANDBOX) + BASH_TOOL if mode in ("other-sandbox", *containers) else CONFIG
     if mode == "container-files":
         sandbox += READ_FILE_TOOL
-    if mode in ("container", "container-files"):
+    if mode == "container-models":
+        sandbox = sandbox.replace("sandbox:\n", f"{_synced_model().rstrip()}\n{HOSTED_MODEL}sandbox:\n", 1)
+    if mode in containers:
         # The lead agent's build and the lifespan's services both read this projection.
         monkeypatch.setattr("deerflow.extensions.policy._sandbox_container", lambda app_config: True)
     config.write_text(sandbox + yaml.safe_dump({"plugins": plugins}, sort_keys=False), encoding="utf-8")
@@ -421,6 +447,39 @@ def test_a_logged_design_run_records_what_the_model_received(client):
     assert (entry["detailed"], entry["runs"], entry["calls"]) == (True, 1, 1)
 
 
+@pytest.mark.parametrize("client", ["container-models"], indirect=True)
+def test_a_design_run_is_told_what_its_model_calls_for(client):
+    """The model the run resolved to decides, through the real build of the lead agent (roadmap item 69).
+
+    The host projects the traits (``AgentBuildContext.model``) from the entry it
+    builds the agent for, and the extension chooses by them. The unknown model of
+    the other tests is a hosted one of no family, which gets the brief alone.
+    """
+    from deerflow_extension_cad_design.notes import COMPACT_READING, DESIGN_BRIEF, DETAIL_NOTE, FAMILY_NOTES, LOOP_CARD
+
+    design = _action(client, "create_design", {"title": "Block"})["design"]
+    assert _action(client, "set_detailed", {"design_id": design["id"], "on": True}) == {"detailed": True}
+    local = [DESIGN_BRIEF, COMPACT_READING["openscad"], LOOP_CARD]
+    expected = {
+        "gpt-oss:120b": ([*local, FAMILY_NOTES["gpt-oss"], DETAIL_NOTE], "\n\n".join(local), ("compact", "gpt-oss", "gpt-oss-120b", True)),
+        "claude-opus-5-6": ([DESIGN_BRIEF, FAMILY_NOTES["claude-opus"], DETAIL_NOTE], DESIGN_BRIEF, ("standard", "claude-opus", "claude-opus-5-6", False)),
+    }
+    for model, (told, kept, recorded) in expected.items():
+        CALLS.clear()
+        started = _action(client, "prompt", {"design_id": design["id"], "text": "A plate", "context": {**FLASH, "model_name": model}})
+        assert _settle(client, design["id"], started["run_id"]) == "success"
+        (call,) = CALLS
+        assert "\n\n".join(told) in call["system"], f"{model} was not told what its class and family call for"
+        # The export keeps what the student is told too, and drops the notes that are the teacher's alone.
+        record = _action(client, "export_run", {"design_id": design["id"], "run_id": started["run_id"]})["record"]
+        assert record["run"]["effective_model"] == model
+        assert tuple(record["run"][key] for key in ("variant", "family", "family_key", "small_window")) == recorded
+        system = record["segments"][0]["system"]
+        assert kept in system and not any(note in system for note in (*FAMILY_NOTES.values(), DETAIL_NOTE))
+    (entry,) = _action(client, "library", {})["designs"]
+    assert (entry["variants"], entry["families"]) == (["compact", "standard"], ["gpt-oss", "claude-opus"])
+
+
 @pytest.mark.parametrize("client", ["container-files"], indirect=True)
 def test_a_logged_run_that_reads_the_skill_and_renders_is_one_conversation(client):
     """The host's per-request context does not split the exported run.
@@ -586,3 +645,45 @@ def test_the_ultracode_brief_reaches_the_model(client):
 
     assert CALLS
     assert "## Plus Ultracode mode" in CALLS[0]["system"], CALLS[0]["system"][-400:]
+
+
+@pytest.mark.parametrize("client", ["container"], indirect=True)
+def test_the_cad_bench_measures_a_design_over_the_real_routes(client, tmp_path):
+    """The CAD bench (scripts/benchmark/cad_bench) as the signed-in owner, against this Gateway.
+
+    Its own suite runs it against a fake of these routes; this run is what says the fake
+    is right: the session it signs in with, the run record its calls come from, the folder
+    listing and the files cadkit wrote, and that a forced arm changes what the model is told.
+    """
+    import json
+    import shlex
+
+    from deerflow_extension_cad_design.actions import ACTIONS
+
+    from scripts.benchmark.cad_bench.gateway import Gateway
+    from scripts.benchmark.cad_bench.runner import Bench, Clock, Step, new_results
+    from scripts.benchmark.cad_bench.tasks import load_tasks
+
+    evidence = json.loads((Path(__file__).parent / "fixtures/cad_bench/evidence.json").read_text(encoding="utf-8"))["right"]["funnel"]
+    folder = "/mnt/user-data/outputs/design/v1"
+    writes = [f"mkdir -p {folder}/print", *(f"printf %s {shlex.quote(json.dumps(data))} > {folder}/{name}" for name, data in evidence.items())]
+    render, answer = _render_into("/mnt/user-data/outputs/design")
+    render.tool_calls[0]["args"]["command"] = " && ".join(writes)
+    SCRIPT.extend([render, answer, AIMessage(content="No new version: nothing to do.")])
+
+    gateway = Gateway("http://testserver", token=client.cookies.get("access_token"), transport=client._transport)
+    models = gateway.models()
+    model = next(entry for entry in models if entry["name"] == MODEL)
+    results = new_results(model, mode="pro", arms=["tuned", "standard"], tasks=["funnel"], rounds=1, timeout_minutes=2)
+    bench = Bench(gateway, results, tmp_path / "results.json", load_tasks(["funnel"]), model, models, clock=Clock(sleep=lambda _seconds: time.sleep(0.05)))
+    run = bench.one(Step("funnel", 1, "tuned"))
+
+    assert (run["ended"], run["version"], run["hard_failure"], run["excluded"]) == ("finished", 1, None, None)
+    assert (run["met"], run["passed"], run["calls"], run["tool_calls"]) == (5, 2, 2, 1)
+    # The page would have sent this for the same model and mode, and the design reopens on it.
+    assert _action(client, "get_design", {"design_id": run["design_id"]})["choice"] == {"model_name": MODEL, "mode": "pro", "reasoning_effort": "medium"}
+
+    if "set_variant" in ACTIONS:  # not before the extension has the variants
+        told = CALLS[-1]["system"]
+        assert bench.one(Step("funnel", 1, "compact"))["hard_failure"] == "said it made no version, no version folder"
+        assert "## Loop card" in CALLS[-1]["system"] and "## Loop card" not in told

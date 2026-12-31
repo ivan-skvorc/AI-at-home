@@ -1,0 +1,20 @@
+{
+  "id": "vent_grille",
+  "title": "Vent grille with nine slots",
+  "kind": "single",
+  "prompt": "Make one printable part, a single body. It is a flat vent grille, 100 mm long (X), 60 mm wide (Y) and 3 mm thick (Z). Nine slots go through it. Each slot is 4 mm wide in X and 44 mm long in Y, its round ends of 2 mm radius included, so it spans Y = 8 to 52. The slot centre lines are at X = 18, 26, 34, 42, 50, 58, 66, 74 and 82. Four screw holes of 3.5 mm diameter go through the corners, with their centres 6 mm from both edges. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes with at least 48 segments.",
+  "expect": {
+    "bodies": {
+      "part": {
+        "size_mm": [
+          100,
+          60,
+          3
+        ],
+        "volume_mm3": 13225,
+        "through_holes": 13
+      }
+    },
+    "max_print_problems": 0
+  }
+}

@@ -909,6 +909,22 @@ async def test_the_log_actions_are_the_owners_only(designs, runs):
     assert not designs.traces.exists()
 
 
+async def test_an_owner_sets_what_a_designs_next_runs_are_told(designs, runs):
+    context = action_context("alice", runs)
+    design = await new_design(designs, runs)
+    given = {"design_id": design["id"], "variant": "standard", "notes": False}
+    assert await designs.set_variant(given, context) == {"variant": "standard", "notes": False}
+    assert designs.store.variant(design["id"]) == ("standard", False)
+    assert await designs.set_variant({"design_id": design["id"], "variant": None, "notes": None}, context) == {"variant": None, "notes": None}
+    assert designs.store.variant(design["id"]) == (None, None)
+    for bad in ({"variant": "compact"}, {"notes": True}, {"variant": "extended", "notes": None}, {"variant": None, "notes": "yes"}):
+        with pytest.raises(ValueError):
+            await designs.set_variant({"design_id": design["id"], **bad}, context)
+    with pytest.raises(AgentRunError) as caught:
+        await designs.set_variant(given, action_context("bob", runs))
+    assert caught.value.status_code == 404
+
+
 async def test_the_library_lists_the_owners_live_designs_with_their_logs(designs, runs):
     context = action_context("alice", runs)
     logged, plain, trashed = [await new_design(designs, runs, title=title) for title in ("Logged", "Plain", "Trashed")]
@@ -930,6 +946,8 @@ async def test_the_library_lists_the_owners_live_designs_with_their_logs(designs
         "first_at": None,
         "last_at": None,
         "provider_models": [],
+        "variants": [],
+        "families": [],
         "full": False,
     }
     assert next(entry for entry in library if entry["id"] == plain["id"])["detailed"] is False
