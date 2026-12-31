@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 
 import exposure
+import pytest
 
 
 def write_config(tmp_path: Path, body: str) -> Path:
@@ -77,6 +78,21 @@ class TestResolveFacts:
         assert facts.bind_host == "100.64.1.2"
         assert facts.reach == "tailscale"
         assert facts.bind_source == ".env"
+
+    @pytest.mark.parametrize("line", ["BIND_HOST=0.0.0.0 # the whole LAN", "export BIND_HOST='0.0.0.0'", "ALL=0.0.0.0\nBIND_HOST=${ALL}"])
+    def test_bind_host_in_dotenv_is_read_like_compose(self, tmp_path, line):
+        (tmp_path / ".env").write_text(f"{line}\n", encoding="utf-8")
+        facts = exposure.resolve_facts(tmp_path, surface="docker", env={})
+        assert (facts.bind_host, facts.reach) == ("0.0.0.0", "wildcard")
+
+    def test_a_bind_host_line_that_does_not_parse_is_never_reported_as_loopback(self, tmp_path):
+        # Compose accepts text after the closing quote and publishes on 0.0.0.0.
+        (tmp_path / ".env").write_text('BIND_HOST="0.0.0.0" the whole LAN\n', encoding="utf-8")
+        assert exposure.resolve_facts(tmp_path, surface="docker", env={}).reach == "unknown"
+
+    def test_a_comment_in_dotenv_does_not_turn_the_login_wall_on(self, tmp_path):
+        (tmp_path / ".env").write_text("DEER_FLOW_AUTH_DISABLED=1 # home network\n", encoding="utf-8")
+        assert exposure.resolve_facts(tmp_path, surface="docker", env={}).auth_disabled_effective is True
 
     def test_a_selected_dotenv_outside_the_project_is_the_one_read(self, tmp_path):
         # deploy.sh starts the stack from DEER_FLOW_COMPOSE_ENV_FILE when it is set;

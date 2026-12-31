@@ -44,9 +44,11 @@ Cases marked for real Compose run only when a `docker` CLI is installed.
   `resolve_gateway_config` in `sandbox-preflight.sh`. A fixed path acts on the
   wrong file when an override is set or both `config.yaml` copies exist (the
   root one loads).
-- **Never source a dotenv file.** Parse it and quote path arguments. A dotenv
-  value overrides nothing that the shell exported, including an exported empty
-  value.
+- **Never source a dotenv file.** Parse it and quote path arguments. Python
+  scripts read it with `dotenv_exports.py`, because an own parser reads a comment
+  or a quote differently: `DEER_FLOW_TAILSCALE_PUBLISH=0 # note` used to publish.
+  A dotenv value overrides nothing that the shell exported, including an exported
+  empty value.
 - **`deploy.sh` lets Compose parse `.env`.** Compose accepts forms that a
   `KEY=VALUE` grep misses, so the script asks `docker compose config` what a key
   resolves to. Do not export a secret the script read from `.env`: that shadows

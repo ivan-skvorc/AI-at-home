@@ -144,3 +144,24 @@ def test_parser_runs_on_the_standard_library_and_never_executes(tmp_path: Path, 
 
     assert result.stdout.decode("utf-8") == f"export VALUE='{source.format(marker=marker.as_posix())}'\n"
     assert not marker.exists()
+
+
+def test_read_dotenv_never_fails_over_the_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The detectors run inside `make up`: a broken `.env` costs them that value, not the launch."""
+    from dotenv_exports import read_dotenv
+
+    dotenv = tmp_path / ".env"
+    dotenv.write_bytes(b"# comment\nPLAIN=value\nQUOTED=\"http://localhost:9999\" # note\nexport EXPORTED='single'\nnot a kv line\nLATIN1=caf\xe9\nLAST=1\nLAST=2\n")
+
+    assert read_dotenv(dotenv) == {"PLAIN": "value", "QUOTED": "http://localhost:9999", "EXPORTED": "single", "LATIN1": "caf\N{REPLACEMENT CHARACTER}", "LAST": "2"}
+    assert "does not parse at line 5" in capsys.readouterr().err
+    assert read_dotenv(tmp_path / "missing.env") == {}
+    assert read_dotenv(tmp_path) == {}
+
+
+@pytest.mark.parametrize("script", ["detect_tailscale.py", "exposure.py", "detect_searxng.py", "detect_comfyui.py", "comfyui_models.py", "sync-api-key-models.py", "update_camoufox_searxng.py"])
+def test_scripts_that_share_the_reader_start_on_the_host_python(tmp_path: Path, script: str) -> None:
+    """From any directory and without a package; ``-P`` leaves the script's directory off ``sys.path``, as an import by path does."""
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    result = subprocess.run([sys.executable, "-S", "-P", str(SCRIPTS / script), "--help"], cwd=tmp_path, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+    assert result.returncode == 0, result.stderr

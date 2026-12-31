@@ -178,10 +178,31 @@ class TestPublishToggleFromDotenv:
 
     @pytest.mark.parametrize(
         "line",
-        ["DEER_FLOW_TAILSCALE_PUBLISH=0", "export DEER_FLOW_TAILSCALE_PUBLISH=off", 'DEER_FLOW_TAILSCALE_PUBLISH="false"', "  DEER_FLOW_TAILSCALE_PUBLISH = no\r"],
+        [
+            "DEER_FLOW_TAILSCALE_PUBLISH=0",
+            "export DEER_FLOW_TAILSCALE_PUBLISH=off",
+            'DEER_FLOW_TAILSCALE_PUBLISH="false"',
+            "  DEER_FLOW_TAILSCALE_PUBLISH = no\r",
+            "DEER_FLOW_TAILSCALE_PUBLISH=0 # not on my tailnet",
+            "DEER_FLOW_TAILSCALE_PUBLISH='0'   # not on my tailnet\r",
+            "PRIVATE=0\nDEER_FLOW_TAILSCALE_PUBLISH=$PRIVATE",
+        ],
     )
     def test_a_dotenv_only_opt_out_disables_the_publish(self, tmp_path: Path, line: str) -> None:
         assert dt.publish_enabled({}, env_file=self._env_file(tmp_path, f"PORT=2026\n{line}\n")) is False
+
+    @pytest.mark.parametrize("encoding", ["utf-8-sig", "latin-1"])
+    def test_the_file_encoding_does_not_hide_the_opt_out(self, tmp_path: Path, encoding: str) -> None:
+        # A Windows editor may add a byte order mark, or save the café as one byte.
+        path = tmp_path / ".env"
+        path.write_text("DEER_FLOW_TAILSCALE_PUBLISH=0\n# café\n", encoding=encoding)
+        assert dt.publish_enabled({}, env_file=path) is False
+
+    @pytest.mark.parametrize("dotenv", ['NOTE="first\nDEER_FLOW_TAILSCALE_PUBLISH=0\nlast"\n', 'NOTE="not closed\nDEER_FLOW_TAILSCALE_PUBLISH=0\nOTHER="x"\n'])
+    def test_a_quote_around_the_opt_out_does_not_publish_the_stack(self, tmp_path: Path, dotenv: str) -> None:
+        # Both quotes make the opt-out a part of NOTE. The doubt has to end on the
+        # private side, because nothing would tell the owner about the open port.
+        assert dt.publish_enabled({}, env_file=self._env_file(tmp_path, dotenv)) is False
 
     def test_an_exported_variable_wins_over_dotenv(self, tmp_path: Path) -> None:
         env_file = self._env_file(tmp_path, "DEER_FLOW_TAILSCALE_PUBLISH=0\n")
@@ -237,6 +258,9 @@ class TestLaunchLibraryHonorsDotenv:
 
     def test_a_dotenv_only_opt_out_skips_the_overlay(self, tmp_path: Path) -> None:
         assert self._decide(tmp_path, dotenv="DEER_FLOW_TAILSCALE_PUBLISH=0\n") == "skip"
+
+    def test_a_comment_behind_the_opt_out_does_not_undo_it(self, tmp_path: Path) -> None:
+        assert self._decide(tmp_path, dotenv="DEER_FLOW_TAILSCALE_PUBLISH=0 # comment\n") == "skip"
 
     def test_an_exported_value_still_wins(self, tmp_path: Path) -> None:
         assert self._decide(tmp_path, dotenv="DEER_FLOW_TAILSCALE_PUBLISH=0\n", exported="1") == "publish 100.101.102.103"

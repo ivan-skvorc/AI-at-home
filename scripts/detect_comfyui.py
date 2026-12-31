@@ -62,17 +62,17 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 # Reuse the SearXNG detector's helpers rather than growing a second copy of the
-# same .env parsing, loopback-URL handling and docker probing. They are pure
-# functions with no SearXNG specifics in them.
+# same loopback-URL handling and docker probing. They are pure functions with no
+# SearXNG specifics in them.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from detect_searxng import (  # noqa: E402 - path bootstrap above
     container_can_reach_host_port,
     is_loopback_url,
-    parse_env_file,
     run_docker,
     translate_for_docker,
     url_port,
 )
+from dotenv_exports import read_dotenv  # noqa: E402 - path bootstrap above
 
 ENV_VAR = "DEER_FLOW_COMFYUI_BASE_URL"
 AUTOSTART_ENV = "DEER_FLOW_COMFYUI_AUTOSTART"
@@ -256,7 +256,7 @@ def main(argv: list[str] | None = None) -> int:
 
     env: dict[str, str] = {}
     if args.env_file is not None:
-        env.update(parse_env_file(args.env_file))
+        env.update(read_dotenv(args.env_file))
     if os.environ.get(ENV_VAR, "").strip():
         env[ENV_VAR] = os.environ[ENV_VAR]
     if os.environ.get(AUTOSTART_ENV, "").strip():
