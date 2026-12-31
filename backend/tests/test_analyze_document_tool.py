@@ -224,6 +224,23 @@ class TestConvertingAnUpload:
         assert not (tmp_path / "host-file").exists()
 
     @pytest.mark.anyio
+    async def test_a_document_replaced_while_it_is_converted_is_converted_again(self, uploads, monkeypatch):
+        """The record would otherwise tie the old text to the new file for good."""
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "report.pdf").write_bytes(b"old report")
+
+        def parse(path, _converter):
+            text = f"# {path.read_text(encoding='utf-8')}\n\n" + ("figures " * 100)
+            if "old report" in text:
+                path.write_bytes(b"new report from a second upload")
+            return text
+
+        monkeypatch.setattr("deerflow.utils.file_conversion._do_convert", parse)
+        await self._ask(uploads, monkeypatch)
+        _, read = await self._ask(uploads, monkeypatch)
+        assert "# new report" in read and "# old report" not in read
+
+    @pytest.mark.anyio
     async def test_a_failed_conversion_leaves_no_file_behind(self, uploads, monkeypatch):
         def broken(_path, _converter):
             raise RuntimeError("damaged document")

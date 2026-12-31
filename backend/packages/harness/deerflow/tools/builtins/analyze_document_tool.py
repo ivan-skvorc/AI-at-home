@@ -77,6 +77,12 @@ def _filename_from(path: str) -> str | None:
     return name
 
 
+def _file_version(path: Path) -> tuple[int, ...]:
+    """What tells one version of a file from the next; any write changes it."""
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 def _convert_upload(source: Path) -> str | None:
     """Worker-thread: convert *source*, keep the Markdown beside it, return the text.
 
@@ -84,17 +90,21 @@ def _convert_upload(source: Path) -> str | None:
     conversion is written to a private directory first and published from there
     without replacing anything; the record then names the file it became.
     """
+    converted_version = _file_version(source)
     with tempfile.TemporaryDirectory(prefix="deerflow-analyze-") as private_dir:
         output = Path(private_dir) / source.with_suffix(".md").name
         if asyncio.run(convert_file_to_markdown(source, output_path=output)) is None:
             return None
         try:
-            companion = publish_upload_copy(source.parent, output.name, output, claim_seed=output.name, seen_names=set())
-            register_companion(source, companion)
-            # The second name convert_file_to_markdown gives a conversion, left
-            # out when it is taken or too long.
-            with suppress(FileExistsError, ValueError):
-                copy_upload_file_no_replace(source.parent, f"{source.name}.md", output)
+            # A conversion can take minutes. The record holds the file as it is
+            # now, so a document replaced in the meantime would keep the old text.
+            if _file_version(source) == converted_version:
+                companion = publish_upload_copy(source.parent, output.name, output, claim_seed=output.name, seen_names=set())
+                register_companion(source, companion)
+                # The second name convert_file_to_markdown gives a conversion, left
+                # out when it is taken or too long.
+                with suppress(FileExistsError, ValueError):
+                    copy_upload_file_no_replace(source.parent, f"{source.name}.md", output)
         except (OSError, ValueError):
             logger.warning("Could not keep the conversion of %s; the next question converts it again", source.name, exc_info=True)
         return output.read_text(encoding="utf-8")
