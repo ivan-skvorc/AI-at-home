@@ -3339,6 +3339,7 @@ export interface Translations {
         test: string;
         testSent: string;
         testFailed: string;
+        disableFailed: string;
         registered: string;
         insecureContext: string;
         unsupported: string;

@@ -44,7 +44,10 @@ subscribe/unsubscribe and the test push. Its `detectPushSupport` checks
 deployment) makes every other API absent too, so reporting "service workers
 unavailable" there sends the user hunting for a browser setting that does not
 exist; each case renders its own explanation and fix in the settings page
-instead of a switch that silently does nothing. Tests:
+instead of a switch that silently does nothing. Turning push off asks the
+server first and changes nothing in the browser when that fails: only the
+browser's subscription names the endpoint, so dropping it first would leave the
+server a dead one. Tests:
 `tests/unit/core/notification/push.test.ts`.
 
 ## Subscription model settings

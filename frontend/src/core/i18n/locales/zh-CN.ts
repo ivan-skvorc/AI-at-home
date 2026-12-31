@@ -3777,6 +3777,8 @@ export const zhCN: Translations = {
         test: "发送测试推送",
         testSent: "已向 {count} 台设备发送测试推送。",
         testFailed: "测试推送发送失败，请确认本设备仍处于订阅状态。",
+        disableFailed:
+          "后台通知仍处于开启状态，因为服务器未能移除本设备。请重试。",
         registered: "已有 {count} 台设备注册后台通知。",
         insecureContext:
           "后台通知需要安全连接。当前页面通过局域网地址以纯 HTTP 提供，浏览器会完全禁用 Service Worker。请在本机使用 http://localhost:2026 打开 DeerFlow，或通过 Tailscale 的 HTTPS 域名访问（tailscale cert / serve），该选项即会出现。",
