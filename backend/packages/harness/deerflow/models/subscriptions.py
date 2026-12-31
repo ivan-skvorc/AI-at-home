@@ -266,11 +266,6 @@ def _record_models(records: dict) -> list[ModelConfig]:
     return models
 
 
-def get_subscription_models() -> list[ModelConfig]:
-    """Read discovered snapshots only; disconnected subscriptions expose nothing."""
-    return _record_models(SubscriptionStore()._read())
-
-
 def _feature_availability(probe: dict | None) -> dict[str, str]:
     """Per-feature reach from the last probe: available, not_on_plan or unknown.
 

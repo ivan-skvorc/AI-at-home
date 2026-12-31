@@ -30,6 +30,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from deerflow.documents.analysis import response_text
 from deerflow.documents.extraction import page_anchor
 
 logger = logging.getLogger(__name__)
@@ -126,16 +127,6 @@ def _page_message(image_path: Path, prompt: str):
     )
 
 
-def _text_of(response) -> str:
-    content = getattr(response, "content", response)
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = [part.get("text", "") for part in content if isinstance(part, dict)]
-        return "".join(parts)
-    return str(content)
-
-
 async def transcribe_page(model, page: RenderedPage, *, prompt: str = TRANSCRIBE_PROMPT) -> str | None:
     """Transcribe one rendered page, or return None when the call fails.
 
@@ -147,7 +138,7 @@ async def transcribe_page(model, page: RenderedPage, *, prompt: str = TRANSCRIBE
     except Exception:
         logger.exception("Vision transcription failed for page %d", page.page_number)
         return None
-    text = _text_of(response).strip()
+    text = response_text(response).strip()
     return text or None
 
 

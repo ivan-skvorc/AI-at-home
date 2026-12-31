@@ -100,8 +100,8 @@ Three failures, three modules:
   It resolves the upload, converts, checks quality, routes a scan through OCR,
   runs the map-reduce, writes per-part notes to
   `/mnt/user-data/outputs/document-analysis/`, and returns a bounded answer.
-- `UploadsMiddleware` calls `_document_quality` once per file and derives both
-  signals from it: `_extraction_warning` for a scan, and
+- `uploads_middleware._document_signals` reads the quality once per file and
+  derives both signals from it: `extraction_warning` for a scan, and
   `document_extent` / `document_is_large` for a text document too big to read
   linearly. Both announce themselves in `<current_uploads>` and point at the
   tool — a scan at OCR, a large document at the map-reduce.

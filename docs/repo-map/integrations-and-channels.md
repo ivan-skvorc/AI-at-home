@@ -73,6 +73,8 @@ flowchart LR
   extRegistry{{"Extension Registry"}}
   imPlatforms{{"Slack, Telegram, Feishu, ..."}}
   github{{"GitHub App"}}
+  knowServers{{"LightRAG, RAGFlow, WeKnora"}}
+  llm{{"LLM providers"}}
   sandboxC[("sandbox container / host dirs")]
   skillDirs[("skills/public + skills/custom")]
   skill --> skillsLoader
@@ -106,6 +108,11 @@ flowchart LR
   gh --> channelsMgr
   channelsMgr --> imPlatforms
   gh --> github
+  lark --> imPlatforms
+  know --> knowServers
+  know --> toolsPy
+  tui --> client
+  client --> llm
   sbx --> sandboxC
   gitpr --> sbx
 ```
@@ -122,7 +129,7 @@ Tests: backend/tests/test_lead_agent_skills.py, backend/tests/test_slash_skills.
 What: the agent writes and edits skills through skill_manage as reviewed mutations, and skill-creator, skill-reviewer and find-skills help author, review and discover them.
 Entry points: skill_manage tool, review_skill_package tool, /api/skill-mutations, python -m deerflow.skills.review
 Files: backend/packages/harness/deerflow/tools/skill_manage_tool.py, backend/packages/harness/deerflow/skills/mutations/**, backend/packages/harness/deerflow/skills/review/**, backend/app/gateway/routers/skill_mutations.py, backend/packages/harness/deerflow/tools/builtins/review_skill_package_tool.py, skills/public/skill-creator/**, skills/public/skill-reviewer/**, skills/public/find-skills/**, contracts/skill_review/**
-Data: skill_mutations table, skills/custom
+Data: skill_mutation_owners, skill_mutation_operations, skill_mutation_proposals, skill_mutation_assets and skill_mutation_scan_attempts tables, skills/custom
 External: none
 Tests: backend/tests/test_skill_manage_tool.py, backend/tests/test_skill_mutation_guard.py, backend/tests/test_skill_review_core.py, backend/tests/test_skill_reviewer_public_skill.py, tests/skills/test_skill_creator_frontmatter.py
 
@@ -178,7 +185,7 @@ Tests: backend/tests/test_channels_router.py, backend/tests/test_channel_connect
 What: a GitHub App delivers issue and pull-request events by webhook, and agents answer and act on them under configured triggers.
 Entry points: POST /api/webhooks/github
 Files: backend/app/gateway/github/**, backend/app/gateway/routers/github_webhooks.py, backend/app/channels/github.py, backend/packages/harness/deerflow/persistence/webhook_delivery/**
-Data: webhook_delivery table
+Data: webhook_deliveries table
 External: GitHub App API
 Tests: backend/tests/test_github_webhooks.py, backend/tests/test_github_dispatcher.py, backend/tests/test_github_channel.py, backend/tests/test_github_triggers.py
 
@@ -191,10 +198,10 @@ External: Lark/Feishu open platform
 Tests: backend/tests/test_lark_broker.py, backend/tests/test_lark_auth_singleflight.py, frontend/tests/unit/core/integrations/lark/api.test.ts, frontend/tests/e2e/integrations.spec.ts
 
 ### Extensions and plugins
-What: operator-installed extension packages add tools, pages (listed under Extensions, or right under New chat with navigation.placement start), artifact previews and mentions (a plugin tool can hand a file to its conversation), browsed in the capability center, which also lists the public Extension Registry (NEXT_PUBLIC_EXTENSION_REGISTRY_URL; empty turns it off) and gives each extension a detail page. A plugin's backend can run agents and page a thread's durable message feed (AgentRuns, list_messages since API 0.2.16), name the output folders its page shows so a run that skipped present_files is not failed for them, and read a failed run's reason (AgentRun.error, API 0.2.17) and the host's step ceiling (HostPolicySnapshot.max_recursion_limit, API 0.2.19; read per action call from ActionContext.policy, API 0.2.20, so a ceiling changed in Settings shows without a restart), register document converters and run-event stores (API 0.2.21), read which model an agent was built for (AgentBuildContext.model, API 0.2.22), and a page can mount the chat's model controls per document key with an initial selection (composerControls) and store the user's files in a thread's uploads through the chat's upload route, write-only (threadUploads).
+What: operator-installed extension packages add tools, pages (listed under Extensions, or right under Democracy with navigation.placement start), artifact previews and mentions (a plugin tool can hand a file to its conversation), browsed in the capability center, which also lists the public Extension Registry (NEXT_PUBLIC_EXTENSION_REGISTRY_URL; empty turns it off) and gives each extension a detail page. A plugin's backend can run agents and page a thread's durable message feed (AgentRuns, list_messages since API 0.2.16), name the output folders its page shows so a run that skipped present_files is not failed for them, and read a failed run's reason (AgentRun.error, API 0.2.17) and the host's step ceiling (HostPolicySnapshot.max_recursion_limit, API 0.2.19; read per action call from ActionContext.policy, API 0.2.20, so a ceiling changed in Settings shows without a restart), register document converters and run-event stores (API 0.2.21), read which model an agent was built for (AgentBuildContext.model, API 0.2.22), and a page can mount the chat's model controls per document key with an initial selection (composerControls) and store the user's files in a thread's uploads through the chat's upload route, write-only (threadUploads).
 Entry points: /workspace/capabilities, /workspace/extensions/[namespace]/[surface_id], /api/plugins, /api/capabilities, plugins: in config.yaml
 Files: backend/packages/harness/deerflow/extensions/**, backend/packages/extension-api/**, backend/packages/harness/deerflow/capabilities/**, backend/app/gateway/routers/plugins.py, backend/app/gateway/routers/capabilities.py, backend/app/gateway/extension_artifacts.py, backend/app/gateway/extension_agent_runs.py, frontend/src/core/extensions/**, frontend/src/components/workspace/capabilities/**, frontend/src/components/workspace/plugin-surfaces.tsx, examples/**
-Data: extension_leases table, extension state
+Data: extension_execution_leases table, extension state
 External: the Extension Registry on deer-flow.github.io (read by the browser)
 Tests: backend/tests/test_extension_loader.py, backend/tests/test_extension_manager.py, backend/tests/test_extension_isolation.py, backend/tests/test_extension_injection.py, backend/tests/test_cad_design_end_to_end.py, backend/tests/test_plugin_tools.py, backend/tests/test_capability_api.py, backend/tests/test_extension_api_contracts.py, backend/tests/test_extension_policy.py, backend/tests/test_extension_agent_runs.py, backend/tests/blocking_io/test_extension_list_messages.py, frontend/tests/unit/core/extensions/actions.dom.test.tsx, frontend/tests/unit/core/extensions/pages.test.ts, frontend/tests/unit/core/extensions/actions.test.ts, frontend/tests/unit/core/extensions/registry.test.ts, frontend/tests/unit/core/extensions/services.test.ts, frontend/tests/unit/core/extensions/composer-controls.test.ts, frontend/tests/unit/core/extensions/surfaces.dom.test.ts, frontend/tests/unit/components/workspace/plugin-page.dom.test.tsx, frontend/tests/unit/components/workspace/plugin-composer-controls.dom.test.tsx, frontend/tests/unit/components/workspace/plugin-thread-usage.dom.test.tsx, frontend/tests/unit/components/workspace/workspace-header.dom.test.tsx, frontend/tests/e2e/capability-center.spec.ts, frontend/tests/unit/core/extensions/catalog.test.ts, frontend/tests/unit/components/workspace/capabilities/extension-gallery.dom.test.tsx, frontend/tests/e2e/extension-detail.spec.ts, frontend/tests/e2e/bookmark-plugin.spec.ts
 

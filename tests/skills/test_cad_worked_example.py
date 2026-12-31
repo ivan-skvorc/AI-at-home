@@ -31,31 +31,15 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from cadkit_support import CADKIT, cadkit, run
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "skills" / "public" / "cad-modeling"
-CADKIT = SKILL / "scripts" / "cadkit.py"
 EXAMPLE = SKILL / "references" / "example.md"
 CADQUERY = SKILL / "references" / "cadquery.md"
 SOLIDCRAFT = SKILL / "references" / "solidcraft.md"
 WORKSPACE = "/mnt/user-data/workspace/box"
 DESIGN = "/mnt/user-data/outputs/box"
-
-
-def _load():
-    spec = importlib.util.spec_from_file_location("cadkit_for_worked_example", CADKIT)
-    module = importlib.util.module_from_spec(spec)
-    # A scripts/__pycache__ would land in the committed skill tree, which the skill review scans.
-    previous = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
-    return module
-
-
-cadkit = _load()
 
 
 def _read(path: Path) -> str:
@@ -237,12 +221,6 @@ E2E_MISSING = [name for name in ("trimesh", "manifold3d") if importlib.util.find
 needs_cad = pytest.mark.skipif(bool(E2E_MISSING), reason=f"end to end needs {', '.join(E2E_MISSING)} (the CAD sandbox image has them)")
 
 
-def _run(capsys, *argv) -> tuple[int, str]:
-    code = cadkit.main([str(arg) for arg in argv])
-    out, err = capsys.readouterr()
-    return code, out + err
-
-
 def _normal(text: str, tmp_path: Path) -> str:
     """Output as the page writes it: the page's paths, and a render time that varies."""
     text = text.replace(str(tmp_path / "workspace" / "box"), WORKSPACE).replace(str(tmp_path / "outputs" / "box"), DESIGN)
@@ -262,31 +240,31 @@ def test_the_example_renders_checks_and_breaks_as_the_page_says(tmp_path, capsys
     model, poses, design = _example(tmp_path)
     outputs = []
     # Right: the page's three commands, each exit 0.
-    code, out = _run(capsys, "render", model, "--design", design, "--print-layout")
+    code, out = run(capsys, "render", model, "--design", design, "--print-layout")
     assert code == 0, out
     report = json.loads((design / "v1" / "report.json").read_text())
     for name in ("box", "lid"):
         assert report["bodies"][name]["watertight"] and report["bodies"][name]["shells"] == 1, name
     assert report["assembled"]["clashes"] == [] and report["echo"]
     outputs.append(out)
-    code, out = _run(capsys, "check", design, "--poses", poses, "--clearance", "0.2")
+    code, out = run(capsys, "check", design, "--poses", poses, "--clearance", "0.2")
     assert code == 0 and "PASS: no overlap in any state" in out, out
     outputs.append(out)
-    code, out = _run(capsys, "print", design)
+    code, out = run(capsys, "print", design)
     assert code == 0, out
     outputs.append(out)
     # Broken, in the page's order: the lid drawn into the rim, the lip short of the plate, an assert.
-    code, out = _run(capsys, "render", model, "--design", design, "-D", "seat=-0.5")
+    code, out = run(capsys, "render", model, "--design", design, "-D", "seat=-0.5")
     assert code == 1 and "CLASH as modelled: box / lid" in out, out
     outputs.append(out)
-    code, out = _run(capsys, "check", design, "--poses", poses, "--clearance", "0.2")
+    code, out = run(capsys, "check", design, "--poses", poses, "--clearance", "0.2")
     assert code == 1, out
     outputs.append(out)
-    code, out = _run(capsys, "render", model, "--design", design, "-D", "join=-0.1")
+    code, out = run(capsys, "render", model, "--design", design, "-D", "join=-0.1")
     assert code == 0 and "2 separate shells" in out, out
     outputs.append(out)
     versions = sorted(p.name for p in design.iterdir())
-    code, out = _run(capsys, "render", model, "--design", design, "-D", "slip=-0.3")
+    code, out = run(capsys, "render", model, "--design", design, "-D", "slip=-0.3")
     # The parse pass stops it before a version folder exists (roadmap item 78).
     assert code == 2 and "Assertion '(slip > 0)' failed" in out and sorted(p.name for p in design.iterdir()) == versions, out
     outputs.append(out)
@@ -304,10 +282,10 @@ def test_the_round_example_renders_and_spec_catches_the_bore_through_the_top(tmp
     design = tmp_path / "outputs" / "knob"
     outputs = []
     for define, render_code, spec_code in (([], 0, 0), (["-D", "cap_t=-1"], 0, 1)):
-        code, out = _run(capsys, "render", work / "model.scad", "--design", design, *define)
+        code, out = run(capsys, "render", work / "model.scad", "--design", design, *define)
         assert code == render_code, out
         outputs.append(out)
-        code, out = _run(capsys, "spec", design, "--spec", work / "spec.json")
+        code, out = run(capsys, "spec", design, "--spec", work / "spec.json")
         assert code == spec_code, out
         outputs.append(out)
     answers = "\n".join(outputs)
@@ -323,7 +301,7 @@ def test_the_rounded_tray_renders_at_its_drawn_size(tmp_path, capsys):
     work.mkdir(parents=True)
     (work / "model.scad").write_text(_blocks(EXAMPLE, "openscad")[2])
     design = tmp_path / "outputs" / "tray"
-    code, out = _run(capsys, "render", work / "model.scad", "--design", design)
+    code, out = run(capsys, "render", work / "model.scad", "--design", design)
     assert code == 0, out
     body = json.loads((design / "v1" / "report.json").read_text())["bodies"]["tray"]
     assert body["watertight"] and body["shells"] == 1, body
@@ -339,18 +317,18 @@ def test_the_rounded_tray_renders_at_its_drawn_size(tmp_path, capsys):
 def test_the_cadquery_template_writes_a_step_that_compare_passes(tmp_path, capsys):
     pytest.importorskip("cadquery")
     model, _, design = _example(tmp_path)
-    code, out = _run(capsys, "render", model, "--design", design)
+    code, out = run(capsys, "render", model, "--design", design)
     assert code == 0, out
     _, template = _blocks(CADQUERY, "python")
     step = design / "v1" / "lid-cq.step"
     script = tmp_path / "lid_cq.py"
     script.write_text(template.replace(f"{DESIGN}/v1/lid-cq.step", str(step)))
-    run = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=300, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-    assert run.returncode == 0, run.stderr
+    ran = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=300, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+    assert ran.returncode == 0, ran.stderr
     # The template's own comment says what it prints.
     claimed = [line[2:] for line in template.splitlines() if line.startswith("# valid") or line.startswith("# bbox")]
-    assert claimed and run.stdout.splitlines() == claimed
-    code, out = _run(capsys, "compare", design / "v1" / "lid.stl", step)
+    assert claimed and ran.stdout.splitlines() == claimed
+    code, out = run(capsys, "compare", design / "v1" / "lid.stl", step)
     assert code == 0, out
     for line in _quoted_lines(CADQUERY)[CADQUERY_CYCLE_LINES:]:
         assert line.strip() in out, line
@@ -369,13 +347,13 @@ def test_the_cadquery_design_cycles_and_exports_as_the_page_says(tmp_path, capsy
     (work / "poses.json").write_text(_blocks(EXAMPLE, "json")[0])
     (cycle, _) = _cadkit_commands(CADQUERY)
     argv = [arg.replace(WORKSPACE, str(work)).replace(DESIGN, str(tmp_path / "outputs" / "box")) for arg in cycle]
-    code, out = _run(capsys, *argv)
+    code, out = run(capsys, *argv)
     assert code == 0 and out.splitlines()[-1].startswith("cycle v1: render 0,"), out
     quoted = _quoted_lines(CADQUERY)[:CADQUERY_CYCLE_LINES]
     assert quoted[-1] == "  PASS: prints without supports on this layout"
     for line in quoted:
         assert line in out, line
-    code, out = _run(capsys, "export", tmp_path / "outputs" / "box", "--step")
+    code, out = run(capsys, "export", tmp_path / "outputs" / "box", "--step")
     assert code == 0 and "kept the exact STEP CadQuery wrote at render: box.step, lid.step" in out, out
 
 
@@ -393,20 +371,20 @@ def test_the_solidcraft_page_builds_changes_and_draws_its_shapes(tmp_path, capsy
         assert (ran.returncode, ran.stdout, ran.stderr) == (0, "", ""), ran.stderr
 
     apply(first, "build.json", build)
-    code, out = _run(capsys, "cycle", work / "model.json", "--design", design, "--clearance", "0.2")
+    code, out = run(capsys, "cycle", work / "model.json", "--design", design, "--clearance", "0.2")
     assert code == 0, out
     for line in _quoted_lines(SOLIDCRAFT):
         assert line in _normal(out, tmp_path), line
     # The change keeps the fit, and the next version says what it was.
     apply(second, "change-1.json", change)
-    code, out = _run(capsys, "cycle", work / "model.json", "--design", design, "--clearance", "0.2")
+    code, out = run(capsys, "cycle", work / "model.json", "--design", design, "--clearance", "0.2")
     assert code == 0 and "in the design: wall 2 mm -> 2.4 mm; new Cable; changed PlateCorners" in out, out
     apply(second, "change-1.json", [json.loads(re.search(r"`(\{\"command\": \"timeline.delete\".*\})`", _read(SOLIDCRAFT)).group(1))])
-    code, out = _run(capsys, "render", work / "model.json", "--design", design)
+    code, out = run(capsys, "render", work / "model.json", "--design", design)
     assert code == 0 and "in the design: gone Cable" in out, out
 
     apply(first, "build.json", shapes)
-    code, out = _run(capsys, "render", work / "model.json", "--design", tmp_path / "outputs" / "shapes")
+    code, out = run(capsys, "render", work / "model.json", "--design", tmp_path / "outputs" / "shapes")
     report = json.loads((tmp_path / "outputs" / "shapes" / "v1" / "report.json").read_text())
     # The ribs are drawn inside the plate, so the render ends on their clashes; every body is one closed solid.
     assert code == 1 and list(report["bodies"]) == ["base", "rib", "rib_b", "knob"] and report["defect_warnings"] == [], out

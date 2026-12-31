@@ -16,25 +16,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from support.shell import extract_shell_function
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SERVE_SH = REPO_ROOT / "scripts" / "serve.sh"
-
-
-def _extract_shell_function(name: str) -> str:
-    text = SERVE_SH.read_text(encoding="utf-8")
-    marker = f"{name}() {{"
-    start = text.index(marker)
-    depth = 0
-    chunks: list[str] = []
-
-    for line in text[start:].splitlines(keepends=True):
-        chunks.append(line)
-        depth += line.count("{") - line.count("}")
-        if depth == 0:
-            return "".join(chunks)
-
-    raise AssertionError(f"Could not extract shell function {name}")
 
 
 def _run_seed(repo_root: Path, *, config_path_env: str = "") -> int:
@@ -47,7 +32,7 @@ def _run_seed(repo_root: Path, *, config_path_env: str = "") -> int:
     if bash is None:
         pytest.skip("bash is required to exercise serve.sh helpers")
 
-    function = _extract_shell_function("seed_missing_config")
+    function = extract_shell_function(SERVE_SH, "seed_missing_config")
     script = f"""
 set -e
 REPO_ROOT={shlex.quote(str(repo_root))}

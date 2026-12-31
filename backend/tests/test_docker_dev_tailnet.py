@@ -186,19 +186,58 @@ class TestScriptWiring:
         assert "tailscale_lib.sh" in script.read_text(encoding="utf-8")
 
     @pytest.mark.parametrize("script", [DOCKER_SH, DEPLOY_SH])
-    def test_both_paths_share_one_dotenv_reader_and_cobind_rule(self, script: Path) -> None:
+    def test_both_paths_share_the_launch_helpers(self, script: Path) -> None:
         # A private copy in either script is how the two paths drift apart.
         text = script.read_text(encoding="utf-8")
         assert "docker_launch_lib.sh" in text
-        for name in ("dotenv_unquote", "dotenv_line", "read_dotenv_value", "should_cobind_loopback", "pick_detector_python"):
+        for name in (
+            "dotenv_unquote",
+            "dotenv_line",
+            "read_dotenv_value",
+            "should_cobind_loopback",
+            "pick_detector_python",
+            "resolve_searxng_service",
+            "resolve_comfyui_service",
+            "start_bundled_comfyui",
+        ):
             assert f"{name}() {{" not in text, f"{script.name} defines its own {name}"
 
     @pytest.mark.parametrize("script", [DOCKER_SH, DEPLOY_SH])
-    def test_both_paths_add_the_overlay_and_merge_origins(self, script: Path) -> None:
+    def test_both_paths_add_the_overlay(self, script: Path) -> None:
         text = script.read_text(encoding="utf-8")
         assert "tailscale_detect" in text
-        assert "tailscale_merge_origins" in text
         assert "docker-compose.tailscale.yaml" in text
+
+    def test_the_dev_stack_merges_the_tailnet_origins(self) -> None:
+        # Only the Next dev server has an origin allowlist to widen.
+        assert "tailscale_merge_origins" in DOCKER_SH.read_text(encoding="utf-8")
+
+    @requires_bash
+    @pytest.mark.parametrize(
+        ("configured", "expected"),
+        [
+            ("", "http://100.1.2.3:2026"),
+            ("https://mine.example", "https://mine.example,http://100.1.2.3:2026"),
+            ("*", "*"),
+        ],
+    )
+    def test_merging_only_widens_the_dev_server_allowlist(self, tmp_path: Path, configured: str, expected: str) -> None:
+        # Stands in for detect_tailscale.py, whose own merge is covered in
+        # test_detect_tailscale.py: appends to the value after --merge-into.
+        (tmp_path / "detect_tailscale.py").write_text(
+            'import sys\ncurrent = sys.argv[sys.argv.index("--merge-into") + 1]\nprint(",".join(filter(None, [current, "http://100.1.2.3:2026"])))\n',
+            encoding="utf-8",
+        )
+        snippet = f"""
+            . "{REPO_ROOT / "scripts" / "tailscale_lib.sh"}"
+            TAILSCALE_LIB_SCRIPT_DIR="{tmp_path}"
+            DEER_FLOW_TAILNET_ORIGINS="http://100.1.2.3:2026"
+            tailscale_merge_origins
+            printf '%s' "$DEER_FLOW_DEV_ALLOWED_ORIGINS"
+        """
+        result = _run_shell(snippet, env={"DEER_FLOW_DEV_ALLOWED_ORIGINS": configured})
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == expected
 
     @pytest.mark.parametrize("script", [DOCKER_SH, DEPLOY_SH])
     def test_both_paths_print_the_live_urls(self, script: Path) -> None:

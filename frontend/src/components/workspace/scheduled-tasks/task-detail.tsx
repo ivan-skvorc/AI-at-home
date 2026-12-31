@@ -367,6 +367,7 @@ export function TaskDetail({
   const copyTaskId = () => {
     void writeTextToClipboard(task.id).then((copied) => {
       if (copied) toast.success(st.detail.copied);
+      else toast.error(t.clipboard.failedToCopyToClipboard);
     });
   };
 

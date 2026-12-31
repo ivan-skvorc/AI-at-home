@@ -58,6 +58,7 @@ from app.gateway.edit_version_family import EDIT_ROOT_THREAD_ID_KEY, EDIT_VERSIO
 from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.hitl_approval import find_pending_interrupts
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
+from app.gateway.oneshot_requests import read_thread_snapshot, resolve_title_model_name
 from app.gateway.services import (
     _THREAD_METADATA_SETUP_TIMEOUT_SECONDS,
     abuild_checkpoint_state_accessor,
@@ -2558,30 +2559,8 @@ async def suggest_thread_title(thread_id: ThreadId, body: ThreadTitleSuggestRequ
     if not config.title.enabled:
         raise HTTPException(status_code=404, detail="Conversation renaming is disabled")
 
-    requested_model = body.model_name.strip() if isinstance(body.model_name, str) else None
-    if requested_model:
-        # The name arrives from a browser and selects which model spends money,
-        # so it is checked against the operator's catalog rather than passed
-        # through. Unlike the per-run auto-title preference -- which silently
-        # drops an unknown name because the run must still finish -- this is an
-        # explicit press of a button, and answering it on a model the user did
-        # not choose is worse than refusing.
-        configured = {name for name in (getattr(model, "name", "") for model in (getattr(config, "models", None) or [])) if name}
-        if configured and requested_model not in configured:
-            raise HTTPException(status_code=400, detail=f"Model {requested_model} is not configured")
-    model_name = requested_model or config.title.model_name
-
-    try:
-        accessor, state_config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
-        snapshot = await accessor.aget(state_config)
-    except _CHECKPOINT_MODE_ERRORS as exc:
-        raise _checkpoint_mode_http_error(exc, thread_id) from exc
-    except Exception:
-        logger.exception("Failed to read state for thread %s", sanitize_log_param(thread_id))
-        raise HTTPException(status_code=500, detail="Failed to read thread state") from None
-
-    if snapshot is None or not (snapshot.config or {}).get("configurable", {}).get("checkpoint_id"):
-        raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
+    model_name = resolve_title_model_name(config, body.model_name)
+    snapshot = await read_thread_snapshot(request, thread_id)
 
     exchanges = extract_visible_exchanges((snapshot.values or {}).get("messages"), limit=body.exchanges)
     # ``any``, not ``exchanges[0]``: a first turn that is only an attachment has

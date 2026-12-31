@@ -4,7 +4,7 @@
 >
 > **Getting it running**
 >
-> - 🔓 **Passwordless on your own network** — `make dev` / `make start` come up with no login wall, so your phone and laptop reach it over the LAN or [Tailscale](https://tailscale.com/) immediately. Opt out with `DEER_FLOW_AUTH_DISABLED=0`; auth stays on in production regardless.
+> - 🔓 **Passwordless on your own network** — `make dev`, `make start` and `make up` come up with no login wall. They listen on this machine only: `make up` and `make docker-start` add your [Tailscale](https://tailscale.com/) address on their own, and `BIND_HOST=0.0.0.0` in `.env` opens the LAN. Opt out with `DEER_FLOW_AUTH_DISABLED=0`; auth stays on in production regardless.
 > - 🦙 **Auto-populated Ollama models** — `config.yaml` syncs from your `ollama pull` list on every launch, with capabilities detected and each model's context window sized to your GPU instead of Ollama's 2048-token default. The GPU is detected on its own (an NVIDIA or AMD card beside the daemon). When Ollama runs on another machine, enter its GPU memory in **Settings → Models**: updates and syncs never reset it, and it wins over `ollama.vram_gb`. Local models are **free** — you pay for electricity.
 > - 🔑 **API-key model auto-config** — drop a cloud key in `.env` and the matching models uncomment themselves in `config.yaml` on the next launch. Anthropic, OpenAI, xAI, Gemini, DeepSeek, Moonshot, Qwen, Mistral, MiniMax, Z.ai, Meta direct, plus a routed set via OpenRouter — one flagship per lab, except Anthropic and OpenAI, whose top tier is really two models a factor of two or more apart in price, so both halves are routed (Fable 5.2 + Opus 5.6, GPT-6.3 Astra + GPT-6.2 Sol), and DeepSeek, whose V4.1 Flash rides beside V4 Pro because it tops OpenRouter's rankings on its own.
 > - 🎟️ **Subscription models from Settings → Models** — connect a ChatGPT plan in your browser, sign in to Grok with a device code, or add a Kimi Code subscription key. Available models populate the picker automatically, with encrypted server-side credentials and refresh/disconnect controls. ChatGPT uses a manual return-URL handoff for LAN/Tailscale access; Kimi is restricted to personal interactive chats. A Grok or Kimi plan request that is accepted and then never answered now times out and, after the usual retries, ends in a visible error instead of showing "Working" for ever.
@@ -29,7 +29,7 @@
 > - 📒 **Shared folders remember which chats wrote to them** — a folder a conversation creates or edits inside a writable custom `sandbox.mounts` directory is recorded, with an edit log, and listed under **Shared folders** in that chat's **Files** tab. Such folders outlive the chat, so when you delete the last conversation that used one, DeerFlow **offers** to delete it: never on its own, with nothing pre-ticked, and only for a folder a conversation was seen creating. Needs the default SQL database and a writable mount; nothing else to switch on.
 > - 🧩 **Extensions whose tools produce files** — an installed extension's tool can write a file into the conversation that called it, and the file opens in the artifact panel and the Files view like one from a built-in tool. It works on the default sandbox with no shell, because the Gateway does the writing. **The tool only names a file:** it cannot choose a conversation or a folder, and an existing file is never replaced. Nothing to switch on; `plugin_outputs` in `config.yaml` caps a file at 8 MiB and one tool call at 32 MiB.
 > - 🧊 **CAD models you can turn in the file preview** — a `.glb` or `.stl` file, the bodies of a CAD design among them, opens in the artifact panel, the reader and the Files view as a model you can rotate, zoom and view from the top, the front or an angle, with its size in millimetres, on a phone too. **It never moves on its own** and draws only when you touch it, and each file is checked against fixed caps in a background worker before anything is drawn, so a file that is too large or malformed falls back to a download. The original always downloads unchanged. Bundled and on; nothing to configure, and `make extension-disable NAME=cad-preview` turns it off.
-> - 🏗️ **A design page for CAD parts** — **Designs**, right under *New chat* in the sidebar, opens a page with the conversation on the left and the design's versions on the right; the list of designs shows each one's newest render. The prompt row has the chat's own model picker, mode and reasoning effort, **remembered by each design**: two designs can run side by side on different models, each reopens on the model you last picked for it in this browser, or else on the one its last message ran with (which the server records, so another browser opens it on that one), and **the whole conversation stays**, with *Show earlier messages* paging back past what context compaction trimmed from the model's view. The assistant writes the part as parametric multi-body OpenSCAD (with the BOSL2 library), CadQuery or SolidCraft, **picked on New design and shown by colour on every design**, together with the design's **step limit** (1000 by default, shown as about how many model turns it buys, and changeable later in the design's bar). **A SolidCraft design is also yours to change by hand**: its *Edit* tab is a CAD program in the browser (sketches, a feature history, named sizes), a hand edit is saved as the next checked version or goes along with your next message, and the editor, another project's program, runs apart from your login. **Attach a sketch or photo** to a message (button, paste or drop, up to four; a model that reads images looks at each). The assistant runs the whole loop itself: it renders every body, **checks the bodies for clashes and gaps in every pose and through every swing**, looks at cross-sections and a shaded render, measures each body against your numbered requirements, checks that it does not tip over with your load on it, checks the print (overhangs, bridges, thin walls, a slicer run without supports, and the best way to lay a body down) and works out the loads in the container (beams, snap fits, pins and flexures on the real cross-section, each step shown), then fixes what failed and renders again; a render that OpenSCAD only partly understood fails instead of passing. Each render is a version you can open: the bodies in 3D with one colour each, the view images, the check results, the code and the files. On delivery it writes a print and assembly guide (PDF) and a zip of the files with a manifest, after reading every STEP, 3MF and STL back against the body it came from; it can also try several values of one dimension side by side, cut one joint out as a short test print, and prove a body rebuilt in CadQuery as an editable STEP against the original. **The model's code runs only in the design's own sandbox container, never in the Gateway**, so the page needs Docker and per-thread container mode (`make sandbox-enable MODE=container`, which `make config` and `make setup` offer); **the CAD image it runs on sets itself up**: every start builds it in the background when it is missing or an update changed it (a local build on the pinned AIO sandbox, which is over 13 GB), and an existing container-mode install is moved to it on update. Until container mode is on, the page shows that command. **A detailed log and a Library for knowledge distillation:** switch a design's *Detailed log* on (off by default) and every call of the main model on its runs is recorded as the model received it, with its answer, reasoning, tool calls, tokens and timings, on your server only; the *Library* shows your designs as thumbnails with a tick box each and *Select all*, and exports the ticked designs' logs as Markdown, OpenAI chat JSONL or ShareGPT JSONL (LLaMA-Factory), secrets redacted, for example to fine-tune a small local model on a large model's CAD runs. **DeerFlow trains nothing**: the file is built in your browser. Every figure is a check on the model, not on a print. Ordinary chats pay nothing for it. Bundled and on; `make extension-disable NAME=cad-design` turns it off.
+> - 🏗️ **A design page for CAD parts** — **Designs**, right under *Democracy* in the sidebar, opens a page with the conversation on the left and the design's versions on the right; the list of designs shows each one's newest render. The prompt row has the chat's own model picker, mode and reasoning effort, **remembered by each design**: two designs can run side by side on different models, each reopens on the model you last picked for it in this browser, or else on the one its last message ran with (which the server records, so another browser opens it on that one), and **the whole conversation stays**, with *Show earlier messages* paging back past what context compaction trimmed from the model's view. The assistant writes the part as parametric multi-body OpenSCAD (with the BOSL2 library), CadQuery or SolidCraft, **picked on New design and shown by colour on every design**, together with the design's **step limit** (1000 by default, shown as about how many model turns it buys, and changeable later in the design's bar). **A SolidCraft design is also yours to change by hand**: its *Edit* tab is a CAD program in the browser (sketches, a feature history, named sizes), a hand edit is saved as the next checked version or goes along with your next message, and the editor, another project's program, runs apart from your login. **Attach a sketch or photo** to a message (button, paste or drop, up to four; a model that reads images looks at each). The assistant runs the whole loop itself: it renders every body, **checks the bodies for clashes and gaps in every pose and through every swing**, looks at cross-sections and a shaded render, measures each body against your numbered requirements, checks that it does not tip over with your load on it, checks the print (overhangs, bridges, thin walls, a slicer run without and with supports, and the best way to lay a body down) and works out the loads in the container (beams, snap fits, pins and flexures on the real cross-section, each step shown), then fixes what failed and renders again; a render that OpenSCAD only partly understood fails instead of passing. Each render is a version you can open: the bodies in 3D with one colour each, the view images, the check results, the code and the files. On delivery it writes a print and assembly guide (PDF) and a zip of the files with a manifest, after reading every STEP, 3MF and STL back against the body it came from; it can also try several values of one dimension side by side, cut one joint out as a short test print, and prove a body rebuilt in CadQuery as an editable STEP against the original. **The model's code runs only in the design's own sandbox container, never in the Gateway**, so the page needs Docker and per-thread container mode (`make sandbox-enable MODE=container`, which `make config` and `make setup` offer); **the CAD image it runs on sets itself up**: every start builds it in the background when it is missing or an update changed it (a local build on the pinned AIO sandbox, which is over 13 GB), and an existing container-mode install is moved to it on update. Until container mode is on, the page shows that command. **A detailed log and a Library for knowledge distillation:** switch a design's *Detailed log* on (off by default) and every call of the main model on its runs is recorded as the model received it, with its answer, reasoning, tool calls, tokens and timings, on your server only; the *Library* shows your designs as thumbnails with a tick box each and *Select all*, and exports the ticked designs' logs as Markdown, OpenAI chat JSONL or ShareGPT JSONL (LLaMA-Factory), secrets redacted, for example to fine-tune a small local model on a large model's CAD runs. **DeerFlow trains nothing**: the file is built in your browser. Every figure is a check on the model, not on a print. Ordinary chats pay nothing for it. Bundled and on; `make extension-disable NAME=cad-design` turns it off.
 > - **CAD instructions that follow the model** — on the Designs page a local model gets a short path through the CAD skill and a card with the check loop that survives summarizing, and a model of a known family (Claude Opus, Grok, GPT Sol and Astra, Kimi, gpt-oss, Gemma) gets a short note on what that family tends to get wrong. You can pin a model, a version such as every Qwen 3.8, or a family. `make cad-bench` runs the same ten parts with two versions of the instructions on one of your models and compares them by measured size, volume, fit and print checks. No text has been measured on a model yet.
 > - 🕯️ **Gaslight mode** — edit **either half of a turn**. Edit your own message and it replays from there; edit the assistant's answer and your text simply *becomes* what it said. Both versions are kept behind a `‹ 2/2 ›` switcher, and one conversation stays **one** sidebar entry however many times you edit it.
 > - 🌐 **An internet switch on the composer** — a globe takes *this* conversation offline: search, fetching, browser control, MCP and external agents are left out of the run, and subagents inherit it. Per chat, not a global setting.
@@ -90,7 +90,7 @@
 >
 > **What this is:** a fork of [bytedance/deer-flow](https://github.com/bytedance/deer-flow) — a **personal AI you host at home**, close to the Claude Code / Claude.ai experience, running on hardware you own. Point it at a local Ollama model and it costs you electricity; point it at a cloud key and it tells you what each answer cost.
 >
-> **What this fork is for:** a private, self-hosted assistant you reach over your own network, cheap to run, and yours. The defaults follow from that — passwordless on LAN, Tailscale-ready dev origins, local-first search and fetch, per-conversation model choice, memory and suggestions off, and a live cost readout — so nothing about it is a surprise on your own bill or your own hardware.
+> **What this fork is for:** a private, self-hosted assistant you reach over your own network, cheap to run, and yours. The defaults follow from that — passwordless on LAN, Tailscale-ready dev origins, self-hosted search until you add a Tavily key, local fetch, per-conversation model choice, memory and suggestions off, and a live cost readout — so nothing about it is a surprise on your own bill or your own hardware.
 >
 > See [`FORK.md`](./FORK.md) for details, cost analysis, and disclaimers. Upstream is the source of truth for everything else.
 
@@ -271,7 +271,7 @@ Upstream's configuration reference (the `make setup` wizard and manual `config.y
 
 Pick **Anthropic** or **OpenRouter** and the wizard enables a whole set of latest models from that one key — Anthropic writes Fable 5.2 / Opus 5.6 / Opus 5.5 / Sonnet 5.6 / Sonnet 5.5 / Haiku 5.5, and OpenRouter writes Claude Fable 5.2 and Opus 5.6, GPT-6.3 Astra and GPT-6.2 Sol, plus the xAI / Google flagships and a spread of alternatives (Meta's Muse Ember, MiniMax, Mistral, DeepSeek, Kimi, GLM, Qwen). If you configure by hand instead (`make config`), the same ready-to-uncomment blocks are at the top of `config.example.yaml` under `models:` — uncomment the one matching your key.
 
-**Tools out of the box**: the defaults are chosen so the agent has its full toolset from the first launch — web search (SearXNG, key-less), web fetch (Camoufox local browser, key-less), image search, file read/write tools, and bash. When Docker (or Apple Container) is installed, both `make setup` and `make config` default to the **container sandbox** with bash enabled, so git/clone and program runs work immediately; without a container runtime the local sandbox is used, which serves the file tools only and has no shell (an old `sandbox.allow_host_bash: true` is ignored with a warning — enable the container sandbox later with `make sandbox-enable MODE=container`). If an older `config.yaml` is missing default tools (for example the agent reports it has no web_search/web_fetch/bash), `make config-upgrade` backfills the missing entries without touching your existing ones, and `make doctor` names exactly which tools are absent.
+**Tools out of the box**: the defaults are chosen so the agent has its full toolset from the first launch — web search (SearXNG, key-less, until you add a Tavily key), web fetch (Camoufox local browser, key-less), image search, file read/write tools, and bash. When Docker (or Apple Container) is installed, both `make setup` and `make config` default to the **container sandbox** with bash enabled, so git/clone and program runs work immediately; without a container runtime the local sandbox is used, which serves the file tools only and has no shell (an old `sandbox.allow_host_bash: true` is ignored with a warning — enable the container sandbox later with `make sandbox-enable MODE=container`). If an older `config.yaml` is missing default tools (for example the agent reports it has no web_search/web_fetch/bash), `make config-upgrade` backfills the missing entries without touching your existing ones, and `make doctor` names exactly which tools are absent.
 
 #### Config validation (loud, not silent)
 
@@ -512,18 +512,18 @@ filesystem and has no `bash`, because the host is not an isolation boundary;
 `sandbox.allow_host_bash` no longer turns one on. The containerized **AIO
 sandbox** gives the agent a full shell, per conversation, inside an isolated
 Docker (or Apple Container) container instead — enable it when you want the
-agent to run real commands, e.g. cloning and working on a GitHub repo. The
-local default stays unchanged; this mode is strictly opt-in.
+agent to run real commands, e.g. cloning and working on a GitHub repo. With
+Docker installed, `make setup` and `make config` offer this mode and take it by
+default; answer no to keep the local sandbox. A config that a first `make dev`
+created stays on the local sandbox until you switch it.
 
 **Setup** (Linux with Docker, from a fresh clone):
 
 1. `make check` — Docker is reported as an optional dependency; this mode needs it.
 2. `make install` and `make config`
-3. In `config.yaml`, comment out the "Option 1" local sandbox block and
-   uncomment the "Option 2" AIO sandbox block
-   (`use: deerflow.community.aio_sandbox:AioSandboxProvider`), including its
-   `environment:` map with `GITHUB_TOKEN: $GITHUB_TOKEN` if you need private
-   repos.
+3. If step 2 did not switch it on, run `make sandbox-enable MODE=container`. It
+   writes the whole `sandbox:` section, the `environment:` map with
+   `GITHUB_TOKEN: $GITHUB_TOKEN` included; private repos need that line.
 4. For private repos: create a **fine-grained personal access token** at
    github.com → Settings → Developer settings → Fine-grained tokens. Restrict
    *Repository access* to just the repos the agent needs. **Contents:
@@ -602,6 +602,7 @@ version; the [Table of Contents](#table-of-contents) lists them.
 | The deviation monitor: turning it on per chat, cadence, what a stop looks like | [Deviation Monitor](docs/guide/deviation-monitor.md) |
 | Private knowledge retrieval (RAGFlow) | [Private Knowledge Retrieval](docs/guide/knowledge-retrieval.md) |
 | Agentic browser control | [Agentic Browser Control](docs/guide/browser-control.md) |
+| Optional desktop automation (Computer Use), off by default | [Computer Use](docs/guide/computer-use.md) |
 | Projects, instructions, document shelf | [Projects](docs/guide/projects.md) |
 | Scheduled tasks | [Scheduled Tasks](docs/guide/scheduled-tasks.md) |
 | Feishu, Slack, Telegram, Discord, DingTalk and other IM channels | [IM Channels](docs/guide/im-channels.md) |
@@ -1087,10 +1088,10 @@ plugins:
       enabled: true
       storage_path: workflows/workflows.sqlite  # relative = under DEER_FLOW_HOME
       agents: [lead_agent]       # Agents a workflow may start
-      concurrency: 8             # at once per workflow (ceiling 16)
-      global_concurrency: 16     # across all workflows (ceiling 32)
-      max_calls: 64              # agents per workflow (ceiling 256)
-      timeout_seconds: 3600      # wall time per workflow (ceiling 14400)
+      concurrency: 16            # at once per workflow (ceiling 16)
+      global_concurrency: 32     # across all workflows (ceiling 32)
+      max_calls: 256             # agents per workflow (ceiling 256)
+      timeout_seconds: 14400     # wall time per workflow (ceiling 14400 = 4 h)
       shared_workspace: "off"    # "off" | "read" | "write" (quoted: YAML reads off as false)
       deliver_results: true      # post finished results back into the chat
 ```
@@ -1426,14 +1427,15 @@ and STL files go back to the download fallback. Details:
 
 ### CAD Design Page
 
-**Designs**, right under **New chat** in the sidebar, opens a page for working
+**Designs**, right under **Democracy** in the sidebar, opens a page for working
 on one part with the assistant. The list of designs shows each design's newest
 render, cropped to its iso view, or says there is none yet. A design opens with
 the conversation and the model picker on the left, and on the right
 the design's versions with tabs for **Preview**, **Views**, **Checks**, **Code**
 and **Files** (at phone width the conversation becomes one more tab). Describe
 the part and the assistant follows the bundled `cad-modeling` skill: it writes
-parametric multi-body OpenSCAD, renders each body, measures it against your
+parametric multi-body code in the language picked on New design (OpenSCAD,
+CadQuery or SolidCraft), renders each body, measures it against your
 numbered requirements, checks clashes, gaps and tipping in every pose and
 through every swing, looks at sections and a shaded render, checks the print
 with a slicer and works out the loads with `cadkit.py calc`, fixes what failed
@@ -1543,12 +1545,12 @@ TRL, LLaMA-Factory or Axolotl:
 
 ### System Prompt
 
-Every run starts from a system prompt — roughly 10,000 characters of instructions assembled before your first message ever reaches the model. It sets the agent's role, how it thinks, when it delegates to sub-agents, which skills it can reach for, and what it is allowed to say about itself. In most agent frameworks that text is a constant buried in the source. Here it is a page in the app.
+Every run starts from a system prompt — roughly 30,000 characters with the bundled skills, most of it the skill list — assembled before your first message ever reaches the model. It sets the agent's role, how it thinks, when it delegates to sub-agents, which skills it can reach for, and what it is allowed to say about itself. In most agent frameworks that text is a constant buried in the source. Here it is a page in the app.
 
 **Settings → System prompt** has two tabs:
 
-- **Edit** — the template in force, in a monospace editor. The twelve placeholders the runtime fills in (`{skills_section}`, `{subagent_section}`, `{soul}`, `{memory_tool_section}`, …) are listed as one-click insert buttons, with a character budget and a *Discard edits* escape hatch.
-- **Preview** — the same prompt with every placeholder substituted: the exact text the lead agent receives, not an approximation. A switch toggles the Ultra-mode sub-agent block, which is also where the available sub-agent roster is listed — so this is the one place in the UI that shows which agents `task` can delegate to, including any you defined under `subagents.custom_agents`.
+- **Edit** — the template in force, in a monospace editor. The sixteen placeholders the runtime fills in (`{skills_section}`, `{subagent_section}`, `{soul}`, `{memory_tool_section}`, …) are listed as one-click insert buttons, with a character budget and a *Discard edits* escape hatch.
+- **Preview** — the same prompt with every placeholder substituted: the exact text the lead agent receives, not an approximation. A switch toggles the Ultra-mode sub-agent block, which is also where the available sub-agents are written into the prompt, including any you defined under `subagents.custom_agents` (**Settings → Subagents** lists the same agents).
 
 Edits are saved to `SYSTEM_PROMPT.md` beside your other DeerFlow state and re-read on every agent build, so **a change applies from your next run with no restart**. `make backup` carries it along with the rest of your instance. **Reset to default** restores the built-in prompt at any time.
 
@@ -1817,7 +1819,7 @@ DeerFlow is model-agnostic — it works with any LLM that implements the OpenAI-
 
 ## Backup and Restore
 
-A personal instance accumulates months of memory, conversations, pinned tabs and
+A personal instance accumulates months of memory, conversations, folders and
 settings on one machine. `make backup` snapshots all of it as a single
 timestamped archive, and `make restore` puts it back.
 
@@ -1918,6 +1920,29 @@ that" are different claims. Following that to the end is what makes the first
 one true. OCR needs a model with `supports_vision: true`; without one it says so
 instead of returning an empty answer.
 
+Both the reading and the OCR are on by default, and OCR only ever runs on a document whose text
+layer is actually missing:
+
+```yaml
+documents:
+  enabled: true                   # exposes the `analyze_document` tool
+  model_name: null                # null = the default chat model
+  max_chunks: 60                  # ceiling on parts read per call
+  max_chunk_chars: 60000          # ceiling on the derived part size
+  concurrency: 2
+  answer_max_chars: 8000
+  ocr:
+    enabled: true
+    model_name: null              # null = the first model with supports_vision: true
+    dpi: 150
+    max_pages: 100
+    concurrency: 2
+```
+
+`analyze_document` converts a PDF on demand. Set
+`uploads.auto_convert_documents: true` if the upload list should also show its
+outline and size.
+
 ### Books That Are Not PDFs
 
 A book often arrives as HTML, EPUB, plain text or a zip of those — Project
@@ -1978,8 +2003,9 @@ before, Double Plus Ultracode left 74. Compaction also fires earlier: below what
 the guard leaves after those fixed tokens — 10,118 tokens on a synced 32K model —
 and at half the prompt space on larger ones, up to the `summarization.trigger`
 token count. That ceiling is 150,000 by default, which a 500K or 1M cloud window
-reaches once its model entry declares `context_window` (the stock Claude Fable,
-Opus and Sonnet and the Grok entries do); a model whose window is
+reaches once its model entry declares `context_window` (every stock entry an API key
+switches on does, except Claude Haiku 5.5, whose prompts past 100K tokens cost
+five times as much); a model whose window is
 unknown compacts at 32,000 tokens at most.
 
 **In a long run, old tool results become pointers.** On a window below 200,000
@@ -2011,7 +2037,7 @@ question that was asked:
 
 ```bash
 make drift-eval                                    # 300 pages, offline, the document path
-make drift-eval PRIMARY=qwen2.5:7b JUDGE=claude-sonnet-5
+make drift-eval PRIMARY=qwen2.5:7b JUDGE=claude-sonnet-5-6
 make drift-eval MODE=agent                         # the whole agent loop (needs `make dev`)
 make drift-eval WINDOW=8192                        # reproduce a small-model failure on any model
 ```
@@ -2026,30 +2052,6 @@ than only inform one.
 
 The protocol, the flags and the drift categories are in
 [`backend/scripts/benchmark/drift_eval/README.md`](backend/scripts/benchmark/drift_eval/README.md).
-
-Both halves are on by default, and OCR only ever runs on a document whose text
-layer is actually missing:
-
-```yaml
-documents:
-  enabled: true                   # exposes the `analyze_document` tool
-  model_name: null                # null = the default chat model
-  max_chunks: 60                  # ceiling on parts read per call
-  max_chunk_chars: 60000          # ceiling on the derived part size
-  concurrency: 2
-  answer_max_chars: 8000
-  ocr:
-    enabled: true
-    model_name: null              # null = the first model with supports_vision: true
-    dpi: 150
-    max_pages: 100
-    concurrency: 2
-```
-
-PDF uploads must be converted for any of this to see them, which is
-`uploads.auto_convert_documents: true` (see the PDF/Office note above) — the
-tool converts on demand too, but the upload list only shows an outline for files
-that were converted at upload time.
 
 ## Voice Input
 
@@ -2181,13 +2183,12 @@ What happens on start when `tailscale status` reports a running daemon:
   `127.0.0.1` (via `docker/docker-compose.tailscale.yaml`). That range is
   routable only inside your tailnet, so this does **not** expose the LAN or the
   internet — unlike `BIND_HOST=0.0.0.0`, which does.
-- The tailnet origins are merged into `GATEWAY_CORS_ORIGINS`,
-  `DEER_FLOW_TRUSTED_ORIGINS`, and `DEER_FLOW_DEV_ALLOWED_ORIGINS` so the API
-  accepts requests from a page loaded at that address. Publishing the port
-  without this loads the UI shell and then 403s every API call — half a fix
-  looks exactly like a Tailscale problem.
-- Your own entries in those variables are kept; the merge only ever adds, and
-  re-running a launch script does not grow the list.
+- The API needs no origin list for this: behind nginx a page loaded at that
+  address is same-origin.
+- `make docker-start` also adds the tailnet origins to
+  `DEER_FLOW_DEV_ALLOWED_ORIGINS`, the list of the Next dev server. Entries you
+  export in the shell are kept. A list set only in `.env` is replaced while
+  Tailscale is up; that is a known bug.
 
 Two URLs work, and the start banner prints whichever ones are live:
 
@@ -2254,12 +2255,20 @@ Enable delivery on the server first — push encryption ships as an optional
 dependency, so most installs never carry it:
 
 ```bash
-cd backend && uv sync --extra webpush
+# .env
+UV_EXTRAS=camoufox,webpush
 ```
+
+Then run `make dev`, or `make up` to rebuild the image. `make dev` and
+`make start` sync the dependencies again each time, so an extra installed by hand
+is gone after the next start.
+`UV_EXTRAS` replaces the automatic detection: name every extra your
+configuration needs (`camoufox` is the default page fetcher; `ollama`,
+`postgres` or `redis` if you use them).
 
 **Background notifications need a secure context.** Service workers are only
 available on `https://` or `http://localhost`, which means a plain-HTTP LAN
-address — the fork's own convenient default — cannot do this at all. The
+address cannot do this at all. The
 settings page detects that and says so, with the fix, rather than leaving a
 switch that does nothing:
 
@@ -2273,8 +2282,7 @@ Tailscale issues a real certificate for your machine's name, which is the
 simplest way to get HTTPS on a home network:
 
 ```bash
-tailscale cert <machine>.<tailnet>.ts.net    # once
-tailscale serve --bg https / http://127.0.0.1:2026
+tailscale serve --bg --https=443 http://127.0.0.1:2026
 ```
 
 Then open `https://<machine>.<tailnet>.ts.net` from your phone and install it.
@@ -2295,13 +2303,14 @@ python3 scripts/exposure.py --surface docker    # the published Docker port
 python3 scripts/exposure.py --surface local     # make dev / make start
 ```
 
-Two surfaces are reported because they do not share a bind address: `make up`
-publishes `${BIND_HOST:-127.0.0.1}:${PORT}`, while `make dev` runs nginx from
-`docker/nginx/nginx.local.conf`, whose `listen 2026;` has **no address** — so
-the local dev stack is reachable from the network regardless of `BIND_HOST`.
-A Tailscale bind is reported as its own tier rather than lumped in with
-`0.0.0.0`. The check changes no defaults and never fails; it only tells you
-where you stand.
+Two surfaces are reported because they start differently. Both bind
+`${BIND_HOST:-127.0.0.1}`: `make up` publishes the port on that address, and
+`make dev` / `make start` run nginx from `docker/nginx/nginx.local.conf`, which
+listens on loopback, or from a rendered copy when `BIND_HOST` names another
+address. The `local` row still says that every interface is open; that is a
+known error in the check, not in the stack. A Tailscale bind is reported as its
+own tier rather than lumped in with `0.0.0.0`. The check changes no defaults and
+never fails; it only tells you where you stand.
 
 ### Security Recommendations
 

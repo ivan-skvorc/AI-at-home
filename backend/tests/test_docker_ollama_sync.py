@@ -1,4 +1,5 @@
-"""Regression coverage: the Docker launch paths run the Ollama model sync.
+"""Regression coverage: the Docker launch paths run the Ollama model sync and
+export the SearXNG and ComfyUI instances the detectors picked.
 
 Both Docker entry points must reconcile the host's installed Ollama models into
 ``config.yaml`` *before* starting the containers, so an already-running host
@@ -12,7 +13,8 @@ These tests stub out ``scripts/sync-ollama-models.py`` with a recorder and fake
 the ``docker`` CLI, then assert each launch script invoked the sync with
 ``--container`` (so the written ``base_url`` targets ``host.docker.internal``,
 reachable from the gateway container) and pointed it at the repo ``config.yaml``.
-The sync script's own behavior is covered by ``test_sync_ollama_models.py``.
+The sync script's own behavior is covered by ``test_sync_ollama_models.py``, the
+detectors' by ``test_detect_searxng.py`` and ``test_detect_comfyui.py``.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -115,3 +119,37 @@ def test_docker_start_runs_ollama_sync_container(tmp_path):
     assert "--container" in args
     assert "--config" in args
     assert str(worktree / "config.yaml") in args
+
+
+@pytest.mark.parametrize("script", ["deploy.sh", "docker.sh"])
+@pytest.mark.parametrize(
+    ("searxng", "comfyui", "searxng_url", "comfyui_url", "starts_searxng", "comfyui_calls"),
+    [
+        ("skip", "bundled hold", "", "", False, []),
+        ("external http://host.docker.internal:9090", "external http://host.docker.internal:8188", "http://host.docker.internal:9090", "http://host.docker.internal:8188", False, []),
+        ("bundled", "bundled start", "http://searxng:8080", "http://deer-flow-comfyui:8188", True, ["up", "attach"]),
+    ],
+)
+def test_launch_uses_the_detected_searxng_and_comfyui(tmp_path, script, searxng, comfyui, searxng_url, comfyui_url, starts_searxng, comfyui_calls):
+    worktree = _make_worktree(tmp_path)
+    env = _env_with_fake_docker(tmp_path, tmp_path / "ollama_args.txt")
+    env.pop("DEER_FLOW_COMFYUI_BASE_URL", None)
+    (worktree / "scripts" / "detect_searxng.py").write_text(f"print({searxng!r})\n", encoding="utf-8")
+    (worktree / "scripts" / "detect_comfyui.py").write_text(f"print({comfyui!r})\n", encoding="utf-8")
+    comfyui_log = tmp_path / "comfyui.log"
+    (worktree / "scripts" / "comfyui.sh").write_text(f"echo \"$*\" >> '{comfyui_log}'\n", encoding="utf-8")
+    # Records what Compose is asked to start, and the URLs it would interpolate.
+    compose_log = tmp_path / "compose.log"
+    (tmp_path / "bin" / "docker").write_text(
+        f'#!/usr/bin/env sh\ncase "$*" in *" up "*redis*) echo "$DEER_FLOW_SEARXNG_BASE_URL|$DEER_FLOW_COMFYUI_BASE_URL|$*" >> \'{compose_log}\' ;; esac\nexit 0\n',
+        encoding="utf-8",
+    )
+
+    subprocess.run(["bash", str(worktree / "scripts" / script), "start"], cwd=worktree, env=env, check=True, text=True, capture_output=True)
+
+    seen_searxng, seen_comfyui, command = compose_log.read_text(encoding="utf-8").splitlines()[-1].split("|", 2)
+    assert (seen_searxng, seen_comfyui) == (searxng_url, comfyui_url)
+    assert ("searxng" in command.split()) is starts_searxng
+    network = "deer-flow_deer-flow" if script == "deploy.sh" else "deer-flow-dev_deer-flow-dev"
+    calls = comfyui_log.read_text(encoding="utf-8").splitlines() if comfyui_log.exists() else []
+    assert calls == [f"{call} {network}" if call == "attach" else call for call in comfyui_calls]

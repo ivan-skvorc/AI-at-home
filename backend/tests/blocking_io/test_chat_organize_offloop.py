@@ -27,6 +27,7 @@ pytestmark = pytest.mark.asyncio
 
 @pytest.fixture()
 def wired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from app.gateway import oneshot_requests
     from app.gateway.routers import chat_organize
     from deerflow.config.title_config import TitleConfig
     from deerflow.runtime import aux_usage
@@ -37,7 +38,7 @@ def wired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     snapshot = SimpleNamespace(config={"configurable": {"checkpoint_id": "cp-1"}}, values={"messages": [HumanMessage(content="Why is the build slow?"), AIMessage(content="Cache misses.")]})
     accessor = SimpleNamespace(aget=AsyncMock(return_value=snapshot))
-    monkeypatch.setattr(chat_organize, "build_thread_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {})))
+    monkeypatch.setattr(oneshot_requests, "build_thread_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {})))
     monkeypatch.setattr(chat_organize, "get_current_user_from_request", AsyncMock(return_value=SimpleNamespace(id="u-1")))
     monkeypatch.setattr(chat_organize, "authorize_model_use", lambda *args, **kwargs: None)
     monkeypatch.setattr(chat_organize, "resolve_run_spend_budget", AsyncMock(return_value=SimpleNamespace(exceeded=None, currency=None)))

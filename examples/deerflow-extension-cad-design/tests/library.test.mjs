@@ -16,13 +16,14 @@ import {
   jsonLine,
   keepRun,
   mapLimit,
+  markdownDesign,
+  markdownHead,
   markdownRun,
   noLineReason,
   runOutcome,
   runSummary,
   selectionState,
   slug,
-  toMarkdown,
   toOpenAI,
   toShareGPT,
   toldAs,
@@ -30,6 +31,24 @@ import {
   unwrapTool,
 } from "../ui/library.js";
 import { strings } from "../ui/text.js";
+
+/** The whole Markdown file for `[{design, records}]`, as the page's export puts the parts together. */
+function toMarkdown(entries, { reasoning = true, exportedAt = "" } = {}) {
+  const parts = [
+    markdownHead({
+      designs: entries.length,
+      runs: entries.reduce((n, entry) => n + entry.records.length, 0),
+      exportedAt,
+    }),
+  ];
+  for (const { design, records } of entries) {
+    parts.push(markdownDesign(design, records.map(runSummary)));
+    records.forEach((rec, i) =>
+      parts.push(markdownRun(rec, { reasoning, index: i + 1 })),
+    );
+  }
+  return parts;
+}
 
 const envelope = (content, status = "success") =>
   JSON.stringify({

@@ -41,8 +41,10 @@ flowchart LR
   tailscale{{"Tailscale"}}
   registries{{"Docker / Camoufox registries"}}
   langfuse{{"Langfuse / Monocle"}}
+  oidc{{"OIDC provider (optional)"}}
   home[(".deer-flow runtime home")]
   db[("SQLite / Postgres")]
+  redis[("Redis: stream bridge (Docker)")]
   inst --> configYaml
   run --> serveSh
   run --> dockerSh
@@ -52,6 +54,7 @@ flowchart LR
   pwless --> authCore
   pwless --> tailscale
   auth --> authCore
+  auth --> oidc
   authCore --> db
   multi --> runtimeSettings
   doctor --> runtimeSettings
@@ -61,6 +64,7 @@ flowchart LR
   serveSh --> update
   trace --> langfuse
   run --> db
+  run --> redis
 ```
 
 ### Install and configure
@@ -75,7 +79,7 @@ Tests: backend/tests/test_setup_wizard.py, backend/tests/test_configure_script.p
 What: start the Gateway, frontend and nginx locally or in Docker (dev with hot reload, production images, or upstream's nightly images), with an optional bundled PostgreSQL, loopback-only by default, with the Arch/CachyOS nginx and Ollama fixes built in.
 Entry points: make dev, make start, make up, make docker-start, make docker-start-nightly, http://localhost:2026
 Files: scripts/serve.sh, scripts/docker.sh, scripts/deploy.sh, scripts/nginx.sh, scripts/backend-python.sh, docker/docker-compose.yaml, docker/docker-compose-dev.yaml, docker/dev-entrypoint.sh, docker/nginx/**, backend/Dockerfile, frontend/Dockerfile, frontend/scripts/dev.mjs, backend/app/gateway/health.py, scripts/docker_launch_lib.sh, scripts/compose-dotenv.sh, docker/docker-compose.nightly.yaml, docker/docker-compose.postgres.yaml
-Data: .deer-flow runtime home, logs/
+Data: .deer-flow runtime home, logs/, Redis in Docker (the stream bridge between workers, and the optional shared sandbox lease store)
 External: Docker
 Tests: backend/tests/test_compose_mounted_config.py, backend/tests/test_serve_gateway_startup_timeout.py, backend/tests/test_compose_default_bind_host.py, backend/tests/test_nginx_browser_websocket.py, backend/tests/test_dev_stack_host_user.py, frontend/tests/unit/scripts/dev.test.ts, backend/tests/test_nginx_route_parity.py, backend/tests/test_serve_preflight_config.py, backend/tests/test_compose_contracts.py, backend/tests/test_deploy_env_file.py
 
@@ -88,7 +92,7 @@ External: Kubernetes
 Tests: backend/tests/test_helm_contracts.py, backend/tests/test_helm_deployment_strategy.py, backend/tests/test_helm_image_tags.py, backend/tests/test_helm_provisioner_replicas.py
 
 ### Passwordless on your own network
-What: make dev and make start come up with no login wall so phones and laptops reach it over the LAN or Tailscale, with private-LAN and tailnet dev origins allowed and tailnet reach detected rather than configured.
+What: make dev, make start and make up come up with no login wall, listening on loopback; make up and make docker-start add the tailnet address they detect, BIND_HOST opens the LAN, and private-LAN and tailnet dev origins are allowed.
 Entry points: DEER_FLOW_AUTH_DISABLED (defaults to 1 for local launches), DEER_FLOW_DEV_ALLOWED_ORIGINS
 Files: backend/app/gateway/auth_disabled.py, frontend/src/core/auth/auth-disabled-user.ts, frontend/src/dev-origins.js, scripts/detect_tailscale.py, scripts/tailscale_lib.sh, docker/docker-compose.tailscale.yaml, docker/docker-compose.loopback.yaml, scripts/serve.sh, scripts/docker_launch_lib.sh
 Data: none
@@ -99,7 +103,7 @@ Tests: backend/tests/test_serve_auth_default.py, backend/tests/test_deploy_auth_
 What: local accounts with first-run admin setup, OIDC single sign-on, personal access tokens, login throttling and an admin user list.
 Entry points: /login, /setup, /auth/callback, /api/v1/auth, /api/v1/admin/users
 Files: backend/app/gateway/auth/**, backend/app/gateway/routers/auth.py, backend/app/gateway/routers/admin_users.py, backend/app/gateway/auth_middleware.py, backend/packages/harness/deerflow/authz/**, frontend/src/app/(auth)/**, frontend/src/core/auth/**, frontend/src/components/auth/**, frontend/src/components/workspace/settings/account-settings-page.tsx
-Data: users, login_throttle and personal_access_tokens tables, session cookies
+Data: users, user_groups (written at each OIDC sign-on), login_throttle and personal_access_tokens tables, session cookies
 External: OIDC identity provider when configured
 Tests: backend/tests/test_auth_middleware.py, backend/tests/test_oidc_auth.py, backend/tests/test_admin_users_router.py, backend/tests/test_login_throttle_store.py, frontend/tests/unit/core/auth/setup.test.ts, frontend/tests/unit/app/login-account-disabled.dom.test.tsx
 
@@ -107,7 +111,7 @@ Tests: backend/tests/test_auth_middleware.py, backend/tests/test_oidc_auth.py, b
 What: on by default (each login sees only its own chats); turn it off to merge every conversation into one shared workspace.
 Entry points: Settings: Account, GET/PUT /api/settings/multi-user-mode
 Files: backend/packages/harness/deerflow/config/runtime_settings.py, backend/app/gateway/routers/settings.py, frontend/src/core/settings/multi-user-mode.ts, frontend/src/components/workspace/settings/account-settings-page.tsx
-Data: runtime_settings.json, owner scope of thread_meta and runs reads
+Data: runtime_settings.json, owner scope of threads_meta and runs reads
 External: none
 Tests: backend/tests/test_multi_user_mode.py, frontend/tests/unit/core/settings/multi-user-mode.test.ts
 

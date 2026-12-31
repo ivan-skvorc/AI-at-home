@@ -20,6 +20,7 @@ import { folderIdOfThread } from "./chat-folders";
 import { DEERFLOW_PARENT_THREAD_KEY, threadOriginOf } from "./origin";
 import {
   flattenThreadBranches,
+  recencyOfThread,
   type ThreadBranchEntry,
 } from "./thread-branch-tree";
 import type { AgentThread } from "./types";
@@ -215,11 +216,6 @@ export function nestingAncestorsOf(
   return ancestors;
 }
 
-function recencyOf(thread: AgentThread): number {
-  const timestamp = Date.parse(thread.updated_at ?? thread.created_at ?? "");
-  return Number.isFinite(timestamp) ? timestamp : 0;
-}
-
 /**
  * One partition (a folder's chats, the root list, a project group) as the rows
  * it renders, with each parent's group spliced in right under the parent and
@@ -331,10 +327,10 @@ export function flattenSidebarRows(
   const nestedRecency = (thread: AgentThread): number => {
     const cached = recencyCache.get(thread.thread_id);
     if (cached !== undefined) return cached;
-    recencyCache.set(thread.thread_id, recencyOf(thread));
+    recencyCache.set(thread.thread_id, recencyOfThread(thread));
     const recency = (groups.get(thread.thread_id) ?? []).reduce(
       (latest, member) => Math.max(latest, nestedRecency(member)),
-      recencyOf(thread),
+      recencyOfThread(thread),
     );
     recencyCache.set(thread.thread_id, recency);
     return recency;

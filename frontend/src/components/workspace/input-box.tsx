@@ -392,15 +392,7 @@ export function InputBox({
     AgentThreadContext,
     "thread_id" | "is_plan_mode" | "thinking_enabled" | "subagent_enabled"
   > & {
-    mode:
-      | "flash"
-      | "thinking"
-      | "pro"
-      | "ultra"
-      | "democracy"
-      | "ultracode"
-      | "double_ultracode"
-      | undefined;
+    mode: InputMode | undefined;
     tool_approval_mode?: "ask" | "auto" | "full";
     reasoning_effort?: ReasoningEffortValue;
   };
@@ -440,15 +432,7 @@ export function InputBox({
         | "subagent_enabled"
         | "deviation_monitor"
       > & {
-        mode:
-          | "flash"
-          | "thinking"
-          | "pro"
-          | "ultra"
-          | "democracy"
-          | "ultracode"
-          | "double_ultracode"
-          | undefined;
+        mode: InputMode | undefined;
         reasoning_effort?: ReasoningEffortValue;
         // The chat's stored monitor choice, off included.
         deviation_monitor?: DeviationMonitorChatSetting;

@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 
 import { TaskDetail } from "@/components/workspace/scheduled-tasks/task-detail";
 import type { ChannelConnection } from "@/core/channels/types";
@@ -656,6 +657,36 @@ describe("TaskDetail", () => {
       "To keep it running, raise the run limit or remove it, then resume.",
     );
     expect(notice.textContent).not.toContain("later end time");
+  });
+
+  test("copying the task ID reports a blocked clipboard, not only a success", async () => {
+    const succeeded = rs.spyOn(toast, "success");
+    const failed = rs.spyOn(toast, "error");
+    const writeText = rs.fn().mockRejectedValueOnce(new Error("blocked"));
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    try {
+      renderDetail(task());
+      const copy = screen.getByRole("button", { name: "Copy task ID" });
+      fireEvent.click(copy);
+      await waitFor(() =>
+        expect(failed).toHaveBeenCalledExactlyOnceWith(
+          "Failed to copy to clipboard",
+        ),
+      );
+      expect(succeeded).not.toHaveBeenCalled();
+
+      writeText.mockResolvedValueOnce(undefined);
+      fireEvent.click(copy);
+      await waitFor(() => expect(succeeded).toHaveBeenCalledTimes(1));
+      expect(failed).toHaveBeenCalledTimes(1);
+    } finally {
+      Reflect.deleteProperty(navigator, "clipboard");
+      succeeded.mockRestore();
+      failed.mockRestore();
+    }
   });
 
   test.each([

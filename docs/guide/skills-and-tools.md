@@ -775,19 +775,16 @@ shell assignment is not passed on to them.
 
 See [`skills/public/claude-to-deerflow/SKILL.md`](../../skills/public/claude-to-deerflow/SKILL.md) for the full API reference.
 
-## Script workflows (optional extension)
+## Script workflows (bundled extension)
 
-From the DeerFlow checkout root, install the published package, then apply the
-operator configuration and restart Gateway.
-
-```bash
-make extension-install SOURCE="deerflow-extension-workflows==0.4.0"
-```
+This fork ships its own version of the workflows extension, installed and enabled.
+Do not install the published `deerflow-extension-workflows` package over it. See
+[Script workflows](../../README.md#script-workflows-bundled-extension).
 
 The [script workflows extension](https://github.com/deer-flow/deerflow-extension-workflows#readme)
 adds inspectable JavaScript orchestration through full AgentRuns, background launch,
-bounded parallel execution, progress, retained results and cancellation. It is
-disabled by default and requires a POSIX Gateway and operator-authorized Agent
+bounded parallel execution, progress, retained results and cancellation. It
+requires a POSIX Gateway and operator-authorized Agent
 references. Versioned definitions, retained step outputs, live-process pause/resume
 and authenticated human checkpoints support staged inspection reports. Confirmation
 binds the exact retained output or captured file version (SHA-256); preview and

@@ -53,13 +53,15 @@ class TestVapidKeys:
         assert "=" not in keys.public_key and "=" not in keys.private_key
         assert "+" not in keys.public_key and "/" not in keys.public_key
 
-    def test_keys_are_reused_across_calls(self, tmp_path):
+    def test_keys_are_reused_across_calls(self, tmp_path, caplog):
         # Regenerating silently invalidates every subscription a user has made.
         path = tmp_path / "vapid.json"
-        first = web_push.load_or_create_vapid_keys(path=path)
-        second = web_push.load_or_create_vapid_keys(path=path)
+        with caplog.at_level("WARNING", logger=web_push.__name__):
+            first = web_push.load_or_create_vapid_keys(path=path)
+            second = web_push.load_or_create_vapid_keys(path=path)
         assert first.public_key == second.public_key
         assert first.private_key == second.private_key
+        assert not caplog.records  # a first start is not a lost key
 
     def test_an_existing_file_wins_over_the_requested_subject(self, tmp_path):
         path = tmp_path / "vapid.json"
@@ -73,11 +75,14 @@ class TestVapidKeys:
         web_push.load_or_create_vapid_keys(path=path)
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
-    def test_a_corrupt_key_file_is_replaced_rather_than_fatal(self, tmp_path):
+    @pytest.mark.parametrize("damaged", ["{not json", "{}"])
+    def test_a_corrupt_key_file_is_replaced_with_a_warning_rather_than_fatal(self, tmp_path, caplog, damaged):
         path = tmp_path / "vapid.json"
-        path.write_text("{not json", encoding="utf-8")
-        keys = web_push.load_or_create_vapid_keys(path=path)
+        path.write_text(damaged, encoding="utf-8")
+        with caplog.at_level("WARNING", logger=web_push.__name__):
+            keys = web_push.load_or_create_vapid_keys(path=path)
         assert keys.public_key
+        assert any(str(path) in record.getMessage() for record in caplog.records)
         assert json.loads(path.read_text(encoding="utf-8"))["public_key"] == keys.public_key
 
 
@@ -191,7 +196,7 @@ class TestNotifyUser:
         monkeypatch.setattr(builtins, "__import__", fake_import)
         available, reason = web_push.push_availability()
         assert available is False
-        assert "uv sync --extra webpush" in reason
+        assert "UV_EXTRAS=camoufox,webpush" in reason
 
     def test_the_install_hint_names_an_extra_the_backend_project_defines(self):
         # `uv sync --extra X` inside backend/ reads extras from the root project,

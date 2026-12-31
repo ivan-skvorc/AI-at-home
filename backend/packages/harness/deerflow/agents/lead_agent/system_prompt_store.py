@@ -20,12 +20,12 @@ Two rules shape this module:
 from __future__ import annotations
 
 import logging
-import os
 from collections.abc import Iterable
 from pathlib import Path
 from string import Formatter
 
 from deerflow.config.paths import get_paths
+from deerflow.utils.atomic_write import publish_bytes_atomically
 
 logger = logging.getLogger(__name__)
 
@@ -123,15 +123,7 @@ def save_custom_system_prompt(content: str, *, allowed: Iterable[str]) -> None:
     validate_system_prompt_template(content, allowed=allowed)
     path = custom_system_prompt_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.tmp")
-    try:
-        tmp.write_text(content, encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError:
-        # Never leave a stray .tmp beside the user's state; it would be carried
-        # into the next `make backup` and read as a real file.
-        tmp.unlink(missing_ok=True)
-        raise
+    publish_bytes_atomically(path, content.encode("utf-8"))
     logger.info("Saved a custom lead-agent system prompt to %s (%d characters)", path, len(content))
 
 

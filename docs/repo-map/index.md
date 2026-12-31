@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-31, level 1, "Grok keeps its reasoning, and one command for the endpoint checks"
+Synced by change cycle: 2026-12-31, level 3, "quality review of the whole repo"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -32,6 +32,7 @@ flowchart LR
   end
   subgraph mediaArea [Generation, media and documents]
     imagePage["/workspace/image/new"]
+    designsPage["/workspace/extensions/cad-design/designs"]
   end
   subgraph integrationsArea [Tools, skills and integrations]
     capPage["/workspace/capabilities"]
@@ -47,10 +48,11 @@ flowchart LR
   tools[["tools/tools.py (ALL)"]]
   configYaml[["config.yaml, .env, config/ (ALL)"]]
   llm{{"LLM providers: Ollama + cloud APIs"}}
-  localSvcs{{"SearXNG, Camoufox, ComfyUI, desktop runtime"}}
+  localSvcs{{"SearXNG, Camoufox, ComfyUI, SolidCraft, desktop runtime"}}
   imPlatforms{{"IM platforms, GitHub, MCP servers"}}
   extRegistry{{"Extension Registry"}}
   db[("SQLite / Postgres: threads, runs, run_events")]
+  redis[("Redis: stream bridge (Docker)")]
   home[(".deer-flow home: uploads, outputs, memory")]
   chatPage --> frontendShell
   sidebarUi --> frontendShell
@@ -67,7 +69,10 @@ flowchart LR
   tools --> imPlatforms
   imApps --> imPlatforms
   imagePage --> localSvcs
+  designsPage --> frontendShell
+  designsPage --> localSvcs
   gateway --> db
+  gateway --> redis
   spendPages --> db
   tools --> home
   makeTargets --> configYaml
@@ -185,6 +190,7 @@ flowchart LR
 | `backend/app/gateway/*mcp*.py` | MCP servers |
 | `backend/app/gateway/mention_edits.py` | Gaslight mode, Mentions and conversation references, Background workers |
 | `backend/app/gateway/model_discovery.py` | Model providers, Subscription models |
+| `backend/app/gateway/oneshot_requests.py` | Conversation titles, Clean-up mode |
 | `backend/app/gateway/pricing.py` | Live cost overview, Spend caps and run limits, Spend page, Token usage page |
 | `backend/app/gateway/project_rules.py` | Projects |
 | `backend/app/gateway/run_*.py` | Chat with the agent, Concurrent chats |
@@ -349,6 +355,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/config/harness_guard_config.py` | Coding gates |
 | `backend/packages/harness/deerflow/config/hitl_approval_config.py` | Clarifications and tool approvals |
 | `backend/packages/harness/deerflow/config/input_polish_config.py` | Follow-up suggestions and prompt polish |
+| `backend/packages/harness/deerflow/config/json_file_store.py` | Multi-user mode toggle, Spend caps and run limits, Sidebar chat folders, Conversation titles, Installable PWA and push notifications |
 | `backend/packages/harness/deerflow/config/knowledge_base_config.py` | Knowledge retrieval |
 | `backend/packages/harness/deerflow/config/lead_agent_config.py` | Spend caps and run limits |
 | `backend/packages/harness/deerflow/config/loop_detection_config.py` | Spend caps and run limits |
@@ -817,7 +824,7 @@ flowchart LR
 | `scripts/configure.py` | Install and configure |
 | `scripts/deploy.sh` | Run the stack |
 | `scripts/docker.sh` | Run the stack |
-| `scripts/docker_launch_lib.sh` | Run the stack, Passwordless on your own network |
+| `scripts/docker_launch_lib.sh` | Run the stack, Passwordless on your own network, Web search, Local image and video generation |
 | `scripts/serve.sh` | Run the stack, Passwordless on your own network |
 | `scripts/start-daemon.sh` | Run the stack |
 | `scripts/nginx*.sh` | Run the stack |

@@ -951,7 +951,7 @@ A feature that only exists in code is a feature the next person deletes by accid
   - **The limits that bite**: size caps, ownership scoping, anything digested or truncated before a model sees it. Users hit these and file bugs otherwise.
   - **How to turn it on**, with the literal `config.yaml` block, every key that matters, and any _other_ switch it depends on. State the default explicitly — "off by default" is not implied by an example that shows `enabled: true`.
   - **Add the anchor to the Table of Contents** in the same edit. The TOC is hand-maintained; a section missing from it is a section nobody browses to.
-  - **Add a bullet to the leading list** in the blockquote at the top of the file ("On top of upstream, it adds — out of the box:"). That list is the fork's shop window and is meant to be **exhaustive** — every fork upgrade gets a line, with its own emoji, in the same change set that adds the feature. It is not a summary of the section below it: write two or three sentences that lead with what a user _gets_, name the surprising behavior, and say what it costs to turn on (a config key, a daemon setting, nothing). A feature that is documented everywhere except here is a feature nobody discovers, because this list is as far as most readers get.
+  - **Add a bullet to the leading list** in the blockquote at the top of the file ("On top of upstream, it adds — out of the box:"). That list is the fork's shop window and is meant to be **exhaustive** — every fork upgrade gets a line, without an emoji, in the same change set that adds the feature. It is not a summary of the section below it: write two or three sentences that lead with what a user _gets_, name the surprising behavior, and say what it costs to turn on (a config key, a daemon setting, nothing). A feature that is documented everywhere except here is a feature nobody discovers, because this list is as far as most readers get.
 - **`FORK.md` — this file, the maintainer's half.** Add a numbered `### N.` section under _What this fork adds_ covering the reasoning the README deliberately omits: why the design is shaped this way, which properties are load-bearing, and what a future refactor must not "simplify" away. Add a row to the [Post-sync feature checklist](#post-sync-feature-checklist) only for a silent risk not already covered by the mechanical gates, following [How to use this file](#how-to-use-this-file). Name **the exact command that verifies it** and the specific asserts that are silent when broken; `scripts/upstream_sync.py` renders the row into every auto-generated sync PR. The rule runs both ways: **a feature that is removed takes its row with it**, and a check that is replaced is replaced in the row too — see [How to use this file](#how-to-use-this-file) for why a stale row is worse than a missing one, and for when the depth behind a row belongs in its own file.
 - **The nearest `AGENTS.md` — the agent's half.** Invariants an AI coding agent needs _before_ editing the code go beside the code, in the module-local guide. **Do not grow the root or module files**: `backend/tests/test_agent_guidance_check.py` is a hard assert (soft budgets: root 16 KiB, module 28 KiB, local 40 KiB), the root file runs within a few dozen bytes of its budget, and _documenting a feature can fail CI on its own_. Put the depth in a local `AGENTS.md` next to the code, leave a one-line pointer in the module file, and register the new path in that test's approved-guidance list.
 - **The checks themselves — reuse coverage, fill gaps, and prune.** Follow change_cycle.md (*Every level* step 4). Name existing tests that prove the contract; extend them or add tests only for uncovered behavior. Use `backend/tests/` for Python, `frontend/tests/unit/` for logic and hooks, and `frontend/tests/e2e/` when a user workflow needs browser coverage. Extend the existing script tests for launch behavior. Review and remove proven unnecessary tests in the affected area, recording retained coverage or deliberately retired behavior in the PR. Two rules apply to new behavioral coverage:
@@ -1850,7 +1850,9 @@ support nobody asked for.
 them silently invalidates every existing subscription). Subscriptions are stored
 per user in the same `ui_state.json` bag as the sidebar folders, deduped by
 endpoint so re-subscribing replaces rather than accumulates. `pywebpush` is an
-**optional extra** (`uv sync --extra webpush`): push encryption is not something
+**optional extra** (`UV_EXTRAS=camoufox,webpush` in `.env`, naming every other extra
+the install needs too, because each start syncs again and `UV_EXTRAS` replaces
+the detection): push encryption is not something
 to hand-roll, and most installs never turn this on, so the feature reports itself
 unavailable with the install hint instead of making everyone carry it.
 
@@ -1870,8 +1872,8 @@ service outage must never turn a successful run into a failed one.
 #### The secure-context problem, said out loud
 
 Service workers require a **secure context**: `https://…` or `http://localhost`.
-The fork's documented deployment — a plain-HTTP LAN address like
-`http://192.168.1.10:2026` — is not one, so on exactly the device this feature
+A plain-HTTP LAN address like `http://192.168.1.10:2026`, which is what
+`BIND_HOST=0.0.0.0` gives you, is not one, so on exactly the device this feature
 targets, the browser API is simply **absent**.
 
 Silently doing nothing there is the worst possible behavior: the user flips a
@@ -1890,8 +1892,7 @@ a browser setting that does not exist.
 Tailscale issues a real certificate for your machine's `*.ts.net` name:
 
 ```bash
-tailscale cert <your-machine>.<your-tailnet>.ts.net   # once
-tailscale serve --bg https / http://127.0.0.1:2026    # proxy HTTPS to DeerFlow
+tailscale serve --bg --https=443 http://127.0.0.1:2026    # proxy HTTPS to DeerFlow
 ```
 
 Then open `https://<your-machine>.<your-tailnet>.ts.net` from the phone, install
@@ -2224,9 +2225,9 @@ Gateway.
   insert buttons.
 - **Preview** shows the _rendered_ prompt: every placeholder substituted, i.e.
   the exact text the lead agent receives, with a switch for the Ultra-mode
-  subagent block (which is where the available subagent roster is listed, so
-  this is also the only place in the UI that names `general-purpose` / `bash`
-  and any `subagents.custom_agents` you configured).
+  subagent block (which is where the available subagent roster is written into
+  the prompt: `general-purpose` / `bash` and any `subagents.custom_agents` you
+  configured; **Settings → Subagents** lists the same agents).
 - **Reset to default** discards the override.
 
 The override is a single Markdown file, `{base_dir}/SYSTEM_PROMPT.md`, written
@@ -3468,7 +3469,7 @@ This fork rounds out the containerized AIO sandbox into a first-class "hand it a
   - The Docker host must **have** `/dev/kvm` (Docker Desktop on macOS and a cloud VM without nested virtualization do not), or **every** sandbox start fails. The error appends a hint naming `sandbox.devices` when Docker's text names the device. DeerFlow cannot check first: under Docker-outside-of-Docker it does not see the host's `/dev`.
   - The node keeps the host's mode and group inside the container. On Debian/Ubuntu that is `0660 root:kvm`, which the sandbox's unprivileged shell user cannot open, so QEMU still falls back to emulation until the host has the udev rule from `config.example.yaml` (`KERNEL=="kvm", MODE="0666"`, which lets every local host user use KVM). No post-start root `chmod` was added, deliberately.
   - Guest RAM counts against the container's 2g memory limit; raise `DEER_FLOW_SANDBOX_MEMORY` in the Gateway environment for a larger guest.
-  - A container adopted from before the key was set has no device until it is recreated, and `make sandbox-enable MODE=container` run from another mode writes a fresh sandbox section, so `devices:` has to be set again afterwards (the block it writes carries a commented hint); run when the section is already in container mode, it changes only the `image:` line (to the stock tag, or to the CAD image with `IMAGE=cad`), so `devices:` stays and only a custom `image:` has to be set again.
+  - A container adopted from before the key was set has no device until it is recreated, and `make sandbox-enable MODE=container` run from another mode writes a fresh sandbox section, so `devices:` has to be set again afterwards (the block it writes carries a commented hint); run when the section is already in container mode, it changes only the `image:` line (to the CAD image, or to the stock tag with `IMAGE=stock`), so `devices:` stays and only a custom `image:` has to be set again.
 - **A VM needs a sandbox image that already contains QEMU, and none is shipped.** With `sudo` blocked, `apt-get install qemu-*` cannot succeed at run time, so the route is a custom `sandbox.image` built `FROM` the pinned tag and rebuilt when the pin moves. A derived image was proposed in that change — `docker/sandbox-vm/Dockerfile` adding `qemu-system-x86` (or `qemu-system-arm` and `qemu-efi-aarch64`), `qemu-utils`, `genisoimage` and `openssh-client`, with a `make sandbox-vm-image` target and a test that its `FROM` equals the pinned tag — and was **not shipped**: it adds a file and a Makefile target the owner has not approved, and its build assumes the base image's default user is root, which is unverified. Whether the pinned image already ships any QEMU binary was not checked either. Without KVM a guest still runs under TCG — software emulation, slow — which needs no device and no capability. The CAD image (§58) later shipped in exactly that shape for OpenSCAD and a slicer (`docker/sandbox-cad/`, `make sandbox-cad-image`, a `FROM` test, its own CI build), and its build showed that the base image's entrypoint starts as root and drops to its own user, so a layer can install as root; a VM image would follow it.
 - **A VM recipe in `repo-runner`.** The skill's *When the project needs a virtual machine* section gives the agent a path it had no guidance for: probe first (`id -u`, `uname -m`, `nproc`, the cgroup memory limit, `/dev/kvm`, `qemu-system-$(uname -m)` and the helper binaries); stop and tell the user a QEMU-capable sandbox image is required when QEMU is absent; use KVM only when `/dev/kvm` is readable and writable, otherwise TCG with a warning that it is slow; keep every file under `/mnt/user-data/workspace/vm/`, the only path that persists; build a cloud-init NoCloud seed with `genisoimage`/`cloud-localds` or serve it over HTTP, never with `dd`/`mkfs`, which the bash audit blocks; launch headless and daemonized with user-mode networking and SSH forwarded on `127.0.0.1:2222`; poll in short commands rather than one long foreground wait; and re-check the pidfile at the start of every later turn, because Stop in the run that started it, a recycled container, warm eviction beyond `replicas` or a Gateway shutdown kills the guest. `test_sandbox_audit_middleware.py::test_repo_runner_vm_recipe_commands_are_not_blocked` pins that the audit lets the recipe's commands through; nothing pins that the recipe works.
 - **None of the VM path has been run.** That change was made with no Docker daemon, no `/dev/kvm` and no QEMU available. What is verified: the allowlist, the `docker run` argument list with `subprocess.run` stubbed, the audit classification of the recipe's commands, and the skill review gate. What is not: (1) the uid the pinned image's shell runs as; (2) whether that user can open a forwarded `/dev/kvm`, with and without the udev rule; (3) that Docker's error for a missing device contains the device path, which the `sandbox.devices` hint depends on; (4) which of `qemu-system-*`, `qemu-img`, `genisoimage`/`cloud-localds`, `ssh`, `setsid` and `python3` the pinned image ships; (5) the recipe end to end, including the HTTP seed form, the aarch64 additions and whether a daemonized QEMU survives a transient session or a hard timeout; (6) guest egress through the sandbox proxy in allowlist mode; (7) that a rootless device node keeps the host's mode and group. On a Linux Docker host with KVM, this answers 1, 2, 4 and 7 (drop `--device ...` for the no-KVM baseline):
@@ -3578,7 +3579,7 @@ The fork's whole point is a personal AI you reach from your phone, so tailnet ac
 
 **The fix: publish an extra port, never widen the bind.** `scripts/detect_tailscale.py` reads `tailscale status --json` and reduces it to this machine's tailnet IPv4 and MagicDNS name. When it finds one, the launch scripts append `docker/docker-compose.tailscale.yaml`, which publishes nginx on `<tailscale-ipv4>:${PORT}:2026` **in addition to** the loopback default. `100.64.0.0/10` is CGNAT — routable only inside your tailnet — so this does not expose the LAN or the internet the way `0.0.0.0` would. Compose concatenates `ports` across `-f` files, so the base mapping is untouched.
 
-**Publishing the port is only half the fix, and the missing half is the one that looks like a Tailscale problem.** A browser on another tailnet device sends `Origin: http://100.x:2026` (or `https://<magicdns>.ts.net` through Serve). If those origins are not in the allowlists, the shell loads and every API call 403s — which reads as "Tailscale is broken", not "an origin list is short". So the same pass merges the detected origins into `GATEWAY_CORS_ORIGINS`, `DEER_FLOW_TRUSTED_ORIGINS`, and `DEER_FLOW_DEV_ALLOWED_ORIGINS`. The merge **only ever adds**: user entries keep their exact spelling and their position, duplicates are dropped on a normalized comparison so re-running a launch script is idempotent, and an operator who wrote `*` is left alone rather than silently narrowed.
+**No origin list has to be widened for the API.** A browser on another tailnet device sends `Origin: http://100.x:2026` (or `https://<magicdns>.ts.net` through Serve). Behind nginx the Gateway's CSRF check compares that with the request's own host, so it is same-origin. The launch scripts used to export `GATEWAY_CORS_ORIGINS` and `DEER_FLOW_TRUSTED_ORIGINS` with the tailnet origins added, but no Compose file hands those two exports to a container, so they never had an effect and are gone. `make docker-start` still merges the detected origins into `DEER_FLOW_DEV_ALLOWED_ORIGINS`, which the Next dev server reads. That merge keeps the entries **exported in the shell** (a list set only in `.env` is replaced while Tailscale is up, a known bug logged in [docs/quality-exceptions.md](docs/quality-exceptions.md)). Duplicates are dropped on a normalized comparison so re-running a launch script is idempotent, and an operator who wrote `*` is left alone rather than silently narrowed.
 
 The other origin-side pieces were already right and are worth knowing so they are not "fixed" into a regression: `docker/nginx/nginx.conf` maps an upstream `X-Forwarded-Proto` (added for the behind-another-TLS-proxy case, which is exactly the `tailscale serve` shape), the Gateway's `_request_origin` honours `X-Forwarded-Proto` / `X-Forwarded-Host`, and `frontend/src/dev-origins.js` already ships `100.*.*.*` and `**.ts.net` in its default dev-origin patterns.
 
@@ -7087,7 +7088,7 @@ code runs **never in the Gateway, and only in the per-thread container**.
 
 - **The page.** `examples/deerflow-extension-cad-design`, a full-stack plugin
   (namespace `cad-design`, MIT): `/workspace/extensions/cad-design/designs`
-  (sidebar **Designs**, right under New chat through `navigation.placement:
+  (sidebar **Designs**, right under Democracy through `navigation.placement:
   "start"`, §59; `layout: "full"`), the Designs list and a Trash, one
   hidden conversation per design (`metadata.deerflow_listed: false`), the chat
   pane following the run live (`joinRunStream`), and on the right the selected

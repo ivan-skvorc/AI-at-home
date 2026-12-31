@@ -15,10 +15,8 @@
 #      no-op and the published surface is unchanged.
 #   2. Exports DEER_FLOW_TAILSCALE_IPV4 so docker/docker-compose.tailscale.yaml
 #      can publish nginx on the CGNAT address *in addition to* 127.0.0.1.
-#   3. Merges the tailnet origins into GATEWAY_CORS_ORIGINS,
-#      DEER_FLOW_TRUSTED_ORIGINS and DEER_FLOW_DEV_ALLOWED_ORIGINS without
-#      discarding anything the user configured. Publishing the port without
-#      this is the half-fix that loads the shell and 403s the API.
+#   3. Merges the tailnet origins into DEER_FLOW_DEV_ALLOWED_ORIGINS, so the
+#      Next dev server serves its assets to a browser on another tailnet device.
 #
 # Nothing here ever fails a launch: a missing python, a wedged daemon, or a
 # detector that cannot decide all degrade to "no tailnet", which is exactly the
@@ -79,27 +77,27 @@ tailscale_should_publish() {
     [ -n "$DEER_FLOW_TAILNET_IPV4" ]
 }
 
-# Merge the detected tailnet origins into every allowlist that can reject them.
+# Merge the detected tailnet origins into DEER_FLOW_DEV_ALLOWED_ORIGINS, the Next
+# dev server's asset and HMR origin check. The fork's defaults already cover
+# 100.* and **.ts.net; listing the exact host too keeps working in STRICT mode.
 #
-# Each variable is merged independently and only ever grows, so a user's own
-# entries survive verbatim and re-running a launch script is idempotent (the
-# merge dedupes on a normalized comparison rather than appending blindly).
+# Entries exported in the shell survive verbatim, and re-running a launch script
+# is idempotent (the merge dedupes on a normalized comparison rather than
+# appending blindly). A list set only in .env is not read here and loses to the
+# export: a known bug (docs/quality-exceptions.md).
 #
-# The three lists, and why each one matters:
-#   GATEWAY_CORS_ORIGINS         Gateway CORSMiddleware + CSRFMiddleware read it;
-#                                without the tailnet origin, auth POSTs from a
-#                                phone are answered "Cross-site auth request denied".
-#   DEER_FLOW_TRUSTED_ORIGINS    Next.js SSR's gateway config (frontend container).
-#   DEER_FLOW_DEV_ALLOWED_ORIGINS  Next dev-server asset/HMR origin check. The
-#                                fork already ships wildcard defaults covering
-#                                100.* and **.ts.net; listing the exact host too
-#                                keeps working if someone sets STRICT mode.
+# The Gateway needs no entry: behind nginx, its CSRF check compares the origin
+# with the request's own host, so a tailnet browser is same-origin.
 tailscale_merge_origins() {
     local script_dir="${TAILSCALE_LIB_SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
     local python_bin="${TAILSCALE_LIB_PYTHON:-}"
-    local var merged
+    local current="${DEER_FLOW_DEV_ALLOWED_ORIGINS:-}"
+    local merged
 
     [ -n "$DEER_FLOW_TAILNET_ORIGINS" ] || return 0
+    # An operator who wrote "*" meant "allow everything"; narrowing that to a
+    # concrete list here would tighten a setting they deliberately opened.
+    [ "$current" != "*" ] || return 0
 
     if [ -z "$python_bin" ]; then
         for candidate in python3 python; do
@@ -111,19 +109,10 @@ tailscale_merge_origins() {
     fi
     [ -n "$python_bin" ] || return 0
 
-    for var in GATEWAY_CORS_ORIGINS DEER_FLOW_TRUSTED_ORIGINS DEER_FLOW_DEV_ALLOWED_ORIGINS; do
-        # An operator who wrote "*" meant "allow everything"; narrowing that to a
-        # concrete list here would tighten a setting they deliberately opened.
-        if [ "${!var:-}" = "*" ]; then
-            continue
-        fi
-        merged="$("$python_bin" "$script_dir/detect_tailscale.py" --merge-into "${!var:-}" --port "${DEER_FLOW_TAILNET_PORT:-2026}" --env-file "$(tailscale_env_file)" 2>/dev/null || true)"
-        # Only widen: an empty result means the helper failed, and clobbering a
-        # user's allowlist with "" would break the very access we are fixing.
-        if [ -n "$merged" ]; then
-            export "$var=$merged"
-        fi
-    done
+    merged="$("$python_bin" "$script_dir/detect_tailscale.py" --merge-into "$current" --port "${DEER_FLOW_TAILNET_PORT:-2026}" --env-file "$(tailscale_env_file)" 2>/dev/null || true)"
+    # Only widen: an empty result means the helper failed, and clobbering a
+    # user's allowlist with "" would break the very access we are fixing.
+    [ -z "$merged" ] || export DEER_FLOW_DEV_ALLOWED_ORIGINS="$merged"
     return 0
 }
 

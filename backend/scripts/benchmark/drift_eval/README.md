@@ -24,7 +24,7 @@ PYTHONPATH=. uv run python -m scripts.benchmark.drift_eval run --pages 300
 
 # use a stronger model as the judge than as the primary — this is the point
 PYTHONPATH=. uv run python -m scripts.benchmark.drift_eval run \
-  --primary-model qwen2.5:7b --judge-model claude-sonnet-5
+  --primary-model qwen2.5:7b --judge-model claude-sonnet-5-6
 
 # reproduce a small-model failure on any model at all
 PYTHONPATH=. uv run python -m scripts.benchmark.drift_eval run --context-window 8192

@@ -822,6 +822,20 @@ class TestConsoleSpend:
         long = client.get("/api/console/spend?days=60").json()
         assert long["total_runs"] == short["total_runs"] + 1
 
+    def test_threads_of_another_owner_keep_their_title_and_only_own_threads_bill_aux_calls(self, client, session_factory, monkeypatch, aux_store):
+        """In a shared workspace a user runs in, and queues batches for, threads someone else owns."""
+        monkeypatch.setattr(console, "get_current_user", AsyncMock(return_value="user-b"))
+        monkeypatch.setattr(console, "_build_pricing_map", _spend_pricing)
+        _insert_batch_items(session_factory)  # user-b's batch is in user-a's t1
+        _seed_extra_run(session_factory, RunRow(run_id="r6", thread_id="t2", user_id="user-b", status="success", model_name="gpt-x", total_tokens=10, total_input_tokens=10, created_at=NOW - timedelta(hours=1), updated_at=NOW))
+        _seed_aux(aux_store, "t1", "memory", "minimax-m2", when=NOW - timedelta(hours=3))
+
+        data = client.get("/api/console/spend?days=30").json()
+
+        titles = {row["thread_id"]: row["title"] for row in data["by_thread"]}
+        assert titles == {"t1": "调研鹿角再生", "t2": "Card assistant chat", "t3": None}
+        assert "memory" not in {row["category"] for row in data["by_category"]}
+
     def test_no_pricing_configured_reports_null_cost(self, client, aux_store):
         data = client.get("/api/console/spend?days=30").json()
         assert data["total_cost"] is None

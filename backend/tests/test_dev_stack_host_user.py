@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from support.shell import extract_shell_function
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEV_COMPOSE = REPO_ROOT / "docker" / "docker-compose-dev.yaml"
@@ -70,13 +71,6 @@ class TestComposeShape:
         assert mounts[0].split(":")[2:] == ["ro"]
 
 
-def _extract_function(script: Path, name: str) -> str:
-    lines = script.read_text(encoding="utf-8").splitlines()
-    start = lines.index(f"{name}() {{")
-    end = lines.index("}", start)
-    return "\n".join(lines[start : end + 1])
-
-
 @posix_only
 class TestDockerShPassesHostIds:
     def _ids(self, kernel: str, preset: dict[str, str] | None = None) -> str:
@@ -84,7 +78,7 @@ class TestDockerShPassesHostIds:
             uname() {{ echo {kernel}; }}
             id() {{ case "$1" in -u) echo 1234 ;; -g) echo 5678 ;; esac; }}
             source /dev/stdin <<'FUNCS'
-{_extract_function(DOCKER_SH, "ensure_host_user_ids")}
+{extract_shell_function(DOCKER_SH, "ensure_host_user_ids")}
 FUNCS
             ensure_host_user_ids
             echo "${{DEER_FLOW_UID-unset}}:${{DEER_FLOW_GID-unset}}"

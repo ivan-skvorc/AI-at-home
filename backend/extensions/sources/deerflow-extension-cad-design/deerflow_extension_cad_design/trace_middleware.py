@@ -33,6 +33,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from .constants import DURABLE_CONTEXT, ID, IMAGE_REF, NAMESPACE, RUN_ID
+from .export import reasoning_of
 from .notes import DETAIL_NOTE
 from .store import Store
 from .traces import Body, Call, Traces
@@ -193,18 +194,7 @@ def answer_message(response: Any) -> Any:
     return None
 
 
-def reasoning_of(message: Any) -> str:
-    extra = getattr(message, "additional_kwargs", None) or {}
-    text = extra.get("reasoning_content") if isinstance(extra, Mapping) else None
-    if isinstance(text, str) and text:
-        return text
-    content = getattr(message, "content", None)
-    if isinstance(content, list):
-        return "".join(str(part.get("reasoning") or part.get("thinking") or part.get("text") or "") for part in content if isinstance(part, Mapping) and part.get("type") in ("reasoning", "thinking"))
-    return ""
-
-
-def _context(runtime: Any) -> Mapping[str, Any]:
+def run_context(runtime: Any) -> Mapping[str, Any]:
     context = getattr(runtime, "context", None)
     return context if isinstance(context, Mapping) else {}
 
@@ -220,7 +210,7 @@ class DesignTrace(AgentMiddleware):
     @staticmethod
     def target(runtime: Any) -> tuple[str, str, str, Mapping[str, Any]] | None:
         """The design, thread and run of a logged run, from the run options alone (no store)."""
-        context = _context(runtime)
+        context = run_context(runtime)
         options = plugin_run_options(context, NAMESPACE)
         if options.get("detail") is not True:
             return None

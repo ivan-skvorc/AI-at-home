@@ -150,7 +150,8 @@ class AnalysisResult:
         return "; ".join(parts)
 
 
-def _text_of(response) -> str:
+def response_text(response) -> str:
+    """The text of a model reply, its content blocks joined without a separator."""
     content = getattr(response, "content", response)
     if isinstance(content, str):
         return content
@@ -167,7 +168,7 @@ async def _ask(model, prompt: str) -> str | None:
     except Exception:
         logger.exception("Document analysis model call failed")
         return None
-    text = _text_of(response).strip()
+    text = response_text(response).strip()
     return text or None
 
 
@@ -203,8 +204,11 @@ def _group_by_size(rendered: list[str], limit: int) -> list[list[str]]:
     return groups
 
 
-async def reduce_notes(model, rendered: list[str], question: str, *, limit: int, max_rounds: int = 4) -> tuple[str | None, int, bool]:
+async def reduce_notes(model, rendered: list[str], question: str, *, limit: int, max_rounds: int = 4, concurrency: int = 1) -> tuple[str | None, int, bool]:
     """Combine notes into one answer, merging in rounds when they do not fit.
+
+    The groups of one round do not depend on each other, so they run up to
+    ``concurrency`` at a time and keep their order.
 
     Returns the answer, the number of intermediate merge rounds it took, and
     whether notes had to be dropped to fit the window. That last flag is the
@@ -212,16 +216,20 @@ async def reduce_notes(model, rendered: list[str], question: str, *, limit: int,
     saw, so content that was read but never reached the answer was invisible to
     the caller — a partial read that reads as complete.
     """
+    semaphore = asyncio.Semaphore(max(1, concurrency))
+
+    async def _merge(group: list[str]) -> str:
+        notes = "\n\n".join(group)
+        async with semaphore:
+            summary = await _ask(model, MERGE_PROMPT.format(question=question, notes=notes))
+        return summary if summary is not None else notes[:limit]
+
     rounds = 0
     while rounds < max_rounds:
         groups = _group_by_size(rendered, limit)
         if len(groups) <= 1:
             break
-        merged: list[str] = []
-        for group in groups:
-            summary = await _ask(model, MERGE_PROMPT.format(question=question, notes="\n\n".join(group)))
-            merged.append(summary if summary is not None else "\n\n".join(group)[:limit])
-        rendered = merged
+        rendered = list(await asyncio.gather(*(_merge(group) for group in groups)))
         rounds += 1
 
     notes = "\n\n".join(rendered)
@@ -307,7 +315,7 @@ async def analyze_document_text(
 
     # The reduce prompt has to hold the notes plus its own instructions, so it
     # gets the same per-call budget the map stage used.
-    answer, rounds, notes_truncated = await reduce_notes(model, [note.render() for note in relevant], question, limit=size)
+    answer, rounds, notes_truncated = await reduce_notes(model, [note.render() for note in relevant], question, limit=size, concurrency=concurrency)
     return AnalysisResult(
         answer=answer if answer is not None else "The final synthesis step failed; the per-part notes are preserved below.",
         chunks_relevant=len(relevant),

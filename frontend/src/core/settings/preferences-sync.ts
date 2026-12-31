@@ -1,23 +1,14 @@
 import { z } from "zod";
 
+import { INPUT_MODES } from "../models/reasoning";
+
 const fields = {
   notification_enabled: z.boolean().nullable(),
   model_name: z.string().max(200).nullable(),
-  // "democracy" is this fork's multi-model mode; it must round-trip through
-  // the account preference or selecting it would be silently dropped on sync.
-  // "ultracode" is Plus Ultracode. "double_ultracode" is the same workflow
-  // with automatic limits off. Both must round-trip or a selection is dropped.
-  mode: z
-    .enum([
-      "flash",
-      "thinking",
-      "pro",
-      "ultra",
-      "democracy",
-      "ultracode",
-      "double_ultracode",
-    ])
-    .nullable(),
+  // Every mode must round-trip through the account preference, the fork's
+  // (democracy, ultracode, double_ultracode) included: one missing here would be
+  // silently dropped on sync.
+  mode: z.enum(INPUT_MODES).nullable(),
   // Provider contracts may add values such as `max`; the Gateway validates
   // the token against the selected model (issue #5073).
   reasoning_effort: z

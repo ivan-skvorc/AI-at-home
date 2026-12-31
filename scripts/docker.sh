@@ -320,37 +320,6 @@ _decode_compose_json_string() {
     _DOTENV_VALUE+="$rest"
 }
 
-# Prints "skip", "bundled", or "external <url>" — see scripts/detect_searxng.py.
-resolve_searxng() {
-    local detect_python
-    detect_python="$(pick_detector_python || true)"
-    if [ -n "$detect_python" ]; then
-        local args=(--context docker --config "$PROJECT_ROOT/config.yaml")
-        [ -f "$PROJECT_ROOT/.env" ] && args+=(--env-file "$PROJECT_ROOT/.env")
-        "$detect_python" "$SCRIPT_DIR/detect_searxng.py" "${args[@]}" || echo "bundled"
-    elif ! grep -E 'deerflow\.community\.searxng' "$PROJECT_ROOT/config.yaml" 2>/dev/null | grep -qv '^[[:space:]]*#'; then
-        # No Python available for detection: fall back to the config grep only.
-        echo "skip"
-    else
-        echo "bundled"
-    fi
-}
-
-# Prints "skip", "bundled", or "external <url>" — see scripts/detect_comfyui.py.
-resolve_comfyui() {
-    local detect_python
-    detect_python="$(pick_detector_python || true)"
-    if [ -n "$detect_python" ]; then
-        local args=(--context docker --config "$PROJECT_ROOT/config.yaml")
-        [ -f "$PROJECT_ROOT/.env" ] && args+=(--env-file "$PROJECT_ROOT/.env")
-        "$detect_python" "$SCRIPT_DIR/detect_comfyui.py" "${args[@]}" || echo "bundled hold"
-    else
-        # No interpreter to detect with: change nothing rather than provision a
-        # GPU container on a guess.
-        echo "bundled hold"
-    fi
-}
-
 # The hook of read_dotenv_value (docker_launch_lib.sh): set _DOTENV_PATH to the
 # value Compose resolves for one key, as deploy.sh does for `make up`.
 compose_dotenv_path() {
@@ -631,55 +600,20 @@ start() {
     fi
 
     # ── SearXNG (web_search backend) ─────────────────────────────────────
-    # Reuse an existing SearXNG instance on this machine when containers can
-    # reach it; otherwise start the bundled service (scripts/detect_searxng.py).
-    local searxng_resolution
-    searxng_resolution="$(resolve_searxng)"
-    case "$searxng_resolution" in
-        skip)
-            echo -e "${BLUE}SearXNG: config.yaml does not use the SearXNG web_search provider — bundled service not started${NC}"
-            ;;
-        external\ *)
-            export DEER_FLOW_SEARXNG_BASE_URL="${searxng_resolution#external }"
-            echo -e "${GREEN}✓ SearXNG: using existing instance at $DEER_FLOW_SEARXNG_BASE_URL${NC}"
-            ;;
-        *)
-            # Pin the in-network URL so a stale value cannot contradict the decision.
-            export DEER_FLOW_SEARXNG_BASE_URL="http://searxng:8080"
-            services="$services searxng"
-            echo -e "${BLUE}SearXNG: no existing instance found — starting the bundled service${NC}"
-            ;;
-    esac
+    resolve_searxng_service "$SCRIPT_DIR" "$PROJECT_ROOT/config.yaml"
+    if [ "$SEARXNG_BUNDLED" = "yes" ]; then
+        services="$services searxng"
+    fi
 
-    # ComfyUI (local image/video generation): reuse an instance already running
-    # on the host, otherwise start the bundled container after the stack is up
-    # and attach it to the dev network. It stays out of this compose project on
-    # purpose — `up --remove-orphans` would delete a container it does not know
-    # about, taking the GPU service down with an unrelated restart.
-    local comfyui_resolution
-    local comfyui_start=false
-    comfyui_resolution="$(resolve_comfyui)"
-    case "$comfyui_resolution" in
-        external\ *)
-            export DEER_FLOW_COMFYUI_BASE_URL="${comfyui_resolution#external }"
-            echo -e "${GREEN}✓ ComfyUI: using existing instance at $DEER_FLOW_COMFYUI_BASE_URL${NC}"
-            ;;
-        "bundled start")
-            comfyui_start=true
-            export DEER_FLOW_COMFYUI_BASE_URL="http://deer-flow-comfyui:8188"
-            echo -e "${BLUE}ComfyUI: no existing instance found — starting the bundled container${NC}"
-            ;;
-        "bundled hold")
-            echo -e "${BLUE}ComfyUI: nothing answered on :8188 and none was started (reason above, if any) — run 'make comfy-up' to start one; local image/video generation stays unavailable until then${NC}"
-            ;;
-    esac
+    # ── ComfyUI (local image/video generation) ───────────────────────────
+    resolve_comfyui_service "$SCRIPT_DIR" "$PROJECT_ROOT/config.yaml"
 
     load_proxy_env_from_dotenv
 
     # ── Tailnet reachability ─────────────────────────────────────────────
     # Publish nginx on this host's Tailscale CGNAT address IN ADDITION to the
-    # loopback default, and merge the tailnet origins into every allowlist that
-    # could reject a browser on another tailnet device. Entirely a no-op when
+    # loopback default, and merge the tailnet origins into the dev server's
+    # allowlist, for a browser on another tailnet device. Entirely a no-op when
     # Tailscale is not running (or DEER_FLOW_TAILSCALE_PUBLISH=0): the default
     # published surface stays 127.0.0.1 only.
     local entry_port
@@ -721,12 +655,8 @@ start() {
             || echo -e "${YELLOW}⚠ Could not start the SolidCraft editor — the Designs page works without its Edit tab. The next start tries again.${NC}" >&2
     fi
 
-    if [ "$comfyui_start" = true ]; then
-        if bash "$PROJECT_ROOT/scripts/comfyui.sh" up; then
-            bash "$PROJECT_ROOT/scripts/comfyui.sh" attach deer-flow-dev_deer-flow-dev || true
-        else
-            echo -e "${YELLOW}⚠ Could not start the bundled ComfyUI container — local image/video generation will fail until one is reachable (try 'make comfy-up').${NC}" >&2
-        fi
+    if [ "$COMFYUI_START" = "yes" ]; then
+        start_bundled_comfyui "$SCRIPT_DIR" deer-flow-dev_deer-flow-dev
     fi
     echo ""
     echo "=========================================="

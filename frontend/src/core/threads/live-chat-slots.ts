@@ -36,6 +36,13 @@ export type ChatSlot = {
  */
 export const MAX_BACKGROUND_CHAT_SLOTS = 8;
 
+/**
+ * Window event the delete flow dispatches (`resetThreadChatAfterDelete`): the
+ * slot host drops the deleted chat's slot and the chat page starts a new chat.
+ * One constant for both sides, because a drifted name fails without an error.
+ */
+export const THREAD_CHAT_RESET_EVENT = "deer-flow:thread-chat-reset";
+
 /** Whether a thread is currently held as a background slot. */
 export function isThreadBackgrounded(
   slots: ChatSlot[],

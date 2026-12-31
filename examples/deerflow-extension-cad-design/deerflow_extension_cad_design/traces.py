@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -44,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from .constants import TRACES_FILE
+from .sqlite_file import SqliteFile
 from .store import NotFound
 
 #: The most one design's log may hold, and one owner's logs together.
@@ -127,56 +127,33 @@ _RUN_FIELDS = (
 _CHOICE_FIELDS = ("variant", "variant_reason", "family", "family_key", "small_window", "family_note")
 
 
-class Traces:
-    def __init__(self, path: str | Path):
-        self.path = Path(path)
-        if not self.path.is_absolute():
-            raise ValueError("the trace path must be absolute")
-        self._ready = False
-        self._lock = threading.Lock()
+class Traces(SqliteFile):
+    SCHEMA = (
+        "CREATE TABLE IF NOT EXISTS trace_designs (design_id TEXT PRIMARY KEY, owner TEXT NOT NULL, detailed INTEGER NOT NULL, bytes INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)",
+        "CREATE INDEX IF NOT EXISTS trace_designs_owner ON trace_designs(owner)",
+        (
+            "CREATE TABLE IF NOT EXISTS trace_runs (design_id TEXT NOT NULL, run_id TEXT NOT NULL, thread_id TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT NOT NULL, "
+            "requested TEXT NOT NULL, provider_models TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0, "
+            "input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, reasoning_chars INTEGER NOT NULL DEFAULT 0, model_ms INTEGER NOT NULL DEFAULT 0, "
+            "bytes INTEGER NOT NULL DEFAULT 0, truncated INTEGER NOT NULL DEFAULT 0, detail_note INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (design_id, run_id))"
+        ),
+        # Added after the first release, beside trace_runs: a file of an earlier one opens as it is.
+        "CREATE TABLE IF NOT EXISTS trace_choices (design_id TEXT NOT NULL, run_id TEXT NOT NULL, choice TEXT NOT NULL, PRIMARY KEY (design_id, run_id))",
+        "CREATE TABLE IF NOT EXISTS trace_blobs (design_id TEXT NOT NULL, sha256 TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (design_id, sha256))",
+        (
+            "CREATE TABLE IF NOT EXISTS trace_calls (design_id TEXT NOT NULL, run_id TEXT NOT NULL, seq INTEGER NOT NULL, attempt INTEGER NOT NULL, ok INTEGER NOT NULL, complete INTEGER NOT NULL, "
+            "started_ms INTEGER NOT NULL, latency_ms INTEGER NOT NULL, model TEXT NOT NULL, provider_model TEXT, finish_reason TEXT, usage TEXT NOT NULL, error TEXT, "
+            "request_sha TEXT NOT NULL, system_sha TEXT NOT NULL, tools_sha TEXT NOT NULL, message_shas TEXT NOT NULL, response_sha TEXT, "
+            "tool_calls INTEGER NOT NULL DEFAULT 0, reasoning_chars INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (design_id, run_id, seq, attempt))"
+        ),
+        # A design's newest call without reading its other calls: whether the log is full.
+        "CREATE INDEX IF NOT EXISTS trace_calls_newest ON trace_calls(design_id, started_ms, seq, attempt)",
+    )
 
     @classmethod
     def beside(cls, designs_path: str | Path) -> Traces:
         """The log file next to the design store's file."""
         return cls(Path(designs_path).with_name(TRACES_FILE))
-
-    def exists(self) -> bool:
-        return self.path.exists()
-
-    def connect(self) -> sqlite3.Connection:
-        if not self._ready:
-            with self._lock:
-                if not self._ready:
-                    self._create()
-                    self._ready = True
-        db = sqlite3.connect(self.path, timeout=10)
-        db.row_factory = sqlite3.Row
-        db.execute("PRAGMA busy_timeout=10000")
-        return db
-
-    def _create(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("CREATE TABLE IF NOT EXISTS trace_designs (design_id TEXT PRIMARY KEY, owner TEXT NOT NULL, detailed INTEGER NOT NULL, bytes INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)")
-            db.execute("CREATE INDEX IF NOT EXISTS trace_designs_owner ON trace_designs(owner)")
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS trace_runs (design_id TEXT NOT NULL, run_id TEXT NOT NULL, thread_id TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT NOT NULL, "
-                "requested TEXT NOT NULL, provider_models TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, failed INTEGER NOT NULL DEFAULT 0, tool_calls INTEGER NOT NULL DEFAULT 0, "
-                "input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, reasoning_chars INTEGER NOT NULL DEFAULT 0, model_ms INTEGER NOT NULL DEFAULT 0, "
-                "bytes INTEGER NOT NULL DEFAULT 0, truncated INTEGER NOT NULL DEFAULT 0, detail_note INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (design_id, run_id))"
-            )
-            # Added after the first release, beside trace_runs: a file of an earlier one opens as it is.
-            db.execute("CREATE TABLE IF NOT EXISTS trace_choices (design_id TEXT NOT NULL, run_id TEXT NOT NULL, choice TEXT NOT NULL, PRIMARY KEY (design_id, run_id))")
-            db.execute("CREATE TABLE IF NOT EXISTS trace_blobs (design_id TEXT NOT NULL, sha256 TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (design_id, sha256))")
-            db.execute(
-                "CREATE TABLE IF NOT EXISTS trace_calls (design_id TEXT NOT NULL, run_id TEXT NOT NULL, seq INTEGER NOT NULL, attempt INTEGER NOT NULL, ok INTEGER NOT NULL, complete INTEGER NOT NULL, "
-                "started_ms INTEGER NOT NULL, latency_ms INTEGER NOT NULL, model TEXT NOT NULL, provider_model TEXT, finish_reason TEXT, usage TEXT NOT NULL, error TEXT, "
-                "request_sha TEXT NOT NULL, system_sha TEXT NOT NULL, tools_sha TEXT NOT NULL, message_shas TEXT NOT NULL, response_sha TEXT, "
-                "tool_calls INTEGER NOT NULL DEFAULT 0, reasoning_chars INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (design_id, run_id, seq, attempt))"
-            )
-            # A design's newest call without reading its other calls: whether the log is full.
-            db.execute("CREATE INDEX IF NOT EXISTS trace_calls_newest ON trace_calls(design_id, started_ms, seq, attempt)")
 
     # -- the switch ------------------------------------------------------------
 

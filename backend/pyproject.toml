@@ -60,9 +60,9 @@ browser = ["deerflow-harness[browser]"]
 # (uv sync --extra camoufox) resolves instead of failing with "extra not defined".
 camoufox = ["deerflow-harness[camoufox]"]
 memory-zh = ["deerflow-harness[memory-zh]"]
-# Web Push delivery (FORK.md §16). Forwarded like camoufox so the install hint
-# the Gateway prints (`cd backend && uv sync --extra webpush`) resolves; uv
-# reads extras from this root project, not from the harness member.
+# Web Push delivery (FORK.md §16). Forwarded like camoufox so the extra in the
+# Gateway's install hint (`UV_EXTRAS=camoufox,webpush`) resolves; uv reads
+# extras from this root project, not from the harness member.
 webpush = ["deerflow-harness[webpush]"]
 # Remote sandbox provider SDKs, so a Docker build can select them with UV_EXTRAS
 # and still resolve them from uv.lock.

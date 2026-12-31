@@ -156,12 +156,12 @@ class _Clean:
         return value
 
 
-def reasoning_of(dump: Mapping[str, Any]) -> str:
-    extra = dump.get("additional_kwargs")
+def reasoning_of(message: Any) -> str:
+    """The reasoning text of a message, or of the dump the log keeps of it."""
+    extra, content = (message.get(key) if isinstance(message, Mapping) else getattr(message, key, None) for key in ("additional_kwargs", "content"))
     text = extra.get("reasoning_content") if isinstance(extra, Mapping) else None
     if isinstance(text, str) and text:
         return text
-    content = dump.get("content")
     if isinstance(content, list):
         return "".join(str(part.get("reasoning") or part.get("thinking") or part.get("text") or "") for part in content if isinstance(part, Mapping) and part.get("type") in ("reasoning", "thinking"))
     return ""

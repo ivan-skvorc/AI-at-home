@@ -16,36 +16,16 @@ import importlib.util
 import json
 import re
 import shutil
-import sys
 from pathlib import Path
 
 import pytest
+from cadkit_support import cadkit, run
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CADKIT = REPO_ROOT / "skills" / "public" / "cad-modeling" / "scripts" / "cadkit.py"
 
 
-def _load():
-    spec = importlib.util.spec_from_file_location("cadkit_for_print_strength", CADKIT)
-    module = importlib.util.module_from_spec(spec)
-    previous = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
-    return module
-
-
-cadkit = _load()
 MESHES = importlib.util.find_spec("trimesh") is not None
 needs_trimesh = pytest.mark.skipif(not MESHES, reason="needs trimesh (the CAD sandbox image has it)")
-
-
-def run(capsys, *argv) -> tuple[int, str]:
-    code = cadkit.main([str(arg) for arg in argv])
-    out, err = capsys.readouterr()
-    return code, out + err
 
 
 # ---------------------------------------------------------------- offline

@@ -11,7 +11,7 @@ export type ThreadBranchEntry = {
   isLastSibling: boolean;
 };
 
-function recencyOfThread(thread: AgentThread) {
+export function recencyOfThread(thread: AgentThread) {
   const timestamp = Date.parse(thread.updated_at ?? thread.created_at ?? "");
   return Number.isFinite(timestamp) ? timestamp : 0;
 }

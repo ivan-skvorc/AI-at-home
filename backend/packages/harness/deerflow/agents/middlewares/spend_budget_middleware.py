@@ -51,6 +51,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.runtime import Runtime
 
 from deerflow.agents.middlewares._bounded_dict import BoundedDict
+from deerflow.agents.middlewares.token_budget_middleware import TokenBudgetMiddleware
 from deerflow.config.spend_budget_config import SpendBudgetConfig
 from deerflow.model_ids import normalize_reported_model_name
 from deerflow.pricing import ModelPricing, lookup_pricing, token_cost
@@ -244,16 +245,6 @@ class SpendBudgetMiddleware(AgentMiddleware[AgentState]):
 
     # -- enforcement -------------------------------------------------------
 
-    @staticmethod
-    def _append_text(content: Any, stop_msg: str) -> Any:
-        if content is None:
-            return stop_msg
-        if isinstance(content, str):
-            return f"{content}\n\n{stop_msg}" if content else f"\n\n{stop_msg}"
-        if isinstance(content, list):
-            return [*content, {"type": "text", "text": f"\n\n{stop_msg}"}]
-        return f"{content}\n\n{stop_msg}"
-
     def _build_hard_stop_update(self, msg: AIMessage, stop_msg: str) -> dict[str, Any]:
         kwargs = dict(msg.additional_kwargs) if msg.additional_kwargs else {}
         kwargs.pop("tool_calls", None)
@@ -263,7 +254,7 @@ class SpendBudgetMiddleware(AgentMiddleware[AgentState]):
             response_metadata["finish_reason"] = "stop"
         stopped = msg.model_copy(
             update={
-                "content": self._append_text(msg.content, stop_msg),
+                "content": TokenBudgetMiddleware._append_text(msg.content, stop_msg),
                 "tool_calls": [],
                 "additional_kwargs": kwargs,
                 "response_metadata": response_metadata,

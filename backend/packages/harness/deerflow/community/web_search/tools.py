@@ -38,11 +38,11 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 
 from langchain.tools import tool
 
 from deerflow.community.search_time_range import SearchTimeRange
+from deerflow.community.web_backends import resolve_backends
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -117,19 +117,7 @@ def _backend_is_available(name: str) -> bool:
 
 def _resolve_backends() -> tuple[str, str | None]:
     """Return (primary_backend, fallback_backend_or_None) from env + config."""
-    primary = os.getenv(_ENV_BACKEND, "").strip() or None
-    fallback = None
-    config = get_app_config().get_tool_config("web_search")
-    extras = getattr(config, "model_extra", None) if config is not None else None
-    if extras:
-        if primary is None:
-            configured = extras.get("backend")
-            if isinstance(configured, str) and configured.strip():
-                primary = configured.strip()
-        fb = extras.get("fallback")
-        if isinstance(fb, str) and fb.strip():
-            fallback = fb.strip()
-    return (primary or DEFAULT_BACKEND), fallback
+    return resolve_backends(get_app_config().get_tool_config("web_search"), env_var=_ENV_BACKEND, default=DEFAULT_BACKEND)
 
 
 def _error_payload(query: str, message: str) -> str:

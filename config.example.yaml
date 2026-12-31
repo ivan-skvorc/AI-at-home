@@ -3479,7 +3479,7 @@ documents:
   model_name: null                # null = the default chat model
   max_chunks: 60                  # Ceiling on parts read per call; the answer says when it applied
   max_chunk_chars: 60000          # Ceiling on the derived chunk size, however large the window is
-  concurrency: 2                  # Parallel map calls
+  concurrency: 2                  # Parallel map and merge calls
   answer_max_chars: 8000          # Cap on the answer returned into context; full notes always go to a file
   # Extracted-text size past which an upload announces itself as too large to
   # read linearly. The size shown next to an upload is the file on disk, and for

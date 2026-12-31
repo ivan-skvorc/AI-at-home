@@ -75,9 +75,13 @@ flowchart LR
   fileIcons[["file-name.tsx / file-type-icon.tsx"]]
   llm{{"LLM providers"}}
   pushSvc{{"Web Push services"}}
-  threadMeta[("thread_meta")]
+  ghStars{{"GitHub stars API"}}
+  threadMeta[("threads_meta")]
   uiStore[("per-user UI state")]
   sandboxFs[("thread workspace on disk")]
+  projDb[("projects, project_documents")]
+  shareDb[("thread_shares")]
+  agentDb[("agents, agent_shares, SOUL.md files")]
   fold --> recentList
   sel --> recentList
   subconv --> recentList
@@ -111,13 +115,20 @@ flowchart LR
   pwa --> pushSvc
   sched --> threadMeta
   trash --> threadMeta
+  trash --> projDb
+  proj --> projDb
+  srch --> threadMeta
+  share --> shareDb
+  agent --> agentDb
+  appear --> localSettings
+  docs --> ghStars
 ```
 
 ### Sidebar chat folders
 What: the chat list is a tree of folders and subfolders up to five levels; a filed chat lives inside its folder, chats and folders drag around, and the virtualized list scrolls to the right rows.
 Entry points: sidebar New folder, drag and drop, GET/PUT /api/settings/chat-folders
 Files: frontend/src/components/workspace/chat-folder-row.tsx, frontend/src/components/workspace/recent-chat-list.tsx, frontend/src/components/workspace/thread-list-virtualizer.tsx, frontend/src/components/workspace/workspace-nav-chat-list.tsx, frontend/src/core/threads/chat-folders.ts, frontend/src/core/threads/use-chat-folders.ts, frontend/src/core/threads/dnd.ts, frontend/src/core/threads/thread-list-model.ts, backend/app/gateway/routers/settings.py, backend/packages/harness/deerflow/config/user_ui_state.py
-Data: per-user UI state (folder tree), thread_meta
+Data: per-user UI state (folder tree), threads_meta
 External: none
 Tests: backend/tests/test_chat_folders_settings_router.py, backend/tests/test_user_ui_state.py, frontend/tests/unit/core/threads/chat-folders.test.ts, frontend/tests/unit/core/threads/use-chat-folders.dom.test.tsx, frontend/tests/unit/components/workspace/thread-list-scroll-margin.dom.test.tsx, frontend/tests/e2e/sidebar-chat-folders.spec.ts
 
@@ -133,7 +144,7 @@ Tests: frontend/tests/unit/components/workspace/nav-registry.test.ts, frontend/t
 What: Select puts a checkbox on every sidebar row (Shift-click for a range); move the batch into a folder or a new folder, archive or delete it.
 Entry points: sidebar Select button, chat row menu
 Files: frontend/src/components/workspace/sidebar-selection.tsx, frontend/src/components/workspace/sidebar-selection-toolbar.tsx, frontend/src/components/workspace/thread-bulk-delete-dialog.tsx, frontend/src/components/workspace/workspace-sidebar-frame.tsx, frontend/src/core/threads/thread-selection.ts, frontend/src/core/threads/bulk.ts, frontend/src/core/threads/archive.ts
-Data: thread_meta, per-user UI state
+Data: threads_meta, per-user UI state
 External: none
 Tests: frontend/tests/unit/core/threads/thread-selection.test.ts, frontend/tests/unit/core/threads/bulk-thread-actions.dom.test.tsx, frontend/tests/unit/components/workspace/sidebar-selection.dom.test.tsx, frontend/tests/e2e/sidebar-multi-select.spec.ts
 
@@ -141,7 +152,7 @@ Tests: frontend/tests/unit/core/threads/thread-selection.test.ts, frontend/tests
 What: the conversations an extension created for a chat (each agent() step of a Script workflows run) are listed under it in the sidebar, collapsed by default behind an arrow with a count, and follow its pin, folder and project; deleting or archiving the chat leaves them at the top level, and the steps of a chat the lists hide stay hidden.
 Entry points: the sidebar parent row's arrow, a sub-conversation's URL (opens its groups), AgentRuns.create_thread(parent_thread_id=...)
 Files: frontend/src/core/threads/thread-children.ts, frontend/src/core/threads/use-expanded-parents.ts, frontend/src/core/threads/use-sidebar-thread-list.ts, frontend/src/core/threads/origin.ts, frontend/src/core/threads/thread-list-model.ts, frontend/src/core/threads/thread-search-query.ts, frontend/src/components/workspace/recent-chat-list.tsx, frontend/src/components/workspace/projects-section.tsx, contracts/thread_origin_contract.json
-Data: thread_meta (deerflow_parent_thread_id, deerflow_origin), the open groups per browser (localStorage deerflow.sidebar.expanded-parents)
+Data: threads_meta (deerflow_parent_thread_id, deerflow_origin), the open groups per browser (localStorage deerflow.sidebar.expanded-parents)
 External: none
 Tests: frontend/tests/unit/core/threads/thread-children.test.ts, frontend/tests/unit/core/threads/thread-list-model.test.ts, frontend/tests/unit/core/threads/thread-search-query.test.ts, frontend/tests/unit/core/threads/origin.test.ts, frontend/tests/unit/components/workspace/recent-chat-list.dom.test.tsx, frontend/tests/unit/components/workspace/sidebar-selection.dom.test.tsx, backend/tests/test_run_origin.py, backend/tests/test_threads_router.py, frontend/tests/e2e/sidebar-extension-children.spec.ts
 
@@ -149,7 +160,7 @@ Tests: frontend/tests/unit/core/threads/thread-children.test.ts, frontend/tests/
 What: a model you pick reads the selected conversations (or your 200 most recent), suggests clearer titles and files them into folders, shown as a preview you accept.
 Entry points: Clean up... in the selection toolbar, POST /api/threads/{thread_id}/organize/suggest, POST /api/chat-organize/consolidate
 Files: frontend/src/components/workspace/chat-cleanup/**, frontend/src/core/threads/chat-organize.ts, backend/app/gateway/routers/chat_organize.py, backend/packages/harness/deerflow/utils/chat_organize.py, backend/packages/harness/deerflow/runtime/aux_usage.py
-Data: thread_meta titles, per-user folder tree, auxiliary usage counters
+Data: threads_meta titles, per-user folder tree, auxiliary usage counters
 External: LLM providers
 Tests: backend/tests/test_chat_organize.py, backend/tests/test_chat_organize_router.py, frontend/tests/unit/core/threads/chat-organize.test.ts, frontend/tests/unit/components/workspace/chat-cleanup/chat-cleanup-dialog.dom.test.tsx, frontend/tests/e2e/chat-cleanup.spec.ts
 
@@ -157,7 +168,7 @@ Tests: backend/tests/test_chat_organize.py, backend/tests/test_chat_organize_rou
 What: automatic titles that cost no model call by default (or use a cheap model, or are off), saved to your account, plus an Auto rename button that names a chat from what is in it now.
 Entry points: Settings: Conversation titles, chat header Auto rename, POST /api/threads/{thread_id}/title/suggest
 Files: backend/packages/harness/deerflow/agents/middlewares/title_middleware.py, backend/packages/harness/deerflow/config/title_config.py, backend/packages/harness/deerflow/utils/title_transcript.py, backend/app/gateway/routers/threads.py, backend/app/gateway/routers/settings.py, frontend/src/components/workspace/thread-auto-rename.tsx, frontend/src/components/workspace/thread-title.tsx, frontend/src/components/workspace/settings/auto-title-settings-page.tsx, frontend/src/core/settings/auto-title-sync.ts, frontend/src/core/threads/auto-rename.ts
-Data: thread_meta title, per-user UI state (title preference)
+Data: threads_meta title, per-user UI state (title preference)
 External: LLM providers (when a title model is set)
 Tests: backend/tests/test_auto_title_preference.py, backend/tests/test_auto_title_settings_router.py, backend/tests/test_title_middleware_core_logic.py, backend/tests/test_thread_title_suggest.py, frontend/tests/unit/core/threads/auto-title.test.ts, frontend/tests/unit/components/workspace/thread-auto-rename.dom.test.tsx, frontend/tests/e2e/auto-title-settings.spec.ts
 
@@ -165,7 +176,7 @@ Tests: backend/tests/test_auto_title_preference.py, backend/tests/test_auto_titl
 What: a Files explorer per conversation (workspace, uploads, outputs) and a record of which conversations wrote to a shared sandbox mount, with an edit log and an orphan offer on delete.
 Entry points: chat header Files button, GET /api/threads/{thread_id}/files, /api/folder-ledger
 Files: backend/app/gateway/routers/thread_files.py, backend/app/gateway/routers/folder_ledger.py, backend/packages/harness/deerflow/folder_ledger/**, backend/packages/harness/deerflow/agents/middlewares/folder_ledger_middleware.py, frontend/src/components/workspace/thread-files/**, frontend/src/components/workspace/folder-ledger/**, frontend/src/core/thread-files/**, frontend/src/core/folder-ledger/**
-Data: thread workspace on disk, folder_ledger table
+Data: thread workspace on disk, folder_ledger_folders, folder_ledger_events, folder_ledger_touches and folder_ledger_dismissals tables
 External: none
 Tests: backend/tests/test_thread_files_router.py, backend/tests/test_folder_ledger_middleware.py, backend/tests/test_folder_ledger_router.py, frontend/tests/unit/components/workspace/thread-files/thread-shared-folders.dom.test.tsx, frontend/tests/e2e/thread-files.spec.ts, frontend/tests/e2e/folder-ledger.spec.ts
 
@@ -197,15 +208,15 @@ Tests: examples/deerflow-extension-cad-preview/tests/glb.test.mjs, examples/deer
 What: group conversations into a project with its own instructions, memory and a document shelf the agent can search. Rules kept in the project memory carry versions, and a change the agent proposes waits for the owner's review.
 Entry points: /workspace/projects/[id], /api/projects, /api/projects/{project_id}/documents
 Files: backend/app/gateway/routers/projects.py, backend/app/gateway/routers/project_documents.py, backend/app/gateway/routers/project_thread_files.py, backend/packages/harness/deerflow/projects/**, frontend/src/components/workspace/projects/**, frontend/src/core/projects/**, frontend/src/app/workspace/projects/**, backend/app/gateway/project_rules.py
-Data: projects and project document tables
+Data: projects and project_documents tables
 External: none
 Tests: backend/tests/test_projects_router.py, backend/tests/test_project_document_search.py, frontend/tests/unit/app/projects-page.dom.test.tsx, frontend/tests/unit/core/projects/documents-api.test.ts, frontend/tests/e2e/project-documents.spec.ts, backend/tests/test_project_memory.py
 
 ### Search conversations
-What: search titles and message bodies from the Search panel (Cmd/Ctrl+K) and jump to the message in context.
+What: search conversation titles from the Search panel (Cmd/Ctrl+K); with the separate deerflow-extension-workspace-search installed it also searches message text and jumps to the message in context.
 Entry points: command palette, POST /api/search, GET /api/threads/{thread_id}/messages/around
 Files: backend/app/gateway/routers/search.py, backend/app/gateway/search_corpus.py, frontend/src/components/workspace/command-palette.tsx, frontend/src/components/workspace/search-message-window.tsx, frontend/src/core/search/**, frontend/src/core/threads/thread-search-query.ts
-Data: run_events and thread_meta (search corpus)
+Data: threads_meta (titles); run_events is the corpus the extension indexes
 External: none
 Tests: backend/tests/test_workspace_search.py, frontend/tests/unit/core/search/api.test.ts, frontend/tests/unit/core/threads/thread-search-query.test.ts, frontend/tests/e2e/workspace-search.spec.ts
 
@@ -221,15 +232,15 @@ Tests: backend/tests/test_shares_router.py, backend/tests/test_share_snapshots.p
 What: archive a conversation out of the list, delete it with confirmation (its edited versions, Side Chats and background workers go with it), and restore or purge deleted project documents from the trash.
 Entry points: chat row menu Archive and Delete, /workspace/trash, /api/trash
 Files: backend/app/gateway/routers/trash.py, backend/app/gateway/routers/threads.py, backend/packages/harness/deerflow/projects/trash.py, frontend/src/components/workspace/trash/**, frontend/src/components/workspace/thread-archive-status.tsx, frontend/src/components/workspace/use-thread-archive-action.ts, frontend/src/components/workspace/thread-delete-dialog.tsx, frontend/src/core/trash/**, frontend/src/app/workspace/trash/page.tsx
-Data: thread_meta (archived flag), project documents
+Data: threads_meta (archived flag), project documents
 External: none
 Tests: backend/tests/test_trash_router.py, backend/tests/test_threads_router.py, backend/tests/test_thread_archive.py, frontend/tests/unit/core/threads/delete-thread.dom.test.tsx, frontend/tests/unit/core/trash/api.test.ts, frontend/tests/unit/core/threads/archive.dom.test.tsx, frontend/tests/e2e/thread-archive.spec.ts
 
 ### Custom agents
-What: create agents with their own SOUL.md, model, skills and tools, and chat with them. Letting agents work together in a team is an extension from the Extension Registry.
-Entry points: /workspace/agents, /workspace/agents/new, /workspace/agents/[agent_name]/chats/[thread_id], /api/agents
+What: create agents with their own SOUL.md, model, skills and tools, and chat with them. An administrator can share an agent with groups their OIDC provider asserts (agent_storage.backend: db); members use it and cannot change it. Letting agents work together in a team is an extension from the Extension Registry.
+Entry points: /workspace/agents, /workspace/agents/new, /workspace/agents/[agent_name]/chats/[thread_id], /api/agents, GET/PUT /api/agents/{name}/shares
 Files: backend/app/gateway/routers/agents.py, backend/packages/harness/deerflow/tools/builtins/setup_agent_tool.py, backend/packages/harness/deerflow/tools/builtins/update_agent_tool.py, backend/packages/harness/deerflow/persistence/agents/**, backend/packages/harness/deerflow/config/agents_config.py, frontend/src/components/workspace/agents/**, frontend/src/core/agents/**, frontend/src/app/workspace/agents/**
-Data: agents table, agent SOUL.md files
+Data: agents and agent_shares tables, agent SOUL.md files
 External: none
 Tests: backend/tests/test_custom_agent.py, backend/tests/test_setup_agent_tool.py, backend/tests/test_agents_router_model_settings.py, frontend/tests/unit/core/agents/api.test.ts, frontend/tests/e2e/agent-chat.spec.ts
 

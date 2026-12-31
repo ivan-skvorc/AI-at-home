@@ -619,7 +619,9 @@ describe("RecentChatList sub-conversations", () => {
       ]),
     );
     expect(api.getThread).toHaveBeenCalledTimes(1);
-    expect(api.getThread).toHaveBeenCalledWith(PARENT_ID);
+    expect(api.getThread).toHaveBeenCalledWith(PARENT_ID, {
+      signal: expect.any(AbortSignal),
+    });
     expect(screen.queryByTestId("thread-children-toggle")).toBeNull();
     view.unmount();
   });

@@ -27,15 +27,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 import uuid
 from collections.abc import Mapping
 from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from .constants import CHOICE_KEYS, LANGUAGES, OPENSCAD, VARIANTS
+from .sqlite_file import SqliteFile
 
 #: Bounds that keep one owner's page loadable and the file small.
 MAX_DESIGNS_PER_OWNER = 200
@@ -74,46 +73,28 @@ def clean_title(value: Any) -> str:
     return title or DEFAULT_TITLE
 
 
-class Store:
-    def __init__(self, path: str | Path):
-        self.path = Path(path)
-        if not self.path.is_absolute():
-            raise ValueError("storage_path must be absolute")
-        self._ready = False
-        self._lock = threading.Lock()
-
-    def exists(self) -> bool:
-        return self.path.exists()
+class Store(SqliteFile):
+    SCHEMA = (
+        "CREATE TABLE IF NOT EXISTS designs (id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, thread_id TEXT NOT NULL, run_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)",
+        "CREATE INDEX IF NOT EXISTS designs_owner ON designs(owner)",
+        # Added after the first release, beside designs: never a column on it.
+        "CREATE TABLE IF NOT EXISTS design_choices (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, choice TEXT NOT NULL, updated_at TEXT NOT NULL)",
+        # The last run a prompt started. Unlike designs.run_id it outlives the run, so the page
+        # can tell, after a reload or a reopen, whether that run left a version folder.
+        "CREATE TABLE IF NOT EXISTS design_runs (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, run_id TEXT NOT NULL, started_at TEXT NOT NULL)",
+        # The language a design was created in; a design without a row is an OpenSCAD design.
+        "CREATE TABLE IF NOT EXISTS design_languages (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, language TEXT NOT NULL)",
+        # The step limit the owner chose for the design's runs; no row means the page's default.
+        "CREATE TABLE IF NOT EXISTS design_steps (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, steps INTEGER NOT NULL)",
+        # What the design's runs are told whatever their model, for comparing two texts on one task.
+        "CREATE TABLE IF NOT EXISTS design_variants (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, variant TEXT, notes INTEGER)",
+    )
 
     def connect(self) -> sqlite3.Connection:
-        if not self._ready:
-            with self._lock:
-                if not self._ready:
-                    self._create()
-                    self._ready = True
-        db = sqlite3.connect(self.path, timeout=10)
-        db.row_factory = sqlite3.Row
+        db = super().connect()
         # An earlier release's versions rows go with their design on purge.
         db.execute("PRAGMA foreign_keys=ON")
         return db
-
-    def _create(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("CREATE TABLE IF NOT EXISTS designs (id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, thread_id TEXT NOT NULL, run_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)")
-            db.execute("CREATE INDEX IF NOT EXISTS designs_owner ON designs(owner)")
-            # Added after the first release, beside designs: never a column on it.
-            db.execute("CREATE TABLE IF NOT EXISTS design_choices (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, choice TEXT NOT NULL, updated_at TEXT NOT NULL)")
-            # The last run a prompt started. Unlike designs.run_id it outlives the run, so the page
-            # can tell, after a reload or a reopen, whether that run left a version folder.
-            db.execute("CREATE TABLE IF NOT EXISTS design_runs (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, run_id TEXT NOT NULL, started_at TEXT NOT NULL)")
-            # The language a design was created in; a design without a row is an OpenSCAD design.
-            db.execute("CREATE TABLE IF NOT EXISTS design_languages (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, language TEXT NOT NULL)")
-            # The step limit the owner chose for the design's runs; no row means the page's default.
-            db.execute("CREATE TABLE IF NOT EXISTS design_steps (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, steps INTEGER NOT NULL)")
-            # What the design's runs are told whatever their model, for comparing two texts on one task.
-            db.execute("CREATE TABLE IF NOT EXISTS design_variants (design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE, variant TEXT, notes INTEGER)")
 
     # -- reading ---------------------------------------------------------------
 

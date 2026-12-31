@@ -25,25 +25,17 @@ do not disable it on a shared or public deployment.
 
 from __future__ import annotations
 
-import json
-import logging
-import os
-import threading
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from deerflow.config.json_file_store import JsonFileStore
 
 _SETTINGS_FILENAME = "runtime_settings.json"
 MULTI_USER_MODE_KEY = "multi_user_mode"
 DEFAULT_MULTI_USER_MODE = True
 
-# In-process cache keyed by (path, mtime) so hot read paths (every thread
-# read/access check) do not re-parse the file. The mtime check still picks up an
-# out-of-band edit or a sibling worker's write, mirroring how the config loader
-# invalidates on file signature changes.
-_lock = threading.Lock()
-_cache: dict[str, Any] = {"path": None, "mtime": None, "data": {}}
+# Cached, because every thread read/access check asks for the multi-user mode.
+_store = JsonFileStore("runtime_settings")
 
 
 def _settings_path() -> Path:
@@ -54,32 +46,8 @@ def _settings_path() -> Path:
     return get_paths().base_dir / _SETTINGS_FILENAME
 
 
-def _load(path: Path) -> dict[str, Any]:
-    try:
-        with path.open("r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except FileNotFoundError:
-        return {}
-    except (OSError, json.JSONDecodeError) as exc:
-        logger.warning("runtime_settings: could not read %s (%s); using defaults", path, exc)
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
 def _read_settings() -> dict[str, Any]:
-    path = _settings_path()
-    try:
-        mtime: float | None = path.stat().st_mtime
-    except OSError:
-        mtime = None
-    with _lock:
-        if _cache["path"] == str(path) and _cache["mtime"] == mtime:
-            return _cache["data"]
-        data = _load(path)
-        _cache["path"] = str(path)
-        _cache["mtime"] = mtime
-        _cache["data"] = data
-        return data
+    return _store.read(_settings_path())
 
 
 def is_multi_user_mode_enabled() -> bool:
@@ -103,39 +71,20 @@ def get_runtime_setting(key: str) -> Any:
 
 
 def set_runtime_setting(key: str, value: Any) -> None:
-    """Persist one JSON-serializable setting atomically; ``None`` removes it.
+    """Persist one JSON-serializable setting atomically; ``None`` removes it."""
 
-    The read-modify-write happens under the module lock against the file's
-    current contents, so writing one key never drops another key a sibling
-    worker stored since this process last read the file.
-    """
-    path = _settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with _lock:
-        data = _load(path)
+    def change(data: dict[str, Any]) -> None:
         if value is None:
             data.pop(key, None)
         else:
             data[key] = value
-        tmp = path.with_name(f"{path.name}.tmp")
-        with tmp.open("w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2, sort_keys=True)
-        os.replace(tmp, path)
-        try:
-            mtime: float | None = path.stat().st_mtime
-        except OSError:
-            mtime = None
-        _cache["path"] = str(path)
-        _cache["mtime"] = mtime
-        _cache["data"] = data
+
+    _store.update(_settings_path(), change)
 
 
 def reset_cache_for_tests() -> None:
     """Drop the in-process cache so a test's fresh settings file is re-read."""
-    with _lock:
-        _cache["path"] = None
-        _cache["mtime"] = None
-        _cache["data"] = {}
+    _store.reset()
 
 
 def resolve_owner_scope(value: Any, *, method_name: str = "repository read") -> str | None:

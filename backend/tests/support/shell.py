@@ -133,3 +133,16 @@ def require_posix_sh() -> str:
     if sh is None:
         pytest.skip("repo shell-script tests need Git Bash on Windows")
     return sh
+
+
+def extract_shell_function(script: Path, name: str) -> str:
+    """Return the text of one shell function, so a test runs it without the script around it."""
+    text = script.read_text(encoding="utf-8")
+    depth = 0
+    chunks: list[str] = []
+    for line in text[text.index(f"{name}() {{") :].splitlines(keepends=True):
+        chunks.append(line)
+        depth += line.count("{") - line.count("}")
+        if depth == 0:
+            return "".join(chunks)
+    raise AssertionError(f"Could not extract shell function {name}")

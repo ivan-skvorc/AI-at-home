@@ -1,4 +1,4 @@
-import type { ReasoningEffortValue } from "@/core/models/reasoning";
+import type { InputMode, ReasoningEffortValue } from "@/core/models/reasoning";
 
 import type { TokenUsageInlineMode } from "../messages/usage-model";
 import {
@@ -271,15 +271,7 @@ export interface LocalSettings {
     model_name?: string | undefined;
     subagent_model_name?: string | undefined;
     tool_approval_mode?: "ask" | "auto" | "full";
-    mode:
-      | "flash"
-      | "thinking"
-      | "pro"
-      | "ultra"
-      | "democracy"
-      | "ultracode"
-      | "double_ultracode"
-      | undefined;
+    mode: InputMode | undefined;
     reasoning_effort?: ReasoningEffortValue;
     // Per-conversation internet switch (fork feature, FORK.md §27). Sent to the
     // backend in the run context; `false` strips every internet-reaching tool
