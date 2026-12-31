@@ -34,7 +34,8 @@ of the pricing map being sparse. The Gateway therefore admits a run on a free
 model although its window is used up, and the baseline counts only once this run
 has spent something itself: its first paid tokens then stop it at once. A
 delegate on a priced model would spend before this middleware sees it, so the
-delegation tools refuse it first (:func:`priced_delegate_refusal`).
+delegation tools refuse it first (:func:`priced_delegate_refusal`), and
+``analyze_document``, whose models the config picks, does the same for itself.
 
 Stop-reason surfacing mirrors the token budget: the hard stop records
 ``spend_capped`` for :meth:`consume_stop_reason` and on ``runtime.context`` so

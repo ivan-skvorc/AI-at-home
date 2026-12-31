@@ -598,6 +598,8 @@ def test_a_used_up_spend_window_refuses_only_a_child_on_a_priced_model(monkeypat
     else:
         assert message.additional_kwargs["subagent_status"] == "completed"
         assert executor["executor_kwargs"]["parent_model"] == model
+        # A free child can still call a tool that picks its own model, so it must know as well.
+        assert executor["executor_kwargs"].get("spend_window_used_up", False) is used_up
 
 
 @pytest.mark.parametrize(

@@ -38,12 +38,15 @@ from typing import Annotated, Any, BinaryIO
 from langchain.tools import tool
 
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
+from deerflow.agents.middlewares.spend_budget_middleware import spend_window_used_up
 from deerflow.agents.middlewares.tool_output_budget_middleware import _StorageDir, _write_restored_output
 from deerflow.config.paths import get_paths
 from deerflow.documents.analysis import AnalysisResult, analyze_document_text
 from deerflow.documents.extraction import assess_extraction
 from deerflow.documents.formats import CONTAINER_SUFFIXES, UnreadableDocument, read_container_text
 from deerflow.documents.ocr import ocr_pdf_to_markdown
+from deerflow.models.fallback import without_priced_fallbacks
+from deerflow.pricing import is_priced_model
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.tools.types import Runtime
 from deerflow.uploads.companions import register_companion, resolve_companion
@@ -163,9 +166,14 @@ def _convert_upload(upload: Path, copy: Path, version: tuple[int, ...]) -> str |
 def _model_for(name: str | None, app_config: Any):
     from deerflow.models import create_chat_model
 
-    if name is None and app_config.models:
-        name = app_config.models[0].name
     return create_chat_model(name, app_config=app_config)
+
+
+def _reader_model_name(app_config: Any) -> str | None:
+    configured = app_config.documents.model_name
+    if configured is None and app_config.models:
+        return app_config.models[0].name
+    return configured
 
 
 def _vision_model_name(app_config: Any) -> str | None:
@@ -225,6 +233,20 @@ async def _analyze_document_impl(
     paths = _paths or get_paths()
     upload = paths.sandbox_uploads_dir(thread_id, user_id=user_id) / filename
 
+    # Fork: a free run may work while the spend cap is used up, but the config
+    # picks the models here, and one call can read a whole book before the in-run
+    # cap sees it. So neither they nor their fallbacks may cost money then
+    # (FORK.md §10).
+    reader_model_name = _reader_model_name(app_config)
+    free_models_only = spend_window_used_up(getattr(runtime, "context", None))
+    if free_models_only:
+        app_config = without_priced_fallbacks(app_config)
+        if is_priced_model(app_config.models, reader_model_name):
+            return (
+                f"Error: the spend cap is used up, and {reader_model_name}, the model that reads documents, costs money, so nothing was read. "
+                "Read the file yourself with `read_file` and `grep`, or ask the user to set `documents.model_name` to a model without a price."
+            )
+
     private_dir = Path(await run_file_io(tempfile.mkdtemp, prefix="deerflow-analyze-"))
     try:
         copy = private_dir / "upload" / filename
@@ -244,7 +266,7 @@ async def _analyze_document_impl(
         # 2. A missing text layer is not a short document — it is a scan. Route it
         #    through page images before concluding anything about the content.
         if quality.is_sparse and upload.suffix.lower() == ".pdf":
-            text, ocr_note = await _ocr_text(upload, copy, private_dir, app_config, max_pages)
+            text, ocr_note = await _ocr_text(upload, copy, private_dir, app_config, max_pages, free_models_only=free_models_only)
             origin = "OCR transcript of the page images"
             if not text.strip():
                 return f"{quality.describe()} {ocr_note}".strip()
@@ -256,7 +278,7 @@ async def _analyze_document_impl(
 
     # 3. Map-reduce over the text, with the chunk size set by the model that
     #    will actually read it.
-    model = _model_for(settings.model_name, app_config)
+    model = _model_for(reader_model_name, app_config)
     result = await analyze_document_text(
         text,
         question,
@@ -311,6 +333,8 @@ async def _ocr_text(
     private_dir: Path,
     app_config: Any,
     max_pages: int | None,
+    *,
+    free_models_only: bool = False,
 ) -> tuple[str, str]:
     """Transcribe a scanned PDF, returning the text and a note about the attempt.
 
@@ -324,6 +348,8 @@ async def _ocr_text(
     vision_model_name = _vision_model_name(app_config)
     if vision_model_name is None:
         return "", "no vision-capable model is configured, so the scanned pages cannot be transcribed. Add a model with `supports_vision: true`."
+    if free_models_only and is_priced_model(app_config.models, vision_model_name):
+        return "", f"the spend cap is used up, and the vision model {vision_model_name} costs money, so the scanned pages were not transcribed. `documents.ocr.model_name` can name a model without a price."
 
     try:
         model = _model_for(vision_model_name, app_config)

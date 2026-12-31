@@ -3004,6 +3004,27 @@ class TestAsyncExecutionPath:
         assert captured[0]["config"]["recursion_limit"] == UNLIMITED_STEPS
         assert captured[0]["context"]["mode"] == "double_ultracode"
 
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("used_up", [True, False])
+    async def test_a_subagent_knows_that_the_spend_window_is_used_up(self, classes, base_config, mock_agent, msg, used_up):
+        """Its document tool picks a model of its own, which must not be a paid one then (FORK.md §10)."""
+        from deerflow.agents.middlewares.spend_budget_middleware import spend_window_used_up
+
+        SubagentExecutor = classes["SubagentExecutor"]
+        contexts: list[dict] = []
+
+        async def capturing_astream(state, *, config, context=None, **kwargs):
+            contexts.append(context)
+            yield {"messages": [msg.ai("Done", msg_id="msg-1")]}
+
+        mock_agent.astream = capturing_astream
+        executor = SubagentExecutor(config=base_config, tools=[], thread_id="test-thread", spend_window_used_up=used_up)
+
+        with patch.object(executor, "_create_agent", return_value=mock_agent):
+            await executor._aexecute("Do something")
+
+        assert spend_window_used_up(contexts[0]) is used_up
+
 
 class TestSkillAllowedTools:
     @pytest.mark.anyio

@@ -30,6 +30,7 @@ from types import SimpleNamespace
 import pytest
 from support.symlinks import symlink_or_skip
 
+from deerflow.config.app_config import AppConfig
 from deerflow.config.documents_config import DocumentsConfig
 from deerflow.documents.ocr import RenderedPage
 from deerflow.tools.builtins import analyze_document_tool
@@ -569,3 +570,58 @@ class TestScannedDocuments:
         config = _app_config(DocumentsConfig(ocr={"max_pages": 10}), vision=True)
         await _analyze_document_impl("scan.pdf", "q", max_pages=500, runtime=_runtime(), _paths=uploads, _app_config=config)
         assert seen["max_pages"] == 10
+
+
+class TestUsedUpSpendWindow:
+    """The config picks the reader and vision models, not the run, so a free run could still pay for a book (FORK.md §10)."""
+
+    @staticmethod
+    def _capped_config(*, reader: str | None, vision: str) -> AppConfig:
+        """``premium``, the default model, has a price. ``local`` is free and would fall back to it."""
+        models = [
+            {"name": "premium", "use": "x:Y", "model": "premium-1", "supports_vision": True, "pricing": {"input_per_million": 10.0, "output_per_million": 50.0}},
+            {"name": "local", "use": "x:Y", "model": "qwen3-vl:8b", "supports_vision": True, "fallback": ["premium"]},
+        ]
+        documents = {"model_name": reader, "ocr": {"model_name": vision}}
+        return AppConfig.model_validate({"models": models, "documents": documents, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+
+    async def _ask(self, uploads, monkeypatch, *, used_up: bool, config: AppConfig) -> tuple[str, list]:
+        """Ask about a scan; returns the answer and the (model, its fallback chain) of every model that was built."""
+        up = uploads.sandbox_uploads_dir(THREAD)
+        (up / "scan.pdf").write_bytes(b"%PDF-1.4")
+        (up / "scan.md").write_text("<!-- page: 1 -->", encoding="utf-8")
+        register_companion(up / "scan.pdf", up / "scan.md")
+        built = []
+
+        def build(name, app_config):
+            entry = app_config.get_model_config(name) if name else app_config.models[0]
+            built.append((entry.name, list(entry.fallback or [])))
+            return _Model()
+
+        async def transcribe(*_args, **_kwargs):
+            return SimpleNamespace(text="<!-- page: 1 -->\n" + ("word " * 300), pages_transcribed=1, pages_failed=0, cache_path=None, complete=True)
+
+        monkeypatch.setattr("deerflow.tools.builtins.analyze_document_tool.ocr_pdf_to_markdown", transcribe)
+        monkeypatch.setattr("deerflow.tools.builtins.analyze_document_tool._model_for", build)
+        runtime = _runtime()
+        runtime.context["__spend_budget"] = {"limits": [{"period": "daily", "limit": 10.0, "spent": 10.0}], "used_up": used_up}
+        return await _analyze_document_impl("scan.pdf", "q", runtime=runtime, _paths=uploads, _app_config=config), built
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize(("reader", "vision"), [(None, "local"), ("premium", "local"), ("local", "premium")], ids=["default-reader", "configured-reader", "vision"])
+    async def test_a_model_with_a_price_reads_nothing(self, uploads, monkeypatch, reader, vision):
+        out, built = await self._ask(uploads, monkeypatch, used_up=True, config=self._capped_config(reader=reader, vision=vision))
+        assert built == []
+        assert "the spend cap is used up" in out and "premium" in out
+
+    @pytest.mark.anyio
+    async def test_free_models_read_without_their_paid_fallback(self, uploads, monkeypatch):
+        out, built = await self._ask(uploads, monkeypatch, used_up=True, config=self._capped_config(reader="local", vision="local"))
+        assert "a finding" in out
+        assert built == [("local", []), ("local", [])]
+
+    @pytest.mark.anyio
+    async def test_an_open_window_changes_nothing(self, uploads, monkeypatch):
+        out, built = await self._ask(uploads, monkeypatch, used_up=False, config=self._capped_config(reader=None, vision="local"))
+        assert "a finding" in out
+        assert built == [("local", ["premium"]), ("premium", [])]

@@ -136,6 +136,8 @@ token_budget:
 # something itself gets an in-context warning at warn_threshold then a forced
 # final answer at hard_stop_threshold. A free run in a used-up window starts no
 # subagent or batch on a model with a price, and uses no fallback with a price.
+# `analyze_document` then reads only when `documents.model_name`, and for a scan
+# `documents.ocr.model_name`, name models without a price.
 # Settings → Run limits (admin) can replace this from the UI without editing
 # this file; the UI's value wins until reset there (FORK.md §46).
 spend_budget:

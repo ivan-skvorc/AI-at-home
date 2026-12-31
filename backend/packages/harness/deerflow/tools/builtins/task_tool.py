@@ -21,7 +21,7 @@ from pydantic import Field
 
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.middlewares.receipt_verification import verify_receipt_citations
-from deerflow.agents.middlewares.spend_budget_middleware import priced_delegate_refusal
+from deerflow.agents.middlewares.spend_budget_middleware import priced_delegate_refusal, spend_window_used_up
 from deerflow.authz.principal import normalize_authz_attributes
 from deerflow.community.ragflow.sources import cited_source_artifact
 from deerflow.config import get_app_config
@@ -1521,6 +1521,8 @@ async def _delegate_task(
         executor_kwargs["input_gate"] = input_gate
     if limits_suspended:
         executor_kwargs["limits_suspended"] = True
+    if spend_window_used_up(parent_context):
+        executor_kwargs["spend_window_used_up"] = True
     # Poll for task completion in backend (removes need for LLM to poll)
     poll_count = 0
     last_status = None
