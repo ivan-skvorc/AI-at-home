@@ -61,6 +61,7 @@ from langchain.agents.middleware.types import ModelCallResult, ModelRequest, Mod
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from deerflow.agents.middlewares.context_window import trim_messages_to_budget
+from deerflow.agents.middlewares.tool_transform_meta import is_masked_tool_result
 from deerflow.utils.context_budget import REQUEST_FIT_SHARE, ContextBudget, estimate_tokens, resolve_context_budget
 
 logger = logging.getLogger(__name__)
@@ -325,7 +326,9 @@ class ContextWindowGuardMiddleware(AgentMiddleware):
         last_ai = max((i for i, message in enumerate(messages) if isinstance(message, AIMessage)), default=-1)
         can_analyze = any(_tool_name(tool) == "analyze_document" for tool in original_tools)
         elided = 0
-        for index in range(last_ai):
+        # A result ToolResultMaskingMiddleware already turned into a pointer goes
+        # last: taking it saves next to nothing and loses the file it names.
+        for index in sorted(range(last_ai), key=lambda index: is_masked_tool_result(messages[index])):
             message = messages[index]
             if total <= limit:
                 break

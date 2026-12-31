@@ -152,6 +152,18 @@ async def test_tool_schemas_count_against_the_window(asynchronous):
     assert sent.tools == tools
 
 
+@pytest.mark.anyio
+@ASYNC
+async def test_a_masked_result_keeps_its_pointer_while_a_full_one_can_go(asynchronous):
+    """Fork, roadmap item 70: a pointer is the oldest result and nearly free, so it goes last."""
+    pointer = "[Old tool result masked to save context: read_file of /mnt/user-data/uploads/book.html, 40,000 characters. " + "The file may have changed since. " * 12 + "]"
+    masked = _read(1, 0)
+    masked[1] = masked[1].model_copy(update={"content": pointer, "additional_kwargs": {"deerflow_tool_transforms": [{"kind": "masked", "by": "ToolResultMaskingMiddleware", "version": "1"}]}})
+    sent, _ = await _send(_request([HumanMessage("go on"), *masked, *_read(2, 80_000), *_read(3, 20_000)]), asynchronous)
+    assert sent.messages[2].content == pointer
+    assert sent.messages[4].content.startswith(ELIDED_TOOL_RESULT_PREFIX)
+
+
 def _long_tool() -> dict:
     return {
         "type": "function",
@@ -395,6 +407,23 @@ class TestWiring:
         stack = build_middlewares(config={"configurable": {}}, model_name="gpt-4o", app_config=self._sandbox_config())
         guard = next(i for i, m in enumerate(stack) if isinstance(m, ContextWindowGuardMiddleware))
         assert isinstance(stack[guard - 1], ModelContentCompatibilityMiddleware)
+
+    def test_both_chains_mask_old_results_before_anything_measures_the_request(self):
+        from deerflow.agents.lead_agent.agent import build_middlewares
+        from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
+        from deerflow.agents.middlewares.tool_error_handling_middleware import build_subagent_runtime_middlewares
+        from deerflow.agents.middlewares.tool_result_masking_middleware import ToolResultMaskingMiddleware
+
+        config = self._sandbox_config()
+        lead = build_middlewares(config={"configurable": {}}, model_name="gpt-4o", app_config=config)
+        for stack in (lead, build_subagent_runtime_middlewares(app_config=config, model_name="gpt-4o")):
+            names = [type(middleware).__name__ for middleware in stack]
+            masking = names.index("ToolResultMaskingMiddleware")
+            # A fallback model must be judged by its own window, on every attempt.
+            assert isinstance(stack[masking - 1], LLMErrorHandlingMiddleware)
+            assert names.index("ToolOutputBudgetMiddleware") < masking < names.index("ToolErrorHandlingMiddleware") < names.index("ContextWindowGuardMiddleware")
+        config.tool_output.masking.enabled = False
+        assert not any(isinstance(middleware, ToolResultMaskingMiddleware) for middleware in build_middlewares(config={"configurable": {}}, model_name="gpt-4o", app_config=config))
 
     def test_the_subagent_chain_is_guarded_too(self):
         from deerflow.agents.middlewares.model_content_compatibility_middleware import ModelContentCompatibilityMiddleware

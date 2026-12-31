@@ -246,6 +246,16 @@ usage total tagged with the model's own provider (`ChatAnthropic`, `ChatOpenAI`,
 `ChatOllama`), the trigger compares that whole-request total; on the
 ChatGPT-subscription transport it estimates the messages only.
 
+**`tokens` and `fraction` clauses count old tool results the way the request
+carries them (fork).** On a window below `tool_output.masking.max_window_tokens`,
+an old result is sent as one line that names its file, so the trigger counts that
+line, and a reported usage total is lowered by what the next request newly
+leaves out. Until a run holds its remote sandbox there is no place for copies,
+so its requests and the trigger carry the full results. A `messages` clause counts messages as before. The summary itself
+always reads the stored text, so compaction also starts when that text would
+need about 16 chunks of `trim_tokens_to_summarize`, or half the prompt space
+when that setting is empty.
+
 #### `max_trigger_tokens`
 - **Type**: Integer or null
 - **Default**: `null` (`config.example.yaml` ships `160000`; it has no effect until you use a `fraction` trigger, because this fork ships a `tokens` trigger)

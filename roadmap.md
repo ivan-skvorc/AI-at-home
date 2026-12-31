@@ -122,8 +122,9 @@ written. Items **16** (model downloads from the chat), **21** (memory search by 
 under *Deliberately not*, and their numbers stay retired like 12–15. Most others were cut to
 what is still missing, and say what was left out.
 
-Item **72** — the project's own checker after an edit — landed the same day: see
-[FORK.md §55](./FORK.md). Its number stays retired like 12–15.
+Items **70** — old tool results sent as pointers — and **72** — the project's own checker
+after an edit — landed the same day: see [FORK.md §65 and §55](./FORK.md). Their numbers
+stay retired like 12–15.
 
 Any CAD change states what it costs per request, against two rules. The design page adds
 **0 tokens** to every request that is not a design run, and a design run, like every
@@ -213,8 +214,6 @@ Open items, one line each. The full orchestrator prompts follow.
 - **69. Skills chosen by model** — a CAD design run gets the text its model can use: a compact
   path and a loop card for every local model, today's brief for the cloud models, and a short
   note per model family.
-- **70. Old tool results masked, not summarised** — outside the last few turns a tool
-  result becomes a one-line pointer to its saved output; summarisation runs later, or not.
 - **74. A new skill with a script must pass its test** — before `skill_manage` saves it.
 - **75. Local first, cloud on a failed check** — a delegation starts on a local model and
   moves to a cloud model only when a decidable check fails.
@@ -505,8 +504,8 @@ version works.
 
 **Goal** — "Did that change make it worse" gets a number.
 
-**Why it fits** — Item 69's notes, item 70's masking and every prompt change need a
-comparison, and the only judge today is a week of use. `drift_eval` (FORK.md §25) already has
+**Why it fits** — Item 69's notes, the masking of old tool results (FORK.md §65) and
+every prompt change need a comparison, and the only judge today is a week of use. `drift_eval` (FORK.md §25) already has
 an agent mode, a pinned judge and a rubric; it needs everyday tasks.
 
 **Depends on** — nothing. CAD keeps item 69's own bench.
@@ -518,7 +517,8 @@ an agent mode, a pinned judge and a rubric; it needs everyday tasks.
   and one long run. Facts a program can check come first, the judge second.
 - One dated row per model setup: score, tokens, time.
 - Run when asked, never in CI: it calls real models.
-- First use: item 70's masking on and off.
+- First use: `tool_output.masking` on and off, which so far was measured with scripted models
+  only.
 
 **Key files** — `backend/scripts/benchmark/drift_eval/`, `Makefile`, `docs/`.
 
@@ -665,7 +665,8 @@ the system prompt and the tool schemas, and ignores the room kept for the answer
 that is about to be refused can read 40%. The upstream merge brought a ring that breaks the
 last request down by source, with an approximate count against the raw window.
 
-**Depends on** — nothing. Item 70's masking is one of the things to mark.
+**Depends on** — nothing. The masking of old tool results (FORK.md §65) is one of the
+things to mark.
 
 **Scope**
 
@@ -1298,42 +1299,6 @@ applies the sign test and marks stale verdicts; and on the owner's RTX 3090 rig,
 round of `compact` against `standard` on gpt-oss-120b and Qwen 27B, then `extended` against
 `standard` on Grok 4.7, has dated results in FORK.md §58 — the acceptance check, named as
 such.
-
----
-
-## 70. Old tool results masked, not summarised
-
-**Goal** — On a long run, a tool result older than the last few turns is replaced in the
-request by a one-line pointer (tool, arguments, size, the path of its saved output), so the
-window fills with reasoning and recent evidence rather than stale output.
-
-**Why it fits** — Local 32K models are the fork's cheap tier, and their window fills with
-tool output long before it fills with reasoning. JetBrains' "The Complexity Trap" (NeurIPS
-2025 DL4C workshop, arXiv 2508.21433) found observation masking cut cost by more than half,
-matched or beat LLM summarisation (Qwen3-Coder 480B: 53.8% → 54.8% solved), and that a
-hybrid saved a further 7–11%. Masking costs no model call; summarisation costs one.
-
-**Depends on** — nothing. The externalised tool outputs (`tool_output_budget_middleware.py`,
-`TOOL_OUTPUT_PERSISTENCE.md`) already give each large result a path to point at.
-
-**Scope**
-
-- A request-time transform (not a state rewrite: the thread keeps every result) that masks
-  tool messages outside the last N model turns; N per window class, small windows first.
-- Never mask a result the current turn references, an error the model has not acted on, or
-  a receipt the delegation ledger cites.
-- Summarisation (`summarization_middleware.py`) triggers on what is left after masking.
-- Measure with item 25's suite or `make drift-eval`: tokens per run and task outcome, masked
-  and unmasked, on one local and one cloud model.
-
-**Key files** — `agents/middlewares/` (a new masking middleware beside
-`summarization_middleware.py`), `context_window_guard_middleware.py`, `config.example.yaml`.
-
-**Done when** — a 40-tool-call run on a 32K model sends fewer tokens per request with masking
-on and the same outcome; masked messages point at a file that exists; the context-fit
-critical check still passes; masking is off for a model above a configured window. Since
-item 79 the stock Claude Opus 5.5, Sonnet 5.5 and Grok entries declare windows of 500K–1M,
-so that threshold also decides whether those cloud runs mask: choose it with them in mind.
 
 ---
 

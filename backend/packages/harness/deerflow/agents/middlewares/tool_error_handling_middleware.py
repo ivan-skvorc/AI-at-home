@@ -469,6 +469,7 @@ def _build_runtime_middlewares(
     from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
     from deerflow.agents.middlewares.thread_data_middleware import ThreadDataMiddleware
     from deerflow.agents.middlewares.tool_output_budget_middleware import ToolOutputBudgetMiddleware
+    from deerflow.agents.middlewares.tool_result_masking import ToolResultMaskingPolicy
     from deerflow.agents.middlewares.tool_result_sanitization_middleware import ToolResultSanitizationMiddleware
     from deerflow.sandbox.middleware import SandboxMiddleware
 
@@ -530,6 +531,19 @@ def _build_runtime_middlewares(
             inner_context_budget=inner_context_budget,
         )
     )
+
+    # Fork, roadmap item 70: old tool results go to a small or medium window as
+    # one-line pointers. Inner of ToolOutputBudgetMiddleware, which first
+    # restores saved outputs from the shared store, and of the error handler, so
+    # a fallback model is judged by its own window. Outer of every middleware
+    # that measures the request (context usage, the context guards) or wraps a
+    # result for the wire (ToolErrorHandlingMiddleware), so those see the
+    # request as it is sent. Both chains get it here.
+    masking_policy = ToolResultMaskingPolicy.from_app_config(app_config)
+    if masking_policy is not None:
+        from deerflow.agents.middlewares.tool_result_masking_middleware import ToolResultMaskingMiddleware
+
+        tail.append(ToolResultMaskingMiddleware(masking_policy, app_config=app_config))
 
     # ToolReceiptMiddleware is the outermost wrap_tool_call layer: Guardrail,
     # SandboxAudit, ReadBeforeWrite, and ToolProgress can all short-circuit a

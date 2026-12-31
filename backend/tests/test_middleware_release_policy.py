@@ -234,6 +234,14 @@ def _make_tool_output_budget_middleware():
     return ToolOutputBudgetMiddleware()
 
 
+def _make_tool_result_masking_middleware():
+    from deerflow.agents.middlewares.tool_result_masking import ToolResultMaskingPolicy
+    from deerflow.agents.middlewares.tool_result_masking_middleware import ToolResultMaskingMiddleware
+    from deerflow.config.tool_output_config import ToolOutputConfig
+
+    return ToolResultMaskingMiddleware(ToolResultMaskingPolicy.from_app_config(SimpleNamespace(tool_output=ToolOutputConfig())))
+
+
 def _make_skill_activation_middleware():
     from deerflow.agents.middlewares.skill_activation_middleware import SkillActivationMiddleware
 
@@ -320,6 +328,8 @@ _MIDDLEWARE_DECLARATIONS = [
     ("deerflow.agents.middlewares.summarization_middleware", "DeerFlowSummarizationMiddleware", _make_summarization_middleware),
     ("deerflow.agents.middlewares.durable_context_middleware", "DurableContextMiddleware", _make_durable_context_middleware),
     ("deerflow.agents.middlewares.tool_output_budget_middleware", "ToolOutputBudgetMiddleware", _make_tool_output_budget_middleware),
+    # Fork (roadmap item 70): which old tool results a request carries as a pointer.
+    ("deerflow.agents.middlewares.tool_result_masking_middleware", "ToolResultMaskingMiddleware", _make_tool_result_masking_middleware),
     ("deerflow.agents.middlewares.skill_activation_middleware", "SkillActivationMiddleware", _make_skill_activation_middleware),
     ("deerflow.agents.middlewares.system_message_coalescing_middleware", "SystemMessageCoalescingMiddleware", _make_system_message_coalescing_middleware),
     ("deerflow.agents.middlewares.context_usage_middleware", "ContextUsageMiddleware", _make_context_usage_middleware),

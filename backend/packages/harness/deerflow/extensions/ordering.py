@@ -77,6 +77,9 @@ def core_ordering_constraints() -> tuple[OrderingConstraint, ...]:
     Deferring the call instead of faking the value keeps one answer.
     """
     from deerflow.agents.middlewares.artifact_resolution_middleware import ArtifactResolutionMiddleware
+    from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
+    from deerflow.agents.middlewares.context_usage_middleware import ContextUsageMiddleware
+    from deerflow.agents.middlewares.context_window_guard_middleware import ContextWindowGuardMiddleware
     from deerflow.agents.middlewares.durable_context_middleware import DurableContextMiddleware
     from deerflow.agents.middlewares.loop_detection_middleware import LoopDetectionMiddleware
     from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
@@ -89,8 +92,10 @@ def core_ordering_constraints() -> tuple[OrderingConstraint, ...]:
     from deerflow.agents.middlewares.token_budget_middleware import TokenBudgetMiddleware
     from deerflow.agents.middlewares.token_usage_middleware import CompletedSubagentUsageMiddleware, TokenUsageMiddleware
     from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
+    from deerflow.agents.middlewares.tool_output_budget_middleware import ToolOutputBudgetMiddleware
     from deerflow.agents.middlewares.tool_progress_middleware import ToolProgressMiddleware
     from deerflow.agents.middlewares.tool_receipt_middleware import ToolReceiptMiddleware
+    from deerflow.agents.middlewares.tool_result_masking_middleware import ToolResultMaskingMiddleware
     from deerflow.guardrails.middleware import GuardrailMiddleware
 
     return (
@@ -117,6 +122,19 @@ def core_ordering_constraints() -> tuple[OrderingConstraint, ...]:
                 ReadBeforeWriteMiddleware,
                 ToolProgressMiddleware,
             )
+        ),
+        OrderingConstraint(
+            outer=ToolOutputBudgetMiddleware,
+            inner=ToolResultMaskingMiddleware,
+            reason=("ToolOutputBudgetMiddleware restores saved outputs from the shared store before the model call; ToolResultMaskingMiddleware must run after it or it takes a restorable file for a missing one"),
+        ),
+        *(
+            OrderingConstraint(
+                outer=ToolResultMaskingMiddleware,
+                inner=reader,
+                reason=(f"{reader.__name__} measures or wraps the tool results of the request; ToolResultMaskingMiddleware must shorten them first or it works on a request that is never sent"),
+            )
+            for reader in (ToolErrorHandlingMiddleware, ContextUsageMiddleware, ContextWindowGuardMiddleware, ContextBudgetMiddleware)
         ),
         *(
             OrderingConstraint(

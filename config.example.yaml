@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 85
+config_version: 86
 
 # Optional operator-owned literal prompt extensions (see CONFIGURATION.md):
 # lead_prompt_overlay:
@@ -3418,6 +3418,28 @@ tool_output:
   # visible, even when superseded, so the model can still say what it just
   # wrote without a read. 0 keeps none.
   keep_recent_writes: 1
+  # Fork: in requests to a model with a small or medium context window, replace
+  # old tool results with one line that says what was called and which file
+  # holds the text. The stored conversation keeps every result. Errors, answers
+  # from the user, subagent reports, skill files, the newest result about a file
+  # you name and a result the model had to fetch again stay visible. A turn is
+  # one assistant message that called tools.
+  masking:
+    enabled: true
+    # Results of this many of the newest turns stay visible in full. Fewer do
+    # when they fill more than a fifth of the model's prompt space: a 32K local
+    # model would otherwise start to summarise first.
+    keep_turns: 8
+    # Masking advances this many turns at a time. In between, the start of the
+    # request does not change, so the prompt cache of a local or cloud model
+    # keeps working. 1 rewrites it on every turn.
+    step_turns: 4
+    # Results of at most this many characters are never masked.
+    min_chars: 800
+    # Mask only when the model's context window (num_ctx, context_window) is
+    # known and smaller than this. 0 masks for no model. A model with a
+    # `fallback:` or `model_fallback` chain has no known window.
+    max_window_tokens: 200000
 
 # ============================================================================
 # Long-Document Analysis + Scanned-PDF OCR (fork feature)

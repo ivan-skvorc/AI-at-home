@@ -120,6 +120,16 @@ def test_core_constraints_are_declared():
         SafetyFinishReasonMiddleware,
     ):
         assert (RunInputReplanMiddleware, inner_guard) in pairs
+
+    from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
+    from deerflow.agents.middlewares.context_usage_middleware import ContextUsageMiddleware
+    from deerflow.agents.middlewares.context_window_guard_middleware import ContextWindowGuardMiddleware
+    from deerflow.agents.middlewares.tool_output_budget_middleware import ToolOutputBudgetMiddleware
+    from deerflow.agents.middlewares.tool_result_masking_middleware import ToolResultMaskingMiddleware
+
+    assert (ToolOutputBudgetMiddleware, ToolResultMaskingMiddleware) in pairs
+    for reader in (ToolErrorHandlingMiddleware, ContextUsageMiddleware, ContextWindowGuardMiddleware, ContextBudgetMiddleware):
+        assert (ToolResultMaskingMiddleware, reader) in pairs
     core_ordering_constraints.cache_clear()
 
 

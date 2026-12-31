@@ -126,6 +126,48 @@ corresponding inactive thread's data. Age alone cannot prove a writer is dead,
 especially across workers or shared mounts, so publication must not delete other
 writers' files based on a TTL.
 
+## Old results as pointers
+
+Fork (roadmap item 70). `ToolResultMaskingMiddleware` rewrites the request copy
+only: on a known window below `tool_output.masking.max_window_tokens`, the text
+of an old tool result becomes one line with the tool, its main argument, the
+size and the file to open. `tool_result_masking.py` holds the decision and does
+no I/O, because compaction asks the same plan before its trigger (`expected_view`):
+history that masking keeps out of the request must not start a summary. It does
+once the stored text needs about 16 summary chunks: a pass that reaches its
+limit of 64 keeps the history, and could then never compact it.
+
+- **When.** A turn is one AIMessage with tool calls. The boundary moves when
+  `keep_turns + step_turns` turns are visible, or when the visible results fill
+  more than `VISIBLE_RESULTS_SHARE` of the prompt space; then it frees half of
+  that. The newest two turns stay, or only the newest when the two fill twice
+  that share. The boundary is replayed from the message list, never stored, so
+  between two moves the masked prefix is byte for byte the same and a prompt
+  cache keeps it. The files that the work names, and the results fetched again,
+  are therefore read at the turn of the last move, not at the newest one.
+- **What stays.** Everything after the last AIMessage, errors, short results,
+  results with non-text blocks, skill files, results another guard replaced, the
+  tools in `NEVER_MASKED_TOOLS` and the newest maskable result about a file that
+  the user's latest message or the turn of the last move names. A new tool whose
+  result carries the user's words, an approval or a report that exists nowhere
+  else belongs in that set.
+- **Fetched again.** When a call returns the text of a result that was masked at
+  that moment, the new copy stays: up to `READ_FILE_SHARE` of the prompt space,
+  the newest first, taken from the room of the other results. Otherwise a file
+  the work keeps coming back to is read every few turns, and
+  `LoopDetectionMiddleware` ends the run at the fifth equal read.
+- **The file exists.** Looked up on every call, in this order: the output the
+  budget middleware saved, the file a `read_file` call read, a copy saved now
+  through `_externalize` / `_externalize_to_sandbox`. If none works, the result
+  stays. A remote sandbox gets a copy instead of the read file's own path. One
+  listing per run says which copies are there, a sandbox that fails to save one
+  is not asked again in that model call, and none is started for this: until the
+  run holds its sandbox the request carries every result and `expected_view`
+  counts every result.
+- **Neighbours.** `ContextWindowGuardMiddleware` replaces pointers last.
+  `artifacts_out_of_view` counts a masked result as in view. The transform trail
+  records `masked`. Read marks and receipts live in state and are untouched.
+
 ## Model-bound write elision
 
 `wrap_model_call` can elide successful `write_file` content only in model

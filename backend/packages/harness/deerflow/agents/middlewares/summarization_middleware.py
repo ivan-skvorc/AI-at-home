@@ -18,7 +18,7 @@ from deerflow_extension_api import CompactionEvent, ExtensionData, canonical_has
 from langchain.agents import AgentState
 from langchain.agents.middleware import SummarizationMiddleware
 from langchain.agents.middleware.summarization import DEFAULT_SUMMARY_PROMPT
-from langchain_core.messages import AnyMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage, get_buffer_string
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, RemoveMessage, SystemMessage, ToolMessage, get_buffer_string
 from langchain_core.runnables import RunnableBinding
 from langgraph.config import get_config
 from langgraph.constants import TAG_NOSTREAM
@@ -32,6 +32,7 @@ from deerflow.agents.middlewares.message_utils import is_genuine_user_message
 from deerflow.agents.middlewares.model_length_termination_detectors import OllamaLengthDetector, default_detectors
 from deerflow.agents.middlewares.pii_redaction_middleware import redact_text
 from deerflow.agents.middlewares.todo_middleware import is_todo_reminder_message
+from deerflow.agents.middlewares.tool_result_masking import ToolResultMaskingPolicy
 from deerflow.config.app_config import get_app_config
 from deerflow.config.summarization_config import DEFAULT_KEEP, MIN_USABLE_INPUT_BUDGET, SMALL_WINDOW_TRIGGER_TOKENS
 from deerflow.config.task_continuity_config import TaskContinuityConfig
@@ -55,6 +56,10 @@ _COMPACTION_TRANSFORM_VERSION = "2"
 _UNSET = object()
 _NOOP_CACHE_MAX_ENTRIES = 128
 _MAX_SUMMARY_CHUNKS = 64
+# Fork, roadmap item 70: masked tool results may pile up behind the trigger until
+# a summary needs about this many chunks. A pass that reaches the limit above
+# keeps the history, so without this bound a long run could never compact again.
+_MAX_MASKED_BACKLOG_CHUNKS = 16
 # Keep native Ollama detection local to compaction; the shared defaults also
 # drive tool-call suppression and project document summaries.
 _SUMMARY_LENGTH_DETECTORS = (*default_detectors(), OllamaLengthDetector())
@@ -267,6 +272,8 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         # broken (expired key, quota, outage) the run's own working model can still
         # compact.
         self._app_config = app_config
+        # Fork, roadmap item 70: the rules by which old tool results leave the request.
+        self._masking_policy = ToolResultMaskingPolicy.from_app_config(app_config)
         self._configured_summary_model_name = configured_model_name
         self._run_model_name = run_model_name
         # The summary LLM call runs inside a LangGraph middleware hook, so its token
@@ -337,6 +344,9 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         }
         if self._reasoning_count_mode is not None:
             policy["reasoning_count_mode"] = self._reasoning_count_mode
+        if self._masking_policy is not None:
+            # Present only when the trigger counts masked tool results.
+            policy["max_masked_backlog_chunks"] = _MAX_MASKED_BACKLOG_CHUNKS
         return policy
 
     def _tag_nostream(self, model: Any) -> Any:
@@ -690,6 +700,45 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
             return messages
         return [*messages, self._summary_count_message(summary_text)]
 
+    def _messages_as_sent(self, messages: list[AnyMessage], state: AgentState, runtime: Runtime | None) -> list[AnyMessage]:
+        """*messages* as the next request will carry them, for the trigger only.
+
+        Fork, roadmap item 70: ToolResultMaskingMiddleware replaces old tool
+        results in the request with a one-line pointer. Counting the stored
+        text instead would compact, on the same slow local model, history the
+        request no longer carries. The summary itself is still written from the
+        stored messages.
+
+        The last reply reports the size of the request that produced it. When
+        masking moves on with the next request, that number is too high by
+        what gets masked now, and on its own would still start the compaction,
+        so it is lowered by the same amount. A failure counts the stored text.
+        """
+        try:
+            prompt_tokens = self._masking_policy.prompt_tokens_for(self.model, self._app_config) if self._masking_policy is not None else None
+            if prompt_tokens is None:
+                return messages
+            # The summary reads the stored text, so that must stay within what
+            # one pass can read: chunks of half the input budget (a carried
+            # summary may use the other half), or a single call without one.
+            readable = _MAX_MASKED_BACKLOG_CHUNKS * self.trim_tokens_to_summarize // 2 if self.trim_tokens_to_summarize else prompt_tokens // 2
+            if self._partial_token_counter(messages) > readable:
+                return messages
+            view = self._masking_policy.expected_view(messages, prompt_tokens, state, runtime)
+            last = next((index for index in reversed(range(len(view))) if isinstance(view[index], AIMessage) and view[index].usage_metadata), None)
+            if view is messages or last is None:
+                return view
+            previous = self._masking_policy.expected_view(messages[:last], prompt_tokens, state, runtime)
+            saved = self._partial_token_counter(previous) - self._partial_token_counter(view[:last])
+            if saved > 0:
+                usage = view[last].usage_metadata
+                lowered = {key: max(0, usage.get(key, 0) - saved) for key in ("input_tokens", "total_tokens")}
+                view[last] = view[last].model_copy(update={"usage_metadata": {**usage, **lowered}})
+            return view
+        except Exception:
+            logger.warning("Could not count masked tool results; counting the stored text", exc_info=True)
+            return messages
+
     def _summary_text_tokens(self, text: str) -> int:
         if not text:
             return 0
@@ -951,7 +1000,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         self._ensure_message_ids(messages)
 
         previous_summary = state.get("summary_text") if isinstance(state.get("summary_text"), str) else None
-        trigger_messages = self._messages_for_trigger_count(messages, previous_summary)
+        trigger_messages = self._messages_for_trigger_count(self._messages_as_sent(messages, state, runtime), previous_summary)
         # A slash skill replayed into every model call of its run lives only in
         # the request, not in state. Count it so the trigger sees what the model will.
         from deerflow.agents.middlewares.skill_activation_middleware import replayed_slash_activation_messages

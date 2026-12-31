@@ -16,6 +16,8 @@ from typing import Any
 from langchain_core.messages.content import KNOWN_BLOCK_TYPES
 
 TOOL_TRANSFORMS_KEY = "deerflow_tool_transforms"
+#: The request shows a one-line pointer to the file that holds this result (fork, roadmap item 70).
+MASKED_TRANSFORM_KIND = "masked"
 _SHA256_HEX_LENGTH = 64
 _HEX_DIGITS = frozenset("0123456789abcdef")
 
@@ -43,6 +45,11 @@ def read_tool_transforms(message: object) -> tuple[dict[str, str], ...]:
     if not isinstance(trail, list):
         return ()
     return tuple(entry for entry in trail if isinstance(entry, dict) and isinstance(entry.get("kind"), str))
+
+
+def is_masked_tool_result(message: object) -> bool:
+    """Whether ToolResultMaskingMiddleware put a pointer in place of this result."""
+    return any(entry["kind"] == MASKED_TRANSFORM_KIND for entry in read_tool_transforms(message))
 
 
 def tool_result_source_digest(message: object) -> str | None:

@@ -60,7 +60,9 @@ make test-blocking-io
   providers reject the resend.
 - **State and UI keep the raw result.** The model-facing projection of a tool
   result (metadata envelope, shortening) is built per request. Receipt hashes and
-  the UI read the stored value.
+  the UI read the stored value. A new tool whose result carries the user's words
+  or an approval belongs in `NEVER_MASKED_TOOLS` (`tool_result_masking.py`), or a
+  small-window model loses it after a few turns.
 - **Replay rewritten history on the Responses API.** When middleware changes
   model-bound history, including budget trims and overflow retries, clear response
   chain IDs on the request copy so OpenAI cannot resume the old history.

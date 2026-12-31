@@ -31,6 +31,7 @@ from deerflow.config.memory_config import MemoryConfig
 from deerflow.config.model_config import ModelConfig, ReasoningCapabilities
 from deerflow.config.sandbox_config import SandboxConfig
 from deerflow.config.summarization_config import ContextSize, SummarizationConfig
+from deerflow.config.tool_output_config import ToolOutputConfig
 from deerflow.models.openai_response import GuardedChatOpenAI
 from deerflow.models.patched_deepseek import PatchedChatDeepSeek
 from deerflow.models.patched_mimo import PatchedChatMiMo
@@ -2550,3 +2551,110 @@ def test_first_turn_long_analysis_preserves_current_request() -> None:
     summarized_ids = [m.id for m in ev.messages_to_summarize]
     assert len(summarized_ids) > 0
     assert "ai1" in summarized_ids
+
+
+# ---------------------------------------------------------------------------
+# Fork, roadmap item 70: the trigger counts what masking leaves in the request
+# ---------------------------------------------------------------------------
+
+
+class _WindowModel(_StaticChatModel):
+    num_ctx: int = 32_768
+    num_predict: int = 8_192
+    profile: dict | None = {"max_input_tokens": 24_576}
+
+    def _get_ls_params(self, stop=None, **kwargs):
+        return {"ls_provider": "ollama"}
+
+
+_PAGE = "a line of tool output\n" * 200
+
+
+def _tool_run(turns: int, *, reported: int | None = None) -> dict:
+    """*turns* results of ~1,100 tokens; the last reply reports *reported* tokens for its request."""
+    messages: list = [HumanMessage("Study the pages.", id="user")]
+    for number in range(turns):
+        usage = {"input_tokens": reported - 10, "output_tokens": 10, "total_tokens": reported} if reported and number == turns - 1 else None
+        call = {"name": "web_fetch", "args": {"url": f"https://example.com/{number}"}, "id": f"c{number}"}
+        messages.append(AIMessage("", tool_calls=[call], id=f"ai-{number}", usage_metadata=usage, response_metadata={"model_provider": "ollama"}))
+        messages.append(ToolMessage(f"page {number}\n{_PAGE}", name="web_fetch", tool_call_id=f"c{number}", id=f"tool-{number}"))
+    return {"messages": messages, "thread_data": {"outputs_path": "/nowhere"}}
+
+
+def _masking_middleware(trigger, *, masking: bool = True, model=None, keep=("messages", 4)) -> DeerFlowSummarizationMiddleware:
+    config = SimpleNamespace(tool_output=ToolOutputConfig(masking={"enabled": masking}), models=[], summarization=None, skills=None)
+    return DeerFlowSummarizationMiddleware(model=model or _WindowModel(), trigger=trigger, keep=keep, app_config=config)
+
+
+@pytest.mark.parametrize("trigger", [("tokens", 8_000), ("fraction", 0.33)], ids=["tokens", "fraction"])
+def test_compaction_waits_while_masking_keeps_the_request_small(trigger):
+    state = _tool_run(9)
+    assert _masking_middleware(trigger, masking=False)._prepare_compaction(state) is not None
+    assert _masking_middleware(trigger)._prepare_compaction(state) is None
+    # Nothing is masked for these, so the stored text counts.
+    assert _masking_middleware(trigger, model=_WindowModel(num_ctx=1_000_000))._prepare_compaction(state) is not None
+    assert _masking_middleware(trigger)._prepare_compaction({"messages": state["messages"]}) is not None
+
+
+def test_a_message_count_trigger_is_not_delayed_and_the_summary_reads_the_stored_text():
+    state = _tool_run(9)
+    before = [message.model_copy(deep=True) for message in state["messages"]]
+    summarized, preserved, _, total = _masking_middleware(("messages", 10))._prepare_compaction(state)
+    assert state["messages"] == before
+    assert [message.content for message in summarized if isinstance(message, ToolMessage)][0] == f"page 0\n{_PAGE}"
+    assert all("masked" not in str(message.content) for message in [*summarized, *preserved])
+    assert total < 5_000, "the reported size is that of the request, not of the stored text"
+
+
+def test_a_reported_size_is_lowered_by_what_the_next_request_masks():
+    """The reply to a request of 9,000 tokens says 9,000, although the next one drops three pages."""
+    # With the fifth result the visible ones outgrow a fifth of the prompt space.
+    moving = _tool_run(5, reported=9_000)
+    assert _masking_middleware(("tokens", 8_000), masking=False)._prepare_compaction(moving) is not None
+    assert _masking_middleware(("tokens", 8_000))._prepare_compaction(moving) is None
+    assert moving["messages"][-2].usage_metadata["total_tokens"] == 9_000
+    # Masking does not move here: the request before was as small as the next
+    # one, and what it reported is the system prompt and the tool schemas.
+    assert _masking_middleware(("tokens", 8_000))._prepare_compaction(_tool_run(7, reported=9_000)) is not None
+
+
+@pytest.mark.parametrize("trim", [1_200, None], ids=["chunks", "one-call"])
+def test_masked_text_does_not_pile_up_beyond_one_compaction_pass(trim):
+    """A pass that needs too many chunks keeps the history, and then nothing would ever compact it."""
+    readable = 16 * trim // 2 if trim else 24_576 // 2
+    middleware = _masking_middleware(("tokens", 8_000))
+    middleware.trim_tokens_to_summarize = trim
+    turns = {total: next(turns for turns in range(1, 40) if middleware._partial_token_counter(_tool_run(turns)["messages"]) > total) for total in (8_000, readable)}
+    assert turns[8_000] < turns[readable]
+    assert middleware._prepare_compaction(_tool_run(turns[readable] - 1)) is None
+    assert middleware._prepare_compaction(_tool_run(turns[readable])) is not None
+
+
+def test_a_run_that_does_not_hold_its_remote_sandbox_counts_the_stored_text(monkeypatch):
+    """Its request carries every result, because copies can be saved nowhere yet.
+
+    A run that only answers never takes the sandbox: waiting for masking there
+    would leave the results to the context guard, which removes them for good.
+    """
+    from deerflow.sandbox import sandbox_provider
+    from deerflow.sandbox.lease import SANDBOX_LEASE_OWNER_CONTEXT_KEY, get_sandbox_lease_manager
+
+    provider = SimpleNamespace(uses_thread_data_mounts=False, supports_instance_recovery=False, get=lambda _sandbox_id: object())
+    monkeypatch.setattr(sandbox_provider, "_default_sandbox_provider", provider)
+    monkeypatch.setattr(get_sandbox_lease_manager(provider), "binding_for", {"holds-it": "remote-1"}.get)
+    middleware = _masking_middleware(("tokens", 8_000))
+    state = {**_tool_run(9), "sandbox": {"sandbox_id": "remote-1"}}
+
+    def compacts(owner: str, state: dict = state) -> bool:
+        return middleware._prepare_compaction(state, runtime=SimpleNamespace(context={SANDBOX_LEASE_OWNER_CONTEXT_KEY: owner})) is not None
+
+    assert compacts("just-answers")
+    assert not compacts("holds-it")
+    assert compacts("holds-it", _tool_run(9)), "without a sandbox in state there is no place to save either"
+
+
+def test_a_broken_masking_plan_counts_the_stored_text(monkeypatch, caplog):
+    middleware = _masking_middleware(("tokens", 8_000))
+    monkeypatch.setattr(type(middleware._masking_policy), "plan", MagicMock(side_effect=RuntimeError("broken")))
+    assert middleware._prepare_compaction(_tool_run(9)) is not None
+    assert "counting the stored text" in caplog.text

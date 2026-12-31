@@ -10,7 +10,11 @@ Design invariants:
   is stamped on the ``read_file`` ToolMessage's ``additional_kwargs``, so the
   gate's state lives in ``state["messages"]``.
 - Summarization deleting the read result deletes the mark with it — the gate
-  can never pass while the read content is gone from context.
+  can never pass while the read content is gone from context. One exception
+  (fork, roadmap item 70): ToolResultMaskingMiddleware shows a small-window
+  model an old read as a pointer to the file while its mark stays in state. The
+  hash check still refuses a write to a file that changed, and ``str_replace``
+  still needs the exact old text.
 - A successful overwrite or ``str_replace`` stamps the version it wrote
   (roadmap item 79, G3), so the model's own edits do not need a re-read. A
   ``write_file`` mark stands alone like a read, because the model wrote the

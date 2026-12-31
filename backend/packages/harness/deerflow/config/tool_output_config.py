@@ -17,6 +17,38 @@ def _reject_boolean_limit(value: object) -> object:
 
 
 _OutputLimit = Annotated[int, BeforeValidator(_reject_boolean_limit), Field(ge=0)]
+_TurnCount = Annotated[int, BeforeValidator(_reject_boolean_limit), Field(ge=1)]
+
+
+class ToolResultMaskingConfig(BaseModel):
+    """Replace old tool results with a one-line pointer in the model request (fork, roadmap item 70).
+
+    Only the request copy changes. The stored conversation keeps every result,
+    and the pointer names the file that holds the text, so nothing is lost and
+    no model has to summarise anything. A "turn" is one assistant message that
+    called tools.
+    """
+
+    enabled: bool = Field(
+        default=True,
+        description="Mask old tool results for models with a small or medium context window. Off when tool_output.enabled is off.",
+    )
+    keep_turns: _TurnCount = Field(
+        default=8,
+        description="Results of this many of the newest turns stay visible in full. Fewer do when they fill more than a fifth of the model's prompt space.",
+    )
+    step_turns: _TurnCount = Field(
+        default=4,
+        description="Masking advances this many turns at a time. Between two steps the start of the request stays the same bytes, so a prompt cache keeps working; 1 rewrites it on every turn.",
+    )
+    min_chars: _OutputLimit = Field(
+        default=800,
+        description="Results of at most this many characters are never masked.",
+    )
+    max_window_tokens: _OutputLimit = Field(
+        default=200_000,
+        description="Mask only when the serving model's context window is known and smaller than this many tokens. 0 masks for no model.",
+    )
 
 
 class ToolOutputConfig(BaseModel):
@@ -120,4 +152,8 @@ class ToolOutputConfig(BaseModel):
     keep_recent_writes: _OutputLimit = Field(
         default=1,
         description="Never elide the content of the newest N successful write_file calls (counted across all paths), even when superseded, so the model can still say what it just wrote without a read. 0 keeps none.",
+    )
+    masking: ToolResultMaskingConfig = Field(
+        default_factory=ToolResultMaskingConfig,
+        description="Replace old tool results with a one-line pointer in requests to models with a small or medium context window.",
     )
