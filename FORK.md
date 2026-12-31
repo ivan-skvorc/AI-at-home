@@ -1899,11 +1899,9 @@ it to the home screen, and enable background notifications in Settings.
 | Server side           | `backend/app/gateway/web_push.py`, `routers/push.py`, `run_notifications.py`, the push helpers in `deerflow/config/user_ui_state.py` |
 | Tests                 | `backend/tests/test_web_push.py`, `frontend/tests/unit/core/notification/push.test.ts`                                               |
 
-**Known gap, stated rather than papered over:** the mobile chat layout audit that
-was scoped alongside this is _not_ done. The artifact panel is still
-desktop-shaped on a narrow viewport. The PWA shell,
-push delivery, and the install path are complete and usable; the responsive
-pass on those two components remains open work.
+**Known gap, stated rather than papered over:** the chat header's toolbar runs past the
+viewport at 390px (roadmap item 18). The side panels open as a sheet on a phone, and the PWA
+shell, push delivery and the install path are complete and usable.
 
 ### Note: the "older messages disappear in long conversations" investigation
 
@@ -2840,8 +2838,8 @@ gate and why the two halves of "on by default" are one decision.
 **Not vendored: the image.** ComfyUI publishes no official container image, so the
 compose file names a community build behind `DEER_FLOW_COMFYUI_IMAGE` and the
 comments tell the operator to pin the dated tag their driver needs. Models are
-never baked in or downloaded automatically — that is roadmap item 16's problem, and
-it is deliberately still open.
+never baked in or downloaded automatically: `make comfy-model-add` installs one on request,
+and downloads started from a chat were declined (roadmap.md, *Deliberately not*).
 
 **Not declared: Pillow.** `uv lock` cannot currently be re-run in this repo at all —
 the pre-existing `tenki` extra's `tenki-sandbox` 404s on PyPI, so any `pyproject.toml`

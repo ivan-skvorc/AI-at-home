@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-31, level 2, "deleting a conversation deletes its hidden threads"
+Synced by change cycle: 2026-12-31, level 1, "the roadmap is compared with every change, and pruned"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

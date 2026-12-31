@@ -218,8 +218,8 @@ default install the agent may be looking at a raw `.pdf` with no `.md` companion
 12. **Local retrieval over uploads.** Chunk the converted Markdown (512–1024 tokens, 50–100
     overlap, page- and heading-aligned), embed locally, and expose a `search_uploads` tool.
     Today the only retrieval over uploads is `grep` — exact lexical match — so a question
-    phrased differently from the document finds nothing. This overlaps with roadmap item 21
-    (local embedding retrieval for DeerMem); the same embedding backend serves both.
+    phrased differently from the document finds nothing. (Roadmap item 21, embedding search
+    over memory, would have shared the backend; it was dropped on 2026-12-31.)
 13. **A real OCR / layout path for scanned PDFs.** Add an optional third converter tier —
     [Docling](https://docling.org/) (standard pipeline with RapidOCR, or its VLM pipeline)
     or [Marker](https://pypi.org/project/marker-pdf/) — behind the existing
