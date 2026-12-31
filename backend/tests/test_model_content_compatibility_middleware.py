@@ -1389,3 +1389,209 @@ def test_plaintext_document_becomes_text_for_gemini():
     _, history = _parse_chat_history(prepared.messages)
     assert history[-1].parts[0].function_response.response == {"output": [{"type": "text", "text": "Quarterly notes"}]}
     assert result.content == [document]
+
+
+# ---------------------------------------------------------------------------
+# A thread that moves to another provider's model
+# ---------------------------------------------------------------------------
+
+_CALL_ARGS = {"path": "a.txt"}
+_CLAUDE_CALL = {"type": "tool_use", "id": "call_1", "name": "read_file", "input": _CALL_ARGS}
+_CLAUDE_THOUGHT = {"type": "thinking", "thinking": "PRIVATE", "signature": "UFJJVkFURQ=="}
+_CLAUDE_MARK = {"model_provider": "anthropic"}
+_GPT_MARK = {"model_provider": "openai", "object": "response", "id": "resp_1"}
+_GPT_REASONING = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "PRIVATE"}
+_GPT_TEXT = {"type": "text", "text": "Reading the file.", "annotations": [], "id": "msg_1"}
+_GPT_CALL = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "read_file", "arguments": '{"path": "a.txt"}'}
+_GEMINI_MARK = {"model_provider": "google_genai"}
+_GEMINI_CALL_SIGNATURE = {"__gemini_function_call_thought_signatures__": {"call_1": "UFJJVkFURQ=="}}
+
+
+def _reply(content, metadata, *, call: bool = False, additional_kwargs=None) -> AIMessage:
+    calls = [{"name": "read_file", "args": _CALL_ARGS, "id": "call_1"}] if call else []
+    return AIMessage(content=content, tool_calls=calls, response_metadata=metadata, additional_kwargs=additional_kwargs or {})
+
+
+# Replies as the adapters store them: (source, reply). Each says "Reading the file." and hides "PRIVATE".
+_STORED_REPLIES = {
+    "claude-thinking": ("claude", _reply([_CLAUDE_THOUGHT, {"type": "text", "text": "Reading the file."}, _CLAUDE_CALL], _CLAUDE_MARK, call=True)),
+    "claude-redacted": ("claude", _reply([{"type": "redacted_thinking", "data": "PRIVATE"}, {"type": "text", "text": "Reading the file."}, _CLAUDE_CALL], _CLAUDE_MARK, call=True)),
+    "claude-web-search": (
+        "claude",
+        _reply(
+            [
+                {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "q"}},
+                {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [{"type": "web_search_result", "title": "t", "url": "https://example.com", "encrypted_content": "PRIVATE"}]},
+                {"type": "text", "text": "Reading the file.", "citations": []},
+            ],
+            _CLAUDE_MARK,
+        ),
+    ),
+    "claude-before-marks": ("claude", _reply([_CLAUDE_THOUGHT, {"type": "text", "text": "Reading the file."}, _CLAUDE_CALL], {}, call=True)),
+    "gpt-reasoning": ("responses", _reply([_GPT_REASONING, _GPT_TEXT, _GPT_CALL], _GPT_MARK, call=True)),
+    "gpt-web-search": ("responses", _reply([_GPT_REASONING, {"type": "web_search_call", "id": "ws_1", "status": "completed", "action": {"type": "search", "query": "q"}}, _GPT_TEXT], _GPT_MARK)),
+    "gpt-refusal": ("responses", _reply([{"type": "refusal", "refusal": "Reading the file.", "id": "msg_1"}], _GPT_MARK)),
+    "gpt-v1-blocks": (
+        "responses",
+        _reply([{"type": "reasoning", "id": "rs_1", "reasoning": "PRIVATE"}, _GPT_TEXT, {"type": "tool_call", "id": "call_1", "name": "read_file", "args": _CALL_ARGS}], {**_GPT_MARK, "output_version": "v1"}, call=True),
+    ),
+    "gemini-thought": (
+        "gemini",
+        _reply([{"type": "thinking", "thinking": "PRIVATE"}, {"type": "text", "text": "Reading the file."}], _GEMINI_MARK, call=True, additional_kwargs=_GEMINI_CALL_SIGNATURE),
+    ),
+    # Gemini streams a text as fragments, and LangChain keeps each as a block.
+    "gemini-streamed": ("gemini", _reply([{"type": "text", "text": "Reading the"}, {"type": "text", "text": " file.", "extras": {"signature": "UFJJVkFURQ=="}}], _GEMINI_MARK)),
+    "gemini-code-run": (
+        "gemini",
+        _reply([{"type": "executable_code", "executable_code": "PRIVATE", "language": "PYTHON"}, {"type": "code_execution_result", "code_execution_result": "PRIVATE", "outcome": 1}, "Reading the file."], _GEMINI_MARK),
+    ),
+}
+
+
+def _adapter(target: str):
+    """The model of *target* and the conversion its adapter runs on the history before it sends it."""
+    from langchain_ollama import ChatOllama
+
+    from deerflow.models.claude_provider import ClaudeChatModel
+    from deerflow.models.gemini import GeminiChatModel
+    from deerflow.models.patched_grok import PatchedChatGrok
+    from deerflow.models.subscription_providers import ChatGPTSubscriptionChatModel
+
+    if target == "ollama":
+        model = ChatOllama(model="qwen3")
+        return model, model._convert_messages_to_ollama_messages
+    if target == "gemini":
+        model = GeminiChatModel(model="gemini-3.6-flash", google_api_key="offline")
+        return model, lambda messages: [content.model_dump(mode="json", exclude_none=True) for content in model._prepare_request(messages)["contents"]]
+    if target == "chatgpt":
+        model = ChatGPTSubscriptionChatModel(model="gpt-6")
+        return model, lambda messages: model._convert_messages(messages)[1]
+    if target == "claude":
+        model = ClaudeChatModel(model="claude-sonnet-4-5", anthropic_api_key="sk-ant-offline", enable_prompt_caching=False)
+    elif target == "grok":
+        model = PatchedChatGrok(model="grok-5", api_key="offline", base_url="https://api.x.ai/v1")
+    elif target == "deepseek":
+        model = _chat_model("deepseek-family")
+    else:
+        model = _chat_model(target)
+    key = "input" if target in {"responses", "grok"} else "messages"
+    return model, lambda messages: model._get_request_payload(messages)[key]
+
+
+def _thread_with(reply: AIMessage) -> list[AnyMessage]:
+    """A thread that goes on after *reply*, with a result for each call as DanglingToolCallMiddleware leaves it."""
+    results = [ToolMessage("file text", tool_call_id=call["id"], name=call["name"]) for call in [*reply.tool_calls, *reply.invalid_tool_calls]]
+    return [HumanMessage("Read a.txt"), reply, *results, HumanMessage("Go on")]
+
+
+_ADAPTERS = ["ollama", "claude", "gemini", "responses", "chat-completions", "deepseek", "grok", "chatgpt"]
+
+
+@pytest.mark.parametrize(("stored", "target"), [(stored, target) for stored, (source, _) in _STORED_REPLIES.items() for target in _ADAPTERS if target != source])
+def test_a_reply_of_another_provider_is_sent_as_its_text_and_calls(stored, target):
+    """The turn after a model switch failed, and every later one, on blocks that only their writer takes back."""
+    reply = _STORED_REPLIES[stored][1]
+    before = reply.model_copy(deep=True)
+    model, convert = _adapter(target)
+
+    prepared = _run_sync(ModelContentCompatibilityMiddleware(), _model_request(_thread_with(reply), model=model))
+    sent = str(convert(prepared.messages))
+
+    assert "PRIVATE" not in sent and "UFJJVkFURQ" not in sent
+    if target == "gemini" and reply.tool_calls:
+        # langchain-google-genai leaves out the text beside a call, in Gemini's own replies too.
+        assert prepared.messages[1].content == "Reading the file."
+    else:
+        assert "Reading the file." in sent
+    assert ("read_file" in sent) == bool(reply.tool_calls)
+    assert ("file text" in sent) == bool(reply.tool_calls)
+    assert reply == before, "the thread must keep the blocks, so that its first model still gets them"
+
+
+@pytest.mark.parametrize("stored", _STORED_REPLIES)
+def test_a_thread_that_stays_on_one_model_is_sent_unchanged(stored):
+    """Any change here breaks the provider's prompt cache, and a changed signature or reasoning item is rejected."""
+    source, reply = _STORED_REPLIES[stored]
+    model, convert = _adapter(source)
+    request = _model_request(_thread_with(reply), model=model)
+    before = convert(request.messages)
+
+    prepared = _run_sync(ModelContentCompatibilityMiddleware(), request)
+
+    assert prepared is request
+    assert convert(prepared.messages) == before
+
+
+@pytest.mark.parametrize("target", ["ollama", "claude", "gemini", "responses", "chat-completions", "deepseek"])
+def test_a_plain_text_reply_is_sent_unchanged_to_every_adapter(target):
+    model, _ = _adapter(target)
+    reply = _reply("Reading the file.", {"model_provider": "openai"}, call=True, additional_kwargs={"reasoning_content": "Read it first."})
+    request = _model_request(_thread_with(reply), model=model)
+
+    assert _run_sync(ModelContentCompatibilityMiddleware(), request) is request
+
+
+@pytest.mark.parametrize("target", ["ollama", "gemini", "responses", "chat-completions", "chatgpt"])
+def test_a_reply_that_was_only_a_thought_does_not_become_empty(target):
+    model, convert = _adapter(target)
+    request = _model_request(_thread_with(_reply([_CLAUDE_THOUGHT], _CLAUDE_MARK)), model=model)
+
+    assert "[This reply had no text.]" in str(convert(_run_sync(ModelContentCompatibilityMiddleware(), request).messages))
+
+
+def test_claude_gets_no_unsigned_thought_from_a_thread_without_marks():
+    model, convert = _adapter("claude")
+    request = _model_request(_thread_with(_reply([{"type": "thinking", "thinking": "PRIVATE"}, {"type": "text", "text": "Reading the file."}], {})), model=model)
+
+    sent = convert(_run_sync(ModelContentCompatibilityMiddleware(), request).messages)
+
+    assert sent[1] == {"role": "assistant", "content": "Reading the file."}
+
+
+@pytest.mark.parametrize("content", ["Reading the file.", [_GPT_TEXT, {**_GPT_CALL, "arguments": '{"path": '}]], ids=["text", "blocks"])
+def test_claude_gets_the_call_of_a_malformed_foreign_call_with_its_placeholder_result(content):
+    """ChatAnthropic sends only parsed calls, and Anthropic rejects a result whose call is missing."""
+    invalid = {"type": "invalid_tool_call", "id": "call_1", "name": "read_file", "args": "{}", "error": "bad JSON"}
+    reply = AIMessage(content=content, invalid_tool_calls=[invalid], response_metadata={"model_provider": "openai"})
+    model, convert = _adapter("claude")
+
+    prepared = _run_sync(ModelContentCompatibilityMiddleware(), _model_request(_thread_with(reply), model=model))
+    sent = convert(prepared.messages)
+
+    assert sent[1]["content"] == [{"type": "text", "text": "Reading the file."}, {"type": "tool_use", "id": "call_1", "name": "read_file", "input": {}}]
+    assert sent[2]["content"][0]["tool_use_id"] == "call_1"
+    assert reply.invalid_tool_calls == [invalid]
+    # Without a stored result the call would be the unpaired half.
+    unanswered = _model_request([HumanMessage("Read a.txt"), AIMessage(content="Hi", invalid_tool_calls=[invalid]), HumanMessage("Go on")], model=model)
+    assert _run_sync(ModelContentCompatibilityMiddleware(), unanswered) is unanswered
+
+
+def test_claude_gets_no_blank_text_beside_a_foreign_call():
+    """Several open models write a line break before a call; Anthropic rejects a blank text block."""
+    model, convert = _adapter("claude")
+    request = _model_request(_thread_with(_reply("\n\n", {"model_provider": "openai"}, call=True)), model=model)
+
+    sent = convert(_run_sync(ModelContentCompatibilityMiddleware(), request).messages)
+
+    assert [block["type"] for block in sent[1]["content"]] == ["tool_use"]
+
+
+async def test_a_fallback_inside_a_run_gets_the_view_of_the_model_that_is_called():
+    """LLMErrorHandlingMiddleware is outside this one and calls it again with the backup model."""
+    _, reply = _STORED_REPLIES["claude-thinking"]
+    claude, _ = _adapter("claude")
+    ollama, convert = _adapter("ollama")
+    middleware = ModelContentCompatibilityMiddleware()
+    request = _model_request(_thread_with(reply), model=claude)
+
+    assert await _run_async(middleware, request) is request
+    backup = await _run_async(middleware, request.override(model=ollama))
+    assert convert(backup.messages)[1]["content"] == "Reading the file."
+    # And back, from the same stored thread.
+    assert await _run_async(middleware, request) is request
+
+
+def test_an_unlisted_adapter_gets_the_thread_as_it_is():
+    request = _model_request(_thread_with(_STORED_REPLIES["claude-thinking"][1]))
+
+    assert _run_sync(ModelContentCompatibilityMiddleware(), request) is request

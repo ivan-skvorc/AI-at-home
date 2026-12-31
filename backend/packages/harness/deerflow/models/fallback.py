@@ -39,6 +39,10 @@ from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackMana
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from langchain_core.outputs import ChatResult
+from langchain_core.runnables import RunnableBinding
+from langchain_openai.chat_models.base import BaseChatOpenAI
+
+from deerflow.models.foreign_content import without_foreign_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +201,18 @@ def resolve_fallback_chain(
     return resolved[:MAX_CHAIN]
 
 
+def _history_for(model: Any, messages: list[BaseMessage], params: dict[str, Any]) -> list[BaseMessage]:
+    """The history without the blocks that *model* cannot take back.
+
+    The members can belong to different providers, and the agent's middleware
+    sees only the wrapper, not which member it calls.
+    """
+    if isinstance(model, RunnableBinding):
+        model = model.bound
+    responses_api = isinstance(model, BaseChatOpenAI) and model._use_responses_api({**model._default_params, **params})
+    return without_foreign_blocks(messages, model, responses_api=responses_api) or messages
+
+
 class FallbackChatModel(BaseChatModel):
     """Delegate to the first model in the chain that answers.
 
@@ -232,7 +248,7 @@ class FallbackChatModel(BaseChatModel):
         members = self._members()
         for index, (name, model) in enumerate(members):
             try:
-                result = model._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+                result = model._generate(_history_for(model, messages, kwargs), stop=stop, run_manager=run_manager, **kwargs)
             except BaseException as exc:  # noqa: BLE001 - re-raised below unless recoverable
                 last_error = exc
                 if not should_fall_back(exc) or index == len(members) - 1:
@@ -249,7 +265,7 @@ class FallbackChatModel(BaseChatModel):
         members = self._members()
         for index, (name, model) in enumerate(members):
             try:
-                result = await model._agenerate(messages, stop=stop, run_manager=run_manager, **kwargs)
+                result = await model._agenerate(_history_for(model, messages, kwargs), stop=stop, run_manager=run_manager, **kwargs)
             except BaseException as exc:  # noqa: BLE001 - re-raised below unless recoverable
                 last_error = exc
                 if not should_fall_back(exc) or index == len(members) - 1:

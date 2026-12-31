@@ -1,4 +1,7 @@
-"""Read-time sanitizer for model-incompatible content blocks in tool results.
+"""Read-time sanitizer for content blocks that the called model cannot take.
+
+It covers two kinds: resource and image blocks in tool results, described first,
+and the private blocks of another provider after a model switch.
 
 The MCP tool-result conversion layer once persisted URL-sourced ``file``
 content blocks (MCP ``ResourceLink`` results: ``ui://`` MCP App cards, local
@@ -107,6 +110,18 @@ it. Widening the rule beyond ``ToolMessage`` therefore costs nothing and keeps
 foreign history from bricking a thread. The rewrite is order-preserving and
 idempotent — placeholder text blocks pass through unchanged on any later
 application.
+
+A thread can also move to another provider's model, by the user's choice or by
+a ``fallbacks:`` switch. A stored assistant message then holds blocks that only
+its writer takes back (Claude's signed thinking, Responses reasoning items,
+Gemini's thoughts), and the new model's adapter raises on them or its API
+rejects them. ``without_foreign_blocks`` (``deerflow.models.foreign_content``)
+sends such a message as its text and its tool calls. The view is computed for
+``request.model``, and ``LLMErrorHandlingMiddleware`` calls this middleware
+again after a switch, so a backup model gets its own view.
+``FallbackChatModel`` switches inside the model, where this middleware cannot
+see it, and does the same for each member. A thread that stays on one model
+sends the same bytes as before, which its prompt cache needs.
 """
 
 from __future__ import annotations
@@ -127,6 +142,7 @@ from langchain_openai.chat_models.base import BaseChatOpenAI
 
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
 from deerflow.agents.middlewares.tool_call_args import without_response_chain_id
+from deerflow.models.foreign_content import without_foreign_blocks
 from deerflow.tools.resource_placeholder import model_visible_location, resource_placeholder_text
 
 logger = logging.getLogger(__name__)
@@ -441,7 +457,7 @@ def _move_tool_images_to_user_message(messages: list[AnyMessage]) -> list[AnyMes
 
 
 class ModelContentCompatibilityMiddleware(AgentMiddleware[AgentState]):
-    """Downgrades persisted URL-sourced content blocks the model cannot accept.
+    """Rewrites persisted content blocks that the called model cannot accept.
 
     Request-view-only rewrite at the model boundary; see the module docstring
     for the failure mode and the contract. ``supports_vision`` is ``True`` for
@@ -496,6 +512,9 @@ class ModelContentCompatibilityMiddleware(AgentMiddleware[AgentState]):
         patched = _sanitize_messages(request.messages, request.model, supports_vision, text_only_tools=text_only_tools)
         if supports_vision is True and text_only_tools:
             patched = _move_tool_images_to_user_message(patched if patched is not None else request.messages) or patched
+        # After the steps above, so the placeholder of an image is kept as text.
+        responses_api = isinstance(request.model, BaseChatOpenAI) and not text_only_tools
+        patched = without_foreign_blocks(patched if patched is not None else request.messages, request.model, responses_api=responses_api) or patched
         if patched is None:
             return request
         # An OpenAI response ID references the provider's original history.

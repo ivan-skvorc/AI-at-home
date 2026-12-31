@@ -3,7 +3,7 @@
 Fork-only invariants for `deerflow/models/`, split out of
 [`AGENTS.md`](AGENTS.md) to keep that guide within its budget
 (`scripts/check_agent_guidance.py`). Read the section that matches your change
-before you edit pricing, fallback or a subscription provider.
+before you edit pricing, fallback, a subscription provider, or add an adapter.
 
 ## Model pricing and fallback
 
@@ -18,6 +18,18 @@ Full rationale lives in [FORK.md](../../../../../FORK.md) (§7, §14, §17); the
 - **A reported model id is normalized before it prices anything (`deerflow/model_ids.py`).** `response_metadata["model_name"]` is *assembled* for a streamed response, and LangChain's `merge_dicts` concatenates equal strings under the same key — so a provider that repeats `model` across two `finish_reason` chunks yields `deepseek/deepseek-v4-prodeepseek/deepseek-v4-pro` (and `stopstop`). That id matches nothing, and an unmatched id costs **zero**, so the symptom is a silent one: no cost in the header, no cap enforcement, a spend row for a model that does not exist. `normalize_reported_model_name` collapses only a whole id repeated end to end — never a mismatched or partial pair, since billing one model at another's rate is worse than reporting nothing. Apply it where a reported id is *read* (`RunJournal._record_model_usage` is the single write path for the cost buckets); `_pricing_lookup_candidates` and the by-model aggregations also normalize on read so rows persisted before the fix still price without a migration.
 - **One call never gets two fallback chains.** The fork's `fallback:` key and the global `model_fallback.chain` wrap the model (`fallback.py`). Upstream's `fallbacks:` key is switched by the LLM error middleware, which checks `model:use` for each caller and applies the backup's own window (`fallbacks.py`). A model with only `fallbacks:` is therefore left unwrapped, even while the global chain is on; with both keys set, `fallback:` wins and a warning says so. Members of either chain are built with `_is_fallback_member=True`, so no member brings a chain of its own. A subscription model uses neither. Pinned by the fork tests in `tests/test_model_fallbacks.py`.
 - Tests: `tests/test_model_price_fields.py`, `tests/test_pricing.py`, `tests/test_config_integrity.py`, `tests/test_model_fallback.py`, `tests/test_model_ids.py`.
+
+## A thread that moves to another provider
+
+`foreign_content.py` leaves out the content blocks that only another provider takes
+back, in the request copy of the history. `ModelContentCompatibilityMiddleware` calls
+it for the model of the request, and `FallbackChatModel` for each member. It decides by
+the provider mark on the reply and by a list of adapters. **An adapter that stores its
+replies as list content must be on that list**: one that is missing gets the blocks of
+every provider as they are, and a thread that moves to it fails. A model's own replies
+must pass unchanged, byte for byte, because signatures and the prompt cache depend on
+them. The matrix of providers and adapters is in
+`tests/test_model_content_compatibility_middleware.py`.
 
 ## Subscription connections
 
@@ -47,7 +59,8 @@ That class and `PatchedChatGrok`, the client of the xAI key entries, share
 1.2.1 drops the encrypted part of a streamed reasoning item and the events of a
 failed stream without an error. Once imported, the wrapper serves every Responses
 model in the process, GPT-6 included. The class keeps Responses content blocks out
-of the thread, because `ChatOllama` and Gemini raise on them. Run
+of the thread, so a reply is plain text for every other adapter (GPT-6's blocks
+stay, and `foreign_content.py` leaves them out for another provider). Run
 `tests/test_patched_grok.py` after a langchain-openai upgrade.
 Kimi preserves reasoning on
 tool followups (`replay_reasoning_content`; off for Grok until a live check) and

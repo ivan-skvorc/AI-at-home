@@ -122,6 +122,6 @@ transport, so they check the payload that DeerFlow sends.
   and `ModelTraits.local` must agree.
 - **A model has one fallback chain**: `fallback:` and the global chain inside the
   model (`fallback.py`), or `fallbacks:` in the error middleware (`fallbacks.py`).
-- The pricing, discount-expiry, model-id and subscription rules and their tests
-  are in [FORK_NOTES.md](FORK_NOTES.md); rationale in FORK.md §7, §14, §17 and
-  §41. Most of them fail silently.
+- Pricing, discount-expiry, model-id, provider-switch and subscription rules and
+  tests are in [FORK_NOTES.md](FORK_NOTES.md); rationale in FORK.md §7, §14, §17
+  and §41. Most fail silently.
