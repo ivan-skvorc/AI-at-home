@@ -13,6 +13,7 @@ Checks run: <commands> — <pass/fail>
 Map: <features/files added, removed, renamed; board updated: yes/no>
 Quality fixes: <list, or "n/a">
 Exceptions added/removed: <list, or "n/a">
+Roadmap: <items removed, updated or added | compared, no item affected>
 Critical checks: <each: inside make test | by itself | not affected — why; result>
 Model audit: <run — logged <date> | not run (not asked) — last pass <date>>
 ```

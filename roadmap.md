@@ -116,6 +116,12 @@ rather than a chat, and landed together as the CAD design page: see
 reworked around the container loop: the browser renderer, the sliders and Finalize are
 gone, and the page shows the version folders the agent renders.
 
+On **2026-12-31** the open items were checked against what had shipped since they were
+written. Items **16** (model downloads from the chat), **21** (memory search by meaning),
+**71** (skills found by search) and **73** (MCP tools as code) were dropped; the reasons are
+under *Deliberately not*, and their numbers stay retired like 12–15. Most others were cut to
+what is still missing, and say what was left out.
+
 Any CAD change states what it costs per request, against two rules. The design page adds
 **0 tokens** to every request that is not a design run, and a design run, like every
 composer mode, must fit `FIXED_REQUEST_ALLOWANCE_TOKENS` on a 32K window
@@ -161,120 +167,71 @@ Edit tab to change a design by hand ([§64](./FORK.md)). Their numbers stay reti
 
 Open items, one line each. The full orchestrator prompts follow.
 
-- **16. Guarded local model downloads** — new checkpoints arrive without leaving the chat,
-  under limits an operator sets; never custom nodes, not even behind a flag.
-- **17. Output egress for the external AIO sandbox** — a file written to
-  `/mnt/user-data/outputs` either reaches the artifact panel or says loudly that it cannot.
-- **18. Mobile chat layout audit** — the chat route operable one-handed at 390px, with the
-  desktop layout unchanged.
-- **19. Local voice** — a spoken round trip from a phone on the tailnet, with no audio
-  leaving the machine on the default path.
-- **20. Measure, then expose, the local speed layer** — tokens/sec and TTFT per local model,
-  and draft/MTP decoding where this host actually supports it.
-- **21. Local embedding retrieval for DeerMem** — paraphrase recall without shipping the
-  facts to a remote memory backend.
-- **22. Event triggers** — a task fires because something happened, dispatched through the
-  existing run lifecycle rather than a parallel one.
-- **23. An untrusted-content boundary** — provenance as a second axis beside tool-name
-  gating, with the consequential tools gated on it.
-- **24. Track the MCP 2026-07-28 specification** — audit the fork's deepest surface against
-  the stateless core and its neighbours.
-- **25. A behavioural regression suite** — opt-in, judged, out of CI; the measuring stick for
-  everything above it.
-- **34. A model with an unknown window says so** — an Ollama model without `num_ctx` reads
-  its window from `/api/show`, and one that still has none is marked as unprotected.
-- **35. Long documents fan out in Ultra and Double Plus Ultracode** — outline first, then
-  parts read in parallel by children inside their own windows, reduced hierarchically.
-- **36. Consequential tool calls wait for a yes** — creating a repository, pushing, sending
-  or spending pauses for approval unless the operator pre-approved it.
-- **37. Model-aware system prompts** — one standard prompt as small as it can be, plus tuned
-  overlays for a few big-name local and cloud families, each shipped only with measurements.
-- **38. Context window analytics** — the header's context number measured the way the guard
-  decides, and a per-turn view of what each turn added and what compaction took back out.
-- **40. One model plane for the companion apps** — newsdesk and FrontalRobotomy name a
-  model; this fork performs the call, with the transport and the Grok sign-in it already
-  has. They stop keeping a second copy.
-- **41. Companion apps on the welcome screen** — Stockton and Frontal Robotomy open from
-  an empty chat, in the light and dark themes, and not from the marketing landing page.
-- **42. One card, one turn** — Ollama and training stay on the daily PC; the home server
-  only serves the pages; a training run and a chat take turns on the 3090.
-- **49. Ollama models from Settings** — find, size against the card, pull and delete
-  without a terminal; the daemon downloads, under operator limits.
-- **52. Memory that helps a coding agent** — repository-scoped facts, build/test
-  procedures, a search over past conversations, and project memory the agent can write.
-- **60. The deviation monitor's live acceptance** — `make drift-eval MODE=agent` with the
-  monitor off and on, on one local and one cloud model: what it catches, what it stops by
-  mistake, and what each check costs.
+- **17. The external sandbox says that its files stay inside** — container mode becomes the
+  default of `make sandbox-enable`, and external mode warns.
+- **18. The chat header fits a phone** — the last overflow at 390px, a check for it, and a
+  pass on a real phone.
+- **19. Answers read aloud by a local voice** — the read-aloud button without sending the
+  answer to a cloud.
+- **20. How fast each local model is** — tokens per second and time to first token, one
+  command, a dated log.
+- **22. A web address that starts a task** — one private trigger per scheduled task, with a
+  cooldown and a pause.
+- **23. Injected text stops at the approval card** — tests that a fetched instruction neither
+  becomes a memory nor sends or spends without a yes.
+- **24. Move to the maintained MCP library** — waits for the successor of the archived
+  adapter to be stable.
+- **25. A before-and-after score for the agent** — about five everyday tasks in `drift_eval`,
+  run when asked.
+- **34. A model with an unknown window says so** — a mark in Settings and the picker.
+- **35. Long documents: read only the parts the question needs** — the outline first.
+- **36. Consequential tool calls wait for a yes** — switch the shipped approval on, with a
+  Settings switch and pre-approvals.
+- **37. A short prompt note per model family** — for the lead prompt, each shipped only with
+  a measurement.
+- **38. The context number tells the truth** — the header shows the guard's own total and
+  limit, and compaction leaves a mark.
+- **40. newsdesk calls models through this fork** — one private endpoint, one Grok sign-in.
+- **41. Companion apps on the welcome screen** — two optional buttons.
+- **42. A chat waits for a training run** — one signal from the PC that trains.
+- **49. Ollama models from Settings** — pull and delete by name, sized against the card,
+  under operator limits.
+- **52. Search what past conversations concluded** — a full-text index over final answers.
+- **60. The deviation monitor's live acceptance** — off and on, one local and one cloud model.
 - **65. Tuned specialists stay out of the model list** — a model FrontalRobotomy tuned sits
   in the same Ollama and is never offered as a chat, lead or subagent model.
-- **66. A model for each kind of subagent work** — the kinds that now ship (`reader`,
-  `planner`, `reviewer`, `coder`) each get their model, and a thread's picker sets a model
-  per kind instead of one for all.
+- **66. A model for each kind of subagent work** — a model per kind in Settings and per
+  thread, with one order of precedence.
 - **67. Specialists from Settings** — a published coding specialist is found by its use tag,
   fetched, scored on this machine and removed; how far the fork goes by itself — use, fetch
   or train — is a level an admin presets or answers on a card in the chat.
-- **68. A coding agent built from specialists** — the lead cuts the work into chunks, a
-  specialist drafts each, a `coder` on a bigger model cleans it up, and the lead finishes
-  the whole.
-- **69. Skills chosen by model** — a CAD design run gets the skill text its model can use,
-  chosen from what the host already knows about the model: a compact path and a loop card
-  for every local model (the class decides, not the window), today's brief for the cloud
-  models until a bench shows better, after a shared pass rewrites the skill for every model.
-
+- **68. A coding agent built from specialists** — parked behind FrontalRobotomy's
+  measurement, then a small trial.
+- **69. Skills chosen by model** — a CAD design run gets the text its model can use: a compact
+  path and a loop card for every local model, today's brief for the cloud models, and a short
+  note per model family.
 - **70. Old tool results masked, not summarised** — outside the last few turns a tool
   result becomes a one-line pointer to its saved output; summarisation runs later, or not.
-- **71. Skills found by search on a small window** — past a count, a 32K request carries a
-  search over each skill's whole text instead of every skill's name.
 - **72. Checks that run themselves after an edit** — the repository's own linter or type
   checker runs on the files an edit touched, and its first errors ride the tool result.
-- **73. MCP tools as code in the sandbox** — the agent calls MCP tools from a script and
-  filters the data there, so a 10,000-row answer reaches the model as five rows.
-- **74. Skills induced from runs that passed** — a repeated procedure is proposed as a skill
-  with a script and its test, and saved only when the test passes.
+- **74. A new skill with a script must pass its test** — before `skill_manage` saves it.
 - **75. Local first, cloud on a failed check** — a delegation starts on a local model and
-  moves to a cloud model only on a deterministic failure signal.
-
+  moves to a cloud model only when a decidable check fails.
 - **79. CAD fixes: a design run as good as the vendor's own chat app** — the run keeps its
   context and its reasoning, the model sees its part, and the tool and the checklist stop
   holding a frontier model back; the fixes are listed in
   [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md).
 
-**Suggested order for 19–25.** Voice first (19), since it is the one missing modality and it
-closes a live privacy leak. Then the injection boundary (23), *before* anything widens the
-surface it defends. Then the two that make local models worth preferring rather than
-tolerating (20, 21). Then proactive triggers and spec upkeep (22, 24). The regression suite
-last (25), because every earlier item is a change it would have measured.
+**Suggested order** (2026-12-31). First the small ones that remove a trap: 65, because
+FrontalRobotomy's tunes are already in the Ollama this fork lists; 36, then 23, before
+anything new starts runs by itself; and 17, 18 and 34. Then what the owner would notice
+daily: 66, 49, 38 and 52. 25 before the next change to a prompt, with 60 in the same session;
+37 after it. 42 before regular training nights. 75 after 66 and 72. 19, 20, 22, 35, 40, 41 and
+74 any time. 24, 67 and 68 wait for something outside this repository, and each says for what.
 
-**Suggested order for 34–36.** 36 first: the guard from item 34 removed the likeliest cause
-of the stray tool call, but not the reach — a confused model can still create a repository —
-and 35 multiplies the number of agents holding write tools. Then 35, which builds on the
-part sizing and window accounting that landed in FORK.md §45. 34's remainder is small and can
-go any time.
-
-**37** can start any time; its profiles are better measured once item 25's regression suite
-exists, and the standard prompt can ship first on its own.
-
-**Suggested order for 40–42.** 40 first: a button that opens a second Grok login is not
-the integration. 42 before the first night FrontalRobotomy trains on the PC while anything
-else wants the card. 41 last of the three, once the URLs it opens are real; its look is
-specified in [docs/companion-apps.md](docs/companion-apps.md), not designed again in the
-change.
-
-**49** is independent of all of the above; it can start any time.
-
-**Suggested order for 65–68.** 65 first, and soon: FrontalRobotomy's first tune is already
-in the Ollama this fork lists. 66 any time; it needs nothing from FrontalRobotomy and is
-useful without it. 67 once FrontalRobotomy's runtime exists (its items 21, 22, 28, 35 and 37).
-68 last, and only if FrontalRobotomy's item 34 shows that a small model drafting and a big
-one cleaning up saves anything.
-
-**Suggested order for 70–75** (from the 2026-12-05 survey of how harnesses move work off
-the model, FORK.md §60). 70 first: the cheapest and the best-measured, and it helps every
-32K run. 72 before 75, whose escalation signal it provides. 71 once the skill count grows
-past what the index can carry. 73 and 74 are larger and wait for a need. A stable,
-cacheable prefix is not listed: `DynamicContextMiddleware` keeps the system prompt static,
-`claude_provider.py` sets cache breakpoints and the usage store counts cached tokens, and
-since item 79 (B1, FORK.md §62) the durable-context message right after the system prompt
+A stable, cacheable prefix is not listed: `DynamicContextMiddleware` keeps the system prompt
+static, `claude_provider.py` sets cache breakpoints and the usage store counts cached tokens,
+and since item 79 (B1, FORK.md §62) the durable-context message right after the system prompt
 no longer changes at each render, only at compaction, a skill read, a goal, task-note or
 delegation change, a listed handle's first use or eviction, and a reference captured
 outside a result's text (listed at once). Since the 2026-12-30 upstream merge the stock
@@ -339,1115 +296,569 @@ done. That step does not wait to be asked for.
 
 ---
 
-## 16. Guarded local model downloads
+## 17. The external sandbox says that its files stay inside
 
-**Goal** — New checkpoints arrive without leaving the chat, under limits an operator sets
-rather than limits the agent chooses.
+**Goal** — Nobody loses a file to the external sandbox mode without being told: the safer
+mode is the default, and the other one names its limit.
 
-**Why it fits** — "Local models" is only self-service if acquiring them is. But this is
-the sharpest edge in the whole feature: it is unattended file download onto the host, and
-its obvious extension — installing custom nodes — is arbitrary code execution against the
-machine holding your GPU and your data.
-
-**Depends on** — the shipped local media generation (former item 12; FORK.md §23).
-
-**Scope**
-
-- A `download_model` tool: `.safetensors` (and `.gguf`) only, host allowlist, size cap,
-  checksum recorded, target directory fixed by config.
-- **Operator-gated, following the extensions precedent.** The extensions system keeps its
-  source list in `config.yaml` rather than the API-writable `extensions_config.json`
-  specifically because that list causes code to execute with Gateway privileges. Model
-  downloads deserve the same treatment: the allowlist and the target directory are
-  operator config, not agent-settable.
-- **Never install custom nodes.** Not behind a flag, not with a confirmation. If that
-  capability is ever wanted it is its own roadmap item with its own argument.
-- Do not drive ComfyUI-Manager's endpoints. They are not a stable public API and a
-  breakage there would surface as an unexplained failure in an unrelated tool.
-- Re-read `/object_info` after a download so the new checkpoint is selectable without a
-  restart, and say plainly in the docs if a given loader still needs one.
-
-**Key files** — `backend/packages/harness/deerflow/community/comfyui/`,
-`config.example.yaml`, `SECURITY.md` (allowlist rationale),
-`backend/tests/test_model_download_guards.py` (new).
-
-**Done when** — a disallowed host, an oversized file and a non-weights extension are each
-refused with a clear reason; a permitted download is selectable in the next generation
-without a restart; and no code path can install a custom node.
-
----
-
-## 17. Output egress for the external AIO sandbox
-
-**Goal** — Files an agent writes to `/mnt/user-data/outputs` are viewable regardless of
-which AIO sandbox mode is configured — or the mode says loudly that they are not.
-
-**Why it fits** — This is a gap found while scoping the local media work (former item
-12; FORK.md §23), and it is not specific to media. `make sandbox-enable` defaults to **external** mode (one shared container on
-`:8091`). In that mode `mounts:` are ignored, `uses_thread_data_mounts` is false, and
-unlike `e2b_sandbox_provider.py::_sync_outputs_to_host` there is no sandbox→host output
-sync for AIO at all. `backend/app/gateway/routers/artifacts.py` resolves host paths, so
-anything written inside that container is invisible to `present_files` and the artifact
-panel. The failure is silent: the agent reports success and the user sees nothing.
-
-External mode also cannot fix this with a volume, because the virtual path
-`/mnt/user-data/outputs` is singular while the host directories are per-thread — which
-means the honest options are a sync pass or a warning, not a compose-file tweak.
+**Why it fits** — In external mode (one shared container on `:8091`) `mounts:` are ignored
+and nothing copies `/mnt/user-data/outputs` back to the host, so the agent reports success
+and the artifact panel stays empty. Container mode delivers files, and the installer picks
+it whenever Docker is there, but `make sandbox-enable` alone still defaults to external. A
+copy-back like E2B's was considered and dropped on 2026-12-31: it is work for a mode nobody
+here runs.
 
 **Depends on** — nothing.
 
 **Scope**
 
-- Either implement a release-time output sync for AIO external mode, bounded the way E2B's
-  is (per-file size cap plus aggregate file/byte/deadline ceilings, manifest-based so
-  unchanged files are not re-downloaded), or decide that mode does not support outputs and
-  make that explicit.
-- If explicit: warn at Gateway startup when the sandbox resolves to external mode, and
-  surface it in `make doctor` next to its Deployment section (`scripts/exposure.py`).
-- Either way, correct the docs. `docker/docker-compose.sandbox.yml`'s comments invite
-  adding mounts for this, and `config.example.yaml` describes external mode without
-  mentioning that outputs do not reach the host.
-- `make sandbox-enable`'s default mode is worth revisiting in the same pass: `container`
-  is the mode whose `/mnt/user-data` contract actually holds.
+- `make sandbox-enable` without `MODE=` picks container mode.
+- One Gateway startup warning and one `make doctor` line when the sandbox resolves to
+  external mode: outputs do not reach the artifact panel, and which command changes it.
+- Correct the comments that invite adding mounts for this in
+  `docker/docker-compose.sandbox.yml`, and say in `config.example.yaml` which modes honour
+  the `/mnt/user-data` contract.
 
-**Key files** —
-`backend/packages/harness/deerflow/community/aio_sandbox/aio_sandbox_provider.py`,
-`backend/packages/harness/deerflow/community/e2b_sandbox/e2b_sandbox_provider.py` (the
-bounded-sync shape to copy), `scripts/sandbox_toggle.py`, `scripts/doctor.py`,
-`docker/docker-compose.sandbox.yml`, `config.example.yaml`,
-`backend/tests/test_aio_sandbox.py`.
+**Key files** — `scripts/sandbox_toggle.py`, `scripts/doctor.py`,
+`backend/packages/harness/deerflow/community/aio_sandbox/aio_sandbox_provider.py` (it already
+warns about ignored mounts), `docker/docker-compose.sandbox.yml`, `config.example.yaml`.
 
-**Done when** — a file written to outputs inside an external-mode sandbox either appears
-in the artifact panel or produces a warning that names the mode and the fix; and the
-config documentation states which modes honour the `/mnt/user-data` contract.
+**Done when** — the bare command enables container mode, and an external-mode install shows
+the warning in the log and in `make doctor`, each naming the fix.
 
 ---
 
-## 18. Mobile chat layout audit
+## 18. The chat header fits a phone
 
-**Goal** — The chat surface is usable one-handed on a phone, not merely reachable from one.
+**Goal** — The chat route has no horizontal overflow at 390px, and everything reachable on
+desktop is reachable there.
 
-**Why it fits** — This is the half of the PWA work (FORK.md §16) that was deliberately left
-open when the rest shipped, and it is the only unfinished thing among items 1–11. Push
-delivery, the installable manifest and the service worker all landed, so the fork now
-does "start a sandbox run from my phone over Tailscale, pocket it, get pinged when it's
-done" — right up to the moment you tap the notification and land on a desktop-shaped
-layout. The remaining gap is the part the user actually touches.
+**Why it fits** — Most of the old audit was overtaken: the tab strip is gone (FORK.md §9)
+and the side panels open as a sheet on a phone. What is left is the header toolbar, which
+still runs past the viewport at 390px (FORK.md, known gaps), and a look at a real phone.
 
 **Depends on** — nothing.
 
 **Scope**
 
-- The keep-alive tab strip and the artifact panel are the two known offenders; both are
-  still desktop-shaped on a narrow viewport.
-- Audit the whole chat route at phone widths rather than only those two — composer,
-  message actions, the model picker (which already has a documented clipping history at
-  narrow widths), and the workspace navigation.
-- Behavioural parity is the bar, not visual parity: anything reachable on desktop must be
-  reachable on a phone, even if it moves into a sheet or a menu.
-- Do not regress the desktop layout. This fork is used from both, and the desktop surface
-  is where the long sessions happen.
+- Fix the header toolbar in `chat-instance.tsx`; what does not fit moves into a menu.
+- One end-to-end check at 390px: no horizontal overflow across the header, the composer, the
+  model picker and the message actions.
+- A pass on the owner's phone. Desktop stays unchanged.
+- Correct FORK.md §16's line that calls the artifact panel desktop-shaped.
 
-**Key files** — `frontend/src/components/workspace/`, `frontend/src/app/workspace/`,
-`frontend/tests/`.
+**Key files** — `frontend/src/components/workspace/chats/chat-instance.tsx`,
+`frontend/tests/e2e/`, `FORK.md`.
 
-**Done when** — the chat route has no horizontal overflow at 390px wide; the tab strip and
-artifact panel are operable at that width; and the desktop layout is unchanged.
+**Done when** — the end-to-end check passes, fails on today's header, and the owner has used
+the chat on a phone.
 
 ---
 
-## 19. Local voice — speech in, speech out, without the audio leaving
+## 19. Answers read aloud by a local voice
 
-**Goal** — Hold a spoken conversation with the instance from a phone on the tailnet, with
-no audio reaching a third party.
+**Goal** — The existing read-aloud button speaks through a voice on this machine instead of
+through Grok.
 
-**Why it fits** — The fork's shape is already "start a run from your phone over Tailscale,
-pocket it, get pinged when it's done" (FORK.md §16). Voice is the modality that shape is
-missing: the one input that works while walking or cooking, and the one the PWA cannot
-fake. It is also the single place where the fork's own privacy claim currently leaks
-silently — `frontend/src/core/voice-input/speech-recognition.ts` is the browser Web Speech
-API, which on Chrome ships the audio to Google. A fork whose entire thesis is "your data
-stays on your machine" should not have a microphone button that means the opposite without
-saying so.
-
-The hardware argument is already settled by the media work: the card that holds a diffusion
-checkpoint has room for a small STT and a small TTS model, and `arbiter.py` exists
-precisely to stop tenants from thrashing each other off it.
-
-**Depends on** — the GPU residency arbiter (former item 12; FORK.md §23).
-
-**Scope**
-
-- STT and TTS run as their own long-lived local services reached over HTTP, the way
-  ComfyUI is — not in-process, and not in the sandbox. The reasoning is the one already
-  recorded under "GPU passthrough into the sandbox container": weights are large stateful
-  data with no business inside a per-thread, `--rm`, warm-pooled container.
-- **A resident tenant is a new arbiter concept, not a third `kind`.** `GpuTenantConfig.kind`
-  is `Literal["ollama", "comfyui"]` and the semaphore is depth-1 — "one tenant at a time".
-  Voice models are ~100 MB–1 GB and want to stay resident *through* a lead-model turn, which
-  is the opposite of what the current eviction contract expresses. Model that explicitly
-  (a pinned class that is never evicted and never evicts) rather than bolting voice onto the
-  evictable path, where every spoken turn would cost a lead-model reload.
-- Stream TTS against the token stream, not after the final answer. Synthesizing a finished
-  response makes perceived latency the whole response, which is the difference between a
-  usable voice mode and a demo.
-- Push-to-talk only. An always-listening microphone is a different feature with a different
-  consent story and it must not arrive as a side effect of this one.
-- If the Web Speech path stays as a fallback, label it in the UI as the one that leaves the
-  machine. Offering no voice is better than offering cloud voice unmarked.
-
-**Key files** — `frontend/src/core/voice-input/`,
-`frontend/src/components/workspace/input-box.tsx`,
-`backend/packages/harness/deerflow/community/comfyui/arbiter.py`,
-`backend/packages/harness/deerflow/config/media_config.py`, `config.example.yaml` (a
-`voice:` section shaped like `media:`), `scripts/doctor.py`, `scripts/detect_comfyui.py`
-(the detect-or-start precedent), `backend/tests/test_voice_service.py` (new).
-
-**Done when** — a phone on the tailnet completes a spoken round trip; `make doctor` reports
-the voice services the way it reports ComfyUI and SearXNG; the default path sends no audio
-off the machine; and a spoken turn does not evict the lead model mid-answer.
-
----
-
-## 20. Measure — then expose — the local speed layer
-
-**Goal** — Know what the local models actually cost in latency, and turn on the 2026
-decoding wins where this machine supports them.
-
-**Why it fits** — The cost story (FORK.md §Cost story) rests on a boundary: free local
-models do the ordinary work, paid keys do the hard work. That boundary is set by local
-*speed* as much as by local quality — a subagent that answers three times slower gets routed
-around by hand, and then the 95%-saving row in that table is aspirational rather than
-lived. The same section already admits the gap in its own footnote: subagent quality is
-something "you should benchmark on your actual tasks", and there is no benchmark.
-
-Meanwhile the decoding layer moved. Ollama grew a `DRAFT` Modelfile directive and MTP
-speculative decoding, but it landed on the MLX runner first and rolled out unevenly across
-backends — which for this fork's Arch/NVIDIA host means the honest answer is *unknown*, not
-*yes*. The fork drives Ollama with its defaults and exposes no knob and no measurement, so
-there is currently no way to find out.
+**Why it fits** — Private dictation shipped (FORK.md §24): the microphone tries a local
+service first and the cloud is off by default. Read-aloud has only the Grok tier (§43), so
+hearing an answer still sends its text to xAI. Small speech models run on the CPU, so the
+graphics card is not involved.
 
 **Depends on** — nothing.
 
 **Scope**
 
-- A repeatable local bench: fixed prompts, tokens/sec and time-to-first-token, per configured
-  local model, written where a later run can diff against it. Model it on
-  `scripts/audit_models.py` — an opt-in pass with a dated log, not a CI gate — and log it
-  next to `docs/model-audit-log.md`.
-- Detect and report whether the installed Ollama supports draft/MTP decoding on *this*
-  backend before offering to configure it. Reporting "not available on this runner" is a
-  successful outcome for this item; guessing is not.
-- If it is available: a config surface for pairing a small draft model with a large target,
-  and wizard support for syncing both (`scripts/wizard/steps/ollama.py`,
-  `scripts/sync-api-key-models.py`) so a paired setup survives a re-sync.
-- Feed the numbers back to the feature that needs them: cost-aware subagent routing
-  (FORK.md §15) picks models on price, and price without latency is half the decision.
-- Opt-in throughout. A speculative-decoding setup that backfires on a given model/hardware
-  pair is a real outcome, and the bench is what should decide it.
+- A `voice.tts` block beside `voice.stt`: the address of any service with the OpenAI speech
+  endpoint (`/v1/audio/speech`), a voice name, and a timeout. It is preferred over Grok, and a
+  failure is shown rather than retried in the cloud.
+- A `make doctor` line beside the one for dictation.
+- Sentence-by-sentence playback only if waiting for the whole answer proves annoying.
+- No always-listening microphone and no spoken-conversation mode.
 
-**Key files** — `scripts/audit_models.py` (the shape to copy), `scripts/bench_local_models.py`
-(new), `docs/model-audit-log.md` (sibling log), `scripts/wizard/steps/ollama.py`,
-`backend/packages/harness/deerflow/config/model_config.py`,
-`backend/tests/test_local_model_bench.py` (new).
+**Key files** — `backend/packages/harness/deerflow/config/` (the voice config),
+`backend/app/gateway/routers/` (the voice routes), `frontend/src/core/voice-input/`,
+`scripts/doctor.py`, `config.example.yaml`.
 
-**Done when** — one command reports tokens/sec and TTFT for every configured local model and
-writes a dated row; the report states plainly whether draft/MTP decoding is available on this
-host; and if it is, enabling it is a documented config change whose effect the same command
-measures.
+**Done when** — with a local speech service configured, the button plays its audio and no
+request leaves the machine; with the service down, the reader sees why.
 
 ---
 
-## 21. Local embedding retrieval for DeerMem
+## 20. How fast each local model is
 
-**Goal** — Memory recall that survives the user not reusing the same words.
+**Goal** — One command says how fast every local model answers on this machine, and keeps the
+numbers.
 
-**Why it fits** — DeerMem's retrieval adapter is SQLite FTS5/BM25 with a substring fallback:
-lexical matching, no semantics. It is a good default — rebuildable derived data, no extra
-service, no vendor — and it is why the fork can ship memory that works offline. But it misses
-the paraphrase, which is the ordinary case in a personal assistant ("what did I decide about
-the car" against a fact stored as "chose the Skoda over the Toyota"). The alternatives the
-backend registry already offers — `mem0`, `honcho`, `openviking` — all solve this by sending
-the facts to someone else's service, which is the trade this fork exists to refuse.
-
-Ollama is already running and already serves embedding models. The missing piece is small:
-one more adapter behind the same `RetrievalPort`.
-
-**Depends on** — nothing. (Sequence it after item 20 if the bench exists, so the added
-latency per recall is a measured number rather than an impression.)
-
-**Scope**
-
-- A second `RetrievalPort` adapter using a local embedding model through the existing Ollama
-  connection, selected by config, with FTS5 remaining the default and the fallback.
-- Hybrid, not replacement. BM25 wins on names, IDs, and exact strings; embeddings win on
-  paraphrase. Fuse both rather than swapping one for the other.
-- Honour the existing derived-data contract: the vectors are rebuildable, live beside the
-  FTS index, and a corrupt store is deleted and rebuilt once before falling back — the same
-  discipline `retrieval.py` already applies.
-- Re-embedding on a model change is a migration, not a silent degradation. Record the model
-  and dimension with the index and rebuild when they change.
-- No new service and no new daemon. If it needs a vector database, it is the wrong design
-  for this item.
-
-**Key files** —
-`backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/retrieval.py`,
-`.../core/storage.py` (the `RetrievalPort` boundary),
-`backend/packages/harness/deerflow/config/memory_config.py`,
-`backend/packages/harness/deerflow/agents/memory/AGENTS.md`,
-`backend/tests/test_memory_retrieval_embeddings.py` (new).
-
-**Done when** — a paraphrased query retrieves a fact that BM25 alone misses; FTS5 remains
-the default and still works with the adapter disabled; an embedding-model change triggers a
-rebuild rather than silently mixing dimensions; and recall latency is documented.
-
----
-
-## 22. Event triggers — the scheduler learns to watch, not only to wait
-
-**Goal** — A task can fire because something happened, not only because a clock said so.
-
-**Why it fits** — The fork already has every part of a proactive assistant except the
-trigger. Scheduled tasks run non-interactively through the normal run lifecycle; push
-notifications survive a closed browser (FORK.md §16); the IM channels give it somewhere to
-speak. What it lacks is a reason to start: `scheduler/schedules.py` understands `cron` and
-one-shot times and nothing else, so every "tell me when X happens" has to be spelled as
-"check every fifteen minutes whether X happened" — which burns tokens on the 95% of polls
-that find nothing, and still reports late.
-
-This is also where the protocol is going: the MCP 2026 roadmap names triggers and
-event-driven updates as an explicit direction, so building the concept now means adopting a
-standard later rather than inventing one.
-
-**Depends on** — the scheduled-task MVP and the PWA push work (FORK.md §16).
-
-**Scope**
-
-- A trigger abstraction alongside the schedule types, dispatching through the *same*
-  `launch_scheduled_thread_run` path. `backend/AGENTS.md` is explicit that the scheduler may
-  decide when work runs but must not grow a parallel execution stack; that rule governs this
-  item completely.
-- Start with sources the fork already has credentials for rather than adding integrations:
-  a filesystem watch, an IM message matching a pattern, an HTTP webhook endpoint. Resist the
-  urge to ship an email trigger in the same change — it is the one that needs its own
-  auth story.
-- The one-active-occurrence invariant is the hard part, not the watching.
-  `uq_scheduled_task_run_active` allows one non-terminal occurrence per task, and an event
-  source can fire ten times in a second. Decide the coalescing rule explicitly — latest-wins,
-  debounce window, or queue-one-more — and pin it with a test that fires a burst.
-- Every trigger needs a rate limit and a kill switch reachable from the UI. A misconfigured
-  watch on a busy directory is an infinite loop that spends money, and `spend_budget`
-  (FORK.md §10) is the backstop, not the design.
-- **Treat trigger payloads as untrusted input.** The content that fires a run frequently
-  becomes the content the run reasons about, which is item 23's problem arriving through a
-  new door.
-
-**Key files** — `backend/packages/harness/deerflow/scheduler/schedules.py`,
-`backend/packages/harness/deerflow/config/scheduler_config.py`,
-`backend/app/gateway/routers/github_webhooks.py` (an existing webhook receiver to model on),
-`frontend/src/app/workspace/scheduled-tasks/`, `config.example.yaml`,
-`backend/tests/test_scheduler_triggers.py` (new).
-
-**Done when** — a file appearing in a watched directory starts a run that pushes a
-notification to a phone; a burst of ten events produces exactly the coalescing behaviour the
-tests specify and never a second concurrent occurrence; and every trigger can be paused from
-the workspace page.
-
----
-
-## 23. An untrusted-content boundary for the agent loop
-
-**Goal** — Web pages, tool output, and file contents cannot quietly redirect the agent, and
-when they try, it is visible.
-
-**Why it fits** — This fork reads the open web by default (SearXNG, Camoufox, the fetch
-tools), runs MCP servers, holds cloud API keys, and can spend real money. Prompt injection
-is the #1 entry in the OWASP LLM top ten and Google measured a 32% rise in injection
-payloads embedded in web content over a single recent quarter — which means the fork's most
-distinctive surfaces are also its most exposed ones. The defences it has are real but
-partial and each covers one door: `url_safety.py` screens SSRF, the MCP stdio allowlist
-screens what a config can launch, the sandbox screens what code can touch. None of them
-covers the case where a page the agent *legitimately* fetched contains instructions.
-
-There is a good anchor to build on rather than a green field: `guardrails/` already defines a
-provider interface with `GuardrailDecision` / `GuardrailRequest` and an allowlist provider.
-It gates tools by name today; the missing axis is provenance.
-
-**Depends on** — nothing. Item 22 widens the surface this covers, so landing this first is
-worth something.
-
-**Scope**
-
-- Mark content by origin at the point it enters the loop — fetched pages, tool results,
-  file reads, trigger payloads — and keep the marking through summarization and memory
-  extraction, which are exactly where provenance is currently lost.
-- Gate the *consequential* tools on it: spending, sending (IM channels), writing outside the
-  workspace, installing anything. Reading is not where the blast radius is. The capability
-  framing matters more than detection — the 2026 consensus is that no filter catches every
-  injection, so the design goal is a bounded blast radius, not a clean detector.
-- Extend the existing guardrail provider rather than adding a parallel mechanism, so
-  `guardrails_config.py` stays the one place an operator looks.
-- Surface it in the UI. A blocked action the user never sees is a bug report about the agent
-  being broken; the system prompt is already a text box (FORK.md §19), so this fork's
-  precedent is to show the machinery rather than hide it.
-- **Memory is the persistence path and deserves its own test.** An injected instruction that
-  gets extracted into a durable fact survives every future conversation, which turns a
-  one-page compromise into a permanent one.
-
-**Key files** — `backend/packages/harness/deerflow/guardrails/` (provider, middleware,
-builtin), `backend/packages/harness/deerflow/config/guardrails_config.py`,
-`backend/packages/harness/deerflow/community/url_safety.py`,
-`backend/packages/harness/deerflow/agents/memory/` (the extraction path),
-`backend/packages/harness/deerflow/agents/middlewares/`, `SECURITY.md`,
-`backend/tests/test_untrusted_content_boundary.py` (new).
-
-**Done when** — a fetched page carrying an instruction to send a message or spend money is
-refused with a reason naming the origin; the refusal is visible in the conversation; an
-injected instruction does not reach durable memory; and ordinary browsing and tool use are
-unaffected.
-
----
-
-## 24. Track the MCP 2026-07-28 specification
-
-**Goal** — The fork's largest integration surface stays current with the standard it
-implements.
-
-**Why it fits** — MCP is where this fork has invested most heavily outside the agent itself:
-three transports, OAuth, per-request credential mapping, interceptors, a stdio session pool,
-a durable long-running-task runtime with leases and dead-lettering. All of that is written
-against a specification that moved materially in 2026 — a stateless protocol core,
-multi-round-trip requests, header-based routing, cacheable list results, authorization
-hardening, and a formal extensions framework — and the protocol is now under
-vendor-neutral governance at the Linux Foundation rather than one vendor's roadmap.
-
-The reason to schedule this rather than let it drift: the fork's own value here is *depth*,
-and depth against a moving spec is what turns into a silent incompatibility with a server
-somebody wants to use. The stateless core in particular is a direct fit — it removes sticky
-sessions, which is the assumption `session_pool.py` is built around.
+**Why it fits** — Which model gets the ordinary work depends on speed as much as on quality,
+and the installed set changes often. Nothing measures it today.
 
 **Depends on** — nothing.
 
 **Scope**
 
-- Audit first, implement second, and write the audit down. Which spec version does the
-  pinned SDK implement, which of the 2026 changes does the fork's own code assume the
-  absence of, and which of them would change `session_pool.py`, `cache.py`, or the task
-  drivers. This may well be the whole item.
-- Cacheable list results are the cheapest concrete win and interact directly with the
-  existing content-signature invalidation in `cache.py` — check them for conflict before
-  adopting either.
-- The extensions framework deserves a deliberate answer, not adoption by default. This repo
-  already has a Python extension system with its own security posture (operator-controlled
-  `plugins:` in `config.yaml`, precisely because that list executes code); an MCP-level
-  extension mechanism must not become a second, weaker path to the same privileges.
-- Do not weaken the stdio launch policy in the process. `routers/mcp.py`'s command/args/env
-  denylists are pinned against the real launchers' behaviour and are the fork's own work,
-  not the spec's.
+- An opt-in command with fixed prompts: tokens per second and time to first token per
+  configured local model, one model at a time, a dated row in a log beside
+  `docs/model-audit-log.md`. Not part of CI, like `scripts/audit_models.py`.
+- It prints the Ollama version. Draft-model (MTP) decoding is not configured here: on
+  2026-12-31 it was confirmed for Ollama's Apple runner only.
 
-**Key files** — `backend/packages/harness/deerflow/mcp/` (`client.py`, `session_pool.py`,
-`cache.py`, `tasks/`), `backend/packages/harness/deerflow/mcp/AGENTS.md`,
-`backend/app/gateway/routers/mcp.py`, `backend/pyproject.toml` (the SDK pin),
-`docs/plans/` (the audit).
+**Key files** — `scripts/bench_local_models.py` (new), `scripts/audit_models.py` (the shape),
+`docs/`, `Makefile`.
 
-**Done when** — a written audit states the fork's position against each 2026-07-28 change;
-anything adopted has a test; the stdio launch policy is unchanged or strengthened; and
-`mcp/AGENTS.md` names the spec version the code targets.
+**Done when** — the command reports both figures for every local model, and a second run
+prints the difference to the last row.
 
 ---
 
-## 25. A behavioural regression suite for the agent itself
+## 22. A web address that starts a task
 
-**Goal** — Answer "did that change make it worse" with a number instead of a hunch.
+**Goal** — A scheduled task can also start because something happened: a private address is
+called and the task runs.
 
-**Why it fits** — This is the item every other item on this list wants to exist. The fork
-now has twenty-three features that shape agent behaviour — fallback chains, cost-aware
-routing, democracy, the editable system prompt, memory extraction — and the only current way
-to tell whether a change to any of them helped is to use the thing for a week and form an
-impression. The cost story asks for exactly this in its own words: swapping subagents to
-local models costs "subagent quality you should benchmark on your actual tasks", and there
-is nothing to benchmark with.
+**Why it fits** — Every "tell me when X happens" has to be written as "check every fifteen
+minutes", which spends tokens on checks that find nothing and reports late. The scheduler
+knows times and intervals only (`scheduler/schedules.py`). One address covers most sources: a
+small script on the host can call it when a file appears, and most services can call a
+webhook.
 
-Note what this is *not*: observability, which the fork already has three of (LangSmith,
-Langfuse, Monocle). Traces say what happened in one run. This is about whether the outcome
-was good, repeatedly, across a change.
-
-**Depends on** — nothing, but it is most valuable last: every earlier item is a change whose
-effect it would measure.
+**Depends on** — nothing shipped. The payload is untrusted text, so item 36's approval should
+be on first.
 
 **Scope**
 
-- A small fixed set of tasks reflecting real use of *this* instance — a research question, a
-  sandbox coding task, a memory recall across sessions, a tool-selection case with a
-  plausible wrong answer — not a public benchmark. The point is regression detection on a
-  personal deployment, not a leaderboard.
-- Run against the existing tracing rather than beside it. Langfuse metadata is already
-  wired at the graph root with session/user/trace attributes; a suite that emits its own
-  parallel telemetry is a second thing to maintain.
-- Judged, not asserted. Exact-match scoring on agent output produces a suite that fails on
-  rewording, which gets muted and then ignored. Use a model as judge with the rubric in the
-  repo, and pin the judge model explicitly so a judge upgrade is a visible change.
-- **Opt-in and out of CI.** It calls real models and costs real money, which makes it a
-  sibling of `make test-live` and `scripts/audit_models.py`, not of `make test`. Dated log,
-  run when asked.
-- Report per-configuration so the interesting comparison is native: the same tasks under
-  all-local, mixed, and all-cloud is precisely the table FORK.md's cost story fills in with
-  illustrative numbers today.
+- One trigger address per scheduled task, with its own secret, dispatched through the same
+  `launch_scheduled_thread_run` path as the clock. The scheduler decides when work runs and
+  never grows a second way to run it.
+- A cooldown that merges a burst into one run, and a pause switch on the task's page.
+  `uq_scheduled_task_run_active` allows one active occurrence per task, so the merge rule is
+  written down and tested with a burst of ten.
+- The payload reaches the run marked as untrusted data, with a size cap.
+- No built-in folder watch and no trigger on chat messages. MCP's events extension is looked
+  at once its specification is settled.
 
-**Key files** — `backend/tests/behavioural/` (new, excluded from `make test`),
-`scripts/run_behaviour_suite.py` (new), `docs/behaviour-suite-log.md` (new),
-`backend/packages/harness/deerflow/tracing/`, `Makefile` (a target beside `test-live`),
-`FORK.md` (the cost-story table gains real numbers).
+**Key files** — `backend/packages/harness/deerflow/scheduler/`,
+`backend/app/gateway/routers/github_webhooks.py` (the receiver to model on),
+`frontend/src/app/workspace/scheduled-tasks/`, `config.example.yaml`.
 
-**Done when** — one command runs the suite under a named model configuration and writes a
-dated scored row; deliberately degrading a component (a worse subagent model, memory
-disabled) moves the score in the expected direction; and the suite never runs in ordinary
-CI.
+**Done when** — a call with the right secret starts a run that ends in a notification on the
+phone; ten calls in a second start one run; a paused trigger and a wrong secret start none.
+
+---
+
+## 23. Injected text stops at the approval card
+
+**Goal** — Two promises about text the agent fetched are tested: it does not become a lasting
+memory, and it cannot send or spend without a yes.
+
+**Why it fits** — The fork reads the open web by default, so a page can carry instructions.
+Item 36's approval limits the damage whatever the text's origin, which is why following each
+text's origin through every step was dropped on 2026-12-31: it costs much and adds little on
+top. Memory is the path that outlives a conversation, and nothing tests it.
+
+**Depends on** — item 36.
+
+**Scope**
+
+- A test, and a fix if it fails: an instruction in a fetched page does not become a durable
+  memory fact, also when the assistant repeats it in its answer.
+- A test that a fetched page asking to send or to spend stops at the approval card.
+- `SECURITY.md` says what protects against injected text and what does not.
+
+**Key files** — `backend/packages/harness/deerflow/agents/memory/` (the extraction path),
+`backend/packages/harness/deerflow/approvals/`, `SECURITY.md`.
+
+**Done when** — both tests pass, and each fails when its protection is removed.
+
+---
+
+## 24. Move to the maintained MCP library
+
+**Goal** — The fork's MCP client stands on a library somebody maintains.
+
+**Why it fits** — `langchain-mcp-adapters`, which every MCP tool goes through, was archived on
+2026-09-17 and does not accept version 2 of the MCP SDK. Nothing is broken: servers on the
+new SDK still serve older clients. Its successor, `langchain.mcp`, was an alpha when this was
+last checked (2026-12-31, from the issue tracker).
+
+**Depends on** — `langchain.mcp` being stable and upstream moving to it, or a server somebody
+wants that refuses the 2025-11-25 protocol. Until one of the two, this item only waits.
+
+**Scope**
+
+- Replace the archived adapter and move to SDK 2, keeping the session pool, the tool cache
+  and the durable task drivers working. The stateless core removes sticky sessions, which is
+  what `session_pool.py` is built around.
+- Leave the stdio launch policy (`routers/mcp.py`) as strict as it is.
+- State the protocol version the code targets in `mcp/AGENTS.md`; that line can land today.
+
+**Key files** — `backend/packages/harness/deerflow/mcp/`, `backend/pyproject.toml`,
+`backend/uv.lock`.
+
+**Done when** — the MCP suites pass on the new library, and a server on either protocol
+version works.
+
+---
+
+## 25. A before-and-after score for the agent
+
+**Goal** — "Did that change make it worse" gets a number.
+
+**Why it fits** — Item 69's notes, item 70's masking and every prompt change need a
+comparison, and the only judge today is a week of use. `drift_eval` (FORK.md §25) already has
+an agent mode, a pinned judge and a rubric; it needs everyday tasks.
+
+**Depends on** — nothing. CAD keeps item 69's own bench.
+
+**Scope**
+
+- About five fixed tasks in `drift_eval`'s agent mode: a research question, a sandbox coding
+  task, a memory recall across conversations, a tool choice with a plausible wrong answer,
+  and one long run. Facts a program can check come first, the judge second.
+- One dated row per model setup: score, tokens, time.
+- Run when asked, never in CI: it calls real models.
+- First use: item 70's masking on and off.
+
+**Key files** — `backend/scripts/benchmark/drift_eval/`, `Makefile`, `docs/`.
+
+**Done when** — one command writes a row for a named setup, and a setup made worse on purpose
+(memory off, a much smaller model) scores lower.
 
 ---
 
 ## 34. A model with an unknown window says so
 
-**Goal** — A model whose context window DeerFlow cannot resolve is either given one or
-visibly marked as unprotected, instead of silently getting none of the window machinery.
+**Goal** — A model whose context window DeerFlow cannot resolve is marked as unprotected
+where it is chosen.
 
-**Why it fits** — The rest of item 34 landed (FORK.md §45): a pre-call guard measures every
-request against the serving model's prompt space, drops the oldest tool results or refuses to
-send, and compaction's token trigger caps at half a small window. Every one of those — and the
-§25 tool-output caps and part sizes before them — is a no-op when `resolve_context_budget`
-returns `None`, deliberately, so an unknown window behaves exactly as before. That is the safe
-default and the wrong place to stop. `scripts/sync-ollama-models.py` writes `num_ctx` and
-`context_window` for the models it syncs, but an Ollama model added in Settings → Models, or
-by hand, carries neither — and Ollama's own default window is small (2048 or 4096 tokens by
-version), so the model most likely to overflow is the one with no protection at all.
+**Why it fits** — The guard, the compaction trigger and the tool-output caps (FORK.md §45)
+all switch off when the window is unknown. The Ollama sync writes a window for every model it
+adds and Settings has a field for it, so few models are left without one; those give no sign
+of it.
 
 **Depends on** — nothing.
 
 **Scope**
 
-- For an Ollama entry without `num_ctx`, read the model's native context length from
-  `/api/show` (`model_info.<arch>.context_length`) the way the sync script does, apply the
-  same 32,768 clamp, and set `num_ctx` and `context_window` on the entry — at save time in
-  Settings → Models, and at config load for hand-written entries.
-- Mark a model with no resolvable window in Settings → Models and in the model picker's
-  detail line ("window unknown — overflow protection off"), with the one config key that
-  fixes it.
-- Keep `resolve_context_budget`'s contract: unknown stays `None`; this item supplies the
-  number, it does not guess one.
+- `/api/models` carries a flag computed on the server, because a window can also come from
+  LangChain's model profiles, which the browser cannot see.
+- Settings → Models and the picker's detail line show "window unknown, overflow protection
+  off" and name the key that fixes it.
+- `resolve_context_budget` keeps its rule: unknown stays unknown, never a guess.
 
-**Found while scoping (2026-11-09), decide before building:**
+**Key files** — `backend/app/gateway/routers/models.py`,
+`backend/packages/harness/deerflow/utils/context_budget.py`,
+`frontend/src/core/models/management.ts`,
+`frontend/src/components/workspace/model-picker-controls.tsx`.
 
-- Settings → Models reaches Ollama only as an `openai-compatible` custom endpoint
-  (`ChatOpenAI`, `config/managed_models.py`); there is no Ollama preset. Ollama documents
-  that its OpenAI API cannot set the context size (its `openai.md`; from memory, verify), so
-  `num_ctx` would not reach the daemon there, and writing `context_window` alone would protect
-  a window the daemon does not serve. Either save such entries as `ChatOllama`, or read the
-  served length (`/api/ps`) rather than the native one.
-- Config load is synchronous and re-runs on file change; an `/api/show` read there needs a
-  per-(host, model) cache, a short timeout, and must stay off the event loop (the
-  `make test-blocking-io` suite).
-- "No resolvable window" also counts LangChain model profiles (`_profile_input_tokens`),
-  which `/api/models` does not see; the UI marker needs a server-computed flag, not
-  `context_window == null`.
-
-**Key files** — `scripts/sync-ollama-models.py` (the `/api/show` read to share),
-`backend/packages/harness/deerflow/models/` (the Ollama factory),
-`backend/app/gateway/routers/` (managed models), `frontend/src/core/models/management.ts`,
-`frontend/src/components/workspace/model-picker-controls.tsx`,
-`backend/packages/harness/deerflow/utils/context_budget.py`.
-
-**Done when** — an Ollama model added in Settings → Models without a window gets `num_ctx`
-and `context_window` from `/api/show` and the guard engages for it; a model whose window
-cannot be found is marked as unprotected in the UI; and a model with a configured window is
-untouched.
+**Done when** — an entry without a window shows the mark in both places, and one with a window
+or a known profile does not.
 
 ---
 
-## 35. Long documents fan out in Ultra and Double Plus Ultracode
+## 35. Long documents: read only the parts the question needs
 
-**Goal** — In Ultra (subagents) and Double Plus Ultracode (script workflows), a document past
-the window is split along its outline and read in parallel, each part by a child inside its
-own window, then reduced hierarchically — and an outline-first plan reads only the parts the
-question needs.
+**Goal** — `analyze_document` looks at a long document's outline first and reads the parts
+that can answer the question.
 
-**Why it fits** — "Split the book into parts" is what a user expects these modes to do, and
-neither does it. Ultra adds the `task` tool, but neither the lead-agent prompt nor the
-subagent prompts mention `analyze_document` or splitting a document; the only steering is the
-per-upload text, which FORK.md §45 extended to HTML, EPUB, text and zipped books. `analyze_document` already owns the split
-(`documents/chunking.py`, sized by `chunk_chars_for`) and the hierarchical reduce, but it maps
-every part with one model at `documents.concurrency: 2`, and it cannot choose parts: asking
-for "a few beginner-friendly recipes" pays for all 53 parts of the cookbook. The research
-points the same way. *Chain of Agents* (NeurIPS 2024) has workers read consecutive segments
-and pass notes to a manager, and reports up to 10% over RAG and full-context baselines
-([proceedings](https://proceedings.neurips.cc/paper_files/paper/2024/hash/ee71a4b14ec26710b39ee6be113d7750-Abstract.html)).
-*Recursive Language Models* (Zhang, Kraska, Khattab, December 2025) keep the input outside
-the window as a variable the model probes and slices in code before recursing on the slices,
-and report inputs two orders of magnitude past the window
-([arXiv 2512.24601](https://arxiv.org/abs/2512.24601)). Chroma's *Context Rot* (July 2025)
-found reliability falling as input grows across the 18 models it tested, even inside their
-windows ([report](https://research.trychroma.com/context-rot)) — so the target is a small
-part, not one that merely fits. A Double Plus Ultracode script is already the shape RLM
-describes: code that plans, fans out with `pipeline()`, and reduces.
+**Why it fits** — Asking a 53-part cookbook for "a few beginner-friendly recipes" reads all 53
+parts today, one after another on one graphics card. A cloud model with a million-token window
+reads most books whole, and parallel readers only queue on a single card, so the fan-out over
+subagents was dropped on 2026-12-31 and the choice of parts was kept.
 
-**Depends on** — the shipped §45 work (former item 33's HTML/EPUB/zip reading and item 34's
-window guard, so every child call stays inside its window) and the shipped workflows
-extension (former item 32, FORK.md §44).
+**Depends on** — nothing. The splitter (`documents/chunking.py`) and the outline extraction are
+there.
 
 **Scope**
 
-- **One part plan.** Expose the chunker as a part plan — line ranges cut at outline headings,
-  sized by `chunk_chars_for` for the *child* model's budget — so `analyze_document`, Ultra and
-  a workflow script agree on what a part is. A second chunker is the failure to avoid.
-- **Outline first.** Before mapping, the plan reads the outline with section sizes and selects
-  parts for the question; reading everything stays available, and the coverage line stays
-  honest about what was skipped. The upload block caps the outline at 50 headings
-  (`MAX_OUTLINE_ENTRIES`) and the cookbook has 3,338, so the plan needs the full outline from
-  a tool.
-- **Ultra.** When an upload is flagged large and subagents are on, the routing text names the
-  plan: delegate parts to subagents — on the Ultra subagent model, FORK.md §3 — with each
-  part's line range and the question, then reduce. Or move `analyze_document`'s map step onto
-  subagents directly. Pick one path, not both.
-- **Double Plus Ultracode.** Add a long-document recipe to the brief in `ultracode.py`: part
-  plan, then `pipeline(parts, …, {concurrency})` with a `schema` for the notes, then a
-  hierarchical reduce, each child reading only its own range.
-- **Concurrency from the GPU.** Take it from the model's parallel slots (FORK.md §34) rather
-  than a constant; on one local card, extra parallelism only queues.
+- Before mapping, the tool reads the full outline with section sizes and picks the parts for
+  the question. The upload block caps its outline at 50 headings and the cookbook has 3,338,
+  so the tool reads the outline itself.
+- Reading everything stays available, and is what happens when a document has no usable
+  outline.
+- The coverage line names what was read and what was skipped.
 
-**Key files** — `backend/packages/harness/deerflow/documents/chunking.py`,
-`backend/packages/harness/deerflow/documents/analysis.py`,
-`backend/packages/harness/deerflow/tools/builtins/analyze_document_tool.py`,
-`backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py` (routing text),
-`backend/extensions/sources/deerflow-extension-workflows/deerflow_extension_workflows/ultracode.py`
-and its `examples/` twin, `backend/scripts/benchmark/drift_eval/`.
+**Key files** — `backend/packages/harness/deerflow/documents/analysis.py`,
+`backend/packages/harness/deerflow/documents/chunking.py`,
+`backend/packages/harness/deerflow/tools/builtins/analyze_document_tool.py`.
 
-**Done when** — on the §25a drift corpus and on the cookbook, an Ultra run and a Double Plus
-Ultracode run each return a coverage line naming every part read, recover the planted late
-fact, and keep every child prompt under its model's window; an outline-first run on a narrow
-question reads strictly fewer parts than a full read; and wall-clock time beats sequential
-`analyze_document` on the same model and GPU.
+**Done when** — a narrow question on the cookbook reads strictly fewer parts than a full read
+and still finds the planted fact, and the coverage line says what was skipped.
 
 ---
 
 ## 36. Consequential tool calls wait for a yes
 
 **Goal** — A tool call that changes something outside the conversation — creating a
-repository, pushing, opening an issue, sending a message, spending — pauses for the user's
-approval unless the operator pre-approved it.
+repository, sending a message, spending — asks first on this server.
 
-**Why it fits** — In the run behind items 33–36, a model asked about recipes created a public
-GitHub repository through the GitHub MCP server, whose tools include `create_repository`
-beside its reads. No injected text was involved, so item 23's provenance gate would not have
-caught it: the instruction came from a confused model, not from fetched content. Today the
-only stop is an operator-written denylist (`guardrails` with `AllowlistProvider` and
-`denied_tools`), off by default. `McpToolOverride` carries nothing but routing, and scheduled
-runs are non-interactive by design, so they have nobody to ask.
+**Why it fits** — A confused model once created a public GitHub repository while it was asked
+about recipes. The upstream merge of 2026-12-30 brought the hard part (`hitl_approval`):
+approval cards, an automatic reviewer that treats a task's text as untrusted, and a refusal
+for runs with nobody to ask. It ships switched off, so today nothing pauses.
 
-**Depends on** — nothing. It shares the `guardrails/` seam with item 23, so one provider
-decides both, but it is the other axis: who asked, not where the text came from.
+**Depends on** — nothing. Before item 23, and before anything that starts runs by itself
+(item 22).
 
 **Scope**
 
-- Classify every tool as **read**, **local write** (inside the thread's workspace) or
-  **outward**. Built-ins declare their class. MCP tools take their server's annotations
-  (`readOnlyHint`, `destructiveHint`, `openWorldHint`) as a hint only — annotations come from
-  the server — so an unannotated tool, or one from an untrusted server, defaults to outward.
-- An outward call pauses with a LangGraph interrupt and an approve/deny card in the chat;
-  a denial returns a tool error the model sees. Scheduled and other non-interactive runs deny
-  outward calls that were not pre-approved, and the run history says why.
-- Operator pre-approval per server and per tool in `extensions_config.json`
-  (`tools.<name>.approval: auto | ask | deny`, on `McpToolOverride`, which already accepts
-  extra fields), mirrored in Settings.
-- Ship the GitHub MCP example read-only. The official server takes `--read-only` or
-  `GITHUB_READ_ONLY=1` and narrows by `GITHUB_TOOLSETS`
-  ([docs](https://pkg.go.dev/github.com/github/github-mcp-server)); the example still
-  launches the older `@modelcontextprotocol/server-github`.
-- Until this lands, the stop is config: `guardrails.enabled: true` with
-  `deerflow.guardrails.builtin:AllowlistProvider` and `denied_tools` listing the write tools
-  of every enabled MCP server.
+- Switch it on for this install, after checking that the owner's scheduled runs still work:
+  an unattended call that needs a yes is refused.
+- A switch in Settings beside the existing mode picker.
+- A pre-approval per MCP server or per tool, so a trusted server's reads do not ask each time.
+  A server's own read-only hint stays a hint.
+- The GitHub example in `extensions_config.example.json` starts read-only and uses the current
+  official server.
 
-**Key files** — `backend/packages/harness/deerflow/guardrails/` (provider, middleware,
-builtin), `backend/packages/harness/deerflow/config/guardrails_config.py`,
-`backend/packages/harness/deerflow/config/extensions_config.py` (`McpToolOverride`),
-`backend/packages/harness/deerflow/mcp/tools.py`, `extensions_config.example.json` (the
-`github` server), `frontend/src/components/workspace/` (the approval card), `SECURITY.md`,
-`backend/tests/test_consequential_tool_approval.py` (new).
+**Key files** — `backend/packages/harness/deerflow/approvals/`, `config.example.yaml`
+(`hitl_approval`), `extensions_config.example.json`,
+`frontend/src/components/workspace/tool-approval-mode.tsx`, `SECURITY.md`.
 
-**Done when** — with the GitHub MCP server enabled, an interactive chat's `create_repository`
-call shows an approval card and changes nothing until approved; a denial reaches the model as
-a tool error; a scheduled run's outward call is denied with a reason; read tools run without
-a prompt; and an MCP tool with no annotations is treated as outward.
+**Done when** — with the GitHub server enabled, a chat's `create_repository` shows a card and
+changes nothing until it is approved; a pre-approved read runs without one; and a scheduled
+run's outward call is refused with its reason in the run history.
 
 ---
 
-## 37. Model-aware system prompts
+## 37. A short prompt note per model family
 
-**Goal** — The lead agent's system prompt comes in two shapes. A **standard** prompt, as
-small as it can be while keeping every rule that matters, used by default and always on a
-small window. And **tuned overlays** for a few big-name model families — local (Qwen, Gemma,
-Meta's Muse and Llama, DeepSeek, Mistral) and cloud (Claude, GPT, Grok, Gemini, Kimi) — each
-a handful of lines that adjust the standard prompt to how that family reads instructions,
-formats answers and calls tools.
+**Goal** — The lead agent's system prompt gets a few lines that fit the family of the model
+reading it, where measurements show that they help.
 
-**Why it fits** — FORK.md §47 measured the fixed part of a request — system prompt plus tool
-schemas — at 15K–22K tokens on a synced 32K Ollama entry, which is what refused a fresh Flash
-chat on `deepseek-r1:14b`. That pass cut it to 7.4K–11.4K and the Flash prompt to ~2.5K, but
-it is still one prompt for every model, written for a frontier cloud model. Families differ
-in ways a single prompt can only average over: how a system message is treated (some local
-templates fold it into the first user turn), how tool calls are emitted through Ollama's
-chat templates, how much formatting an answer gets by default, and how literally a
-capitalized MUST is taken — an emphatic rule a large model needs once can make a small one
-over-clarify or refuse. The fork's thesis is local and cloud side by side, so the prompt
-should be good for both rather than a compromise between them. Claims like these are
-hypotheses until measured, which is why every overlay ships with numbers.
+**Why it fits** — One prompt serves every model, and families differ in how literally they take
+an instruction, how much they write and how they call tools. The prompt itself was already cut
+hard (FORK.md §47: about 2,500 tokens in Flash, from 7,100), so splitting it into a core and
+optional sections was dropped on 2026-12-31. Item 69 gives design runs notes per family and
+brings the model signal this item reads.
 
-**Depends on** — nothing to start the standard prompt. The overlays are better measured on
-item 25's regression suite; until it exists, a fixed task set run by hand will do, recorded
-in the PR.
+**Depends on** — item 69's model signal and family names. Item 25 for the measurement.
 
 **Scope**
 
-- **The standard prompt.** Split `SYSTEM_PROMPT_TEMPLATE` into a minimal core — identity,
-  the user-input and confidentiality boundaries, response style (overview first, detail on
-  request, commands in copy-pasteable blocks), file locations, the rules the tool schemas do
-  not carry — and optional sections (citation detail, skill-system detail, worked examples)
-  that a large window adds back. Keep every placeholder, so a saved `SYSTEM_PROMPT.md`
-  (FORK.md §19) still renders and still wins over both shapes.
-- **Profiles are data, not forks of the template.** One file per family (for example
-  `lead_agent/prompt_profiles/<family>.md`) of additions and replacements at named anchors,
-  so an upstream sync that edits the template touches one place, and a profile cannot drop a
-  security rule because it cannot see one.
-- **Which profile a model gets**: an explicit `prompt_profile:` on the model entry (config
-  and Settings → Models), else a match on the model id (`qwen*`, `gemma*`, `llama*`/`muse*`,
-  `deepseek*`, `mistral*`, `claude*`, `gpt-*`, `grok-*`, `gemini*`, `kimi*`), else standard.
-  Resolve it where the small-window decision is made (`assemble_lead_agent`), and record it
-  in the assembly descriptor so a trace says which prompt a run had.
-- **Measured, never guessed.** An overlay ships only with a recorded comparison against
-  standard on its family: answer length, overview-first compliance, fenced and runnable
-  command blocks, valid tool calls, clarification and refusal rate, and tokens per answer.
-  One that does not beat standard is not shipped.
-- **The critical context-fit check runs per profile**: no profile may push any composer mode
-  over `FIXED_REQUEST_ALLOWANCE_TOKENS` on a small window.
-- **Visible and reversible**: Settings → System prompt shows which profile each model gets,
-  and an administrator can switch profiles off and fall back to standard.
-- **A design run's lead prompt (moved here from item 79, E7, on 2026-12-08).** The lead
-  prompt's "Think concisely" pulls against a CAD design run's work
-  ([docs/cad-parity-fixes.md](docs/cad-parity-fixes.md), E7). The design brief can only
-  append, so dropping the line is a change to the standard prompt or to a family's profile,
-  which reaches every run on it, not only design runs; item 69's bench measures what it does
-  to design runs.
+- One small file per family of lines to add, for the families the owner chose on 2026-12-31:
+  Claude Opus, Grok, GPT Sol and Astra, Kimi, DeepSeek; Qwen, Muse Glimmer, Nemotron, Gemma
+  and gpt-oss on Ollama. A family covers its versions and its re-tuned copies.
+- A note ships only with a recorded comparison in which it beats the plain prompt. An unknown
+  model gets the plain prompt.
+- A saved `SYSTEM_PROMPT.md` (FORK.md §19) still wins. One switch turns all notes off.
+- No note may push a composer mode over `FIXED_REQUEST_ALLOWANCE_TOKENS` on a small window.
+- The lead prompt's "Think concisely" on a design run (moved here from item 79, E7): keep it,
+  or drop it for the families whose measurement says so.
 
 **Key files** — `backend/packages/harness/deerflow/agents/lead_agent/prompt.py`,
-`backend/packages/harness/deerflow/agents/lead_agent/system_prompt_store.py`,
-`backend/packages/harness/deerflow/agents/lead_agent/agent.py`,
-`backend/packages/harness/deerflow/config/model_config.py`,
-`backend/packages/harness/deerflow/agents/assembly_descriptor.py`,
-`backend/tests/test_context_fit_critical.py`,
-`frontend/src/components/workspace/settings/` (the system prompt page), `scripts/benchmark/`.
+`backend/packages/harness/deerflow/agents/lead_agent/agent.py`, `config.example.yaml`,
+`backend/tests/test_context_fit_critical.py`.
 
-**Done when** — the standard prompt renders by default, is smaller than today's and passes
-the existing prompt contract tests; at least four overlays (two local families, two cloud)
-ship, each with a recorded comparison that beats standard on its family; an unknown model
-gets standard; a saved `SYSTEM_PROMPT.md` is untouched; and the critical context-fit check
-passes for every profile.
+**Done when** — at least one local and one cloud family have a note with its comparison
+recorded, or the comparisons say that none is worth it and the item closes with that result.
 
 ---
 
-## 38. Context window analytics
+## 38. The context number tells the truth
 
-**Goal** — A per-conversation view of the model's context window that reads like the cost
-view. It shows how full the window is now and against which limit, what fills it, and for
-every turn how much was added and how much compaction or the context guard took back out.
-The question it answers — why did this chat get refused, summarized or slow — is then
-answered from the conversation itself, not from logs.
+**Goal** — The percentage in the chat header is the one the context guard decides by, and the
+conversation shows where text was compacted or left out.
 
-**Why it fits** — On a local model, context is the scarce resource, more than money, which a
-local model does not spend; a 32K–190K window is this fork's everyday constraint. The fork
-measures it today, but only now and only half. The header badge
-(`app/gateway/context_usage.py`) counts the checkpoint's messages with LangChain's
-approximate counter and divides by the configured `context_window`. That leaves out the
-fixed part of every request — system prompt plus tool schemas, 7K–22K tokens per FORK.md
-§47 — and divides by the whole window, though `num_predict` is reserved for the reply and
-the guard fills only 90% of the rest. A chat the guard is about to refuse can read 40% in the
-header. Tuning a window (`ollama.vram_gb`, `kv_cache_type`, the model choice) has no
-feedback loop beyond the picker's label. The cost view already has the shape this needs:
-`ThreadTokenUsageResponse.steps` gives one point per user turn, per run, with superseded runs
-accounted for (FORK.md §17).
+**Why it fits** — The header counts the messages alone against the whole window. It leaves out
+the system prompt and the tool schemas, and ignores the room kept for the answer, so a chat
+that is about to be refused can read 40%. The upstream merge brought a ring that breaks the
+last request down by source, with an approximate count against the raw window.
 
-**Where it stands (2026-12-30)** — The upstream merge brought part of the panel: a ring on
-the composer breaks the last request down by source (`ContextUsageMiddleware` stamps the
-answer, and `context_usage.breakdown` on the token-usage endpoint carries it). Its counts
-are LangChain's approximation against the raw window, and the header badge still counts the
-messages alone. Open: the guard's measure and limit, the per-turn series, and the marks for
-compaction and elision. The composition bar below builds on that breakdown, not beside it.
-
-**Depends on** — nothing. It reuses the per-turn steps of the token-usage endpoint (§17),
-durable run events (§28) and the guard's own estimator (`estimate_request_tokens`, §45 and
-§47).
+**Depends on** — nothing. Item 70's masking is one of the things to mark.
 
 **Scope**
 
-- **One measure: the guard's.** A model call's context is what the context guard measured for
-  that call — the fixed part (system prompt plus tool schemas in the form actually sent, full
-  or short), the conversation, the total, and the limit it enforced (prompt space ×
-  `REQUEST_FIT_SHARE`). Where the provider reports input tokens (`usage_metadata`), record
-  them beside the estimate, not instead of it: providers are not uniform about cached
-  prefixes, so a provider count alone can read lower than what the window holds. Every chart
-  says which number it shows.
-- **Numbers, never content.** The guard and the summarization middleware emit one small
-  structured record per model call into the run's events: token counts, the limit, and what
-  was elided or compacted (messages and tokens, before and after). Never message text. With
-  `run_events.backend: db` the history survives a restart, like scroll-back (§28).
-- **Per turn, like the cost steps.** For each step: context at the turn's first model call, at
-  its peak and at its end; tokens added (the user message, tool results, the answer) and
-  removed (compaction, the guard eliding old tool results, `/compact`), with the turn that
-  triggered a compaction marked. Subagent calls are listed under their step but kept apart
-  from the lead's window, since each runs in its own.
-- **A truthful badge.** The header percentage becomes the last call's total against the
-  guard's limit, not the raw window, and its hover says what it counts. A thread without
-  recorded calls (older threads, a run that failed before its first model call) keeps
-  today's estimate, labelled as one.
-- **The panel.** Clicking the badge opens a panel beside the cost overview:
-  - a per-turn chart of context size, with compaction drops marked;
-  - a composition bar for now — fixed, summary, user, assistant, tool results, attachments;
-  - the next compaction trigger and the guard's limit, drawn as lines;
-  - which model's window the chart is measured against. A model switch mid-thread changes
-    the limit, and the chart shows the change rather than averaging it away.
-- **One read per header render.** Extend `ThreadTokenUsageResponse.context_usage` with the
-  per-step series, or add a sibling `GET /api/threads/{id}/context-usage` with the same owner
-  scoping and the same handling of superseded runs as the cost steps.
+- The badge and the ring use the guard's own total and limit (`estimate_request_tokens`,
+  prompt space × `REQUEST_FIT_SHARE`), and the hover says what is counted. An older thread
+  without a record keeps today's estimate, labelled as one.
+- One small record per model call in the run's events: token counts, the limit, and what was
+  masked, dropped or compacted. Numbers only, never message text.
+- A mark in the conversation where compaction, the guard or masking took text out.
+- No per-turn chart and no second endpoint unless the marks turn out not to be enough.
 
 **Key files** — `backend/app/gateway/context_usage.py`,
-`backend/app/gateway/routers/thread_runs.py` (`ThreadContextUsage`, `ThreadTokenUsageStep`),
 `backend/packages/harness/deerflow/agents/middlewares/context_window_guard_middleware.py`,
 `backend/packages/harness/deerflow/agents/middlewares/summarization_middleware.py`,
-`backend/packages/harness/deerflow/utils/context_budget.py`,
-`frontend/src/components/workspace/context-usage-badge.tsx`,
-`frontend/src/components/workspace/token-usage-indicator.tsx`,
-`frontend/src/core/threads/token-usage.ts`.
+`frontend/src/components/workspace/context-usage-badge.tsx`.
 
-**Done when**
-
-- The badge's number equals the guard's own total for the last call, against the guard's
-  limit; a test drives one request through the guard and compares the two.
-- A thread's per-turn series shows the tokens added and removed by every turn, including
-  each compaction and elision it went through.
-- The series survives a Gateway restart on the database event store.
-- No message text is stored for it.
-- An older thread without records still shows today's estimate, labelled as one.
-- The critical context-fit check is unchanged.
+**Done when** — a test drives one request through the guard and the badge shows the same
+total and limit; a compaction leaves its mark; and no message text is stored for it.
 
 ---
 
-## 40. One model plane for the companion apps
+## 40. newsdesk calls models through this fork
 
-**Goal** — newsdesk and FrontalRobotomy call a model by the name this fork already
-resolved. The transport, the key and the Grok sign-in stay here. Neither app keeps a
-second client or a second grant.
+**Goal** — newsdesk names a model from this fork's list, and this fork performs the call. The
+transport, the key and the Grok sign-in stay here.
 
-**Why it fits** — The fork's thesis is one personal AI, cheap because the local models
-are local and the paid keys are few. newsdesk already *reads* the published
-`config.example.yaml` and then reimplements every transport, and it signs in to Grok
-again. FrontalRobotomy talks only to Ollama. A model added here, a Responses-only Grok
-model, or a lapsed sign-in shows up in one app and not the others. The detail, including
-the transports and the call shape, is [docs/companion-apps.md](docs/companion-apps.md).
+**Why it fits** — newsdesk reads the published `config.example.yaml`, reimplements every
+transport and signs in to Grok a second time. A model added here, or a lapsed sign-in, shows
+up in one app and not in the other. FrontalRobotomy talks only to Ollama today, so moving it
+brings little; its later orchestrator (its roadmap item 12) should call this rather than grow
+a client. The contract is in [docs/companion-apps.md](docs/companion-apps.md).
 
-**Depends on** — nothing shipped here. newsdesk's own catalog and subscription code is
-the behaviour being replaced, not a dependency. FrontalRobotomy's orchestrator (its
-roadmap item 12) is not required; when it is built it should call this, not grow a client.
+**Depends on** — nothing shipped here.
 
 **Scope**
 
-- A loopback-only Gateway endpoint. The caller sends a model **name** from the resolved
-  list, messages, and optionally tools. The Gateway picks the transport from the model
-  entry, the way `deerflow/models/factory.py` already does: chat completions,
-  `use_responses_api` for GPT-6, Anthropic, Gemini's native SDK, `ChatOllama` with the
-  synced `num_ctx`, and the ChatGPT / Grok / Kimi subscription classes, including a Grok
-  model that only answers on xAI's Responses API.
-- The caller does not send a `base_url`, a key, or a token. An unknown name is a 404,
-  not a request to a URL the caller chose. Provider addresses stay pinned in this fork.
-- Streaming, and vision for the models that already declare `supports_vision`. Prices
-  come back with the model so newsdesk's spend caps still mean something. newsdesk keeps
-  its own budgets, fallbacks, role assignment and schema check; those are its policy.
-- One Grok sign-in: this fork's Settings page. newsdesk's pasted provider keys and its
-  own subscription sign-in come out only after a call through this endpoint works for
-  the jobs that use them today, including a scheduled run. Don't delete the second grant
-  in the same change that adds the endpoint.
-- FrontalRobotomy's scorer and teacher may use the endpoint. Its training does not: a
-  LoRA run is not a chat completion. Its later orchestrator (its item 12) names a model
-  from this list.
-- Do not mount `config.yaml` into the other containers.
+- One private Gateway endpoint in the common chat-completions shape: model name, messages,
+  optionally tools; streaming, and images for models that read them. Prices come back with the
+  answer, so newsdesk's spend caps keep working.
+- The caller never sends an address, a key or a token. An unknown name is a 404.
+- "Private" is spelled out: reachable from the newsdesk container and not from the network,
+  with a credential of its own.
+- newsdesk moves to it first. Its own Grok sign-in and pasted keys leave in a later change,
+  once a scheduled run has worked through the endpoint.
+- `config.yaml` is not mounted into another container.
 
 **Key files** — `backend/packages/harness/deerflow/models/factory.py`,
-`backend/packages/harness/deerflow/models/subscriptions.py`,
-`backend/packages/harness/deerflow/models/subscription_providers.py`,
-`backend/app/gateway/routers/models.py`, the nginx configs under `docker/nginx/`.
-In StocktonRich: `newsdesk/llm/router.py`, `catalog.py`, `subscriptions.py`,
-`ollama.py`, `openai_compat.py`, `responses.py`, `claude.py`. In FrontalRobotomy:
-`frontalrobotomy/ollama/client.py`, and its roadmap item 12 when that is written.
-The contract: [docs/companion-apps.md](docs/companion-apps.md).
+`backend/app/gateway/routers/models.py`, the nginx configs under `docker/nginx/`. In
+StocktonRich: `newsdesk/llm/`.
 
-**Done when**
-
-- A newsdesk job and a FrontalRobotomy scoring run can both name `grok-…` on the
-  connected Grok plan, an `use_responses_api` model, and an Ollama model, and the
-  tokens never leave this fork's store. A test proves the caller cannot choose the
-  address.
-- newsdesk no longer fetches `config.example.yaml` to discover models, and no longer
-  offers a second Grok sign-in. Its model audit's "port the client" step is deleted
-  in the same change, because there is nothing left to port.
-- A scheduled newsdesk run still answers if this fork's Gateway is up, and skips with
-  the reason it skips today if the PC is off.
-- No new key, token or provider URL is written into StocktonRich or FrontalRobotomy
-  state, logs or diagnostics.
+**Done when** — a newsdesk job names a Grok-plan model, a Responses-only model and an Ollama
+model through the endpoint; a test proves that the caller cannot choose the address; and a
+scheduled run still answers, or skips with the reason it gives today when the PC is off.
 
 ---
 
 ## 41. Companion apps on the welcome screen
 
-**Goal** — An empty chat offers Stockton and Frontal Robotomy. They open already
-wearing this fork's light or dark theme. The marketing landing page does not change.
+**Goal** — An empty chat offers Stockton and Frontal Robotomy as two buttons.
 
-**Why it fits** — The two apps are how this deployment handles news and training, and
-today they are two more bookmarks on the tailnet. The welcome screen is the splash a
-person actually lands on (`/workspace/chats/new`). The page at `/` is upstream's
-landing and it is forced dark, so a launcher there cannot follow the theme and will
-conflict on every sync.
+**Why it fits** — The two apps are how this deployment handles news and training, and today
+they are two more bookmarks. Serving newsdesk under this fork's address and sharing one theme
+across three repositories was dropped on 2026-12-31: a lot of upkeep for looks.
 
-**Depends on** — item 40 for the apps being worth opening as part of this one. The
-buttons may be built against configured URLs before 40 lands, but they are not done
-while each app still asks for its own Grok login. The look is specified in
-[docs/companion-apps.md](docs/companion-apps.md); apply it, don't redesign it.
+**Depends on** — nothing.
 
 **Scope**
 
-- Two buttons in `Welcome`, under the greeting: **Stockton** and **Frontal Robotomy**.
-  Hidden when the URL is not configured. They open a new tab. On a 390px width they
-  wrap with the greeting and do not cover the input.
-- Serve newsdesk on this origin, proxied at `/apps/newsdesk/`, loopback only. Forward its
-  `Tailscale-User-Login` header; do not disable that check. Frontal Robotomy is not
-  proxied: its button opens the page's own address, which the page guards with its own
-  credential (FrontalRobotomy roadmap item 26). Do not publish `8742`. insider is not a
-  third button and not a third proxy; it stays where newsdesk already links it.
-- The URLs are operator config in `config.yaml`. Empty is the default.
-- Theme: a `deerflow-theme` cookie of `light`, `dark` or `system`, written by the
-  existing appearance control and by these buttons. `system` follows
-  `prefers-color-scheme`; an explicit choice wins over the operating system. Both
-  satellites read it and grow a control that writes it back. Tokens, radius, the
-  indigo accent that goes away, and the chart colours that stay are in the doc.
-  Do not import this fork's CSS into those apps.
-- Not on `frontend/src/app/page.tsx`.
+- Two optional buttons under the greeting on `/workspace/chats/new`, with their addresses in
+  `config.yaml`, hidden when unset. Each opens the app's own tailnet address in a new tab.
+- At 390px they wrap and do not cover the input. The landing page at `/` does not change.
 
-**Key files** — `frontend/src/components/workspace/welcome.tsx`,
-`frontend/src/components/workspace/chats/chat-instance.tsx`,
-`frontend/src/components/theme-provider.tsx`,
-`frontend/src/components/workspace/settings/appearance-settings-page.tsx`,
-`frontend/src/styles/globals.css`, `docker/nginx/nginx.conf`,
-`docker/nginx/nginx.local.conf`. In StocktonRich: `newsdesk/web/static/app.css`
-and `newsdesk/web/templates/base.html`. In FrontalRobotomy:
-`frontalrobotomy/app/static/style.css` and the page headers. The spec:
-[docs/companion-apps.md](docs/companion-apps.md).
+**Key files** — `frontend/src/components/workspace/welcome.tsx`, `config.example.yaml`.
 
-**Done when**
-
-- A fresh chat shows both buttons when the URLs are set, and neither when they are
-  not. The marketing page at `/` is unchanged and still forced dark.
-- Opening Stockton does not ask for a login this fork has already satisfied, and
-  does not drop the Tailscale identity check.
-- Switching to light here and opening either app shows the light tokens from the
-  doc; switching to dark shows the dark ones; `system` follows the operating system.
-  A contrast check of newsdesk's existing status and chart colours on the new
-  backgrounds is recorded, and the colours are not replaced by `--chart-*`.
-- At 390px the buttons wrap and the input is still usable. Item 18's layout is
-  not regressed.
-- No satellite port is bound on anything but loopback.
+**Done when** — both buttons show when their addresses are set and neither when they are not,
+and an address that is not `http` or `https` is refused when the config is read.
 
 ---
 
-## 42. One card, one turn
+## 42. A chat waits for a training run
 
-**Goal** — Ollama and training stay on the daily PC (i9-12900K, 64 GB RAM, RTX
-3090). The home server only serves the pages. A training run and a chat take turns
-on that one card, instead of both grabbing it.
+**Goal** — While FrontalRobotomy trains on the RTX 3090, a local chat says that it is waiting,
+or uses the fallback, instead of fighting for the card.
 
-**Why it fits** — The card is the scarce thing, and three locks already miss each
-other: newsdesk's flock lives on the server's disk, this fork's arbiter only sees a
-GPU attached to the Gateway, and FrontalRobotomy's lock only covers its own jobs.
-Training runs in Docker on the PC for hours. A server-side lock cannot see it. The
-layout and the three locks are drawn in
-[docs/companion-apps.md](docs/companion-apps.md).
+**Why it fits** — A training run holds the card for hours. Ollama already queues ordinary chat
+requests, so one lock across four apps and two machines was dropped on 2026-12-31. What is
+left is training against everything else.
 
-**Depends on** — nothing. It is more urgent once item 41 makes training easy to
-start, so do it before that night. It does not depend on item 40.
+**Depends on** — a "training is running" signal from FrontalRobotomy on the PC, which is a
+change there. Before regular training nights.
 
 **Scope**
 
-- One lock on the PC, taken before any Ollama call from this fork, newsdesk, insider
-  or FrontalRobotomy, and before a training or conversion container starts. Training
-  takes it before it unloads Ollama. The kernel releases it if the holder dies.
-- A waiter says it is waiting. It does not start a second copy of the model, and it
-  does not kill a training run to answer a chat.
-- `OLLAMA_NUM_PARALLEL` stays 1. Confirm the 24 GiB budget is set (`ollama.vram_gb`
-  or Settings → Models → *Local GPU memory*); a remote daemon is not measured, so an
-  unset budget silently flattens every window to the clamp.
-- ComfyUI counts as a holder only if it is running on that card. Don't leave it on
-  the home server and expect it to draw.
-- vast.ai does not take this lock, and neither does an API call. FrontalRobotomy's
-  roadmap item 13 stays the rented-GPU plan; don't build another one here.
-- Do not move the trainer into the Gateway. The *Deliberately not* entry on
-  fine-tuning still holds.
+- The fork reads the signal before a call to a local model. When training runs, the chat says
+  so and waits, or goes to the configured fallback model.
+- It never stops a training run and never unloads Ollama to get ahead of one. A signal that
+  cannot be read counts as "not training", and the log says so.
+- A check that the card's memory budget is set (`ollama.vram_gb`, or Settings → Models): a
+  remote daemon is not measured.
 
-**Key files** — `backend/packages/harness/deerflow/community/comfyui/arbiter.py`,
-`backend/packages/harness/deerflow/subagents/local_residency.py`,
-`scripts/sync-ollama-models.py`. In StocktonRich: `newsdesk/engine/gpu.py`,
-insider's matching gate, `ollama.gpu_lock_file`. In FrontalRobotomy:
-`frontalrobotomy/gpu.py`, `frontalrobotomy/train/remote.py`.
+**Key files** — `backend/packages/harness/deerflow/models/` (the Ollama path),
+`backend/packages/harness/deerflow/subagents/local_residency.py`, `config.example.yaml`,
+`docs/companion-apps.md`. In FrontalRobotomy: the signal.
 
-**Done when**
-
-- With a training container running on the PC, a chat and a newsdesk run wait, say
-  so, and proceed when the container exits — including when it is killed. A test
-  stands in for the lock; the real card is the acceptance check, named as such.
-- Two of those callers cannot hold the lock at once. A dead holder does not leave
-  it taken.
-- No code path unloads Ollama in order to jump the queue.
-- The home server still has no published port except the ones Tailscale Serve
-  already fronts, and the 3090 is still the only GPU any of this uses.
+**Done when** — with the signal on, a local chat waits and says why, then answers when the
+signal goes off; with a fallback set it answers from there; and with no signal configured
+nothing changes.
 
 ---
 
 ## 49. Ollama models from Settings
 
-**Goal** — A local model is found, sized against the card, pulled and deleted from
-Settings → Models. It appears in the picker with its window sized, without a terminal.
+**Goal** — A local model is pulled and deleted from Settings → Models, and appears in the
+picker with its window sized, without a terminal.
 
-**Why it fits** — The README's promise is that the model list follows `ollama pull`.
-Acquiring the model is the half still done by hand. Item 16 set the rule for downloads in
-this fork: limits an operator sets, not limits the agent chooses. The download itself is
-done by the Ollama daemon through its own API, on whichever machine runs it, so the
-Gateway never writes weights to disk.
+**Why it fits** — The model list follows `ollama pull`, and the pull is still done by hand,
+often from a phone. The Ollama daemon does the download itself, on whichever machine runs it,
+so the Gateway never writes weights to disk. The rule for downloads in this fork is that an
+operator sets the limits, not the agent.
 
-**Depends on** — nothing shipped. It reuses the VRAM sizing behind `ollama.vram_gb`.
+**Depends on** — nothing. It reuses the sizing behind `ollama.vram_gb`.
 
 **Scope**
 
-- Admin-only. Pull with streamed progress, cancel, delete.
-- A fit indicator before the download: fits, tight, or too large for the configured card,
-  from the same sizing the sync uses.
-- Finding a model: a short curated list committed in the repo (name, size, tool calling,
-  vision, window), plus pulling by exact name. No scraping of the Ollama website; Ollama
-  documents no library-search endpoint.
-- A size cap and the registry host are operator config, in `config.yaml`, not in anything
-  the API can write.
-- After a pull, run the existing sync so the new entry gets its `num_ctx`.
-- Not an agent tool. A model in a conversation cannot start a download here. A specialist's
-  fetch is item 67's, by its level and inside the operator's ceiling.
-- It does not touch ComfyUI checkpoints; item 16 owns those.
+- Admin only: pull by exact name with progress and cancel, and delete with a confirmation.
+- Before the download: fits, tight, or too large for the card, from the sizing the sync uses.
+- The size cap and the registry host are operator config in `config.yaml`, which the API
+  cannot write.
+- The existing sync runs afterwards, so a new entry gets its `num_ctx`.
+- Not an agent tool, and no list of suggested models: it would go stale quickly.
 
-**Key files** — `scripts/sync-ollama-models.py`,
-`backend/app/gateway/routers/models.py`,
-`frontend/src/components/workspace/settings/model-settings-page.tsx`, the `ollama:` block
-of `config.example.yaml`, `SECURITY.md`.
+**Key files** — `scripts/sync-ollama-models.py`, `backend/app/gateway/routers/models.py`,
+`frontend/src/components/workspace/settings/model-settings-page.tsx`, `config.example.yaml`,
+`SECURITY.md`.
 
-**Done when** — a model over the cap and a name outside the registry are each refused with
-the reason; a permitted pull shows progress, survives a page reload and ends with the
-model selectable and sized; a non-admin cannot start one; and the context-fit critical
-check passes for the newly synced entry.
+**Done when** — a model over the cap and a name outside the registry are refused with the
+reason; a permitted pull shows progress, survives a page reload and ends with the model
+selectable and sized; and a non-admin cannot start one.
 
 ---
 
-## 52. Memory that helps a coding agent
+## 52. Search what past conversations concluded
 
-**Goal** — The agent remembers how *this repository* is built and tested, what went wrong
-last time, and how a past session solved a similar problem, without the user repeating it.
+**Goal** — The agent, and the owner, can find "how did we fix the flaky test last week" by
+searching the answers of past conversations.
 
-**Why it fits** — A review of `deerflow/agents/memory/` against coding work (FORK.md §55)
-found long-term memory built for facts about the *user*: the extraction prompt
-(`memory_update.chat.yaml`) stores only user-scoped, durable, descriptive facts and
-explicitly forbids "workspace state, exact current file/commit/error state"; tool-call
-turns are dropped before extraction; summaries are global per user. That is right for
-preferences and wrong for "this repo's tests run with `make test` from `backend/`".
-Procedures already have a home in skills (§55's learning loop); what is missing is the
-small, always-relevant layer under them.
+**Why it fits** — Conversation search matches titles only, and the memory index holds facts
+only. The other half of the old item was dropped on 2026-12-31: build and test commands are
+read from the repository by the shipped skills, and project rules have a reviewed path since
+the upstream merge.
 
-**Depends on** — nothing open. Skills (§55) stay the place for multi-step procedures.
+**Depends on** — nothing.
 
 **Scope**
 
-- **Repository scope.** Key facts to a repository identity (the normalized `origin`
-  URL, falling back to the workspace path) and inject only the facts of the repository
-  the run is working in. Today the nearest thing, project memory
-  (`deerflow/projects/memory.py`, 30 facts / 2 KiB), is keyed to a user-created
-  conversation group with no repository field.
-- **A procedure/constraint category** for "how to build, test, run, deploy here" and
-  "never do X here", admitted by the deterministic gate only with evidence from a
-  successful tool run in the same turn, so a guessed command never becomes memory.
-- **Agent-writable project memory.** No tool reaches project facts; in `mode: tool`
-  the agent can write user facts but not the conventions of the project it is in. Since the
-  2026-12-30 upstream merge the extraction can propose a change to a tracked project rule,
-  which waits for the owner's review (`projects/rule_proposals.py`); a tool should go
-  through the same review.
-- **Search over past conversations.** `/threads/search` matches titles only and the FTS5
-  index covers facts only; an FTS index over finished runs' final answers (not tool
-  output) would let the agent find "how did we fix the flaky test last week".
+- A full-text index over the final answers of finished runs, per owner. Not over tool output.
+- The conversation search uses it beside titles, and the agent gets it as a tool that is not
+  bound by default on a small window, because every schema costs tokens there.
+- Deleting a conversation removes its entries. The index can be rebuilt from stored runs.
 
-**Key files** — `deerflow/agents/memory/backends/deermem/deermem/core/prompts/memory_update.chat.yaml`,
-`core/storage.py`, `core/message_processing.py`, `deerflow/projects/memory.py`,
-`deerflow/agents/memory/tools.py`, `app/gateway/routers/threads.py` (search).
+**Key files** — `backend/app/gateway/routers/threads.py` (search),
+`backend/packages/harness/deerflow/persistence/`, `docs/guide/`.
 
-**Done when** — a fact learned while testing repository A is injected in a later run on
-A and never on B; a guessed command that failed is not stored; and the 32K critical
-check still fits.
+**Done when** — a phrase from an old answer finds its conversation, for its owner only; a
+deleted conversation is not found; and the 32K context-fit check passes.
 
 ---
 
 ## 60. The deviation monitor's live acceptance
 
-**Goal** — Measured evidence that the deviation monitor (FORK.md §57) stops real drift on
-real models without stopping runs that were on task, recorded beside the drift eval's
-results, and the defaults (cadence, noise control, the evidence cap) kept or changed on
-that evidence.
+**Goal** — Measured evidence that the deviation monitor (FORK.md §57) stops real drift without
+stopping runs that were on task.
 
-**Why it fits** — The monitor shipped tested offline only: every judge reply was scripted,
-including inside a real agent graph. Nothing yet shows how often a small local judge flags
-fluent on-task work (FORK.md §25a found judges agree with fluent output more often than they
-should, the opposite risk), how often the re-ask and the mechanical signals turn a true
-drift into a stop, or what a check every few steps costs a local GPU in wall time and model
-swaps.
+**Why it fits** — The monitor shipped tested offline only, with every judge reply scripted. It
+is off by default, so a small trial is enough.
 
-**Depends on** — LLM keys and Ollama with a 32K local model on the owner's host, and
-`make dev`. Nothing in this file.
+**Depends on** — cloud keys and one local 32K model on the owner's host. Best run together
+with item 25's first round, because both use `drift_eval`'s agent mode.
 
 **Scope**
 
-- Give the drift eval's agent mode a way to turn the monitor on. Today
-  `backend/scripts/benchmark/drift_eval/agent.py` posts `/api/runs/wait` with no run
-  context, so every run is unmonitored; a `MONITOR=<model> CADENCE=steps:3` option on
-  `make drift-eval` that sends the `deviation_monitor` context key, with a test of the body
-  it sends, is the first change.
-- Run `make drift-eval MODE=agent` on one local 32K model and one cloud model, each with the
-  monitor off and with it on (every 3 steps, and every turn), the monitor model once the
-  chat's own model and once a different one. Record drift caught, false stops, `unsure`
-  rates, the extra wall time per run and the monitor's spend.
-- A run that drifted with the monitor off and finished on task with it on (a retry in Ultra,
-  or a stop that named the request) is the acceptance case; a stop on an on-task answer is a
-  false stop and is recorded with its reason.
-- If false stops are common, change the noise control (the re-ask, the signals) or the
-  prompt's bias, not the threshold of a critical check.
+- A `MONITOR=<model> CADENCE=steps:3` option on `make drift-eval`, with a test of the body it
+  sends. Today `agent.py` posts no run context, so every run is unmonitored.
+- One local and one cloud model, each with the monitor off and on, every 3 steps. Record drift
+  caught, false stops with their reasons, added time and the monitor's spend.
+- Another cadence or a second judge only if the first results are unclear.
+- If false stops are common, change the noise control or the prompt's bias, not the threshold
+  of a critical check.
 
-**Key files** — `backend/scripts/benchmark/drift_eval/agent.py` and `__main__.py` (the
-option), the `drift-eval` target in the `Makefile`,
-`backend/packages/harness/deerflow/agents/middlewares/deviation_monitor_judge.py`
-(prompt, evidence), `deviation_monitor_middleware.py` (noise control), `docs/guide/deviation-monitor.md`, FORK.md §57.
+**Key files** — `backend/scripts/benchmark/drift_eval/agent.py` and `__main__.py`, the
+`Makefile`, `docs/guide/deviation-monitor.md`, FORK.md §57.
 
-**Done when**
-
-- The drift eval's results hold off/on pairs for both models, with false stops and the time
-  each check added.
-- FORK.md §57's known gaps no longer say that no live run happened, and the defaults are kept
-  or changed with the numbers that decided it.
-
-It costs the main agent nothing per request: no tool and no prompt text; the checks run
-beside it, billed to the run.
+**Done when** — the results hold off and on pairs for both models, and FORK.md §57 says what
+the live runs showed and why its defaults stay or change.
 
 ---
 
@@ -1459,7 +870,8 @@ offered as a chat model, a lead, a subagent's model or a Democracy panelist.
 **Why it fits** — The README's promise is that the model list follows `ollama pull`, and
 `scripts/sync-ollama-models.py` writes an entry for every model the daemon holds.
 FrontalRobotomy imports each tune into that same daemon as `fr-<base>-<language>-<run>`
-(its FEATURES.md §7), and its first one arrived on 2026-11-14. Such a model is tuned on one
+(its FEATURES.md §7), and its first one arrived on 2026-11-14. On 2026-12-31 the daemon held
+two of them and a third tune without the prefix (`flowlang-4b-v7`), all listed as chat models. Such a model is tuned on one
 exact prompt, answers with a block program and calls no tools. Picked in a chat it writes
 nonsense, and on an all-local install it can become the default, because the default is
 the first configured model (`deerflow/subagents/config.py`).
@@ -1501,78 +913,46 @@ the ordinary one; and Settings → Models shows it in its own group with its siz
 
 ## 66. A model for each kind of subagent work
 
-**Goal** — In a run that delegates, different kinds of work go to different models without
-anyone choosing per call: each kind of subagent has its model, and a thread can change the
-table.
+**Goal** — In a run that delegates, each kind of subagent has its own model, and a thread can
+change the table.
 
-**Why it fits** — The fork is cheap because local models do what they can and paid keys do
-the rest. Most of the machinery is here, one piece at a time. Settings → Subagents lets an
-admin create further subagent types, each with its prompt, tools and model, and
-`subagents.custom_agents` does the same from `config.yaml`. A built-in type gets a model
-only from `subagents.agents.<name>.model` in `config.yaml`. Ultra's second picker sends
-every delegation of a thread to one model (FORK.md §3). A Democracy panelist and a workflow
-step can each name theirs (FORK.md §22, the Script workflows README). And `model_routing`
-picks by what a task needs. What is missing is what a person sees: the kinds now ship (FORK.md §60:
-`reader`, `planner`, `reviewer`, `coder`), but every one of them inherits the lead's model,
-and the thread's picker overrides every kind with one choice. The owner's words (2026-11-28): "in ai at home's modes where
-subagents are used, all subagents use the same model."
+**Why it fits** — Cheap local models can read while a stronger one writes code. The four kinds
+ship (`reader`, `planner`, `reviewer`, `coder`; FORK.md §60), but every one follows the lead's
+model, and the thread's picker overrides all of them with one choice. The owner's words
+(2026-11-28): "in ai at home's modes where subagents are used, all subagents use the same
+model."
 
-**Depends on** — nothing shipped. Where two local models would share the card, the
-residency gate (`subagent_runtime.local_model_capacity`) stays the rule, and item 42 the
-lock.
+**Depends on** — nothing. Where two local models would share the card, the residency gate
+(`subagent_runtime.local_model_capacity`) stays the rule.
 
 **Scope**
 
-- **Kinds that ship — shipped** (FORK.md §60): `reader`, `planner`, `reviewer` and
-  `coder`, each with its prompt, tool allowlist and `model: inherit`; a definition an
-  install already has under one of those names keeps running
-  (`test_shipped_subagent_kinds.py`). The four description lines cost about 80 tokens
-  of the 32K allowance; a kind added later states its count the same way.
-- **Settings → Subagents sets the model of a built-in kind too**, stored outside
-  `config.yaml` the way managed definitions are.
-- **The thread's picker becomes a table.** The second picker, shown in Ultra and workflow
-  modes, sets a model per kind, each "Follow lead" by default, instead of one for all.
+- Settings → Subagents sets the model of a built-in kind, stored outside `config.yaml` like
+  managed definitions.
+- The thread's second picker becomes a table: a model per kind, each "Follow lead" by default.
   `subagent_model_name` stays as the all-kinds choice, because upstream's "ask <model> to …"
   control shares that key (FORK.md §3).
-- **One order of precedence, written down once and pinned by a test**: this call's
-  `task(model=…)`; then the thread's choice for the kind; then the thread's choice for all
-  kinds; then the kind's own setting; then the routing policy; then the lead. Today
-  routing, when a rule matches, overrides a kind that pins its own model (`task_tool.py`,
-  the block after `apply_routing_policy`); this change puts the kind's setting above
-  routing, which is what FORK.md §15 already says, and adds the test. The task tool's
-  `model_name` keeps its rule: it must not contradict the thread's choice, or the call
-  fails as it does today. Durable batches (`subagents/batch_service.py`) resolve through
-  the same function.
-- **Routing can match on the kind**: a `model_routing` rule gains a `subagent_type`
-  condition beside `needs_tools`, `needs_vision`, `needs_thinking` and the context bounds.
-- **Workflows**: `agent()` gains an optional `kind`, checked against the registered
-  subagent types. A step that names one runs on that kind's model — the thread's table,
-  then the kind's setting — unless it passes `model`. A step with neither behaves as
-  today. The extension's API version moves, and its README says so.
-- The subagent card names the model that ran and which rule chose it, as it does for
-  routing today. A specialist (item 65) is never selectable anywhere here.
+- One order of precedence, written down once and pinned by a test: this call's
+  `task(model=…)`; the thread's choice for the kind; the thread's choice for all kinds; the
+  kind's own setting; the routing policy; the lead. Today a matching routing rule overrides a
+  kind that names its own model (`task_tool.py`), against what FORK.md §15 says.
+- The subagent card names the model that ran and which rule chose it. A specialist (item 65)
+  is never selectable here.
+- Left out on 2026-12-31: a `subagent_type` condition in `model_routing`, and a `kind` for
+  workflow steps, which can already name a model.
 
-**Key files** — `backend/packages/harness/deerflow/subagents/config.py`, `registry.py`,
-`routing.py`, `executor.py`, `batch_service.py` and `builtins/`,
+**Key files** — `backend/packages/harness/deerflow/subagents/` (`config.py`, `registry.py`,
+`routing.py`, `executor.py`, `batch_service.py`),
 `backend/packages/harness/deerflow/tools/builtins/task_tool.py`,
-`backend/packages/harness/deerflow/agents/lead_agent/agent.py` and `prompt.py`,
-`backend/packages/harness/deerflow/config/model_routing_config.py`,
 `backend/app/gateway/routers/subagents.py`,
-`backend/packages/harness/deerflow/persistence/managed_subagents/`,
 `frontend/src/components/workspace/input-box.tsx`,
-`frontend/src/components/workspace/settings/subagent-settings-page.tsx`,
-`backend/extensions/sources/deerflow-extension-workflows/`, `config.example.yaml`,
-`FORK.md` §3 and §15.
+`frontend/src/components/workspace/settings/subagent-settings-page.tsx`, FORK.md §3 and §15.
 
-**Done when** — in one Ultra run with two kinds set to two models, each delegation runs on
-its kind's model and its card names it; with nothing set, every delegation follows the lead
-exactly as before, and a test compares the two; the thread's table overrides a kind's
-setting for that thread only; `task(model=…)` still beats everything, by Democracy's
-existing tests; a kind's own setting beats a matching routing rule, and a rule with
-`subagent_type` matches that kind and no other; a definition an install already has named
-`coder` still runs unchanged; two kinds set to two local models that do not fit the card
-together run one after the other at the residency gate, and neither fails; and the
-context-fit critical check passes with the new kinds described.
+**Done when** — two kinds set to two models each run on theirs, and the cards say so; with
+nothing set every delegation follows the lead as before; the thread's table beats a kind's
+setting for that thread only; `task(model=…)` beats everything; a kind's setting beats a
+routing rule; two local models that do not fit together run one after the other; and the
+context-fit check passes.
 
 ---
 
@@ -1595,8 +975,8 @@ runtime, the small piece that runs beside this fork (its roadmap item 28). So th
 the score and the levels are the runtime's (its items 22, 35 and 37), and this fork holds
 the setting, the button and the card that asks. A press and an answered card keep item
 49's rule: a model in a conversation cannot start a download. A preset level 2 or 3 leaves
-it the way item 16 does: a model's call starts one, inside limits the operator wrote in
-`config.yaml`.
+it: a model's call starts one, inside limits the operator wrote in `config.yaml`, because the
+operator sets the limits and not the agent.
 
 **Depends on** — FrontalRobotomy's items 21 (the use tag and `specialist.toml`), 22 and 35
 (fetch, adopt, score), 28 (the runtime and its door for this page) and 37 (the levels).
@@ -1680,7 +1060,11 @@ against a stand-in MCP tool, and it is first seen live with item 68.
   to fetch. A model's call can cause the question to be asked; only an admin's answer, or
   a preset inside the operator's ceiling, starts anything. The Gateway never writes weights
   to disk.
-- It does not touch ComfyUI checkpoints (item 16) or ordinary Ollama models (item 49).
+- It does not touch ComfyUI checkpoints or ordinary Ollama models (item 49).
+- **Smaller first (open question, 2026-12-31).** The page that lists, finds, fetches, scores
+  and removes covers most of the use. The card, the preset levels 2 and 3, the counting by day
+  and the training hours could wait until the page is used. The levels were the owner's own
+  request, so cutting them is the owner's call.
 
 **Key files** — a new `backend/app/gateway/routers/specialists.py`, a new page beside
 `frontend/src/components/workspace/settings/model-settings-page.tsx`, a new card under
@@ -1710,125 +1094,48 @@ address the page is absent.
 
 ## 68. A coding agent built from specialists
 
-**Goal** — Asked for code, the lead cuts the work into chunks and picks each one's language.
-For each chunk a `coder` subagent gets a specialist's draft, cleans it up, builds and tests
-it. The lead cleans up the whole when the chunks are done, and the run says who wrote what.
+**Goal** — Asked for code, the lead cuts the work into chunks. A specialist drafts a chunk, a
+`coder` on a bigger model cleans it up, builds it and tests it, and the lead finishes the
+whole.
 
-**Why it fits** — The owner's words: this fork should "build a specialized coding agent"
-(2026-11-28), and, as an example (2026-11-30): "once the orchestrator LLM picks a language,
+**Why it fits** — The owner's words (2026-11-30): "once the orchestrator LLM picks a language,
 the subagent implementing it is split into two, one big model (for instance qwen 27B) to do
-the cleanup and a base model doing the programming. The base model is the tuned one,
-usually a tuned qwen 4B doing programs it (it's expected to be incomplete but to cut down
-the total time and resources used) and then the bigger one cleans it up. The orchestrator
-then moves to the next chunk (or they're ran in paralell if the hardware allows it) and
-cleans it up completely when done." A specialist is a small local model that writes in a
-block language. With one 27B model writing both, flowlang took 83% fewer tokens than
-FastAPI on the tasks both passed (flowlang handoff, 2026-11-07, section 7.1). That is the
-language's saving; what a tuned small model adds or loses, and how early it should hand
-over, is what FrontalRobotomy's item 34 measures, and this item is not started before that
-table shows a saving. A specialist is also not a chat model: one prompt, block programs,
-no tools. So it is a tool, and the two models around it are ordinary ones from the list.
+the cleanup and a base model doing the programming." The block language saves tokens by itself
+(83% fewer than FastAPI with one 27B model writing both; flowlang handoff, 2026-11-07). Whether
+a tuned small model adds to that or loses it is what FrontalRobotomy's item 34 measures, so
+this item stays parked until that table shows a saving, and starts as a small trial.
 
-**Depends on** — FrontalRobotomy's items 34 (the measurement, which gates this), 20 (the
-specialist tool: an MCP server with three tools — write a segment, check a segment, list
-the specialists) and 28 (the runtime beside this fork). Item 66 (the `coder` kind and its
-model, which exist by then) and item 67 (a scored specialist, and the levels) here. Item
-42: a specialist call takes the card's lock for that call, never for a subagent's whole
-run, which would wait on itself.
+**Depends on** — FrontalRobotomy's items 34 (the measurement), 20 (the specialist tool) and 28
+(the runtime). Items 65 and 66 here.
 
-**Scope**
+**Scope — the trial**
 
-- **Three roles.** The lead is the orchestrator, on the thread's model. The `coder` kind's
-  own model is the one that cleans up — the local 27B in the owner's example — set like
-  any kind's (item 66). The specialist is the tool.
-- **The `coder` kind from item 66 gains two things**: the three specialist tools in its
-  allowlist, and the `specialist-coding` skill. Nothing else about it changes.
-- **A skill, `specialist-coding`, in two parts.** For the lead: cut the work into chunks
-  with their interfaces, pick each chunk's language or library, and delegate one chunk per
-  `coder`. For the `coder`: ask the tool for a draft of the chunk; read it; finish it —
-  a draft may come back marked "not passed" with what is wrong and with the language's
-  reference, and that is expected; check the result with the tool; then build and test.
-  On "nobody for that", write the chunk yourself. On "busy", ask again while the entry's
-  deadline allows if another draft holds the card; write it yourself if a training holds
-  it or the wait ran out. On "being fetched and scored", hold the chunk or write it
-  yourself when the time named has passed.
-- **A draft is cleaned up, not thrown away, and never delivered unfinished.** What the
-  specialist wrote is the starting point even when its checker failed it. A chunk still
-  marked "not passed" after the `coder`'s cleanup is reported as such, not handed on.
-- **Side by side where the hardware allows.** The lead delegates chunks together: 3 at
-  once and 6 in a run by default (`subagent_runtime.max_running`,
-  `subagents.max_total_per_run`). A `task` call over either is dropped, so the lead cuts
-  no more chunks than the run may delegate and writes the rest itself. Each specialist
-  call waits its turn for the card inside its deadline, so on one card the drafts are
-  written one after another, while a cleanup on a model that is not on that card runs
-  alongside. The subagent cards show what waited.
-- **In a mode without subagents the lead has no `task` tool.** It is then the coder itself:
-  it holds the same three tools and follows the coder's part chunk by chunk.
-- **The lead finishes.** When the chunks are back it assembles them, builds and tests the
-  whole, and fixes the joins.
-- **The tool's entry** is a disabled example in `extensions_config.example.json`, as
-  `frontalrobotomy mcp --print-config` prints it. Its key is `frontalrobotomy` with
-  `tool_name_prefix` on, and the `coder`'s allowlist names the three tools as they are
-  bound, `frontalrobotomy_<tool>`; a test fails if the key and the allowlist drift apart.
-  The shipped example is the HTTP one, to the runtime's own container, with its credential
-  read from the environment. The stdio entry is documented beside it, with a pinned
-  version, a `tool_call_timeout` taken from the deadline FrontalRobotomy measured, and the
-  fact that it puts the runtime inside the Gateway's container. It is an MCP entry and not
-  an extension because a plugin's tool call is cut at 30 seconds
-  (`deerflow/extensions/plugin_tools.py`).
-- **With tool approval on** (`hitl_approval.enabled`, and item 36 when it lands) an MCP
-  tool is reviewed before every call, and a subagent's call waits at most
-  `child_approval_timeout_seconds`. The documented entry lists the three bound names under
-  `hitl_approval.allow_tools`, and says that without them each draft waits for a yes and a
-  scheduled run gets none. The level (item 67), not this approval, is what guards a fetch.
-- **With the conversation's internet switch off no MCP tool is bound** (FORK.md §27), the
-  local specialist tool included, so the coder writes everything itself and the report
-  says why. Exempting a loopback entry from the switch is the owner's decision, not taken
-  here.
-- **A file, not a retyped answer.** Where the runtime and the conversation's container
-  share a folder the tool writes its draft there and answers with the path; the model
-  edits that file and does not type the code out again.
-- **What the coder itself runs, it runs only in the per-thread container.** An install
-  without container mode gets the setup commands, and the coder reports that it could not
-  build or test. A flowlang program is judged by FrontalRobotomy's runtime in the
-  runtime's own process, as data, through the tool's check; that verdict is the test.
-  Running one in the conversation's container needs an image variant built locally with
-  flowlang's runtime and its serve command (`docker/sandbox-specialist/`, a `make` target
-  and an `IMAGE=` value, the way `docker/sandbox-cad` is done); until it exists the skill
-  says so.
-- **Without a specialist it is still a coder.** With no tool configured, or nobody scored
-  for the language, it writes the chunk itself and the report says so. What happens about
-  that language afterwards is the level (item 67).
-- **The report** names, per chunk, who drafted it, whether the draft had passed, what the
-  cleanup changed, and how many rounds it took. The cost view already prices each model
-  per turn; nothing here claims a saving it did not measure.
-- **What it costs every request.** The skill's body costs 0 tokens until it is loaded. Its
-  index line rides every request, like any enabled skill's; the change states that count,
-  with its date, against `FIXED_REQUEST_ALLOWANCE_TOKENS` on a 32K window, and
-  `test_context_fit_critical.py` passes.
+- A `specialist-coding` skill in two parts: the lead cuts and delegates chunks, the `coder`
+  asks for a draft, finishes it, checks it with the tool, builds and tests.
+- The specialist's MCP entry as a disabled example in `extensions_config.example.json`, and
+  its three tools (write, check, list) in the `coder`'s allowlist under their bound names,
+  with a test that fails when key and allowlist drift apart. An MCP entry, not an extension:
+  an extension's tool call is cut at 30 seconds.
+- The `coder` writes the chunk itself whenever there is no draft: no tool, nobody for the
+  language, the card busy, or the conversation's internet switch off. The report says so.
+- A draft marked "not passed" is finished or reported as not passed, never handed on.
+- The report names per chunk who drafted it and what the cleanup changed.
+- With `hitl_approval` on, the three tools are pre-approved by name, or each draft waits for
+  a yes.
 
-**Key files** — `backend/packages/harness/deerflow/subagents/builtins/` (the `coder` kind's
-allowlist), a new `skills/public/specialist-coding/`, `extensions_config.example.json`,
-`backend/packages/harness/deerflow/config/extensions_config.py`, a new
-`docker/sandbox-specialist/` and the `Makefile`, `config.example.yaml`,
+**Only if the trial shows a gain** — an image that can run the language in the conversation's
+container, waiting for a busy or training card, and holding a chunk for a specialist that is
+still being fetched.
+
+**Key files** — `backend/packages/harness/deerflow/subagents/builtins/`, a new
+`skills/public/specialist-coding/`, `extensions_config.example.json`,
 `docs/companion-apps.md`.
 
-**Done when** — against a stand-in specialist tool, in Ultra: a task in a covered language
-makes the lead delegate its chunks to `coder` subagents; each calls the tool, finishes the
-draft it got, checks it with the tool, and builds and tests it in the container; a draft
-marked "not passed" is finished and passes, or is reported as not passed and not handed
-on; "nobody for that" ends with the coder writing the chunk itself, and the report says
-so; two chunks whose drafting shares one card are both drafted by the specialist, one
-after the other, and a card held by a training ends with the coder writing the chunk
-itself; a job cut into more chunks than a run may delegate loses none; in a mode without
-subagents the lead does the coder's part itself; with `hitl_approval` on and the three
-tools in `allow_tools`, a draft raises no approval; with the internet switch off the run
-completes without the tool and the report says why; the lead's last step builds and tests
-the whole; with the tool not configured the run completes without it; a request that does
-not load the skill carries its index line and nothing of its body; and on a real install,
-with FrontalRobotomy's runtime beside the Gateway and one scored flowlang specialist, a
-chat in Ultra asks for a small backend and gets one that runs — the acceptance check,
-named as such.
+**Done when** — against a stand-in tool, an Ultra run delegates chunks that are drafted,
+finished, checked and tested; every "no draft" case ends with the coder's own code and a
+report that says so; a request that does not load the skill pays only its index line; and on
+the owner's machine a small backend asked for in chat runs, with its tokens beside a run
+without the specialist.
 
 ---
 
@@ -1901,6 +1208,12 @@ tools is named without that prefix.
   model id lower-cased, vendor prefix dropped, `:` `.` `_` folded to `-`, compared whole)
   only pools evidence and matches pins: `gpt-oss-120b` never matches `gpt-oss-20b`, and
   `grok-4.7` never matches `grok-4.20`.
+- **Tuned per family (the owner, 2026-12-31).** On top of the variant, a design run gets one
+  short sourced note for its model's family, not for one model: Claude Opus, Grok, GPT Sol,
+  GPT Astra, Kimi and DeepSeek in the cloud; Qwen, Muse Glimmer, Nemotron, Gemma and gpt-oss on
+  Ollama. A family covers its versions and re-tuned copies (an "abliterated" Qwen is a Qwen).
+  Every other model gets the general text. Where this differs from the lines below or from the
+  design document, it wins.
 - **The owner's five models at the start.** Claude Opus 5.5, GPT-6.2 Astra and Grok 4.7,
   each on its direct and its OpenRouter entry, start on `standard`, with `extended` as the
   challenger, benched Grok first (cheapest) and Astra last. Qwen 27B (`qwen3.8:27b`,
@@ -2023,34 +1336,6 @@ so that threshold also decides whether those cloud runs mask: choose it with the
 
 ---
 
-## 71. Skills found by search on a small window
-
-**Goal** — Past a skill count, a small-window request carries `describe_skill` search over
-each skill's full text instead of the `<skill_index>` list of every name.
-
-**Why it fits** — Every public skill's name rides each 32K request (FORK.md §55), and §60
-spent 20 of the last 216 tokens of headroom on four names. Anthropic's tool search cut tool
-definitions from ~77K to ~8.7K tokens and raised MCP-eval accuracy (Opus 4: 49% → 74%;
-anthropic.com/engineering/advanced-tool-use, 2025-11-24). SkillRouter (arXiv 2603.22455)
-reports that hiding the skill body from the retriever costs 31–44 points of Hit@1, so search
-the body, not the description.
-
-**Depends on** — nothing. `skills/catalog.py` already ranks by keyword.
-
-**Scope** — index name, description and SKILL.md body (BM25 or the existing intent scorer,
-no embedding model required); above a configured count on a small window, replace the
-index with one line naming the search tool and the top matches for the first message; keep
-slash activation working by exact name. Prove recall on the shipped skills with a table of
-requests and the skill each must find.
-
-**Key files** — `deerflow/skills/catalog.py`, `describe.py`, the `<skill_index>` render in
-the lead prompt, `test_context_fit_critical.py`.
-
-**Done when** — a 32K request with every public skill enabled is smaller than today's and
-the recall table passes; large windows are unchanged.
-
----
-
 ## 72. Checks that run themselves after an edit
 
 **Goal** — After a successful edit, the repository's own fast check (linter or type checker)
@@ -2079,77 +1364,52 @@ killed at the time box.
 
 ---
 
-## 73. MCP tools as code in the sandbox
+## 74. A new skill with a script must pass its test
 
-**Goal** — The agent can call configured MCP tools from a script in the sandbox, so it can
-filter, join and loop over their results there and return only what matters.
+**Goal** — When the agent saves a skill that contains a script, the save goes through only if
+a test for it passes in the sandbox.
 
-**Why it fits** — Anthropic's "Code execution with MCP" (2025-11-04) cut a Drive→Salesforce
-flow from ~150K to ~2K tokens; programmatic tool calling cut tokens 37% and removed most
-round trips (advanced-tool-use, 2025-11-24). Cursor measured −46.9% tokens on runs using MCP
-tools after syncing their descriptions to files (cursor.com/blog/dynamic-context-discovery).
+**Why it fits** — The learning loop (FORK.md §55) already reminds the agent to save a
+procedure and retires unused skills. SkillsBench (arXiv 2602.12670) found that self-written
+skills without checks slightly hurt (−1.3 points) while curated ones helped (+16.2).
+Detecting repeated procedures automatically was dropped on 2026-12-31: the reminder covers it.
 
-**Depends on** — item 23 (the untrusted-content boundary), because a script that calls tools
-widens what injected content can reach.
+**Depends on** — nothing. It matters only while `skill_evolution` is on, which it is not by
+default.
 
-**Scope** — generate one stub per MCP tool under a read-only sandbox path; a loopback bridge
-the stubs call, authorised per thread with the same tool policy as direct calls; a skill
-that teaches the pattern.
+**Scope** — `skill_manage` asks for a test file when a new or changed skill has a script, runs
+it in the sandbox with a time limit, and refuses the save with the test's output when it
+fails. A skill without a script saves as today, and the user still approves the first save.
 
-**Key files** — `deerflow/mcp/`, `deerflow/sandbox/`, `deerflow/authz/`, a new public skill.
+**Key files** — `backend/packages/harness/deerflow/tools/` (`skill_manage`),
+`backend/packages/harness/deerflow/skills/learning.py`.
 
-**Done when** — a request that needs one field from a large MCP result returns it with the
-result never entering the model's context, and a tool the thread may not call fails from
-the script exactly as it fails directly.
-
----
-
-## 74. Skills induced from runs that passed
-
-**Goal** — When the same multi-step procedure succeeds more than once, the agent proposes a
-skill with a script and a test for it, and the skill is saved only when its test passes.
-
-**Why it fits** — §55's learning loop saves skills the model writes; SkillsBench (arXiv
-2602.12670) found self-written skills without checks slightly hurt (−1.3 points) while
-curated ones helped (+16.2). Verified induction helps: ASI (arXiv 2504.06821) +23.5% over a
-static agent with 10–15% fewer steps; Agent Workflow Memory (arXiv 2409.07429) +24.6–51.1%
-relative success.
-
-**Depends on** — §55's skill ledger and `skill_manage`.
-
-**Scope** — detect repetition from the ledger and run history; `skill_manage` gains a
-create path that requires a test file and runs it in the sandbox before saving; the user
-approves the first save of each skill, as today.
-
-**Key files** — `deerflow/skills/learning.py`, `skill_manage` tool, `completion_review_middleware.py`.
-
-**Done when** — a skill without a passing test cannot be saved through the induced path; a
-procedure repeated twice yields a proposal whose test runs green in the sandbox.
+**Done when** — a skill whose script has no passing test cannot be saved, and the refusal
+shows why.
 
 ---
 
 ## 75. Local first, cloud on a failed check
 
-**Goal** — A delegation of a kind marked for it starts on a local model and is retried once
-on a cloud model when a deterministic signal says the local attempt failed: its tool calls
-did not parse, its acceptance criteria were not met, or its checks failed.
+**Goal** — A delegation of a kind marked for it starts on a local model and is retried once on
+a cloud model when a check that a program can decide has failed.
 
-**Why it fits** — The fork's cost story is local where it can be, paid where it must.
-RouteLLM reported up to 85% lower cost at 95% of GPT-4 quality on MT-Bench
-(github.com/lm-sys/RouteLLM); this cascade needs no router model, because the subagent
-acceptance checks (`acceptance_checks.py`) already decide success in code.
+**Why it fits** — Local where it can be, paid where it must. No routing model is needed. The
+limit is that somebody has to attach the check: acceptance criteria are optional, and only
+some can be decided in code (`acceptance_checks.py`).
 
-**Depends on** — item 66 (a model per kind), and 72 for the check signal on coding kinds.
+**Depends on** — items 66 (a model per kind) and 72 (the check that runs after an edit).
 
-**Scope** — a per-kind `escalate_to` model; the retry gets the local attempt's report as
-context; spend caps count both attempts; the subagent card shows both models.
+**Scope** — an optional `escalate_to` model per kind, off by default; one retry, with the local
+attempt's report as context, when a decidable criterion or item 72's check failed; spend caps
+count both attempts; the card names both models.
 
-**Key files** — `deerflow/subagents/executor.py`, `routing.py`, `acceptance_checks.py`,
-`task_tool.py`.
+**Key files** — `backend/packages/harness/deerflow/subagents/` (`executor.py`, `routing.py`,
+`acceptance_checks.py`), `backend/packages/harness/deerflow/tools/builtins/task_tool.py`.
 
-**Done when** — a `coder` delegation whose acceptance check fails on the local model is
-retried once on the cloud model and its card names both; one that passes locally never
-reaches the cloud.
+**Done when** — a `coder` delegation whose check fails locally is retried once on the cloud
+model and its card names both; one that passes, or has no decidable check, never reaches the
+cloud.
 
 ---
 
@@ -2270,13 +1530,28 @@ describes as "split into two" is the `coder` on an ordinary model, which cleans 
 specialist is the tool that drafts, called by the `coder`, or by the lead in a mode
 without subagents (item 68).
 
-**A vector database service.** Item 21 deliberately adds a local embedding *adapter* behind
-the existing `RetrievalPort` rather than a new daemon. A personal instance's memory is
-thousands of facts, not millions; SQLite already holds the derived index; and the memory
-backend registry already offers `mem0`, `honcho`, and `openviking` for anyone who wants a
-managed store. Another always-on service to install, monitor, back up, and restore
-(`make backup` covers what exists today) is a real cost with no matching benefit at this
-scale.
+**Memory search by meaning, and a vector database (former item 21).** The default memory
+keeps at most 100 facts and puts them into the prompt within 2,000 tokens; it never searches,
+so an embedding index would change almost nothing. `memory_search` belongs to the opt-in tool
+mode, which ranks by words. The backend registry offers `mem0`, `honcho` and `openviking` for
+anyone who wants a managed store. Revisit if memory outgrows what fits in the prompt.
+
+**Model downloads started from the chat (former item 16).** `make comfy-model-add` already
+adds an image or video model with one command and checks a checksum. A tool that lets a
+conversation start a download of many gigabytes adds a risk to something done a few times a
+year. Whatever is built later, the operator sets the limits and not the agent, and nothing
+installs ComfyUI custom nodes: those are code that runs next to the graphics card and the
+owner's files.
+
+**Skills found by search on a small window (former item 71).** A small-window request lists 38
+short names, and the descriptions already load on demand. Replacing the names with a search
+saves little and risks that a small model never finds the right skill. Revisit when the names
+no longer fit.
+
+**MCP tools as code in the sandbox (former item 73).** Results over the size limit are already
+saved to a file with a short preview, and tool lists load on demand, so most of the saving is
+there. A bridge that lets a script call the tools is costly to build, approves less precisely
+than a single call, and widens what injected text can reach.
 
 **Building on desktop / computer-use control.** The 2026-12-30 upstream merge brought
 upstream's `computer_use` ([guide](docs/guide/computer-use.md)). It ships off, starts every
@@ -2286,15 +1561,15 @@ agents of 2026 got there by driving the whole machine — browser, terminal, fil
 pull is obvious. The fork already has the useful half of it: `browser_automation`, the fetch
 backends, and a sandbox where code runs under a contract. Unconstrained control of the host
 session is the one surface where a prompt injection stops being a bad answer and becomes a
-keystroke. Item 23 exists because the *current* exposure already justifies a provenance
-boundary; widening the blast radius to the desktop before that lands has the
+keystroke. Items 36 and 23 exist because the *current* exposure already
+needs an approval and its tests; widening the reach to the desktop before those land has the
 order backwards.
 
 **Grok's realtime Voice Agent API.** Speech-to-speech over a long-lived socket is a
 different feature from the push-to-talk Grok voice tier (FORK.md §43): it needs a WebSocket audio path
 through nginx, holds the microphone open for the whole session, and sends all of it to
-xAI. Item 19's push-to-talk, local-first voice is the one this fork wants; a realtime cloud
-agent would make the opposite the default.
+xAI. Push-to-talk dictation and item 19's local read-aloud are what this fork wants; a realtime
+cloud agent would make the opposite the default.
 
 **Raising the context clamp until the book fits.** `scripts/sync-ollama-models.py` clamps
 `num_ctx` at 32,768 so a 128K-native model does not allocate a KV cache the GPU cannot hold

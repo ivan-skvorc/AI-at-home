@@ -1,8 +1,9 @@
 # Companion apps — StocktonRich and FrontalRobotomy
 
 The design behind roadmap items 40–42 and 65–68. Read this before dispatching any of them.
-The items are the units of work; this file is the contract they share, including
-the look, so two agents don't invent two themes.
+The items are the units of work; this file is the contract they share. On 2026-12-31 items
+40, 41 and 42 were cut to what is worth its upkeep: one theme across three repositories,
+newsdesk behind this fork's nginx, and one lock for every caller of the card are not planned.
 
 Nothing here is built yet. StocktonRich and FrontalRobotomy stay their own
 repositories and their own processes. This fork does not absorb their code, and
@@ -91,7 +92,8 @@ not a third client.
 ## Item 40 — one model plane
 
 The satellites name a model. This fork performs the call. They never see a key
-or a subscription token.
+or a subscription token. newsdesk is the caller item 40 is built for; FrontalRobotomy follows
+when its orchestrator exists.
 
 **The transports that already exist, and that the call must keep choosing
 from the model entry rather than from the caller:**
@@ -125,7 +127,7 @@ stops offering its own ChatGPT / Grok / Kimi sign-in once it can call through.
 Until that cutover, do not delete the second grant; a half-migrated night run
 should still have a model.
 
-**The endpoint** is loopback-only, on the Gateway, and it is not a public
+**The endpoint** is private to this machine, on the Gateway, and it is not a public
 completion API. The satellites are the only callers, over the home server's
 docker network or over localhost, with a credential that is not an API key and
 is not the user's Tailscale header. A model name that isn't in the resolved
@@ -136,9 +138,7 @@ addresses stay pinned inside this fork exactly as they are pinned now.
 keys. That is a second copy with a shorter path, and it throws away the "pinned
 address" guarantee the moment a satellite parses `base_url` and calls it.
 
-## Item 41 — the welcome screen, and one look
-
-### Where the buttons go
+## Item 41 — the welcome screen
 
 The splash is the empty chat: `Welcome` in
 `frontend/src/components/workspace/welcome.tsx`, rendered from
@@ -157,97 +157,14 @@ On a phone (roadmap item 18's 390px), the buttons sit with the greeting, wrap,
 and do not cover the input. They open in a new tab. Replacing the chat with a
 training page is not a launcher.
 
-### How the other app is reached
+Each button opens the app's own tailnet address. newsdesk keeps its `Tailscale-User-Login`
+check, and FrontalRobotomy's page keeps its own credential, because that page can start a
+training run. Neither is proxied: this fork's nginx has no login of its own, so a proxied
+training page would be guarded by nothing. Do not publish `8742`. insider stays where newsdesk
+links it.
 
-Prefer a path on this fork's own origin, proxied by nginx
-(`docker/nginx/nginx.conf` and `nginx.local.conf`, and the dev config beside
-them): `/apps/newsdesk/`. One origin means one Tailscale
-certificate and a theme the button can actually hand over.
-
-newsdesk refuses every page except `/healthz` without a `Tailscale-User-Login`
-header, and it checks the origin of every POST. The proxy must forward that
-header, and must not "fix" newsdesk by turning the check off. If the proxy
-strips the header, the button opens a login wall and the integration has
-failed. insider is not proxied separately; it stays on its own Serve port,
-linked from newsdesk as it is today.
-
-FrontalRobotomy binds loopback and has no login. This fork's nginx has no login of its own
-either, so a proxied path would be guarded by nothing, and that page can start a training
-run. The page keeps its own address behind its own credential, and the welcome button
-opens that address. Do not publish `8742`.
-
-The URLs are operator config in `config.yaml` (where the other things that
-cause code to run already live — not in `extensions_config.json`). Empty means
-the button is absent.
-
-### Light and dark
-
-This fork's appearance setting is `system`, `light` or `dark`, stored by
-`next-themes` (`frontend/src/components/theme-provider.tsx`,
-`attribute="class"`, `enableSystem`). The class `.dark` is what
-`frontend/src/styles/globals.css` keys off. The choice is explicit. Following
-the operating system only is the *system* option, not the whole feature.
-
-Both satellites follow the operating system only, via
-`prefers-color-scheme`. newsdesk's tokens are in
-`newsdesk/web/static/app.css`. FrontalRobotomy's are in
-`frontalrobotomy/app/static/style.css`. Neither can see this fork's
-`localStorage`, and they won't be able to even after the proxy unless they
-read a signal the welcome button writes.
-
-**The signal.** The welcome button (and this fork's existing theme toggle)
-writes a cookie, `deerflow-theme=light|dark|system`, on the home server's host.
-Cookies ignore port, so a page that is still opened on `:2028` during the
-cutover still sees it. `system` means honour `prefers-color-scheme`. A stored
-`light` or `dark` wins over the operating system, including when they disagree.
-Each satellite also gets a small theme control that writes the same cookie, so
-changing it inside Stockton changes the next empty chat, and the reverse.
-
-**Do not** import Tailwind, shadcn, or `globals.css` into the Python apps. Copy
-the values. The fonts already agree: this fork's `--font-sans` is
-`ui-sans-serif, system-ui, sans-serif`, and both satellites already use
-`system-ui`. Leave it.
-
-Tokens to share, taken from `:root` and `.dark` in `globals.css`. The oklch
-values are the source; the hex is only so a stylesheet without oklch can match
-them. Re-read the oklch before copying, and don't invent a third pair.
-
-| Role | Light | Dark | Satellite variable |
-| --- | --- | --- | --- |
-| Page | `oklch(0.9855 0.0098 87.47)` warm paper | `oklch(0.24 0.0036 106.64)` warm charcoal | `--bg` |
-| Text | `oklch(0.145 0 0)` | `oklch(0.985 0 0)` | `--fg` |
-| Card | `oklch(1 0.0098 87.47)` | `oklch(0.238 0.0036 106.64)` | `--card` (newsdesk uses the page today; give cards the card) |
-| Muted text | `oklch(0.556 0 0)` | `oklch(0.708 0 0)` | `--muted` |
-| Line / border | `oklch(0.922 0.0098 87.47)` | `oklch(1 0 0 / 10%)` | `--line` |
-| Button fill | black (`--primary`) | white | the primary action |
-| Button text | white | near-black `oklch(0.205 0 0)` | on that button |
-| Focus ring | `oklch(0.58 0.18 255)` | `oklch(0.74 0.16 255)` | focus only, not a brand colour |
-
-Radius for chrome (header buttons, fields, cards) is `--radius: 0.625rem`.
-newsdesk is squarer (2–4px) and FrontalRobotomy is `0.375rem` / `0.5rem`. Move
-the chrome to `0.625rem`. Don't round the charts to match.
-
-**What does not change:**
-
-- newsdesk's status colours (`--green`, `--amber`, `--red`) and the eight
-  dataviz series `--s1`…`--s8`. Those were checked for contrast on both
-  backgrounds (`app.css` says so). Remapping them onto `--chart-1`…`--chart-5`
-  would throw that check away. Sit them on the new background and re-check
-  contrast; don't recolour them for fashion.
-- FrontalRobotomy's semantic `--ok`, `--warn`, `--bad`, `--skip`. Same rule.
-- FrontalRobotomy's indigo accent (`#4338ca` / `#a5b4fc`) goes. This fork's
-  primary is black in the light theme and white in the dark, not a brand hue.
-  A second accent is how the apps drift back apart.
-- The marketing landing stays forced dark. Out of scope.
-- Don't add the aurora, the wave, or the galaxy to either satellite. This
-  fork already switches those off under reduced motion; the satellites should
-  not grow motion to look related.
-
-Header shape, so they read as the same family: a bottom border in `--line`,
-the wordmark at weight 600, the current page an underline (newsdesk) or weight
-600 (FrontalRobotomy) — pick the underline, it's already the quieter of the
-two. Muted links for the utility pages (Runs, Settings, doctor). No new
-illustration.
+The addresses are operator config in `config.yaml`, not in the API-writable
+`extensions_config.json`. Empty means the button is absent. Each app keeps its own look.
 
 ## Specialists — items 65–68
 
@@ -270,10 +187,10 @@ program and calls no tools. Four things follow.
 - **A tool.** The lead cuts the work into chunks; for each, a `coder` subagent gets a
   specialist's draft through the runtime's MCP server, whose three tools write a segment,
   check a segment and list the specialists. It finishes the draft, checks it, and builds
-  and tests it (item 68). The draft may be unfinished; that is expected. Each call takes
-  the card's lock for that call only (item 42).
+  and tests it (item 68). The draft may be unfinished; that is expected. The card is
+  FrontalRobotomy's to share between a draft and a training (item 42).
 
-## Item 42 — one card, one turn
+## Item 42 — a chat waits for a training run
 
 Three locks exist and none of them sees the others.
 
@@ -288,26 +205,15 @@ flock is not on that machine, so it does not stop the run, and the run does
 not stop a chat. Both then sit on the 3090. That is the failure item 42
 closes.
 
-The lock has to be on the PC, because that is where the card is. Holders:
+Ollama queues ordinary chat requests itself, so the callers of the card do not need a lock
+between them. Training needs a signal. FrontalRobotomy says "training is running" from the PC,
+where the card is; this fork reads that before a call to a local model, tells the reader that
+it is waiting, or uses the configured fallback. It never stops a training run and never
+unloads Ollama to get ahead of one.
 
-- every Ollama call, whoever started it (this fork, newsdesk, insider,
-  FrontalRobotomy's scorer and teacher);
-- a training or conversion container FrontalRobotomy starts there;
-- ComfyUI, if it is running on that same card. If ComfyUI stays on the home
-  server it is not part of this lock, and it also has no GPU, so don't leave
-  it there and expect pictures.
+`OLLAMA_NUM_PARALLEL` stays 1.
 
-A chat waits, and says it is waiting. It does not time out into a second copy
-of the model and it does not unload a training run to get an answer. Training
-already waits on its own lock; it must also wait on this one, and it must take
-the lock before it unloads Ollama, not after. The kernel releases the lock if
-the holder dies — newsdesk already relies on that, keep it.
-
-`OLLAMA_NUM_PARALLEL` stays 1. A lock that serializes callers and a daemon that
-loads two models is the same bug with extra steps.
-
-vast.ai does not take this lock: the rented card is not the 3090. An API call
-does not take it either.
+A run on vast.ai sends no signal: the rented card is not the 3090.
 
 ## What not to do
 
