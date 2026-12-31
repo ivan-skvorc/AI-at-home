@@ -37,6 +37,7 @@ from deerflow.agents.generation import (
     format_scheduled_task,
     parse_analysis,
 )
+from deerflow.agents.middlewares.pii_redaction_middleware import redact_text, redact_texts
 from deerflow.config.agent_generation_config import MAX_SOURCES_LIMIT
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.agents_config import list_custom_agents
@@ -185,7 +186,7 @@ async def _thread_transcript(source: GenerationSource, *, request: Request, user
     record = await thread_store.get(source.id)
     title = ""
     if isinstance(record, dict):
-        title = str(record.get("display_name") or "").strip()
+        title = str(record.get("display_name") or "")
 
     event_store = get_run_event_store(request)
     rows = await event_store.list_messages(
@@ -196,15 +197,21 @@ async def _thread_transcript(source: GenerationSource, *, request: Request, user
         limit=min(gen.max_messages_per_source * 3, 200),
         user_id=user_id,
     )
-    body = format_message_rows(
-        rows,
-        max_messages=gen.max_messages_per_source,
-        max_chars_per_message=gen.max_chars_per_message,
-        max_chars_per_source=gen.max_chars_per_source,
-    )
-    if not body:
-        return None
-    return SourceTranscript(kind="conversation", source_id=source.id, title=title or "Untitled conversation", body=body)
+
+    def digest() -> SourceTranscript | None:
+        body = format_message_rows(
+            rows,
+            max_messages=gen.max_messages_per_source,
+            max_chars_per_message=gen.max_chars_per_message,
+            max_chars_per_source=gen.max_chars_per_source,
+            pii_redaction=config.pii_redaction,
+        )
+        if not body:
+            return None
+        return SourceTranscript(kind="conversation", source_id=source.id, title=redact_text(title, config.pii_redaction).strip() or "Untitled conversation", body=body)
+
+    # In a worker: redaction runs over whole messages, before they are cut.
+    return await asyncio.to_thread(digest)
 
 
 async def _scheduled_task_transcript(source: GenerationSource, *, request: Request, user_id: str, config: AppConfig) -> SourceTranscript | None:
@@ -218,10 +225,13 @@ async def _scheduled_task_transcript(source: GenerationSource, *, request: Reque
     run_repo = get_scheduled_task_run_repo(request)
     runs = await run_repo.list_by_task(source.id, limit=gen.max_runs_per_task, offset=0)
 
-    body = format_scheduled_task(task, runs or [], max_runs=gen.max_runs_per_task, max_chars_per_source=gen.max_chars_per_source)
-    if not body:
-        return None
-    return SourceTranscript(kind="scheduled task", source_id=source.id, title=str(task.get("title") or "").strip() or "Untitled task", body=body)
+    def digest() -> SourceTranscript | None:
+        body = format_scheduled_task(task, runs or [], max_runs=gen.max_runs_per_task, max_chars_per_source=gen.max_chars_per_source, pii_redaction=config.pii_redaction)
+        if not body:
+            return None
+        return SourceTranscript(kind="scheduled task", source_id=source.id, title=redact_text(str(task.get("title") or ""), config.pii_redaction).strip() or "Untitled task", body=body)
+
+    return await asyncio.to_thread(digest)
 
 
 async def _record_usage(model_name: str | None, usage: dict[str, Any] | None) -> None:
@@ -314,7 +324,13 @@ async def analyze_sources(
     # The agent roster is read through the store (filesystem or DB), so keep it
     # off the event loop like every other caller of list_custom_agents.
     existing = await asyncio.to_thread(list_custom_agents, user_id=user_id)
-    existing_agents = [{"name": agent.name, "description": agent.description} for agent in existing]
+    # The goal is typed like a chat message, and an agent made earlier can quote a
+    # conversation in its description. The draft under revision stays as it is: it
+    # is agent text, like the SOUL.md each run of an agent sends, and a placeholder
+    # would come back into the form in place of what the user typed there.
+    goal = await asyncio.to_thread(redact_text, goal, config.pii_redaction)
+    descriptions = await asyncio.to_thread(redact_texts, [agent.description for agent in existing], config.pii_redaction)
+    existing_agents = [{"name": agent.name, "description": description} for agent, description in zip(existing, descriptions, strict=True)]
 
     try:
         result = await run_oneshot_llm_with_usage(

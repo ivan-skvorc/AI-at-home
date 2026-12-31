@@ -25,6 +25,7 @@ from deerflow.agents.generation import (
 )
 from deerflow.agents.generation.analysis import MAX_GOAL_PROMPT_CHARS, AgentProposal
 from deerflow.agents.generation.transcript import OMITTED_PREFIX_MARKER, TRUNCATION_MARKER
+from deerflow.config.pii_redaction_config import PiiRedactionConfig
 
 
 def _sources() -> list[SourceTranscript]:
@@ -150,6 +151,29 @@ def test_format_scheduled_task_limits_runs():
 def test_format_scheduled_task_without_runs_still_carries_the_instruction():
     body = format_scheduled_task({"prompt": "Do the thing"}, [], max_runs=5, max_chars_per_source=2000)
     assert body == "Recurring instruction: Do the thing"
+
+
+# ---------------------------------------------------------------------------
+# PII redaction
+# ---------------------------------------------------------------------------
+
+ADDRESS = "ada.lovelace@example.com"
+REDACTION_ON = PiiRedactionConfig(enabled=True, token_secret="0123456789abcdef")
+
+
+@pytest.mark.parametrize("message", [_human, _ai])
+def test_a_message_is_redacted_before_it_is_cut(message):
+    """A cut address no longer looks like one, so its first half would stay."""
+    text = f"Write to {ADDRESS} every week"
+    body = format_message_rows([message(text)], max_messages=10, max_chars_per_message=len("Write to ada.lovelace@exam"), max_chars_per_source=1000, pii_redaction=REDACTION_ON)
+    assert "[EMAIL_" in body and "ada" not in body
+
+
+def test_a_scheduled_task_is_redacted_before_it_is_cut():
+    task = {"prompt": f"Mail the digest to {ADDRESS}", "schedule_type": "cron", "status": "active"}
+    runs = [{"status": "failed", "started_at": "2026-01-05T09:00:00Z", "error": "x" * 190 + f" {ADDRESS} refused"}]
+    body = format_scheduled_task(task, runs, max_runs=5, max_chars_per_source=1000, pii_redaction=REDACTION_ON)
+    assert body.count("[EMAIL_") == 2 and "ada" not in body
 
 
 # ---------------------------------------------------------------------------

@@ -10,6 +10,9 @@ The analysis needs to know *what kind of work* a conversation was, not to replay
 it, so each source is reduced to recent human/assistant turns plus the names of
 the tools the assistant reached for, then capped twice — per message and per
 source — before anything is concatenated into one prompt.
+
+With ``pii_redaction`` on, every text is redacted whole before it is capped: a
+cut identifier no longer matches a detector.
 """
 
 from __future__ import annotations
@@ -19,6 +22,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from deerflow.agents.middlewares.pii_redaction_middleware import redact_text
+from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.utils.messages import message_to_text
 
 # Appended wherever content was dropped, so the model can tell a short
@@ -113,19 +118,19 @@ def _tool_call_names(content: Any) -> list[str]:
     return names
 
 
-def _row_line(row: Mapping[str, Any], *, max_chars_per_message: int) -> str | None:
+def _row_line(row: Mapping[str, Any], *, max_chars_per_message: int, pii_redaction: PiiRedactionConfig | None) -> str | None:
     """Render one persisted message row as a single ``Role: text`` line."""
     event_type = row.get("event_type")
     content = row.get("content")
 
     if event_type in HUMAN_EVENT_TYPES:
-        text = message_to_text(content).strip()
+        text = redact_text(message_to_text(content), pii_redaction).strip()
         if not text:
             return None
         return f"User: {truncate(text, max_chars_per_message)}"
 
     if event_type in AI_EVENT_TYPES:
-        text = message_to_text(content).strip()
+        text = redact_text(message_to_text(content), pii_redaction).strip()
         tools = _tool_call_names(content)
         parts: list[str] = []
         if text:
@@ -145,6 +150,7 @@ def format_message_rows(
     max_messages: int,
     max_chars_per_message: int,
     max_chars_per_source: int,
+    pii_redaction: PiiRedactionConfig | None = None,
 ) -> str:
     """Digest persisted message rows into a plain-text transcript.
 
@@ -155,7 +161,7 @@ def format_message_rows(
     """
     lines: list[str] = []
     for row in rows:
-        line = _row_line(row, max_chars_per_message=max_chars_per_message)
+        line = _row_line(row, max_chars_per_message=max_chars_per_message, pii_redaction=pii_redaction)
         if line is not None:
             lines.append(line)
 
@@ -174,6 +180,7 @@ def format_scheduled_task(
     *,
     max_runs: int,
     max_chars_per_source: int,
+    pii_redaction: PiiRedactionConfig | None = None,
 ) -> str:
     """Digest a scheduled task and its recent runs into a plain-text summary.
 
@@ -183,14 +190,14 @@ def format_scheduled_task(
     their outcome, which is what tells the analysis whether the task is working.
     """
     lines: list[str] = []
-    prompt = str(task.get("prompt") or "").strip()
+    prompt = redact_text(str(task.get("prompt") or ""), pii_redaction).strip()
     if prompt:
         lines.append(f"Recurring instruction: {prompt}")
 
     schedule_type = str(task.get("schedule_type") or "").strip()
     if schedule_type:
         spec = task.get("schedule_spec")
-        spec_text = f" {spec}" if spec else ""
+        spec_text = f" {redact_text(str(spec), pii_redaction)}" if spec else ""
         lines.append(f"Schedule: {schedule_type}{spec_text}")
 
     status = str(task.get("status") or "").strip()
@@ -203,7 +210,7 @@ def format_scheduled_task(
         for run in recent:
             run_status = str(run.get("status") or "unknown").strip()
             started = str(run.get("started_at") or run.get("created_at") or "").strip()
-            error = str(run.get("error") or "").strip()
+            error = redact_text(str(run.get("error") or ""), pii_redaction).strip()
             suffix = f" — {truncate(error, 200)}" if error else ""
             lines.append(f"- {started or 'unknown time'}: {run_status}{suffix}")
 

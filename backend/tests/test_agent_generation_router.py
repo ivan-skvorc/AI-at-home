@@ -10,6 +10,7 @@ thread store); ownership is exercised directly against the fake thread store.
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -20,8 +21,10 @@ from pydantic import ValidationError
 from app.gateway import authz
 from app.gateway.auth_disabled import get_auth_disabled_user
 from app.gateway.routers import agent_generation
+from deerflow.agents.generation import build_system_instruction
 from deerflow.config.agent_generation_config import AgentGenerationConfig
 from deerflow.config.authorization_config import AuthorizationConfig
+from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.utils import oneshot_llm
 
 PROPOSE_REPLY = '{"verdict": "propose", "rationale": "recurring weekly reporting", "proposal": {"name": "Report Writer", "description": "writes the weekly report", "soul": "**Identity**\\nA report writer."}}'
@@ -91,8 +94,13 @@ def wiring(monkeypatch):
     return SimpleNamespace(thread_store=thread_store, event_store=event_store, task_repo=task_repo, task_run_repo=task_run_repo)
 
 
-def _config(*, models=("default-model", "picked-model"), **overrides):
-    return SimpleNamespace(agent_generation=AgentGenerationConfig(enabled=True, **overrides), models=[SimpleNamespace(name=name) for name in models], authorization=AuthorizationConfig())
+def _config(*, models=("default-model", "picked-model"), pii_redaction=None, **overrides):
+    return SimpleNamespace(
+        agent_generation=AgentGenerationConfig(enabled=True, **overrides),
+        models=[SimpleNamespace(name=name) for name in models],
+        authorization=AuthorizationConfig(),
+        pii_redaction=pii_redaction or PiiRedactionConfig(),
+    )
 
 
 def _stub_model(monkeypatch, content: str):
@@ -225,6 +233,86 @@ def test_analyze_accepts_a_mixed_selection_of_threads_and_tasks(wiring, monkeypa
         ]
     )
     assert _analyze(body).analyzed_sources == 2
+
+
+# ---------------------------------------------------------------------------
+# PII redaction
+# ---------------------------------------------------------------------------
+
+REDACTION_ON = PiiRedactionConfig(enabled=True, token_secret="0123456789abcdef")
+
+
+@pytest.fixture
+def addresses(wiring, monkeypatch) -> list[str]:
+    """One address in each text that the prompt is built from."""
+    names = ["title", "message", "task-title", "task-prompt", "task-error", "goal", "roster"]
+    address = {name: f"{name}@example.com" for name in names}
+    wiring.thread_store._display_name = f"Report for {address['title']}"
+    wiring.event_store._rows = [{"event_type": "llm.human.input", "category": "message", "content": {"content": f"Write to {address['message']}"}}]
+    wiring.task_repo._task = {"title": f"Digest for {address['task-title']}", "prompt": f"Mail {address['task-prompt']}", "schedule_type": "cron", "status": "active"}
+    monkeypatch.setattr(wiring.task_run_repo, "list_by_task", AsyncMock(return_value=[{"status": "failed", "started_at": "2026-01-05T09:00:00Z", "error": f"{address['task-error']} refused"}]))
+    monkeypatch.setattr(agent_generation, "list_custom_agents", lambda user_id=None: [SimpleNamespace(name="researcher", description=f"papers for {address['roster']}")])
+    return list(address.values())
+
+
+def _prompt(monkeypatch, config) -> tuple[str, str]:
+    """The system and user text of one analysis of a conversation and a task."""
+    fake_model = _stub_model(monkeypatch, NO_GAP_REPLY)
+    sources = [agent_generation.GenerationSource(kind="thread", id="t1"), agent_generation.GenerationSource(kind="scheduled_task", id="s1")]
+    _analyze(agent_generation.AnalyzeRequest(sources=sources, goal="Something that writes to goal@example.com"), config=config)
+    system, user = fake_model.ainvoke.await_args.args[0]
+    return system.content, user.content
+
+
+def test_no_identifier_reaches_the_model_with_redaction_on(addresses, monkeypatch):
+    system, user = _prompt(monkeypatch, _config(pii_redaction=REDACTION_ON))
+    assert [address for address in addresses if address in system + user] == []
+    assert (system + user).count("[EMAIL_") == len(addresses)
+    assert "- researcher: papers for [EMAIL_" in system
+
+
+def test_the_prompt_is_unchanged_with_redaction_off(addresses, monkeypatch):
+    system, user = _prompt(monkeypatch, _config())
+    assert system == build_system_instruction([{"name": "researcher", "description": "papers for roster@example.com"}], has_goal=True)
+    assert user == (
+        "<goal>\nSomething that writes to goal@example.com\n</goal>\n\n"
+        "Here are 2 source(s) of the user's past work.\n\n"
+        '<source kind="conversation" id="t1" title="Report for title@example.com">\n'
+        "User: Write to message@example.com\n"
+        "</source>\n\n"
+        '<source kind="scheduled task" id="s1" title="Digest for task-title@example.com">\n'
+        "Recurring instruction: Mail task-prompt@example.com\n"
+        "Schedule: cron\n"
+        "Status: active\n"
+        "Recent runs (1):\n"
+        "- 2026-01-05T09:00:00Z: failed — task-error@example.com refused\n"
+        "</source>\n\n"
+        "Decide whether a new custom agent is warranted, and reply with the JSON object."
+    )
+
+
+def test_sources_are_digested_off_the_event_loop(addresses, monkeypatch):
+    """Detectors run over whole messages, which can be a long pasted log."""
+    seen: list[bool] = []
+    for name in ("format_message_rows", "format_scheduled_task"):
+        real = getattr(agent_generation, name)
+
+        def digest(*args, _real=real, **kwargs):
+            seen.append(threading.current_thread() is threading.main_thread())
+            return _real(*args, **kwargs)
+
+        monkeypatch.setattr(agent_generation, name, digest)
+    _prompt(monkeypatch, _config(pii_redaction=REDACTION_ON))
+    assert seen == [False, False]
+
+
+def test_a_draft_is_sent_as_the_user_typed_it(wiring, monkeypatch):
+    """A placeholder would come back into the form in place of the user's own edit."""
+    fake_model = _stub_model(monkeypatch, PROPOSE_REPLY)
+    draft = agent_generation.DraftInput(name="report-writer", description="d", soul="**Identity**\nReports to me@example.com.")
+    body = agent_generation.AnalyzeRequest(sources=[agent_generation.GenerationSource(kind="thread", id="t1")], goal="shorter", revise_from=draft)
+    _analyze(body, config=_config(pii_redaction=REDACTION_ON))
+    assert "Reports to me@example.com." in fake_model.ainvoke.await_args.args[0][1].content
 
 
 # ---------------------------------------------------------------------------
