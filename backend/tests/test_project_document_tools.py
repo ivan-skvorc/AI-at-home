@@ -174,6 +174,20 @@ class TestReadProjectDocument:
         second = json.loads(await _read_project_document_impl(runtime, document_id=row["id"], offset=0, limit=100))
         assert second["content"] == "# converted markdown"
 
+    async def test_a_converted_document_leaves_no_text_behind_after_its_purge(self, env, monkeypatch):
+        monkeypatch.setattr("deerflow.utils.file_conversion._do_convert", lambda _path, _converter: "# converted markdown")
+        monkeypatch.setattr("deerflow.projects.tools._resolve_auto_convert", lambda: True)
+        row = await _shelve(env, name="report.docx", data=b"\x00docx-bytes")
+        original = original_file_path(env.paths, user_id=_USER, row=row)
+
+        result = json.loads(await _read_project_document_impl(_runtime(project_id=env.project["id"]), document_id=row["id"], offset=0, limit=100))
+        assert result["content"] == "# converted markdown"
+        assert list(original.parent.iterdir()) == [original]
+
+        assert await env.docs.trash(row["id"], user_id=_USER) is True
+        assert await env.docs.purge(row["id"], remove_files=make_purge_file_remover(env.paths, user_id=_USER), user_id=_USER) is True
+        assert not env.paths.project_document_path(_USER, row["stored_relpath"]).exists()
+
     async def test_extension_suffix_converts_when_enabled_and_keeps_the_text_fallback(self, env, monkeypatch, load_document_converter):
         """.rtf was text-served before an extension claimed it; it must stay readable."""
         outcome = {"fail": False}

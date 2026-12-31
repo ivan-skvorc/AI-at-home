@@ -4,7 +4,8 @@ Phase-2 spec §8.2/§8.3. Restore is a database re-point (``stored_relpath`` is
 projects-root-relative, so no file ever moves, §10.6); the only filesystem
 work on the restore path is the post-commit merge cleanup of the discarded
 namespace, best-effort. Purge unlinks the
-original and ``derived/converted.md`` inside the repository's continuously
+original, ``derived/converted.md`` and any Markdown copy an earlier version
+left beside the original, inside the repository's continuously
 row-locked transaction — ``FileNotFoundError`` counts as already removed, a
 read-only file has its attribute cleared and is unlinked once more, and any
 other unlink error rolls the row deletion back and keeps the trashed row
@@ -79,7 +80,7 @@ def _unlink_document_file(path: Path) -> None:
 
 
 def _unlink_document_files(paths: Paths, *, user_id: str, row: dict) -> None:
-    """Worker-thread: unlink a row's original + derived companion, then rmdir
+    """Worker-thread: unlink a row's original + converted text, then rmdir
     empty parents (best-effort). ``FileNotFoundError`` counts as already
     removed (§8.3); any other unlink error propagates so the purge
     transaction rolls back and keeps the trashed row retryable.
@@ -88,6 +89,14 @@ def _unlink_document_files(paths: Paths, *, user_id: str, row: dict) -> None:
     derived = converted_markdown_path(paths, user_id=user_id, row=row)
     for path in (original, derived):
         _unlink_document_file(path)
+    # Earlier versions also wrote the converted text beside the original. It is
+    # never a user's file: the shelf places only the original in this folder, and
+    # a document named ``<name>.md`` has a folder of its own.
+    leftover = original.with_name(f"{original.name}.md")
+    # The longest names leave no room for ``.md``; unlinking such a name fails
+    # with "name too long" instead of "not found", so look before unlinking.
+    if os.path.lexists(leftover):
+        _unlink_document_file(leftover)
     namespace = paths.project_document_path(user_id, row["stored_relpath"])
     documents_dir = namespace.parents[2]
     for directory in (original.parent, derived.parent, namespace, namespace.parent, namespace.parent.parent):

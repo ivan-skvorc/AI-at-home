@@ -2021,7 +2021,7 @@ Content-Type: application/json
 POST /api/trash/documents/{document_id}/purge
 ```
 
-**Response:** `204`. Permanently unlinks the original and `derived/converted.md`, then deletes the row, in one row-locked transaction. Already-absent content counts as removed; any other file-cleanup failure rolls back, keeps the trashed row, and answers `500` with a retryable message.
+**Response:** `204`. Permanently unlinks the original, `derived/converted.md` and the Markdown copy that earlier versions wrote beside the original, then deletes the row, in one row-locked transaction. Already-absent content counts as removed; any other file-cleanup failure rolls back, keeps the trashed row, and answers `500` with a retryable message.
 
 #### Empty Trash
 

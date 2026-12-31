@@ -126,6 +126,33 @@ class TestPurgeFiles:
         assert purged is True
         assert await env.docs.get(row["id"], include_trashed=True, user_id=_USER) is None
 
+    async def test_purge_removes_the_markdown_copy_earlier_versions_left_beside_the_original(self, env):
+        """Conversion used to write ``<name>.<ext>.md`` next to the original.
+
+        That copy is the document's whole text, so it goes with the document. A
+        document the user uploaded under the same name has its own namespace.
+        """
+        project = await env.projects.create(name="P", user_id=_USER)
+        row = await _add(env, project["id"], name="report.pdf", data=b"%PDF-1.4")
+        namesake = await _add(env, project["id"], name="report.pdf.md", data=b"my own notes")
+        original_file_path(env.paths, user_id=_USER, row=row).with_name("report.pdf.md").write_text("# converted", encoding="utf-8")
+        await _trash(env, row)
+
+        assert await env.docs.purge(row["id"], remove_files=make_purge_file_remover(env.paths, user_id=_USER), user_id=_USER) is True
+
+        assert not _namespace(env, row).exists()
+        assert original_file_path(env.paths, user_id=_USER, row=namesake).read_bytes() == b"my own notes"
+
+    async def test_purge_accepts_a_name_with_no_room_for_a_markdown_copy(self, env):
+        """The longest shelf name plus ``.md`` is not a valid file name, so no copy exists."""
+        project = await env.projects.create(name="P", user_id=_USER)
+        row = await _add(env, project["id"], name=f"{'r' * 251}.pdf", data=b"%PDF-1.4")
+        await _trash(env, row)
+
+        assert await env.docs.purge(row["id"], remove_files=make_purge_file_remover(env.paths, user_id=_USER), user_id=_USER) is True
+
+        assert not _namespace(env, row).exists()
+
     async def test_purge_removes_read_only_document_files(self, env):
         """A read-only document still purges.
 
