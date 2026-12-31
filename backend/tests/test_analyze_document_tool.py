@@ -20,6 +20,7 @@ The properties under test:
 from __future__ import annotations
 
 import asyncio
+import os
 import tempfile
 import threading
 import zipfile
@@ -115,8 +116,9 @@ class TestPathContainment:
 
 class TestLinksInTheThreadsFolders:
     """The sandbox owns the thread's folders, so it can put a link in them that
-    leads to any file the Gateway can read. No link is followed, read or write,
-    also not one that replaces a file after it was checked."""
+    leads to any file the Gateway can read. A link at an upload, its conversion,
+    its transcript or the uploads folder is not followed, also not one that
+    replaces a file after it was checked."""
 
     SECRET = "host secret " * 100
 
@@ -226,6 +228,22 @@ class TestLinksInTheThreadsFolders:
         assert "host secret" not in "\n".join(map(str, model.prompts))
         assert target.read_text(encoding="utf-8") == held
         assert not transcript.is_symlink() and "a finding" in transcript.read_text(encoding="utf-8")
+
+    @pytest.mark.anyio
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes are a POSIX primitive")
+    @pytest.mark.parametrize("name", ["notes.txt", "scan.pdf.ocr.md"], ids=["upload", "transcript"])
+    async def test_a_named_pipe_is_not_waited_for(self, uploads, model, scan, name):
+        """Opening a pipe waits for its other end, so one planted here could hold a Gateway thread for good."""
+        pipe = scan.with_name(name)
+        os.mkfifo(pipe)
+        question = asyncio.ensure_future(self._ask(uploads, name.removesuffix(".ocr.md")))
+        answered, _ = await asyncio.wait({question}, timeout=10)
+        if not answered:
+            # Open the write end, so that the blocked reader returns and the test can end.
+            os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+        answer = await question
+        assert answered, "the question waited for the other end of a pipe"
+        assert ("1 page(s) were transcribed" if pipe.name.startswith("scan") else "is not in this thread's uploads") in answer
 
     @pytest.mark.anyio
     async def test_page_images_never_go_through_the_workspace(self, uploads, outside, model, scan, monkeypatch, tmp_path):
