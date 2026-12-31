@@ -173,8 +173,9 @@ resolve_comfyui_service() {
             ;;
         "bundled start")
             COMFYUI_START="yes"
-            # Exported before the gateway starts so it carries the right endpoint;
-            # the name only has to resolve at chat time, not at boot.
+            # The name only has to resolve at chat time, not at boot. No compose
+            # file passes the variable to the gateway yet: a known bug
+            # (docs/quality-exceptions.md).
             export DEER_FLOW_COMFYUI_BASE_URL="http://deer-flow-comfyui:8188"
             echo -e "${BLUE}ComfyUI: no existing instance found — starting the bundled container${NC}"
             ;;

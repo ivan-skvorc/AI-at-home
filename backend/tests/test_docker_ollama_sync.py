@@ -1,5 +1,5 @@
 """Regression coverage: the Docker launch paths run the Ollama model sync and
-hand the containers the SearXNG and ComfyUI instances the detectors picked.
+export the SearXNG and ComfyUI instances the detectors picked.
 
 Both Docker entry points must reconcile the host's installed Ollama models into
 ``config.yaml`` *before* starting the containers, so an already-running host

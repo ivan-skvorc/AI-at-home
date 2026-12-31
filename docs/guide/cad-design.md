@@ -472,8 +472,9 @@ the model is sent on its next turn; the page still shows everything.
   Messages the chat hides and subagents' messages are not shown.
 - **What the model keeps.** A long design run is compacted: the model gets a
   summary and the newest part of the conversation. On a model whose entry
-  declares a large `context_window` (every stock entry an API key switches on,
-  except Claude Haiku 5.5) compaction starts at 150,000 tokens, keeps the newest 30,000
+  declares a large `context_window` (most stock entries an API key switches on)
+  compaction starts at 150,000 tokens, or at about half of a window of 200K to
+  262K, as on the Kimi K3.1 Pro entry of OpenRouter. It keeps the newest 30,000
   and shows the summary whole up to 32,000 characters. On a model with no
   declared window (Claude Haiku 5.5, whose long prompts cost five times as much, or
   a ChatGPT-plan model, for example) it starts at 32,000 tokens, keeps 16,000

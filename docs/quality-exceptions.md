@@ -387,3 +387,17 @@ What: The check says that `make dev` and `make start` listen on every interface 
 Why kept: needs owner decision: the warning tier of the local stack would drop from open to local-only, and a check that says "closed" needs its own test against the rendered config.
 Fix when: The owner agrees. Then the local surface resolves BIND_HOST as the docker surface does, and the README sentence about the known error goes.
 Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
+
+### The ComfyUI address the launchers pick never reaches the Gateway container
+Where: scripts/docker_launch_lib.sh `resolve_comfyui_service`; docker/docker-compose.yaml and docker/docker-compose-dev.yaml, gateway `environment`
+What: `make up` and `make docker-start` export DEER_FLOW_COMFYUI_BASE_URL for a detected or a bundled ComfyUI, but no compose file passes it on. Unless `.env` or `media.comfyui.base_url` names an address, the Gateway container calls http://localhost:8188, which is itself, while the banner says that an instance is used.
+Why kept: needs owner decision: it is a behaviour bug, and passing the variable starts to override `media.comfyui.base_url` in config.yaml.
+Fix when: The owner agrees. Then both compose files pass the variable, and test_launch_uses_the_detected_searxng_and_comfyui reads the gateway's rendered environment.
+Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)
+
+### The login and setup pages animate although reduced motion is asked for
+Where: frontend/src/app/(auth)/login/page.tsx:260; frontend/src/app/(auth)/setup/page.tsx:238 and :313; frontend/src/components/ui/flickering-grid.tsx
+What: FlickeringGrid draws on a canvas, which the reduced-motion rules in globals.css cannot stop, and no caller checks useReducedMotion().
+Why kept: The pages are upstream's, and the fix changes what a visitor sees.
+Fix when: Upstream adds the check, or one of the two pages is changed in the fork for another reason.
+Added: 2026-12-31, [#236](https://github.com/ivan-skvorc/AI-at-home/pull/236)

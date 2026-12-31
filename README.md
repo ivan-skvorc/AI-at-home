@@ -2186,8 +2186,9 @@ What happens on start when `tailscale status` reports a running daemon:
 - The API needs no origin list for this: behind nginx a page loaded at that
   address is same-origin.
 - `make docker-start` also adds the tailnet origins to
-  `DEER_FLOW_DEV_ALLOWED_ORIGINS`, the list of the Next dev server. The merge
-  only ever adds, and re-running it does not grow the list.
+  `DEER_FLOW_DEV_ALLOWED_ORIGINS`, the list of the Next dev server. Entries you
+  export in the shell are kept. A list set only in `.env` is replaced while
+  Tailscale is up; that is a known bug.
 
 Two URLs work, and the start banner prints whichever ones are live:
 

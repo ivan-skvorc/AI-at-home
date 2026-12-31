@@ -48,7 +48,7 @@ esac
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-# Shared tailnet publish + origin merging, identical to the `make docker-start` path.
+# Shared tailnet detection and publish, identical to the `make docker-start` path.
 # shellcheck source=scripts/tailscale_lib.sh
 . "$REPO_ROOT/scripts/tailscale_lib.sh"
 # Dotenv reading, the loopback co-bind decision and the detector Python, shared

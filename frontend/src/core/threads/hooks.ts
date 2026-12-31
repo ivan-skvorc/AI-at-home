@@ -5024,8 +5024,8 @@ export function useThreadRuns(
 }
 
 /**
- * The one definition of a thread's metadata query. A refetch runs the last
- * mounted observer's `queryFn`, so a second fetcher under this key would fill
+ * The one definition of a thread's metadata query. A refetch runs the `queryFn`
+ * of the observer that rendered last, so a second fetcher under this key would fill
  * the entry without the read record that the approval checks compare.
  */
 export function threadMetadataQueryOptions(

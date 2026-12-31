@@ -5,8 +5,8 @@ Called by scripts/docker.sh (Docker dev), scripts/deploy.sh (Docker prod), and
 scripts/serve.sh (host-run) before starting services. It answers one question:
 *if this machine is on a tailnet, what addresses do other tailnet devices use to
 reach it?* Everything the launch scripts do with Tailscale — publishing the
-nginx port on the CGNAT address, merging origins into the CORS / trusted-origin
-allowlists, printing the banner — is driven from this one answer.
+nginx port on the CGNAT address, adding origins to the Next dev server's
+allowlist, printing the banner — is driven from this one answer.
 
 Prints shell-evaluable ``KEY=value`` lines on stdout (``--format env``, the
 default), or a JSON object (``--format json``). Human-readable diagnostics go to
@@ -22,11 +22,9 @@ Emitted keys (only when Tailscale is up and has an IPv4):
                                    absent when MagicDNS is off for the tailnet)
     DEER_FLOW_TAILSCALE_ORIGINS    comma-separated browser origins to allowlist
 
-Why the origins matter as much as the port: a browser on another tailnet device
-sends ``Origin: http://100.x.y.z:2026`` (or ``https://<magicdns>`` through
-Tailscale Serve). Publishing the port without adding those origins to the
-allowlists gets you a shell that loads and an API that 403s — the half-fixed
-state that makes this look like a Tailscale problem rather than a config one.
+The origins are for the Next dev server alone (DEER_FLOW_DEV_ALLOWED_ORIGINS).
+The Gateway needs none: behind nginx it compares a browser's
+``Origin: http://100.x.y.z:2026`` with the request's own host.
 
 Usage:
     python3 scripts/detect_tailscale.py [--format env|json] [--port PORT]

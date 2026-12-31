@@ -81,9 +81,10 @@ tailscale_should_publish() {
 # dev server's asset and HMR origin check. The fork's defaults already cover
 # 100.* and **.ts.net; listing the exact host too keeps working in STRICT mode.
 #
-# The list only ever grows, so a user's own entries survive verbatim and
-# re-running a launch script is idempotent (the merge dedupes on a normalized
-# comparison rather than appending blindly).
+# Entries exported in the shell survive verbatim, and re-running a launch script
+# is idempotent (the merge dedupes on a normalized comparison rather than
+# appending blindly). A list set only in .env is not read here and loses to the
+# export: a known bug (docs/quality-exceptions.md).
 #
 # The Gateway needs no entry: behind nginx, its CSRF check compares the origin
 # with the request's own host, so a tailnet browser is same-origin.
