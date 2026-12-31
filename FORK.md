@@ -2173,14 +2173,18 @@ conversation goes last, because it is the only way back to the rest after a
 failure, and a hidden thread whose row stays behind fails the delete for the same
 reason. A hidden thread is reserved before its goal lock is awaited, because the
 links are client-written and two threads can name each other. `stop_parent_workers`
-ends each worker's driver, which could otherwise create the deleted thread again.
+waits for each worker's driver, which could otherwise create the deleted thread
+again. That takes up to 4 s, its longest poll; cancelling the driver instead can
+interrupt a SQLite write, which kept the database locked for seconds in a probe.
 
 A worker whose conversation an older version already deleted may be deleted
 directly; any other worker still answers 409. Kept on purpose: a branch made
 through the API (it keeps its messages, but a background-task card in it no longer
 opens), a workflow's child conversations (§59) and memory facts. Not covered: a
 Side Chat opened from another tab while the deletion runs or after it, since
-creating a thread does not check its parent. Coverage:
+creating a thread does not check its parent; and, with multi-user mode off, what
+another login started in the conversation, because workers, runs and files are
+looked up under the login that deletes. Coverage:
 `test_threads_router.py -k "hidden or busy or edit_versions"` and
 `test_extension_agent_runs.py -k "deleting_parent or parent_delete or recovery_scan or worker_can_be_deleted"`.
 
