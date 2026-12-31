@@ -231,7 +231,8 @@ Folder names, their order and which chat is in which folder are stored per user
 on the server and follow you to other browsers and devices; only which folders
 are expanded is per browser. There are at most 50 folders. Filing a chat does not
 count as activity, so it keeps its place in the recency order. Nothing to
-configure.
+configure. A folder change the server could not save is undone with a message,
+and until your folders have loaded once, changes to them are refused.
 
 ## Sub-conversations
 

@@ -920,6 +920,7 @@ export function RecentChatList() {
 
   const {
     folders,
+    foldersLoaded,
     expandedFolderIds,
     createFolder,
     renameFolder: renameChatFolder,
@@ -1236,19 +1237,27 @@ export function RecentChatList() {
       return;
     }
     if (folderDialog.mode === "create") {
-      const folderId = createFolder(name, folderDialog.parentId ?? null);
-      if (folderId === null) {
-        toast.error(t.chats.folders.limitReached(MAX_CHAT_FOLDERS));
+      const { threadId, threadIds } = folderDialog;
+      const created = createFolder(
+        name,
+        folderDialog.parentId ?? null,
+        // Only a saved folder takes chats: one filed into a folder that does
+        // not exist leaves its old folder and shows at the root.
+        (folderId) => {
+          if (threadId) {
+            handleMoveToFolder(threadId, folderId);
+          }
+          if (threadIds && threadIds.length > 0) {
+            void handleMoveSelection(threadIds, { id: folderId, name });
+          }
+        },
+      );
+      if (created === null) {
+        // Before the list has loaded, the hook refused and said so itself.
+        if (foldersLoaded) {
+          toast.error(t.chats.folders.limitReached(MAX_CHAT_FOLDERS));
+        }
         return;
-      }
-      if (folderDialog.threadId) {
-        handleMoveToFolder(folderDialog.threadId, folderId);
-      }
-      if (folderDialog.threadIds && folderDialog.threadIds.length > 0) {
-        void handleMoveSelection(folderDialog.threadIds, {
-          id: folderId,
-          name,
-        });
       }
     } else {
       renameChatFolder(folderDialog.folder.id, name);
@@ -1259,6 +1268,7 @@ export function RecentChatList() {
     createFolder,
     folderDialog,
     folderNameValue,
+    foldersLoaded,
     handleMoveSelection,
     handleMoveToFolder,
     renameChatFolder,
@@ -1271,16 +1281,19 @@ export function RecentChatList() {
       // works — but never the conversations. Clear the pointer on every loaded
       // chat filed anywhere in the subtree so its metadata does not keep naming
       // a folder that is gone; anything not loaded is covered by the grouping
-      // fallback, which lists an unknown folder id at the root.
-      const removedIds = new Set(removeFolder(folder.id));
-      const members = displayedThreads.filter((thread) => {
-        const folderId = folderIdOfThread(thread);
-        return folderId !== null && removedIds.has(folderId);
+      // fallback, which lists an unknown folder id at the root. Both wait for
+      // the save: a folder that could not be deleted keeps its chats.
+      removeFolder(folder.id, (removedIds) => {
+        const removed = new Set(removedIds);
+        const members = displayedThreads.filter((thread) => {
+          const folderId = folderIdOfThread(thread);
+          return folderId !== null && removed.has(folderId);
+        });
+        for (const thread of members) {
+          moveThreadToFolder({ threadId: thread.thread_id, folderId: null });
+        }
+        toast.success(t.chats.folders.deleted(folder.name));
       });
-      for (const thread of members) {
-        moveThreadToFolder({ threadId: thread.thread_id, folderId: null });
-      }
-      toast.success(t.chats.folders.deleted(folder.name));
     },
     [displayedThreads, moveThreadToFolder, removeFolder, t.chats.folders],
   );

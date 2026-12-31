@@ -2260,6 +2260,8 @@ export const zhCN: Translations = {
       limitReached: (max) => `最多只能创建 ${max} 个文件夹。`,
       depthLimitReached: (max) => `文件夹最多只能嵌套 ${max} 层。`,
       moveFailed: "移动对话失败",
+      notLoaded: "文件夹尚未加载，因此未做任何更改。请稍后重试。",
+      saveFailed: "文件夹更改未能保存，已撤销。",
     },
     selection: {
       select: "选择",

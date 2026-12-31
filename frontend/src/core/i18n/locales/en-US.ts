@@ -2413,6 +2413,9 @@ export const enUS: Translations = {
       depthLimitReached: (max) =>
         `Folders can be nested ${max} levels deep at most.`,
       moveFailed: "Failed to move the chat",
+      notLoaded:
+        "Your folders have not loaded yet, so nothing was changed. Try again in a moment.",
+      saveFailed: "The folder change could not be saved, so it was undone.",
     },
     selection: {
       select: "Select",

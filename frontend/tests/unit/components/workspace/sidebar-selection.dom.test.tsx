@@ -27,6 +27,7 @@ const mocks = rs.hoisted(() => ({
   search: rs.fn(),
   fetch: rs.fn(),
   notifyThreadsDeleted: rs.fn(),
+  fetchChatFolders: rs.fn(),
   saveChatFolders: rs.fn(),
   cleanupProps: [] as Array<{ open: boolean; threadIds: string[] | null }>,
   toast: { success: rs.fn(), error: rs.fn(), info: rs.fn() },
@@ -58,7 +59,7 @@ rs.mock("@/core/folder-ledger/events", () => ({
   listenForDeletedThreads: () => () => undefined,
 }));
 rs.mock("@/core/threads/chat-folders-api", () => ({
-  fetchChatFolders: async () => null,
+  fetchChatFolders: mocks.fetchChatFolders,
   saveChatFolders: mocks.saveChatFolders,
 }));
 rs.mock("@/components/workspace/chat-cleanup/chat-cleanup-dialog", () => ({
@@ -91,6 +92,7 @@ import { CHAT_FOLDERS_QUERY_KEY } from "@/core/threads/use-chat-folders";
 import { EXPANDED_PARENTS_STORAGE_KEY } from "@/core/threads/use-expanded-parents";
 
 const WORK = "folder-work";
+const FOLDERS = [{ id: WORK, name: "Work" }];
 
 function thread(
   id: string,
@@ -146,9 +148,7 @@ function renderSidebar({
       pageParams: [0],
     },
   );
-  queryClient.setQueryData(CHAT_FOLDERS_QUERY_KEY, [
-    { id: WORK, name: "Work" },
-  ]);
+  queryClient.setQueryData(CHAT_FOLDERS_QUERY_KEY, FOLDERS);
   const user = {
     id: "user-1",
     email: "user@example.test",
@@ -276,6 +276,7 @@ beforeEach(() => {
   mocks.search.mockReset().mockResolvedValue([]);
   mocks.notifyThreadsDeleted.mockReset();
   mocks.cleanupProps.length = 0;
+  mocks.fetchChatFolders.mockReset().mockResolvedValue(FOLDERS);
   mocks.saveChatFolders
     .mockReset()
     .mockImplementation(async (folders: unknown) => folders);
@@ -750,5 +751,57 @@ describe("sidebar multi-select over sub-conversations", () => {
     expect(checkbox("Launch step one").checked).toBe(false);
     expect(checkbox("Launch step two").checked).toBe(false);
     expect(selectedCount()).toBe("1 selected");
+  });
+});
+
+describe("a folder change the Gateway does not save", () => {
+  beforeEach(() => {
+    mocks.saveChatFolders.mockReset().mockResolvedValue(null);
+  });
+
+  async function folderSaveFailed() {
+    await waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenCalledWith(
+        "The folder change could not be saved, so it was undone.",
+      ),
+    );
+  }
+
+  test("a new folder that was not saved takes no chat out of where it is", async () => {
+    renderSidebar();
+    await startSelecting();
+    fireEvent.click(checkbox("Work one"));
+    openMenu(screen.getByTestId("chat-selection-move"));
+    fireEvent.click(
+      await screen.findByRole("menuitem", {
+        name: "New folder from selection…",
+      }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByTestId("chat-folder-name-input"), {
+      target: { value: "Q3" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await folderSaveFailed();
+    // Filed into a folder that does not exist, "Work one" would leave Work and
+    // show at the root.
+    expect(patchBodies()).toEqual([]);
+    expect(checkbox("Work one").checked).toBe(true);
+  });
+
+  test("a folder whose deletion was not saved comes back with its chats, and nothing says it is gone", async () => {
+    renderSidebar();
+    const row = await screen.findByTestId("chat-folder-row");
+    openMenu(within(row).getAllByRole("button", { name: "More" })[0]!);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+
+    await folderSaveFailed();
+    expect(patchBodies()).toEqual([]);
+    expect(mocks.toast.success).not.toHaveBeenCalled();
+    const restored = await screen.findByTestId("chat-folder-row");
+    expect(within(restored).getByTestId("chat-folder-count").textContent).toBe(
+      "2",
+    );
   });
 });

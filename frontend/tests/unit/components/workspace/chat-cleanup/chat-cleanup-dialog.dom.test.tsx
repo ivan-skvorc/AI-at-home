@@ -407,8 +407,9 @@ test("Apply's folder write waits for a sidebar folder write still in flight", as
     fireEvent.click(screen.getByTestId("chat-cleanup-apply"));
   });
   await new Promise((resolve) => setTimeout(resolve, 50));
-  // Queued: no fresh read and no second write while the sidebar's is open.
-  expect(requestsTo("/api/settings/chat-folders", "GET")).toEqual([]);
+  // Queued: while the sidebar's write is open, no second write, and no read
+  // but the one that write started with.
+  expect(requestsTo("/api/settings/chat-folders", "GET")).toHaveLength(1);
   expect(requestsTo("/api/settings/chat-folders", "PUT")).toHaveLength(1);
 
   await act(async () => {
