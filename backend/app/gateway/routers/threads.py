@@ -195,6 +195,10 @@ _BRANCH_SEED_IDENTITY_CHUNK_SIZE = 400
 _BRANCH_TITLE_MAX_LENGTH = 256
 _BRANCH_TITLE_SEQUENCE_MAX = 9_007_199_254_740_991
 _BRANCH_SIBLING_PAGE_SIZE = 100
+# Sealed reasoning that the Grok and ChatGPT-plan clients send back in front of an
+# answer. Named here, because importing `models/patched_grok.py` changes how the
+# whole process reads Responses streams.
+_SEALED_REASONING_KEYS = frozenset({"deerflow_grok_reasoning", "deerflow_subscription_reasoning"})
 
 
 def _strip_reserved_metadata(metadata: dict[str, Any] | None) -> dict[str, Any]:
@@ -320,24 +324,29 @@ def _resolve_branch_answer_rewrite(body: ThreadBranchRequest, target_message_ids
 def _rewrite_branch_answer(messages: list[Any], message_id: str, text: str) -> list[Any]:
     """Return ``messages`` with ``message_id``'s content replaced by ``text``.
 
-    Only the content changes. The id, type, and every other field are kept, so
-    the branched turn reads as the same answer reworded rather than as a
-    different message appearing where the old one was.
+    The id, type, and every other field are kept, so the branched turn reads as
+    the same answer reworded rather than as a different message appearing where
+    the old one was. The one exception is sealed reasoning: the model would read
+    its own argument for the answer the user has just replaced.
     """
     rewritten: list[Any] = []
     for message in messages:
         if _message_id(message) != message_id:
             rewritten.append(message)
             continue
+        changes = {
+            "content": text,
+            "additional_kwargs": {key: value for key, value in _message_additional_kwargs(message).items() if key not in _SEALED_REASONING_KEYS},
+        }
         if isinstance(message, dict):
-            rewritten.append({**message, "content": text})
+            rewritten.append({**message, **changes})
             continue
         copier = getattr(message, "model_copy", None)
         if not callable(copier):
             # Failing here is loud on purpose: silently keeping the original
             # text would present the un-edited answer as the edited one.
             raise HTTPException(status_code=500, detail="Failed to apply the edited answer")
-        rewritten.append(copier(update={"content": text}))
+        rewritten.append(copier(update=changes))
     return rewritten
 
 

@@ -93,12 +93,12 @@ External: none (keys are only detected)
 Tests: backend/tests/test_sync_api_key_models.py, backend/tests/test_config_integrity.py, backend/tests/test_audit_models.py, backend/tests/test_setup_wizard.py
 
 ### Subscription models
-What: connect a ChatGPT plan in the browser, sign in to Grok with a device code or add a Kimi Code key; the plan's models populate the picker, with encrypted server-side credentials.
-Entry points: Settings: Models: Subscriptions, /api/subscriptions
-Files: backend/app/gateway/routers/subscriptions.py, backend/packages/harness/deerflow/models/subscriptions.py, backend/packages/harness/deerflow/models/subscription_providers.py, backend/packages/harness/deerflow/models/chatgpt_subscription_auth.py, backend/packages/harness/deerflow/models/openai_codex_provider.py, frontend/src/components/workspace/settings/subscription-settings.tsx, frontend/src/core/models/subscriptions.ts
+What: connect a ChatGPT plan in the browser, sign in to Grok with a device code or add a Kimi Code key; the plan's models populate the picker, with encrypted server-side credentials. backend/scripts/cad_endpoint_checks.py asks the connected endpoints what they accept (images, reasoning, efforts) and prints a block that is safe to paste.
+Entry points: Settings: Models: Subscriptions, /api/subscriptions, backend/scripts/cad_endpoint_checks.py
+Files: backend/app/gateway/routers/subscriptions.py, backend/packages/harness/deerflow/models/subscriptions.py, backend/packages/harness/deerflow/models/subscription_providers.py, backend/packages/harness/deerflow/models/chatgpt_subscription_auth.py, backend/packages/harness/deerflow/models/openai_codex_provider.py, backend/packages/harness/deerflow/models/patched_grok.py, backend/scripts/cad_endpoint_checks.py, frontend/src/components/workspace/settings/subscription-settings.tsx, frontend/src/core/models/subscriptions.ts
 Data: encrypted per-user credentials, discovered model list
 External: ChatGPT, xAI Grok and Kimi Code plan endpoints
-Tests: backend/tests/test_subscriptions.py, backend/tests/test_subscription_providers.py, backend/tests/test_chatgpt_subscription_auth.py, frontend/tests/unit/components/workspace/settings/model-settings-page.dom.test.tsx, frontend/tests/e2e/subscription-models.spec.ts
+Tests: backend/tests/test_subscriptions.py, backend/tests/test_subscription_providers.py, backend/tests/test_chatgpt_subscription_auth.py, backend/tests/test_patched_grok.py, backend/tests/test_cad_endpoint_checks.py, frontend/tests/unit/components/workspace/settings/model-settings-page.dom.test.tsx, frontend/tests/e2e/subscription-models.spec.ts
 
 ### Model providers
 What: talk to any configured LLM (OpenAI-compatible, Claude, vLLM, MindIE, DeepSeek and other patched providers) and add or edit models from Settings: Models through managed models and the model catalog. One reasoning policy maps each mode's effort onto the model's contract: a contract that lists xhigh climbs to it in Ultra, and an effort above the contract's ceiling without thinking is lowered. Provider presets give exact model ids their capabilities, such as thinking, effort and a 64K output limit on the current Claude ids.

@@ -10,6 +10,7 @@ import httpx
 from deerflow.config.model_config import ModelConfig
 from deerflow.config.runtime_paths import runtime_home
 from deerflow.models import chatgpt_subscription_login as login
+from deerflow.models.subscriptions import catalog_reads_images
 
 
 class ChatGPTKeyDiscoveryError(ValueError):
@@ -66,8 +67,9 @@ def discover_chatgpt_models(access_token: str) -> list[dict]:
             "subscription_provider": "chatgpt",
             # The transport sends images as input_image parts, but whether the
             # plan endpoint takes them, and which catalog key says so, is not
-            # established: off until the live check (docs/cad-parity-fixes.md C1).
-            "supports_vision": False,
+            # established: subscriptions._VISION_KEYS names no key for ChatGPT, so
+            # this stays False until the live check (docs/cad-parity-fixes.md C1).
+            "supports_vision": catalog_reads_images("chatgpt", item),
         }
         efforts = item.get("supported_reasoning_levels")
         values = [level.get("effort") for level in efforts if isinstance(level, dict)] if isinstance(efforts, list) else []

@@ -493,7 +493,7 @@ def _home_openai_compat_model(
     ``effort_contract`` holds the entry's ``reasoning:`` contract and any
     ``when_thinking_*`` templates that go with it (``_openai_gpt6_effort_contract``).
 
-    ``use`` names another client for a lab whose endpoint needs one (MiniMax).
+    ``use`` names another client for a lab whose endpoint needs one (MiniMax, xAI).
     """
     entry: dict = {
         "name": name,
@@ -648,6 +648,7 @@ OPENAI_HOME_BUNDLE_MODELS: list[dict] = [
         supports_vision=True,
         responses_api=True,
         effort_contract=_openai_gpt6_effort_contract(always_reasons=False),
+        context_window=1050000,  # OpenAI's model page, 2026-12-31
     ),
     _home_openai_compat_model(
         "openai-gpt-6-luna",
@@ -659,17 +660,22 @@ OPENAI_HOME_BUNDLE_MODELS: list[dict] = [
         max_tokens=16000,
         responses_api=True,
         effort_contract=_openai_gpt6_effort_contract(always_reasons=False),
+        context_window=1050000,  # OpenAI's model page, 2026-12-31
     ),
 ]
 
 # xAI: Grok 4.7 (flagship) + Grok 4.3 (the cheaper, 1M-context tier). There is
 # no `grok-4.5-fast` in xAI's models table, and grok-4.5 was priced identically to
 # 4.6, so 4.3 is the real cheaper pick. Prices are the <200K-prompt base tier.
+#
+# PatchedChatGrok calls xAI's Responses API and sends Grok's encrypted reasoning
+# back after a tool call; Chat Completions has no field for it.
+PATCHED_GROK = "deerflow.models.patched_grok:PatchedChatGrok"
 XAI_HOME_BUNDLE_MODELS: list[dict] = [
     # 500K (docs.x.ai; docs/model-audit-log.md, 2026-10-02 pass).
-    _home_openai_compat_model("xai-grok-4.7", "Grok 4.7 (xAI)", "grok-4.7", api_key_env="XAI_API_KEY", base_url="https://api.x.ai/v1", supports_vision=True, context_window=500000),
+    _home_openai_compat_model("xai-grok-4.7", "Grok 4.7 (xAI)", "grok-4.7", api_key_env="XAI_API_KEY", base_url="https://api.x.ai/v1", supports_vision=True, context_window=500000, use=PATCHED_GROK),
     # 1M (xAI's models table; docs/model-audit-log.md, 2026-08-26 pass).
-    _home_openai_compat_model("xai-grok-4.3", "Grok 4.3 (xAI)", "grok-4.3", api_key_env="XAI_API_KEY", base_url="https://api.x.ai/v1", supports_vision=True, max_tokens=16000, context_window=1000000),
+    _home_openai_compat_model("xai-grok-4.3", "Grok 4.3 (xAI)", "grok-4.3", api_key_env="XAI_API_KEY", base_url="https://api.x.ai/v1", supports_vision=True, max_tokens=16000, context_window=1000000, use=PATCHED_GROK),
 ]
 
 # Google: Gemini 4 Neon (flagship, the routed and doubled entry) + 3.8 Flash +
@@ -682,7 +688,8 @@ GOOGLE_HOME_BUNDLE_MODELS: list[dict] = [
     _home_gemini_model("google-gemini-4-neon", "Gemini 4 Neon (Google)", "gemini-4-neon", context_window=1048576),
     # 1,048,576 (Google's own host on OpenRouter, 2026-12-11 audit).
     _home_gemini_model("google-gemini-3.8-flash", "Gemini 3.8 Flash (Google)", "gemini-3.8-flash", context_window=1048576),
-    _home_gemini_model("google-gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (Google)", "gemini-3.5-flash-lite"),
+    # 1,048,576 (Google's own host on OpenRouter, 2026-12-31).
+    _home_gemini_model("google-gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (Google)", "gemini-3.5-flash-lite", context_window=1048576),
 ]
 
 # DeepSeek: V4 Pro (flagship) + V4.1 Flash (cheaper). V4.1 Flash's id is
@@ -704,7 +711,10 @@ DEEPSEEK_HOME_BUNDLE_MODELS: list[dict] = [
 MISTRAL_HOME_BUNDLE_MODELS: list[dict] = [
     # 1,048,576 (Mistral's own host on OpenRouter, 2026-12-11 audit).
     _home_openai_compat_model("mistral-large-4", "Mistral Large 4 (Mistral)", "mistral-large-4-0", api_key_env="MISTRAL_API_KEY", base_url="https://api.mistral.ai/v1", supports_vision=True, supports_thinking=False, context_window=1048576),
-    _home_openai_compat_model("mistral-small-4", "Mistral Small 4 (Mistral)", "mistral-small-2603", api_key_env="MISTRAL_API_KEY", base_url="https://api.mistral.ai/v1", supports_vision=True, supports_thinking=False, max_tokens=16000),
+    # 262,144 (256K on Mistral's model page; its own host on OpenRouter, 2026-12-31).
+    _home_openai_compat_model(
+        "mistral-small-4", "Mistral Small 4 (Mistral)", "mistral-small-2603", api_key_env="MISTRAL_API_KEY", base_url="https://api.mistral.ai/v1", supports_vision=True, supports_thinking=False, max_tokens=16000, context_window=262144
+    ),
 ]
 
 # Moonshot/Kimi: K3.1 Pro (flagship, 2026-10-23) + K3 (the previous generation,
@@ -732,6 +742,7 @@ MOONSHOT_HOME_BUNDLE_MODELS: list[dict] = [
         supports_vision=True,
         max_tokens=32768,
         thinking_toggle=False,
+        context_window=1048576,  # Moonshot's pricing page, 2026-12-31
     ),
 ]
 
@@ -741,7 +752,10 @@ MOONSHOT_HOME_BUNDLE_MODELS: list[dict] = [
 QWEN_HOME_BUNDLE_MODELS: list[dict] = [
     # 1,000,000 (Alibaba's pricing page, 2026-12-11 audit).
     _home_openai_compat_model("qwen-4-max", "Qwen4 Max (Qwen)", "qwen4-max", api_key_env="DASHSCOPE_API_KEY", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1", supports_vision=True, context_window=1000000),
-    _home_openai_compat_model("qwen-3.7-plus", "Qwen3.7 Plus (Qwen)", "qwen3.7-plus", api_key_env="DASHSCOPE_API_KEY", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1", supports_vision=False, max_tokens=16000),
+    # 1,000,000 (Alibaba's model page, 2026-12-31).
+    _home_openai_compat_model(
+        "qwen-3.7-plus", "Qwen3.7 Plus (Qwen)", "qwen3.7-plus", api_key_env="DASHSCOPE_API_KEY", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1", supports_vision=False, max_tokens=16000, context_window=1000000
+    ),
 ]
 
 # MiniMax (international endpoint): M4 (flagship) + M3.1 Flash (cheaper), both
@@ -1421,7 +1435,7 @@ LLM_PROVIDERS: list[LLMProvider] = [
         name="xai",
         display_name="xAI Grok",
         description="Grok 4.7 + Grok 4.3 (direct xAI API)",
-        use="langchain_openai:ChatOpenAI",
+        use=PATCHED_GROK,
         models=[entry["model"] for entry in XAI_HOME_BUNDLE_MODELS],
         default_model=XAI_HOME_BUNDLE_MODELS[0]["model"],
         env_var="XAI_API_KEY",

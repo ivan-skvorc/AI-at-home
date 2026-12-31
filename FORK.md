@@ -475,6 +475,7 @@ First, the mechanical gates:
 - [ ] **Old tool results as pointers** (§65): `cd backend && uv run pytest tests/test_tool_result_masking_middleware.py -q` and `uv run pytest tests/test_summarization_middleware.py -k "masks or masked or masking or remote_sandbox" -q`, after a merge that touches `_build_runtime_middlewares`, `ToolOutputBudgetMiddleware`'s save helpers or preview text, `_prepare_compaction`, the sandbox lease manager or the limits in `loop_detection_middleware.py`. Silent: if the middleware drops out or the compaction trigger counts stored text again, a local model just starts summarising every few calls; a stricter loop guard can stop a run that returns to one file. A new upstream tool that returns the user's words or an approval belongs in `NEVER_MASKED_TOOLS`.
 - [ ] **What a design run is told follows its model** (§66): `cd backend && uv run pytest tests/test_extension_policy.py tests/test_extension_stack_wiring.py tests/test_extension_api_contracts.py -q`. The rest runs elsewhere: the tokens in the first critical check, and the extension's `test_variants.py` and `test_cad_design_end_to_end.py -k what_its_model_calls_for` in the CAD design page row. Silent when broken: a builder that drops `AgentBuildContext.model` or fills it from the requested model instead of the authorized one, a compaction count that is not the run's own, and a provider that renames a model so that its id no longer starts with its family's words. The run then gets the plain brief or no note, and nothing says so. On a live install a logged run's `run.variant_reason` must not read "unknown model".
 - [ ] **The CAD bench runs what the page runs** (§66): `cd backend && uv run pytest tests/test_bench_cad.py -q`; its run over the real routes and the frontend's half (`composer-controls`) are in the CAD design page row. The bench copies the page's run context and prompt payload, and grades by the file names, keys and lines `cadkit.py` writes. If a merge changes one side only, the bench still prints a result, for runs the owner never gets or parts it misreads. `contracts/cad_bench_run_context.json` holds both sides to the same cases.
+- [ ] **Grok keeps its reasoning between tool calls, and vision is never guessed** (§41): `cd backend && uv run pytest tests/test_patched_grok.py tests/test_subscription_providers.py tests/test_cad_endpoint_checks.py tests/test_subscriptions.py -q`. Silent: a langchain-openai upgrade that changes the stream converter, or an xAI entry put back on `langchain_openai:ChatOpenAI` (the price-fields row runs `test_config_integrity.py`), still answers 200 and only loses the reasoning (`test_the_reasoning_of_a_tool_call_goes_back_as_it_came`); half an answer that passes as a whole one (`test_a_stream_that_fails_is_not_a_finished_reply`); a Grok thread that fails on Ollama or Gemini (`test_a_grok_thread_continues_on_any_other_model`); a guessed key in `_VISION_KEYS`, which offers `view_image` to an endpoint that may reject images; and a changed client error text that puts a credential in a block the owner pastes.
 - [ ] **Local-model subagent parallelism** (§34): `cd backend && uv run pytest tests/test_subagent_local_residency.py tests/test_subagent_executor.py -k "residency or capacity or gpu" -q`. Everything this defends is silent: Ollama answers an over-dispatch by queueing inside the daemon or evicting a model, never by failing. `TestGate::test_a_model_that_fits_the_card_once_runs_one_subagent_at_a_time` and `test_a_model_the_card_holds_twice_runs_two_at_a_time` are the feature; `test_models_that_co_reside_run_in_parallel` is the half a "just serialize local models" simplification would delete. `test_a_small_model_does_not_jump_the_queue_ahead_of_a_waiting_large_one` pins strict FIFO (throughput here is bought with starvation), `test_a_model_bigger_than_the_card_runs_alone_rather_than_never` pins that an offloaded model is slow, not barred, and `test_an_unknown_model_is_not_gated_at_all` pins that a hosted model or an unsized entry dispatches exactly as before. `test_aexecute_holds_gpu_residency_for_a_local_model_for_the_whole_run` is the wiring: the gate is nested inside the process capacity slot and wraps the model call, and it goes red if either is undone. Waiting for the card must not run a delegation's time limit down (`test_waiting_for_the_gpu_does_not_consume_execution_timeout`, `test_the_task_tool_waits_for_the_card_before_it_reports_a_timeout`).
 - [ ] **Sidebar chat folders, multi-select, clean-up and sub-conversations** (§32, §52, §53, §59): `cd frontend && pnpm test chat-folders thread-selection sidebar-selection bulk-thread-actions chat-organize chat-cleanup thread-children thread-list-model recent-chat-list` and `cd backend && uv run pytest tests/test_user_ui_state.py tests/test_chat_folders_settings_router.py tests/test_chat_organize_router.py tests/test_threads_router.py -k "folder or pin or ui_state or chat_folders or recency or organize or link_of_a_child" -q`. Silent when broken, each a list that still renders: the partition both ways (`lists a filed chat inside its folder and NOT at the root`, `falls back to the root for a folder that no longer exists`) and the tree repair (`breaks a parent cycle instead of hanging or hiding the branch`, `promotes a folder whose parent is unknown rather than dropping it`), or chats duplicate or vanish; sub-conversations once with every group open, a gone parent's steps kept and a hidden one's dropped (`steps of a parent that is gone stay top-level; …`), and the cap counting top-level rows; the recency exemption, shape-guarded per key (`test_patch_thread_folder_with_a_wrong_typed_value_still_bumps_updated_at`) and `test_update_thread_state_rename_preserves_recency_only_when_asked` (SQL needs `flag_modified`), or filing and clean-up reshuffle the list; `whole-list writes run one at a time…` and `creates all new folders with a single PUT…`, or a new folder blinks out; `test_folders_and_push_subscriptions_do_not_clobber_each_other`. Add `pnpm test:e2e sidebar-chat-folders sidebar-multi-select chat-cleanup sidebar-extension-children` when the sidebar was touched (`is labelled, not a bare icon`, `a subfolder lives inside its parent`).
 - [ ] **Sidebar list scroll margin** (§35): `cd frontend && pnpm test thread-list-scroll-margin thread-list-virtualizer`. The lists virtualize inside a scroll container they do not own; a stale offset selects the wrong rows and positions them correctly (an empty band, no error). Three signals each cover a hole the others do not: `re-measures on a re-render, which is how an expanding folder reports` (no dependency list, on purpose), `re-measures when a section above the list grows` **with** `re-measures and re-observes when a section mounts after the list` (the ResizeObserver/MutationObserver pair), and `still corrects itself on scroll when nothing else reported` (the backstop). `keeps the offset scroll-invariant` makes re-measuring mid-scroll safe. Add `pnpm test:e2e sidebar-long-chat-list` when the sidebar or the virtualizer was touched.
@@ -2114,13 +2115,20 @@ the fork is in how the result is presented:
    already contains the rewritten answer, so a parked send would post the
    assistant's own words back as the user's next message.
 
-**Three design points are load-bearing and easy to "fix" into bugs.**
+**Four design points are load-bearing and easy to "fix" into bugs.**
 
 _An answer edit must not park a pending send._ The prompt half hands its text to
 the next mount through session storage (point 4 below); the answer half must not,
 because the branch already contains the edited answer — parking it would post the
 assistant's own words back as the user's next message. Pinned by
 `edit-version-answer.dom.test.tsx`.
+
+_An edited answer leaves its sealed reasoning behind._ The branch keeps every field of
+the edited message except `deerflow_grok_reasoning` and
+`deerflow_subscription_reasoning`. Grok and the ChatGPT-plan models get those items back
+in front of the answer, so they would read their own argument for the text the user has
+just replaced. Reasoning the user can read stays. Pinned by
+`test_threads_router.py::test_branch_rewrites_the_edited_answer_and_leaves_every_other_message_alone`.
 
 _The two halves need different group keys._ Editing the answer of turn _k_ and
 editing the prompt of turn _k+1_ branch from the **same** assistant message, so a
@@ -4874,11 +4882,44 @@ running a truncated one. The Grok, Grok Responses and Kimi classes derive from i
 through `_SubscriptionChatOpenAI`, so they have it too; a sync that points that base
 back at `ChatOpenAI` drops the guard for subscriptions only.
 
+**Grok's encrypted reasoning goes back (2026-12-31, roadmap item 79, B4).** The two
+xAI key entries (`xai-grok-4.7`, `xai-grok-4.3`) called Chat Completions, which has no
+field for Grok's encrypted reasoning, so every tool call lost it and still answered 200.
+xAI documents the Responses API with `store: false`,
+`include: ["reasoning.encrypted_content"]` and every output item sent back. The entries
+now use `PatchedChatGrok` (`models/patched_grok.py`), and
+`GrokResponsesSubscriptionChatModel` shares its mixin. LangChain's own settings are not
+enough, for three reasons:
+
+- **The pinned langchain-openai 1.2.1 loses the encrypted part of a streamed item.** It
+  reads a reasoning item from `response.output_item.added`; xAI sends
+  `encrypted_content` only with `response.output_item.done`. The mixin wraps the
+  library's private stream converter for the whole process.
+- **The same version skips a stream's failure.** It ignores the `error` and
+  `response.failed` events, so half an answer passed as the whole one. The wrapper raises
+  them as `openai.APIError`, which the error middleware retries. Once a Grok client has
+  been loaded this holds for every model on the Responses API in the process, GPT-6
+  included.
+- **Responses content blocks do not leave the adapter.** `ChatOllama` and Gemini raise on
+  them, so a thread could not move from Grok to a local model. A reply is stored as plain
+  text and tool calls; the reasoning items sit in
+  `additional_kwargs["deerflow_grok_reasoning"]`, which only the two Grok clients read.
+
+The wrapper steps aside once a release reads these events itself (1.8.11 does). If xAI
+refuses a request whose history holds reasoning (400 or 422), it is sent once more
+without it, so a thread never gets stuck on it. The text and the calls go back without
+xAI's item ids, in the order reasoning, text, calls. An edited answer (§18) drops the
+reasoning of the answer it replaces. **An entry that is already in `config.yaml` keeps
+Chat Completions until its `use:` line is changed.** There is no migration on purpose:
+nothing has reached xAI yet, and it follows when the `B4` line of the command below reads
+`yes`. Pins: `test_patched_grok.py`,
+`test_subscription_providers.py::test_grok_responses_models_replay_reasoning_on_xais_public_api`,
+`test_config_integrity.py -k test_direct_grok_entries_send_their_reasoning_back`.
+
 Not established: whether the live Grok proxy stalls this way (no credentials
 were available, so the fix was tested against fakes), and whether xAI's proxy
-emits `reasoning_content` deltas at all or takes them back. The opt-in
-`test_subscription_providers.py::test_grok_proxy_takes_its_reasoning_back_live`
-answers both on the host that holds the grant; the switch turns on for Grok only
+emits `reasoning_content` deltas at all or takes them back. The command below
+answers the second on the host that holds the grant; the switch turns on for Grok only
 on that evidence (docs/cad-parity-fixes.md B3). The sync `_stream` path gets the
 same transport timeout but still has no chunk timer. Two other suspects stay open: a
 429 with a long `Retry-After` is slept through with only a transient toast, and
@@ -4894,9 +4935,35 @@ and
 Not established (2026-12-08): whether the SIWC endpoint accepts `input_image`
 parts, and which catalog key names image input. Discovered ChatGPT models stay
 `supports_vision: false` until a live check, so nothing sends them an image yet;
-the steps are in docs/cad-parity-fixes.md C1. Pins:
+the command below asks. Pins:
 `test_subscription_providers.py::test_chatgpt_sends_a_viewed_image_as_an_input_image_part`
 and `::test_chatgpt_keeps_an_image_it_cannot_fetch_as_text`.
+
+**One command for the open endpoint questions (2026-12-31, roadmap item 79).**
+`backend/scripts/cad_endpoint_checks.py` asks what only the server that holds the grants
+can see: whether ChatGPT's plan endpoint takes an image and which catalog key says so
+(C1), whether its catalog gives a context window (A2), which key names image input at the
+Grok proxy, api.x.ai and Kimi (C2), whether the Grok proxy takes `reasoning_content` back
+(B3), which efforts grok-4.7 and grok-4.3 accept (F2), and whether api.x.ai takes Grok's
+encrypted reasoning back (B4). These were built but off, or on without proof, and each had
+a manual snippet of its own.
+
+- It uses the repository's own clients and stored grants, sends at most 30 requests
+  besides a token refresh, retries none and sends no LangSmith trace. `--dry-run` lists
+  them.
+- Every printed word passes an allowlist and known credentials are cut out again; a
+  message, header or body is never printed, so the block can be pasted.
+- "No" is reported only when the same request works without the image or the field. An
+  account, quota or network failure reads "unclear".
+- It switches nothing on. docs/cad-parity-fixes.md, *The live checks, in one command*, says
+  which lines change for each answer.
+- The key that marks a model as reading images is one name per provider in
+  `subscriptions._VISION_KEYS`, read by `catalog_reads_images`, which fails closed.
+
+It has not run against a real provider yet. A "yes" for B3 shows that the field is
+accepted, not that the model reads it. Coverage: `test_cad_endpoint_checks.py` (real
+clients over a faked wire, secrets planted in the responses) and
+`test_subscriptions.py::test_a_catalog_marks_vision_only_from_a_key_that_is_named_for_its_provider`.
 
 **A chosen `none` is sent in a thinking mode (2026-12-08, roadmap item 79 F5).**
 A catalog that lists `none` offers it in the effort menu, and the discovered
@@ -5020,8 +5087,9 @@ while audio left the machine. Read-aloud has no local tier yet (roadmap item 19)
 **Responses-only Grok models** (`apiBackend: responses`), dropped by §41's
 catalog, are listed once the probe shows API reach, on
 `GrokResponsesSubscriptionChatModel`: LangChain's Responses mode with
-`store: false` plus encrypted reasoning replay, and the usage identity renamed
-on the Responses stream, which bypasses the chat-completions converter §41
+`store: false`, encrypted reasoning replay through `models/patched_grok.py`
+(streamed replies lost the encrypted part until 2026-12-31, §41), and the usage
+identity renamed on the Responses stream, which bypasses the chat-completions converter §41
 relied on.
 
 **Extension-first:** recorded exception — the tools need the core-owned Grok

@@ -258,6 +258,23 @@ class TestBundledGpt6Routing:
             assert settings.get("use_responses_api") is True, f"{entry['name']} would send gpt-6 tool calls to /v1/chat/completions"
             assert entry["model"] in OPENAI_GPT6_MODELS, f"{entry['name']}: {entry['model']} is outside OPENAI_GPT6_MODELS, so the factory would not strip sampling parameters for it"
 
+    def test_direct_grok_entries_send_their_reasoning_back(self):
+        """Stock ``ChatOpenAI`` on api.x.ai answers 200 and loses Grok's thinking at every tool call (item 79, B4)."""
+        import sys
+
+        from deerflow.models.patched_grok import PatchedChatGrok
+        from deerflow.reflection import resolve_class
+
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        from wizard.providers import HOME_API_BUNDLES, LLM_PROVIDERS
+
+        example = [entry for entries in TestBundledModelPricing._marker_blocks().values() for entry in entries]
+        wizard = [entry for _, bundle in HOME_API_BUNDLES.values() for entry in bundle]
+        clients = [entry["use"] for entry in example + wizard if "api.x.ai" in str(entry.get("base_url", ""))]
+        clients += [provider.use for provider in LLM_PROVIDERS if provider.name == "xai"]
+        assert len(clients) == 5, "expected two entries in each source, and the wizard's provider for any other Grok model"
+        assert {resolve_class(client) for client in clients} == {PatchedChatGrok}
+
     def test_direct_gpt6_entries_declare_the_managed_preset_contract(self):
         """A direct GPT-6 key block reasons exactly as the same model added in Settings → Models.
 

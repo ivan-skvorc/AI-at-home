@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
@@ -214,6 +215,32 @@ def test_grok_catalog_uses_inference_identity_and_only_supported_visible_entries
     assert models[0]["default_headers"]["x-grok-model-override"] == "inference-model"
     assert models[0]["reasoning"]["dialect"] == "none"
     assert "when_thinking_enabled" not in models[0]
+
+
+@pytest.mark.parametrize("provider", service.PROVIDERS)
+def test_a_catalog_marks_vision_only_from_a_key_that_is_named_for_its_provider(monkeypatch, provider):
+    """C1 and C2 of docs/cad-parity-fixes.md: acting on a live answer is one name in ``_VISION_KEYS``."""
+    from deerflow.models import chatgpt_subscription_auth as auth
+
+    items = [
+        {"id": "listed", "input_modalities": ["text", "image"]},
+        {"id": "text-only", "input_modalities": ["text"]},
+        {"id": "nested", "_meta": {"supportsImages": True}},
+        {"id": "nested-off", "_meta": {"supportsImages": False}},
+        {"id": "not-a-flag", "_meta": {"supportsImages": "true"}},
+        {"id": "silent"},
+    ]
+    catalog = {"data": items, "models": [{**item, "slug": item["id"], "visibility": "list"} for item in items]}
+    monkeypatch.setattr(service, "_request_json", lambda *args, **kwargs: catalog)
+    monkeypatch.setattr(auth.httpx, "get", lambda url, **kwargs: httpx.Response(200, json=catalog, request=httpx.Request("GET", url)))
+
+    def seeing():
+        return [model["model"] for model in service._catalog(provider, "token") if model.get("supports_vision")]
+
+    monkeypatch.setitem(service._VISION_KEYS, provider, ())
+    assert seeing() == []
+    monkeypatch.setitem(service._VISION_KEYS, provider, ("input_modalities", "_meta.supportsImages"))
+    assert seeing() == ["listed", "nested"]
 
 
 def test_kimi_reasoning_uses_documented_thinking_switch_without_clear_thinking(monkeypatch):

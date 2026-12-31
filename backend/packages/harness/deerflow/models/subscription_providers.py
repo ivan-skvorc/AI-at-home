@@ -24,6 +24,7 @@ from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.models.assistant_payload_replay import restore_assistant_payloads, restore_reasoning_content
 from deerflow.models.openai_codex_provider import CodexChatModel
 from deerflow.models.openai_response import GuardedChatOpenAI
+from deerflow.models.patched_grok import GrokResponsesMixin
 
 USER_AGENT = "DeerFlow/subscription-models"
 _TOOL_NAMESPACE = "deerflow"
@@ -295,7 +296,7 @@ class GrokSubscriptionChatModel(_SubscriptionChatOpenAI):
         return {**super()._subscription_headers(access_token), "X-XAI-Token-Auth": "xai-grok-cli", "x-grok-model-override": self.model_name}
 
 
-class GrokResponsesSubscriptionChatModel(_SubscriptionChatOpenAI):
+class GrokResponsesSubscriptionChatModel(GrokResponsesMixin, _SubscriptionChatOpenAI):
     """Grok models xAI serves only through its public Responses API, on the same grant.
 
     Listed only after the reach probe showed this grant is accepted by

@@ -239,18 +239,12 @@ outside a result's text (listed at once). Since the 2026-12-30 upstream merge th
 Claude blocks use `ClaudeChatModel`, which sets explicit cache breakpoints; an older
 `config.yaml` that still names `ChatAnthropic` sends no `cache_control`.
 
-**Suggested order for 79** (what is left after #191 to #204; see *Where item 79 stands*
-in [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)). The live checks first: of what is
-left, only A1's other windows rank above C1 in the table, and C1's transport is built but
-switched off. Check C1's image parts and catalog keys (the key list should also answer A2)
-and C2's catalogs, so that C1's flag and C2's keys land together; then the Grok halves of
-B3 (the CLI proxy) and F2 (api.x.ai). Then the image, once OpenSCAD has a stable release
-after 2021.01 (or the owner pins 2026.11's release candidate): a current OpenSCAD (E2), and
-G4's memory and CPU limits measured in it. A1's other windows come with the next model audit.
-The owner decided the attached sketch (C6, H3) and the step budget (G1) on 2026-12-12:
-FORK.md §58's outputs-only line went, and each design takes its own step limit; both
-landed. The B-rep body (E1) was decided on 2026-12-11 and is item 80. Item 69's
-bench then measures the gain, and the owner's comparison closes the item.
+**Suggested order for 79** (see *Where item 79 stands* in
+[docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)). The live checks first: one command on the
+owner's server answers C1, C2, A2, B3, B4 and F2, and a table in that document says what to
+change for each answer. Then the image, once OpenSCAD has a stable release after 2021.01: a
+current OpenSCAD (E2), and G4's memory and CPU limits measured in it. Item 69's bench then
+measures the gain, and the owner's comparison closes the item.
 
 **69**'s skill pass, model signal, choice of text and bench landed (FORK.md §61 and §66); what
 is left is running the bench. Item 37 should take the same model signal and family names rather
@@ -1299,20 +1293,29 @@ blocks), `agents/middlewares/` (`summarization_middleware.py`,
 source; `backend/extensions/sources/deerflow-extension-cad-design/` is its bundled copy),
 `frontend/src/core/models/reasoning.ts`, `frontend/src/core/threads/run-context.ts`.
 
-**Status (2026-12-09)** — Most fixes landed, whole or in part, in #191 to #204;
-[docs/cad-parity-fixes.md](docs/cad-parity-fixes.md) has a row for every entry and a
-section on what is left. C6 (with H3) and G1 landed on 2026-12-12 after the owner's
-decision, and E1 moved to item 80 on 2026-12-11. Still open: C1's flag, C2, A2's ChatGPT tag and the Grok halves of B3 and F2
-wait for a live check of each endpoint; A1's other model windows wait for a model audit;
-and E2, with G4's image limits after it, waits for a stable OpenSCAD release after 2021.01
-(or the owner's pick of a 2026.11 release candidate) and a host with Docker that reaches
-files.openscad.org; CI builds and smoke-tests the image. A7 moved to item 69, E3 to item
-77 (its threads and gears on to item 80), E7's "Think concisely" to item 37 and E4's parse pass to item 78, which landed it; C4's subagent half is
-declined under *Deliberately not*. B2, though landed, leaves two questions: whether its
-four-image cap rises (item 69's bench), and a fallback chain's non-vision model now gets
-images on more calls. The item stays until every entry is landed, declined or moved, item
-69's bench shows the gain, and the owner's own comparison prompts come out as well here as
-in Claude's app on the Claude API route (*Done when*).
+**Status (2026-12-31)** — Everything that can be built without a live answer is in;
+[docs/cad-parity-fixes.md](docs/cad-parity-fixes.md) has a row for every entry and a section on
+what is left. Grok on an xAI key keeps its reasoning since this date (B4), and every model that
+can declare its window does (A1). Still open:
+
+- **The owner runs one command** on the server:
+  `docker exec deer-flow-gateway sh -c "cd /app/backend && .venv/bin/python scripts/cad_endpoint_checks.py"`.
+  C1's flag, C2, A2's ChatGPT tag and the Grok halves of B3 and F2 wait for its answers, and B4
+  is confirmed by it. A `yes` for B4 is followed by a config migration, because an xAI entry
+  already in `config.yaml` keeps the old client.
+- **E2, with G4's image limits after it,** waits for a stable OpenSCAD release after 2021.01 (or
+  the owner's pick of a release candidate) and a host with Docker; CI builds and smoke-tests the
+  image.
+- **B2 leaves two questions:** whether its four-image cap rises (item 69's bench), and that a
+  fallback chain's non-vision model now gets images on more calls.
+- **Two entries may see images and say they do not:** the direct DeepSeek and Qwen3.7 Plus
+  entries have `supports_vision: false`, while both vendors list image input. One image sent with
+  a live key settles each.
+
+A7 moved to item 69, E3 to item 77, E1 to item 80, E7's "Think concisely" to item 37; C4's
+subagent half is declined under *Deliberately not*. The item stays until every entry is landed,
+declined or moved, item 69's bench shows the gain, and the owner's own comparison prompts come out
+as well here as in Claude's app on the Claude API route (*Done when*).
 
 **Done when** — every entry in `docs/cad-parity-fixes.md` is landed, declined under
 *Deliberately not*, or moved to an item of its own; item 69's bench shows no fall on any

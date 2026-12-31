@@ -33,11 +33,22 @@ validation error, or log. Route mutations use drained workers.
 legacy Codex CLI auth. Preserve namespace/tool-result correlation, encrypted
 reasoning replay, user images as `input_image` parts, stream terminal checks and
 subscription-specific usage names.
+A discovered model reads images only by the catalog key `_VISION_KEYS` names for its
+provider, and ChatGPT has none yet. Add a key only after
+`scripts/cad_endpoint_checks.py` printed it from the live catalog: a guess offers
+`view_image` to an endpoint that may reject images.
 Grok always streams with its routing/auth headers. Responses-only Grok models
 (`GrokResponsesSubscriptionChatModel`, `api.x.ai`) are listed only after the reach
 probe shows the grant gets there; they replay encrypted reasoning with
 `store: false` and must keep renaming usage to the subscription identity. The
 probe, feature switches and Grok tools: [xai guide](../community/xai/AGENTS.md).
+That class and `PatchedChatGrok`, the client of the xAI key entries, share
+`patched_grok.py`. It wraps langchain-openai's private stream converter, because
+1.2.1 drops the encrypted part of a streamed reasoning item and the events of a
+failed stream without an error. Once imported, the wrapper serves every Responses
+model in the process, GPT-6 included. The class keeps Responses content blocks out
+of the thread, because `ChatOllama` and Gemini raise on them. Run
+`tests/test_patched_grok.py` after a langchain-openai upgrade.
 Kimi preserves reasoning on
 tool followups (`replay_reasoning_content`; off for Grok until a live check) and
 rejects inherited non-interactive policy before auth/network.

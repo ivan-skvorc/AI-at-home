@@ -100,8 +100,9 @@ from the model entry rather than from the caller:**
 
 | `use` | When |
 | --- | --- |
-| `langchain_openai:ChatOpenAI` | OpenAI-compatible chat completions, including xAI's API and OpenRouter |
+| `langchain_openai:ChatOpenAI` | OpenAI-compatible chat completions, including OpenRouter |
 | the same, with `use_responses_api: true` and `output_version: responses/v1` | GPT-6, whose tools 400 on `/v1/chat/completions` (`deerflow/models/factory.py`) |
+| `deerflow.models.patched_grok:PatchedChatGrok` | Grok on an xAI key, over xAI's Responses API, with its encrypted reasoning sent back |
 | `langchain_anthropic:ChatAnthropic` | Claude |
 | `langchain_google_genai:ChatGoogleGenerativeAI` | Gemini's native SDK |
 | `langchain_ollama:ChatOllama` | The PC. `num_ctx` is the window the sync already sized |
