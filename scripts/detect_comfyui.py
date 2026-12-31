@@ -46,6 +46,8 @@ Detection rules:
      `bundled` (compose `up` on it is idempotent).
   4. For --context docker, a host-local instance is only used when containers
      can actually reach it (docker bridge gateway IP, or Docker Desktop).
+  5. When nothing runs and nothing may be started, a config.yaml address on
+     host.docker.internal is printed as it is: it works once that ComfyUI runs.
 
 Usage:
     python3 scripts/detect_comfyui.py --context docker|host \
@@ -132,16 +134,16 @@ def bundled_container_publishes(port: int, docker: Callable[[list[str]], str | N
     return BUNDLED_CONTAINER in out.split()
 
 
-def configured_base_url(config_text: str, env: Mapping[str, str]) -> str:
-    """config.yaml's base_url, or "" when `resolve` probes that address anyway."""
-    value = nested_section_value(config_text.splitlines(), "media.comfyui", "base_url") or ""
+# A container's name for this machine, which the machine itself may not resolve.
+HOST_FROM_CONTAINER = "//host.docker.internal"
+
+
+def configured_base_url(config_text: str | None, env: Mapping[str, str]) -> str:
+    """media.comfyui.base_url from config.yaml, or "" without one."""
+    value = nested_section_value((config_text or "").splitlines(), "media.comfyui", "base_url") or ""
     if value.startswith("$"):
         value = env.get(value[1:], "")
-    # The same port on this machine, as a container names it.
-    value = value.strip().replace("//host.docker.internal", "//localhost", 1)
-    if is_loopback_url(value) and url_port(value) in CANDIDATE_PORTS:
-        return ""
-    return value
+    return value.strip()
 
 
 def resolve(
@@ -162,8 +164,10 @@ def resolve(
         return ("skip", None)
 
     explicit, source = env.get(ENV_VAR, "").strip(), ENV_VAR
-    if not explicit and config_text is not None:
-        explicit, source = configured_base_url(config_text, env), "media.comfyui.base_url"
+    if not explicit:
+        explicit, source = configured_base_url(config_text, env).replace(HOST_FROM_CONTAINER, "//localhost", 1), "media.comfyui.base_url"
+        if is_loopback_url(explicit) and url_port(explicit) in CANDIDATE_PORTS:
+            explicit = ""  # Probed below anyway.
     if explicit and explicit != IN_NETWORK_URL:
         if not is_loopback_url(explicit):
             if not probe(explicit):
@@ -301,6 +305,13 @@ def main(argv: list[str] | None = None) -> int:
         # whole machine, and the process env still wins.
         start, reason = autostart_decision(env=env)
         log(f"bundled ComfyUI: {'starting' if start else 'not starting'} — {reason}")
+        configured = configured_base_url(config_text, env)
+        if not start and args.context == "docker" and HOST_FROM_CONTAINER in configured and not env.get(ENV_VAR, "").strip():
+            # Nothing runs at either address. This one works once the owner starts
+            # that ComfyUI, so the bundled container's name must not replace it.
+            log(f"nothing answers at media.comfyui.base_url={configured} yet; using it anyway")
+            print(f"external {configured}")
+            return 0
         print("bundled start" if start else "bundled hold")
         return 0
     print(mode)

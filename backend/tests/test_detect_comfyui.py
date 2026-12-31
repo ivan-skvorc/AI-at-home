@@ -165,6 +165,29 @@ class TestConfiguredBaseUrl:
         assert detect_comfyui.main(["--context", "host", "--config", str(config)]) == 0
         assert capsys.readouterr().out.strip() == "external http://gpu-box:8188"
 
+    @pytest.mark.parametrize(
+        ("base_url", "dotenv", "autostart", "answer"),
+        [
+            # The owner starts this ComfyUI later. The bundled container's name would never reach it.
+            ("http://host.docker.internal:8188", "", "0", "external http://host.docker.internal:8188"),
+            ("http://host.docker.internal:8000", "", "0", "external http://host.docker.internal:8000"),
+            # The bundled container is started and answers there instead.
+            ("http://host.docker.internal:8188", "", "1", "bundled start"),
+            # Inside the Gateway container this is the Gateway itself.
+            ("http://localhost:8188", "", "0", "bundled hold"),
+            ("http://host.docker.internal:8188", f"{ENV_VAR}={IN_NETWORK_URL}\n", "0", "bundled hold"),
+        ],
+    )
+    def test_a_container_address_is_kept_while_nothing_runs(self, tmp_path, monkeypatch, capsys, base_url, dotenv, autostart, answer):
+        monkeypatch.delenv(ENV_VAR, raising=False)
+        monkeypatch.setenv(AUTOSTART_ENV, autostart)
+        monkeypatch.setattr(detect_comfyui, "probe_comfyui", _probe(set()))
+        monkeypatch.setattr(detect_comfyui, "run_docker", _docker({"info": "27.0\n"}))
+        (tmp_path / "config.yaml").write_text(f"{COMFY_CONFIG}\nmedia:\n  comfyui:\n    base_url: {base_url}\n", encoding="utf-8")
+        (tmp_path / ".env").write_text(dotenv, encoding="utf-8")
+        assert detect_comfyui.main(["--context", "docker", "--config", str(tmp_path / "config.yaml"), "--env-file", str(tmp_path / ".env")]) == 0
+        assert capsys.readouterr().out.strip() == answer
+
 
 class TestTranslation:
     def test_loopback_hosts_become_host_docker_internal(self):

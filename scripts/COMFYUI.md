@@ -19,7 +19,9 @@ why `resolve()` reads that key too: an address the owner wrote there wins over a
 instance the detector finds, and only the detector can translate its `localhost`
 for a container. The Docker launchers export the address and both compose files
 pass it on. On `bundled hold` they export the bundled container's name, because
-`make comfy-up` makes that name resolve later without a Gateway restart.
+`make comfy-up` makes that name resolve later without a Gateway restart. A
+`host.docker.internal` address in config.yaml is printed as `external` instead of
+a hold: the owner starts that ComfyUI later, and only that address reaches it.
 
 `comfyui.sh` owns the container for every caller (launch scripts and
 `make comfy-up` alike) under its own compose project, `deer-flow-comfyui`. It is
