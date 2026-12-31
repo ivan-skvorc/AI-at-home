@@ -230,6 +230,28 @@ def test_the_cycle_keeps_the_test_and_audit_steps_the_owner_asked_for() -> None:
     assert "removed" in section.group(1).lower(), "Test maintenance no longer asks which tests were removed"
 
 
+def test_every_change_is_compared_with_the_roadmap() -> None:
+    """An item that is done and still listed looks like open work.
+
+    Items get finished by an upstream merge or as a side effect of other work,
+    where nobody thinks of the roadmap, so the comparison is a step of every
+    level, the merge and the periodic review look at the whole list, and the PR
+    has to say what was found. A glance bullet without its section, or a section
+    without its bullet, is the half-removed item this step is meant to prevent.
+    """
+    cycle = CHANGE_CYCLE.read_text(encoding="utf-8")
+    assert re.search(r"^\d+\.\s+Compare the change with \[roadmap\.md\]", _section(cycle, "Every level"), re.MULTILINE), "Every level no longer compares the change with roadmap.md"
+    for level in ("Level 2: whole app", "Level 3: quality review"):
+        assert "roadmap.md" in _section(cycle, level), f"{level} no longer looks at the whole roadmap"
+    for text in (_section(cycle, "PR summary"), PR_TEMPLATE.read_text(encoding="utf-8")):
+        assert "Roadmap: <" in text, "the PR summary stopped reporting the roadmap comparison"
+
+    roadmap = (REPO_ROOT / "roadmap.md").read_text(encoding="utf-8")
+    glance = {int(number) for number in re.findall(r"^- \*\*(\d+)\. ", _section(roadmap, "At a glance"), re.MULTILINE)}
+    sections = {int(number) for number in re.findall(r"^## (\d+)\. ", roadmap, re.MULTILINE)}
+    assert glance and glance == sections, f"roadmap.md: listed at a glance without a section {sorted(glance - sections)}, sections without a line {sorted(sections - glance)}"
+
+
 def test_the_cycle_asks_whether_the_change_is_a_feature_and_owes_the_readme() -> None:
     """The documentation duty CI cannot fail for you.
 
