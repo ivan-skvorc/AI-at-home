@@ -17,32 +17,16 @@ import json
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
 import pytest
+from cadkit_support import cadkit, run
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "skills" / "public" / "cad-modeling"
-CADKIT = SKILL / "scripts" / "cadkit.py"
 PAGE = SKILL / "references" / "bosl2.md"
 TEXT = PAGE.read_text(encoding="utf-8-sig")
-
-
-def _load():
-    spec = importlib.util.spec_from_file_location("cadkit_for_bosl2_test", CADKIT)
-    module = importlib.util.module_from_spec(spec)
-    previous = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
-    return module
-
-
-cadkit = _load()
 
 
 def _blocks(language: str) -> list[str]:
@@ -124,12 +108,6 @@ E2E_MISSING = [name for name in ("trimesh", "manifold3d") if importlib.util.find
 needs_bosl2 = pytest.mark.skipif(bool(E2E_MISSING), reason=f"end to end needs {', '.join(E2E_MISSING)} (the CAD sandbox image has them)")
 
 
-def _run(capsys, *argv) -> tuple[int, str]:
-    code = cadkit.main([str(arg) for arg in argv])
-    out, err = capsys.readouterr()
-    return code, out + err
-
-
 def _smallest_gap(out: str) -> float:
     return float(re.search(r"smallest gap: ([\d.]+) mm", out).group(1))
 
@@ -138,27 +116,27 @@ def _smallest_gap(out: str) -> float:
 def test_the_gear_pair_meshes_through_a_turn_at_its_backlash(tmp_path, capsys):
     (tmp_path / "model.scad").write_text(GEARS)
     (tmp_path / "poses.json").write_text(POSES)
-    code, out = _run(capsys, "cycle", tmp_path / "model.scad", "--design", tmp_path / "out", "--clearance", _value(GEARS, "backlash"))
+    code, out = run(capsys, "cycle", tmp_path / "model.scad", "--design", tmp_path / "out", "--clearance", _value(GEARS, "backlash"))
     assert code == 0, out
     assert "PASS: no overlap in any state" in out
     # The page quotes 0.106 to 0.108 mm for a backlash of 0.1.
     assert 0.1 <= _smallest_gap(out) <= 0.11, out
     # The formula's centre distance, which the page warns against, clashes.
-    code, out = _run(capsys, "render", tmp_path / "model.scad", "--design", tmp_path / "out", "-D", "dist=31.5")
+    code, out = run(capsys, "render", tmp_path / "model.scad", "--design", tmp_path / "out", "-D", "dist=31.5")
     assert code == 1 and "CLASH as modelled: pinion / wheel" in out, out
 
 
 @needs_bosl2
 def test_the_nut_clears_its_bolt_by_its_slop_only_when_turned_to_its_seat(tmp_path, capsys):
     (tmp_path / "model.scad").write_text(NUT)
-    code, out = _run(capsys, "render", tmp_path / "model.scad", "--design", tmp_path / "out")
+    code, out = run(capsys, "render", tmp_path / "model.scad", "--design", tmp_path / "out")
     assert code == 0, out
-    code, out = _run(capsys, "check", tmp_path / "out", "--clearance", "0.1")
+    code, out = run(capsys, "check", tmp_path / "out", "--clearance", "0.1")
     assert code == 0 and "PASS: no overlap in any state" in out, out
     assert _smallest_gap(out) == pytest.approx(_value(NUT, "slop"), abs=0.005), out
-    code, out = _run(capsys, "render", tmp_path / "model.scad", "--design", tmp_path / "out", "-D", "nut_turn=0")
+    code, out = run(capsys, "render", tmp_path / "model.scad", "--design", tmp_path / "out", "-D", "nut_turn=0")
     assert code == 1 and "CLASH as modelled: bolt / nut" in out, out
-    code, out = _run(capsys, "render", tmp_path / "model.scad", "--design", tmp_path / "out", "-D", "slop=0")
+    code, out = run(capsys, "render", tmp_path / "model.scad", "--design", tmp_path / "out", "-D", "slop=0")
     assert code == 1 and "CLASH as modelled: bolt / nut" in out, out
 
 

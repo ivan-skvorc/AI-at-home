@@ -21,6 +21,7 @@ import pytest
 from fastapi import HTTPException
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from app.gateway import oneshot_requests
 from app.gateway.routers import threads
 from deerflow.config.title_config import TitleConfig
 from deerflow.runtime import aux_usage
@@ -56,7 +57,7 @@ def _snapshot(messages: list) -> SimpleNamespace:
 def _install_route_stubs(monkeypatch, *, messages: list, config, response_content: str = "Fixing The Flaky Test"):
     accessor = SimpleNamespace(aget=AsyncMock(return_value=_snapshot(messages)))
     monkeypatch.setattr(
-        threads,
+        oneshot_requests,
         "build_thread_checkpoint_state_accessor",
         AsyncMock(return_value=(accessor, {"configurable": {"thread_id": "t-1"}})),
     )

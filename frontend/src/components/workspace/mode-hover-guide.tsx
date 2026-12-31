@@ -4,17 +4,11 @@ import { TriangleAlertIcon } from "lucide-react";
 
 import { useI18n } from "@/core/i18n/hooks";
 import type { Translations } from "@/core/i18n/locales/types";
+import type { InputMode } from "@/core/models/reasoning";
 
 import { Tooltip } from "./tooltip";
 
-export type AgentMode =
-  | "flash"
-  | "thinking"
-  | "pro"
-  | "ultra"
-  | "democracy"
-  | "ultracode"
-  | "double_ultracode";
+export type AgentMode = InputMode;
 
 function getModeLabelKey(
   mode: AgentMode,

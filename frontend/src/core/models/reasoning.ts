@@ -17,14 +17,18 @@ export type GenericReasoningEffort = (typeof GENERIC_REASONING_EFFORTS)[number];
  */
 export type ReasoningEffortValue = GenericReasoningEffort | (string & {});
 
-export type InputMode =
-  | "flash"
-  | "thinking"
-  | "pro"
-  | "ultra"
-  | "democracy"
-  | "ultracode"
-  | "double_ultracode";
+/** Every run mode, in one place: the types and the account sync derive from it. */
+export const INPUT_MODES = [
+  "flash",
+  "thinking",
+  "pro",
+  "ultra",
+  "democracy",
+  "ultracode",
+  "double_ultracode",
+] as const;
+
+export type InputMode = (typeof INPUT_MODES)[number];
 
 const MODE_EFFORT_PRESETS: Record<InputMode, GenericReasoningEffort> = {
   flash: "minimal",

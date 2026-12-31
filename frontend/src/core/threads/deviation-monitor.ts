@@ -26,6 +26,8 @@
  * about what a valid cadence is.
  */
 
+import { isRecord } from "@/lib/utils";
+
 export type DeviationMonitorCadenceMode = "steps" | "turns";
 
 export interface DeviationMonitorCadence {
@@ -83,10 +85,6 @@ export const DEFAULT_DEVIATION_MONITOR_DEFAULTS: DeviationMonitorDefaults =
     modelName: undefined,
     cadence: DEFAULT_DEVIATION_MONITOR_CADENCE,
   });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function validModelName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;

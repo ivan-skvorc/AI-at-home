@@ -64,7 +64,7 @@ from langchain_core.messages import SystemMessage
 from .constants import BASH_TOOL, COMPACT, ID, NAMESPACE, OPENSCAD, STANDARD, TOOLLESS, WORKFLOWS_NAMESPACE
 from .notes import COMPACT_READING, DETAIL_NOTE, FAMILY_NOTES, LOOP_CARD, NO_CONTAINER, NO_TOOLS, brief
 from .store import Store
-from .trace_middleware import DesignTrace
+from .trace_middleware import DesignTrace, run_context
 from .traces import Traces
 from .variants import DEFAULTS as VARIANT_DEFAULTS
 from .variants import Choice, choose
@@ -93,11 +93,6 @@ def tool_name(tool: Any) -> str | None:
     return getattr(tool, "name", None)
 
 
-def _context(runtime: Any) -> Mapping[str, Any]:
-    context = getattr(runtime, "context", None)
-    return context if isinstance(context, Mapping) else {}
-
-
 class DesignMode(AgentMiddleware):
     def __init__(self, store: Store, *, container: bool = False, traces: Traces | None = None, traits: Any = None, variants: Mapping[str, Any] = VARIANT_DEFAULTS):
         super().__init__()
@@ -116,7 +111,7 @@ class DesignMode(AgentMiddleware):
 
     def design_run(self, runtime: Any) -> dict[str, Any] | None:
         """The design on a design run, else None. Touches the store only when flagged."""
-        context = _context(runtime)
+        context = run_context(runtime)
         design_id = plugin_run_options(context, NAMESPACE).get("design_id")
         thread_id = context.get("thread_id")
         if not isinstance(design_id, str) or not ID.fullmatch(design_id) or not isinstance(thread_id, str) or not thread_id:
@@ -144,7 +139,7 @@ class DesignMode(AgentMiddleware):
     def decide(self, design_id: str, request: Any) -> Decision:
         """What this run is told besides its brief: decided at its first model call, and kept."""
         runtime = request.runtime
-        run_id = _context(runtime).get("run_id")
+        run_id = run_context(runtime).get("run_id")
         key = (design_id, run_id) if isinstance(run_id, str) and run_id else None
         if key is not None:
             with self._lock:
@@ -205,13 +200,13 @@ class DesignMode(AgentMiddleware):
     @staticmethod
     def workflows(runtime: Any) -> bool:
         """Whether the run carries the workflows options (their Ultracode brief leaves no room for a note)."""
-        options = _context(runtime).get(PLUGIN_OPTIONS_CONTEXT_KEY)
+        options = run_context(runtime).get(PLUGIN_OPTIONS_CONTEXT_KEY)
         return isinstance(options, Mapping) and WORKFLOWS_NAMESPACE in options
 
     @classmethod
     def detailed(cls, runtime: Any) -> bool:
         """A logged run without the workflows options."""
-        return plugin_run_options(_context(runtime), NAMESPACE).get("detail") is True and not cls.workflows(runtime)
+        return plugin_run_options(run_context(runtime), NAMESPACE).get("detail") is True and not cls.workflows(runtime)
 
     @staticmethod
     def apply(request: Any, notes: list[str]) -> Any:
@@ -237,7 +232,7 @@ class DesignMode(AgentMiddleware):
 
     @staticmethod
     def _flagged(runtime: Any) -> bool:
-        return bool(plugin_run_options(_context(runtime), NAMESPACE).get("design_id"))
+        return bool(plugin_run_options(run_context(runtime), NAMESPACE).get("design_id"))
 
 
 class Contributor:

@@ -759,27 +759,6 @@ export function markdownRun(rec, { reasoning = true, index = 1 } = {}) {
   return out;
 }
 
-/** The whole Markdown file for `[{design, records}]`, as Blob parts. */
-export function toMarkdown(
-  entries,
-  { reasoning = true, exportedAt = "" } = {},
-) {
-  const parts = [
-    markdownHead({
-      designs: entries.length,
-      runs: entries.reduce((n, entry) => n + entry.records.length, 0),
-      exportedAt,
-    }),
-  ];
-  for (const { design, records } of entries) {
-    parts.push(markdownDesign(design, records.map(runSummary)));
-    records.forEach((rec, i) =>
-      parts.push(markdownRun(rec, { reasoning, index: i + 1 })),
-    );
-  }
-  return parts;
-}
-
 // -- selection and fetching -------------------------------------------------------
 
 /** A design the Library can export: its detailed log holds at least one run. */

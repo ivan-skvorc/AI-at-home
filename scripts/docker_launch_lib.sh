@@ -1,8 +1,9 @@
 # shellcheck shell=bash
 #
 # Helpers shared by the two Docker launch paths, scripts/deploy.sh (`make up`)
-# and scripts/docker.sh (`make docker-start`), so both read `.env` and decide
-# the loopback co-bind the same way. Sourcing it defines functions only.
+# and scripts/docker.sh (`make docker-start`), so both read `.env`, decide the
+# loopback co-bind and pick the SearXNG and ComfyUI instances the same way.
+# Sourcing it defines functions only.
 #
 # The caller sets DOCKER_LAUNCH_ENV_FILE to the dotenv file Compose
 # interpolates from: deploy.sh's selected DEER_FLOW_COMPOSE_ENV_FILE, or the
@@ -107,4 +108,89 @@ pick_detector_python() {
         fi
     done
     return 1
+}
+
+# Decide where web_search finds SearXNG and export its URL for the containers:
+# an instance on this machine that containers can reach, or the bundled service.
+# Sets SEARXNG_BUNDLED to "yes" when the caller has to start that service. See
+# detect_searxng.py. $1 is the scripts directory, $2 the config.yaml in use.
+resolve_searxng_service() {
+    local scripts_dir="$1" config="$2"
+    local detect_python resolution="bundled"
+    local args=(--context docker --config "$config")
+
+    detect_python="$(pick_detector_python || true)"
+    if [ -n "$detect_python" ]; then
+        [ -f "$DOCKER_LAUNCH_ENV_FILE" ] && args+=(--env-file "$DOCKER_LAUNCH_ENV_FILE")
+        resolution="$("$detect_python" "$scripts_dir/detect_searxng.py" "${args[@]}" || echo bundled)"
+    elif ! grep -E 'deerflow\.community\.searxng' "$config" 2>/dev/null | grep -qv '^[[:space:]]*#'; then
+        # No Python available for detection: fall back to the config grep only.
+        resolution="skip"
+    fi
+
+    SEARXNG_BUNDLED="no"
+    case "$resolution" in
+        skip)
+            echo -e "${BLUE}SearXNG: config.yaml does not use the SearXNG web_search provider — bundled service not started${NC}"
+            ;;
+        external\ *)
+            export DEER_FLOW_SEARXNG_BASE_URL="${resolution#external }"
+            echo -e "${GREEN}✓ SearXNG: using existing instance at $DEER_FLOW_SEARXNG_BASE_URL${NC}"
+            ;;
+        *)
+            # Pin the in-network URL so a stale .env value cannot contradict the decision.
+            export DEER_FLOW_SEARXNG_BASE_URL="http://searxng:8080"
+            SEARXNG_BUNDLED="yes"
+            echo -e "${BLUE}SearXNG: no existing instance found — starting the bundled service${NC}"
+            ;;
+    esac
+}
+
+# Decide where local image and video generation finds ComfyUI: an instance
+# already running on this host, so the stack never points at a second one, or
+# the bundled container. That container is not a service of the compose project
+# (`up --remove-orphans` would delete a container it does not know about), so
+# start_bundled_comfyui starts it once the stack network exists. See
+# detect_comfyui.py, which answers `bundled hold` when this machine cannot run
+# it; so does a host without Python, rather than start a GPU container on a guess.
+# Sets COMFYUI_START to "yes" or "no". Same arguments as resolve_searxng_service.
+resolve_comfyui_service() {
+    local scripts_dir="$1" config="$2"
+    local detect_python resolution="bundled hold"
+    local args=(--context docker --config "$config")
+
+    detect_python="$(pick_detector_python || true)"
+    if [ -n "$detect_python" ]; then
+        [ -f "$DOCKER_LAUNCH_ENV_FILE" ] && args+=(--env-file "$DOCKER_LAUNCH_ENV_FILE")
+        resolution="$("$detect_python" "$scripts_dir/detect_comfyui.py" "${args[@]}" || echo "bundled hold")"
+    fi
+
+    COMFYUI_START="no"
+    case "$resolution" in
+        external\ *)
+            export DEER_FLOW_COMFYUI_BASE_URL="${resolution#external }"
+            echo -e "${GREEN}✓ ComfyUI: using existing instance at $DEER_FLOW_COMFYUI_BASE_URL${NC}"
+            ;;
+        "bundled start")
+            COMFYUI_START="yes"
+            # Exported before the gateway starts so it carries the right endpoint;
+            # the name only has to resolve at chat time, not at boot.
+            export DEER_FLOW_COMFYUI_BASE_URL="http://deer-flow-comfyui:8188"
+            echo -e "${BLUE}ComfyUI: no existing instance found — starting the bundled container${NC}"
+            ;;
+        "bundled hold")
+            echo -e "${BLUE}ComfyUI: nothing answered on :8188 and none was started (reason above, if any) — run 'make comfy-up' to start one; local image/video generation stays unavailable until then${NC}"
+            ;;
+    esac
+}
+
+# Start the bundled ComfyUI and attach it to the stack's network, which is what
+# makes http://deer-flow-comfyui:8188 resolve from inside the gateway. A failure
+# never fails the launch. $1 is the scripts directory, $2 the network's name.
+start_bundled_comfyui() {
+    if bash "$1/comfyui.sh" up; then
+        bash "$1/comfyui.sh" attach "$2" || true
+    else
+        echo -e "${YELLOW}⚠ Could not start the bundled ComfyUI container — local image/video generation will fail until one is reachable (try 'make comfy-up').${NC}" >&2
+    fi
 }

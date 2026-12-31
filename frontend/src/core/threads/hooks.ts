@@ -5,6 +5,7 @@ import {
   type QueryClient,
   type InfiniteData,
   type QueryFilters,
+  queryOptions,
   useInfiniteQuery,
   useMutation,
   useQuery,
@@ -2223,30 +2224,9 @@ async function readResponseErrorMessage(
   return response.statusText || fallback;
 }
 
-function getHttpStatus(error: unknown): number | undefined {
-  if (typeof error !== "object" || error === null) {
-    return undefined;
-  }
-
-  const status = Reflect.get(error, "status");
-  if (typeof status === "number") {
-    return status;
-  }
-
-  const response = Reflect.get(error, "response");
-  if (typeof response === "object" && response !== null) {
-    const responseStatus = Reflect.get(response, "status");
-    if (typeof responseStatus === "number") {
-      return responseStatus;
-    }
-  }
-
-  return undefined;
-}
-
 function isApprovalModeRejected(error: unknown): boolean {
   return (
-    getHttpStatus(error) === 422 &&
+    httpStatusOf(error) === 422 &&
     getStreamErrorMessage(error).includes("invalid_approval_mode")
   );
 }
@@ -2266,7 +2246,7 @@ export function getStreamErrorToastMessage(
   ) {
     return t.conversation.sandboxBusy;
   }
-  const status = getHttpStatus(error);
+  const status = httpStatusOf(error);
   if (status !== undefined && status >= 500 && status < 600) {
     console.warn("Chat stream request failed:", getStreamErrorMessage(error));
     return t.conversation.streamServerError(status);
@@ -2290,7 +2270,7 @@ export function getStreamErrorToastMessage(
 }
 
 function isThreadMissingError(error: unknown): boolean {
-  const status = getHttpStatus(error);
+  const status = httpStatusOf(error);
   // Treat 403 like 404 here to avoid disclosing whether an inaccessible thread
   // exists; callers redirect stale/inaccessible URLs back to a blank chat.
   return status === 403 || status === 404;
@@ -4844,6 +4824,40 @@ export function filterInfiniteThreadsCache(
   );
 }
 
+// The two list families, in one place: the single, bulk and clean-up forms of a
+// thread action must refresh the same caches.
+
+export function invalidateThreadLists(queryClient: QueryClient) {
+  void queryClient.invalidateQueries({ queryKey: ["threads", "search"] });
+  void queryClient.invalidateQueries({
+    queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
+  });
+}
+
+/** Await it before a cache write, so an older list read cannot undo the write. */
+export async function cancelThreadLists(queryClient: QueryClient) {
+  await Promise.all([
+    queryClient.cancelQueries({ queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX }),
+    queryClient.cancelQueries({ queryKey: ["threads", "search"] }),
+  ]);
+}
+
+function removeThreadsFromLists(
+  queryClient: QueryClient,
+  threadIds: ReadonlySet<string>,
+) {
+  queryClient.setQueriesData(
+    { queryKey: ["threads", "search"], exact: false },
+    (oldData: Array<AgentThread> | undefined) =>
+      oldData?.filter((t) => !threadIds.has(t.thread_id)),
+  );
+  queryClient.setQueriesData(
+    { queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX, exact: false },
+    (oldData: InfiniteThreadsData | undefined) =>
+      filterInfiniteThreadsCache(oldData, (t) => !threadIds.has(t.thread_id)),
+  );
+}
+
 function mergeThreadMetadata(
   thread: AgentThread,
   metadata: ThreadMetadataPatch,
@@ -5009,15 +5023,17 @@ export function useThreadRuns(
   });
 }
 
-export function useThreadMetadata(
+/**
+ * The one definition of a thread's metadata query. A refetch runs the last
+ * mounted observer's `queryFn`, so a second fetcher under this key would fill
+ * the entry without the read record that the approval checks compare.
+ */
+export function threadMetadataQueryOptions(
   threadId?: string | null,
-  {
-    enabled = true,
-    isMock = false,
-  }: { enabled?: boolean; isMock?: boolean } = {},
+  isMock = false,
 ) {
   const apiClient = getAPIClient(isMock);
-  return useQuery<AgentThread | null>({
+  return queryOptions<AgentThread | null>({
     queryKey: ["thread", "metadata", threadId, isMock],
     // Equal JSON from a later GET must carry its own read interval.
     structuralSharing: false,
@@ -5045,9 +5061,21 @@ export function useThreadMetadata(
         throw error;
       }
     },
-    enabled: enabled && Boolean(threadId),
     retry: false,
     refetchOnWindowFocus: false,
+  });
+}
+
+export function useThreadMetadata(
+  threadId?: string | null,
+  {
+    enabled = true,
+    isMock = false,
+  }: { enabled?: boolean; isMock?: boolean } = {},
+) {
+  return useQuery({
+    ...threadMetadataQueryOptions(threadId, isMock),
+    enabled: enabled && Boolean(threadId),
   });
 }
 
@@ -5420,10 +5448,7 @@ export function useMoveThreadToFolder() {
       });
     },
     onSettled() {
-      void queryClient.invalidateQueries({ queryKey: ["threads", "search"] });
-      void queryClient.invalidateQueries({
-        queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-      });
+      invalidateThreadLists(queryClient);
     },
   });
 }
@@ -5453,12 +5478,7 @@ export function useMoveThreadsToFolder() {
       const ids = uniqueThreadIds(threadIds);
       // A list read that started before the first write must not land after
       // the cache update and put the old placement back.
-      await Promise.all([
-        queryClient.cancelQueries({
-          queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-        }),
-        queryClient.cancelQueries({ queryKey: ["threads", "search"] }),
-      ]);
+      await cancelThreadLists(queryClient);
       const results = await settleWithConcurrency(
         ids,
         BULK_THREAD_CONCURRENCY,
@@ -5476,10 +5496,7 @@ export function useMoveThreadsToFolder() {
       return partitionBulkResults(ids, results);
     },
     onSettled() {
-      void queryClient.invalidateQueries({ queryKey: ["threads", "search"] });
-      void queryClient.invalidateQueries({
-        queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-      });
+      invalidateThreadLists(queryClient);
     },
   });
 }
@@ -5521,7 +5538,7 @@ async function deleteThreadEverywhere(
   } catch (error) {
     // A previous attempt may have deleted the remote thread before local
     // cleanup failed. Only 404 is success here; authorization failures are not.
-    if (getHttpStatus(error) !== 404) throw error;
+    if (httpStatusOf(error) !== 404) throw error;
   }
   await deleteLocalThreadData(threadId);
   return cascadedIds;
@@ -5553,39 +5570,14 @@ export function useDeleteThread() {
     },
     onSuccess(cascadedIds, { threadId }) {
       const deletedThreadIds = new Set([threadId, ...cascadedIds]);
-      queryClient.setQueriesData(
-        {
-          queryKey: ["threads", "search"],
-          exact: false,
-        },
-        (oldData: Array<AgentThread> | undefined) => {
-          if (oldData == null) {
-            return oldData;
-          }
-          return oldData.filter((t) => !deletedThreadIds.has(t.thread_id));
-        },
-      );
-      queryClient.setQueriesData(
-        {
-          queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-          exact: false,
-        },
-        (oldData: InfiniteThreadsData | undefined) =>
-          filterInfiniteThreadsCache(
-            oldData,
-            (t) => !deletedThreadIds.has(t.thread_id),
-          ),
-      );
+      removeThreadsFromLists(queryClient, deletedThreadIds);
       // The folder ledger offers to delete shared folders these conversations
       // leave unused (FolderOrphanOfferHost).
       notifyThreadsDeleted([...deletedThreadIds]);
     },
 
     onSettled() {
-      void queryClient.invalidateQueries({ queryKey: ["threads", "search"] });
-      void queryClient.invalidateQueries({
-        queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-      });
+      invalidateThreadLists(queryClient);
       // Deleting a thread changes membership of project thread lists
       // ([...PROJECTS_QUERY_KEY, "threads", id, ...]).
       void queryClient.invalidateQueries({
@@ -5660,26 +5652,11 @@ export function useDeleteThreads() {
       if (deletedThreadIds.size === 0) {
         return;
       }
-      queryClient.setQueriesData(
-        { queryKey: ["threads", "search"], exact: false },
-        (oldData: Array<AgentThread> | undefined) =>
-          oldData?.filter((t) => !deletedThreadIds.has(t.thread_id)),
-      );
-      queryClient.setQueriesData(
-        { queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX, exact: false },
-        (oldData: InfiniteThreadsData | undefined) =>
-          filterInfiniteThreadsCache(
-            oldData,
-            (t) => !deletedThreadIds.has(t.thread_id),
-          ),
-      );
+      removeThreadsFromLists(queryClient, deletedThreadIds);
       notifyThreadsDeleted([...deletedThreadIds]);
     },
     onSettled() {
-      void queryClient.invalidateQueries({ queryKey: ["threads", "search"] });
-      void queryClient.invalidateQueries({
-        queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-      });
+      invalidateThreadLists(queryClient);
       void queryClient.invalidateQueries({
         queryKey: [...PROJECTS_QUERY_KEY, "threads"],
       });

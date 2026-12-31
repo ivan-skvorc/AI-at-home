@@ -1,7 +1,7 @@
 # deerflow-extension-cad-design
 
 The CAD design page (`/workspace/extensions/cad-design/designs`), listed in the
-sidebar right under New chat: its surface asks for
+sidebar right under Democracy: its surface asks for
 `navigation.placement: "start"`, and a host older than that key lists it under
 Extensions. Each design is a conversation with the assistant beside the
 versions it renders: the assistant follows the `cad-modeling` skill in the

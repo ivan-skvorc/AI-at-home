@@ -25,11 +25,11 @@ try to web-fetch private repos and get a bare 404 instead of using git.
 from __future__ import annotations
 
 import logging
-import os
 import re
 
 from langchain.tools import tool
 
+from deerflow.community.web_backends import resolve_backends
 from deerflow.config import get_app_config
 
 logger = logging.getLogger(__name__)
@@ -59,18 +59,7 @@ def _load_backend(name: str):
 
 def _resolve_backends() -> tuple[str, str | None]:
     """Return (primary_backend, fallback_backend_or_None) from env + config."""
-    primary = os.getenv(_ENV_BACKEND, "").strip() or None
-    fallback = None
-    config = get_app_config().get_tool_config("web_fetch")
-    if config is not None and config.model_extra:
-        if primary is None:
-            configured = config.model_extra.get("backend")
-            if isinstance(configured, str) and configured.strip():
-                primary = configured.strip()
-        fb = config.model_extra.get("fallback")
-        if isinstance(fb, str) and fb.strip():
-            fallback = fb.strip()
-    return (primary or DEFAULT_BACKEND), fallback
+    return resolve_backends(get_app_config().get_tool_config("web_fetch"), env_var=_ENV_BACKEND, default=DEFAULT_BACKEND)
 
 
 def _is_error(result: str) -> bool:

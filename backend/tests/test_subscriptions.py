@@ -20,15 +20,22 @@ def store(tmp_path, monkeypatch):
     return service.SubscriptionStore()
 
 
+def _published_models():
+    """The models a run gets from the connections: merged into a config that has none of its own."""
+    from deerflow.config.app_config import AppConfig
+
+    return service.merge_subscription_models(AppConfig.model_validate({"sandbox": {"use": "test"}})).models
+
+
 def test_encrypted_connections_and_disconnected_catalog(store):
     record = {"provider": "kimi", "api_key": "private-key", "connected": True, "models": [{"name": "subscription-kimi-test", "model": "test", "use": "test"}]}
     store.save("kimi", record)
     assert b"private-key" not in store.path.read_bytes()
     assert store.get("kimi")["api_key"] == "private-key"
-    assert service.get_subscription_models()[0].name == "subscription-kimi-test"
+    assert _published_models()[0].name == "subscription-kimi-test"
     assert "private-key" not in json.dumps(service.subscription_status())
     store.save("kimi", {**record, "connected": False})
-    assert service.get_subscription_models() == []
+    assert _published_models() == []
     store.key_path.unlink()
     with pytest.raises(service.SubscriptionError, match="storage"):
         store.get("kimi")
@@ -59,7 +66,7 @@ def test_refresh_rotates_atomically_and_revocation_hides_models(store, monkeypat
     with pytest.raises(service.SubscriptionError):
         service.get_access_token("grok")
     assert store.get("grok")["needs_reauth"] is True
-    assert service.get_subscription_models() == []
+    assert _published_models() == []
 
 
 def test_device_flow_owner_poll_spacing_and_catalog(store, monkeypatch):
@@ -95,7 +102,7 @@ def test_device_flow_owner_poll_spacing_and_catalog(store, monkeypatch):
     clock[0] += 5
     result = service.poll_grok_connection("owner", flow["flow_id"])
     assert result["status"] == "connected"
-    models = service.get_subscription_models()
+    models = _published_models()
     assert [m.model for m in models] == ["grok-test"]
     assert models[0].supports_vision is False
     assert models[0].price is None
@@ -122,11 +129,11 @@ async def test_admin_gate_precedes_storage_and_key_connect_is_offloop(store, mon
     monkeypatch.setattr(service, "_request_json", request)
     result = await router.connect_subscription("kimi", admin, router.ConnectRequest(api_key="private-key"))
     assert result["model_count"] == 1
-    assert service.get_subscription_models()[0].subscription_provider == "kimi"
+    assert _published_models()[0].subscription_provider == "kimi"
     public = await router.list_subscriptions(admin)
     assert "private-key" not in json.dumps(public)
     await router.disconnect_subscription("kimi", admin)
-    assert service.get_subscription_models() == []
+    assert _published_models() == []
 
 
 def test_effective_snapshot_preserves_manual_profiles_and_changes_on_disconnect(store, monkeypatch):

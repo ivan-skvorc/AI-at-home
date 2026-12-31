@@ -13,6 +13,7 @@ import { useThreadActivityFeature } from "@/core/features/hooks";
 
 import {
   INFINITE_THREADS_QUERY_KEY_PREFIX,
+  invalidateThreadLists,
   mapInfiniteThreadsCache,
   threadHistoryQueryKey,
   type InfiniteThreadsData,
@@ -168,13 +169,6 @@ export async function postThreadRead(
   }
   const body = (await response.json()) as Record<string, unknown>;
   return { unread: false, read_version: readNumber(body.read_version) };
-}
-
-function invalidateThreadLists(queryClient: QueryClient) {
-  void queryClient.invalidateQueries({ queryKey: THREAD_SEARCH_QUERY_KEY });
-  void queryClient.invalidateQueries({
-    queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-  });
 }
 
 export type ThreadActivityOutcome = {

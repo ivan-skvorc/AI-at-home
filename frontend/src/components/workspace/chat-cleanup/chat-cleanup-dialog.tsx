@@ -49,7 +49,8 @@ import {
   type OrganizePlan,
 } from "@/core/threads/chat-organize";
 import {
-  INFINITE_THREADS_QUERY_KEY_PREFIX,
+  cancelThreadLists,
+  invalidateThreadLists,
   setThreadMetadataInCaches,
   setThreadTitleInCaches,
 } from "@/core/threads/hooks";
@@ -482,12 +483,7 @@ function ChatCleanupFlow({
     try {
       // A list read that started before the first write must not land after
       // the cache updates below and put the old titles or placement back.
-      await Promise.all([
-        queryClient.cancelQueries({
-          queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-        }),
-        queryClient.cancelQueries({ queryKey: ["threads", "search"] }),
-      ]);
+      await cancelThreadLists(queryClient);
       const outcome = await applyOrganizePlan(plan, {
         fetchFolders: fetchChatFolders,
         saveFolders: async (next) => {
@@ -539,10 +535,7 @@ function ChatCleanupFlow({
       onBusyChange(false);
       // One refresh for the whole pass, not one per conversation: N
       // invalidations would restart the sidebar's paged refetch N times.
-      void queryClient.invalidateQueries({ queryKey: ["threads", "search"] });
-      void queryClient.invalidateQueries({
-        queryKey: INFINITE_THREADS_QUERY_KEY_PREFIX,
-      });
+      invalidateThreadLists(queryClient);
       void queryClient.invalidateQueries({ queryKey: CHAT_FOLDERS_QUERY_KEY });
       void queryClient.invalidateQueries({
         queryKey: [...PROJECTS_QUERY_KEY, "threads"],

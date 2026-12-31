@@ -3,10 +3,9 @@
 import { useParams, usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { THREAD_CHAT_RESET_EVENT } from "@/core/threads/live-chat-slots";
 import { SHOWCASE_ROUTE_PREFIX } from "@/core/threads/static-demo";
 import { uuid } from "@/core/utils/uuid";
-
-export const THREAD_CHAT_RESET_EVENT = "deer-flow:thread-chat-reset";
 
 type ThreadChatResetDetail = {
   deletedThreadId: string;

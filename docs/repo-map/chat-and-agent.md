@@ -127,7 +127,7 @@ flowchart LR
 What: send a message to the lead agent and stream its reply, reasoning, tool calls and run status into the conversation.
 Entry points: /workspace/chats/[thread_id], POST /api/threads/{thread_id}/runs/stream, POST /api/runs/stream
 Files: frontend/src/app/workspace/chats/**, frontend/src/components/workspace/chats/chat-box.tsx, frontend/src/components/workspace/input-box.tsx, frontend/src/components/workspace/messages/**, frontend/src/core/threads/hooks.ts, frontend/src/core/messages/**, frontend/src/core/streamdown/**, backend/app/gateway/routers/thread_runs.py, backend/app/gateway/routers/runs.py, backend/app/gateway/services.py, backend/packages/harness/deerflow/runtime/runs/**, backend/packages/harness/deerflow/runtime/stream_bridge/**, backend/packages/harness/deerflow/agents/middlewares/**, backend/packages/harness/deerflow/agents/lead_agent/agent.py
-Data: reads/writes the runs and run_events tables, LangGraph checkpoints, thread_meta
+Data: reads/writes the runs and run_events tables, LangGraph checkpoints, threads_meta
 External: LLM providers (via backend/packages/harness/deerflow/models/factory.py)
 Tests: backend/tests/test_thread_runs_page.py, backend/tests/test_run_worker_delivery.py, backend/tests/test_stream_bridge.py, backend/tests/test_client_e2e.py, frontend/tests/e2e/chat.spec.ts, frontend/tests/unit/components/workspace/messages/message-list-item.dom.test.tsx
 
@@ -135,7 +135,7 @@ Tests: backend/tests/test_thread_runs_page.py, backend/tests/test_run_worker_del
 What: reopen a conversation and scroll back through all of it, including after a Gateway restart; unread markers follow thread activity.
 Entry points: POST /api/threads/{thread_id}/history, GET /api/thread-activity, sidebar chat list
 Files: backend/app/gateway/routers/threads.py, backend/app/gateway/routers/thread_activity.py, backend/app/gateway/checkpoint_lineage.py, backend/app/gateway/checkpoint_retention.py, backend/packages/harness/deerflow/runtime/events/**, backend/packages/harness/deerflow/runtime/checkpointer/**, backend/packages/harness/deerflow/config/run_events_config.py, frontend/src/components/workspace/messages/virtual-message-list.tsx, frontend/src/core/threads/message-order.ts, frontend/src/core/threads/activity.ts
-Data: reads run_events (db backend by default), checkpoints, thread_reads
+Data: reads run_events (db backend by default), checkpoints, thread_read_markers and thread_read_versions tables
 External: none
 Tests: backend/tests/test_run_history_durability.py, backend/tests/test_run_event_store.py, backend/tests/test_thread_activity_router.py, backend/tests/test_checkpoint_lineage.py, frontend/tests/e2e/thread-history.spec.ts, frontend/tests/unit/components/workspace/messages/virtual-message-list.test.ts
 
@@ -143,7 +143,7 @@ Tests: backend/tests/test_run_history_durability.py, backend/tests/test_run_even
 What: every conversation keeps its own model, subagent model, composer mode (flash, thinking, pro, ultra) and reasoning effort, recorded on the thread, including after an edit; a conversation an extension started shows the model its run used (RunResponse.model_name).
 Entry points: composer model picker and mode menu, PATCH /api/threads/{thread_id}, PATCH /api/v1/auth/preferences
 Files: frontend/src/components/workspace/chats/use-thread-workflow-memory.ts, frontend/src/components/workspace/chats/chat-instance.tsx, frontend/src/app/workspace/agents/[agent_name]/chats/[thread_id]/page.tsx, backend/app/gateway/routers/thread_runs.py, frontend/src/components/workspace/chats/use-chat-mode.ts, frontend/src/core/threads/thread-workflow.ts, frontend/src/core/threads/run-context.ts, frontend/src/core/models/control.ts, frontend/src/core/settings/user-preferences.ts, frontend/src/components/workspace/mode-hover-guide.tsx, backend/app/gateway/routers/user_preferences.py, backend/packages/harness/deerflow/models/selection.py, backend/packages/harness/deerflow/persistence/thread_meta/base.py
-Data: thread_meta (deerflow_workflow metadata), user preferences
+Data: threads_meta (deerflow_workflow metadata), user preferences
 External: none
 Tests: backend/tests/test_thread_workflow_metadata.py, backend/tests/test_user_preferences.py, backend/tests/test_model_selection.py, backend/tests/test_thread_runs_page.py, frontend/tests/unit/core/threads/thread-workflow.test.ts, frontend/tests/unit/components/chats/thread-workflow-memory.dom.test.tsx, frontend/tests/unit/core/settings/thread-context-isolation.dom.test.ts, frontend/tests/e2e/thread-workflow-memory.spec.ts, frontend/tests/e2e/child-thread-model.spec.ts
 
@@ -159,7 +159,7 @@ Tests: backend/tests/test_concurrent_thread_runs.py, frontend/tests/unit/core/th
 What: edit either half of a turn; an edited user message replays from there, an edited answer becomes what the assistant said, and both versions stay behind a version switcher; a mention of a worker keeps pointing at that worker in the edited message.
 Entry points: message edit button, POST /api/threads/{thread_id}/branches, POST /api/threads/{thread_id}/runs/edit-regenerate/prepare
 Files: frontend/src/components/workspace/messages/message-version-switcher.tsx, frontend/src/components/workspace/chats/use-edit-versions.ts, frontend/src/core/threads/edit-versions.ts, frontend/src/core/threads/pending-edit-send.ts, frontend/src/core/threads/thread-branch-tree.ts, backend/app/gateway/edit_version_family.py, backend/app/gateway/history_seed.py, backend/app/gateway/routers/threads.py, backend/app/gateway/mention_edits.py, backend/app/gateway/worker_reference_edits.py
-Data: branch threads in thread_meta, seeded run_events, checkpoints
+Data: branch threads in threads_meta, seeded run_events, checkpoints
 External: none
 Tests: backend/tests/test_threads_router.py, frontend/tests/unit/core/threads/edit-version-answer.dom.test.tsx, frontend/tests/e2e/edit-message-versions.spec.ts, backend/tests/test_thread_regenerate_prepare.py
 

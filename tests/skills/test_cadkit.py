@@ -27,34 +27,14 @@ import types
 import zipfile
 from pathlib import Path
 
+import cadkit_support
 import pytest
+from cadkit_support import CADKIT, cadkit, poses
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-CADKIT = REPO_ROOT / "skills" / "public" / "cad-modeling" / "scripts" / "cadkit.py"
 
 
-def _load():
-    """cadkit as a module; its heavy imports are lazy, so loading needs nothing."""
-    spec = importlib.util.spec_from_file_location("cadkit_under_test", CADKIT)
-    module = importlib.util.module_from_spec(spec)
-    # A scripts/__pycache__ would land in the committed skill tree, which the skill review scans.
-    previous = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
-    return module
-
-
-cadkit = _load()
-
-
-@pytest.fixture
-def numpy_only(monkeypatch):
-    """cadkit's lazy import asks for numpy and trimesh; the helpers under test use numpy alone."""
-    pytest.importorskip("numpy")
-    monkeypatch.setitem(sys.modules, "trimesh", types.ModuleType("trimesh"))
+numpy_only = cadkit_support.numpy_only
 
 
 def run(capsys, *argv) -> tuple[int, str, str]:
@@ -516,12 +496,6 @@ def render(capsys, tmp_path, source, *extra):
     design = tmp_path / "outputs" / "design"
     code, out, err = run(capsys, "render", work / "model.scad", "--design", design, *extra)
     return design, code, out, err
-
-
-def poses(tmp_path, data) -> Path:
-    path = tmp_path / "workspace" / "poses.json"
-    path.write_text(json.dumps(data))
-    return path
 
 
 @needs_cad

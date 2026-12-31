@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_current_user
@@ -682,17 +682,27 @@ async def console_spend(
     start = end - timedelta(days=days)
 
     run_where = [RunRow.operation_kind == "run", RunRow.created_at >= start]
+    threads_stmt = select(ThreadMetaRow.thread_id, ThreadMetaRow.display_name, ThreadMetaRow.user_id)
+    batch_threads_stmt = select(SubagentBatchItemRow.id, SubagentBatchRow.thread_id).join(SubagentBatchRow, SubagentBatchRow.id == SubagentBatchItemRow.batch_id).where(SubagentBatchItemRow.updated_at >= start)
     if user_id:
         run_where.append(RunRow.user_id == user_id)
+        batch_threads_stmt = batch_threads_stmt.where(SubagentBatchRow.user_id == user_id)
+        # The caller's own threads, plus the ones the caller only ran something
+        # in: a shared workspace (multi-user mode off) has threads of other owners.
+        threads_stmt = threads_stmt.where(
+            or_(
+                ThreadMetaRow.user_id == user_id,
+                ThreadMetaRow.thread_id.in_(select(RunRow.thread_id).where(*run_where)),
+                ThreadMetaRow.thread_id.in_(select(SubagentBatchRow.thread_id).where(SubagentBatchRow.user_id == user_id)),
+            )
+        )
 
     async with sf() as session:
         rows = (await session.execute(select(RunRow).where(*run_where))).scalars().all()
-        thread_titles = dict((await session.execute(select(ThreadMetaRow.thread_id, ThreadMetaRow.display_name))).all())
-        owned_threads: list[str] | None = None
-        if user_id:
-            owned_threads = list((await session.execute(select(ThreadMetaRow.thread_id).where(ThreadMetaRow.user_id == user_id))).scalars().all())
-        batch_threads_stmt = select(SubagentBatchItemRow.id, SubagentBatchRow.thread_id).join(SubagentBatchRow, SubagentBatchRow.id == SubagentBatchItemRow.batch_id)
-        batch_threads = dict((await session.execute(batch_threads_stmt.where(SubagentBatchItemRow.updated_at >= start))).all())
+        threads = (await session.execute(threads_stmt)).all()
+        batch_threads = dict((await session.execute(batch_threads_stmt)).all())
+    thread_titles = {thread_id: title for thread_id, title, _ in threads}
+    owned_threads = [thread_id for thread_id, _, owner in threads if owner == user_id] if user_id else None
     batch_items = await SubagentBatchRepository(sf).list_item_token_usage(user_id=user_id or None, updated_since=start)
 
     pricing = await asyncio.to_thread(_build_pricing_map)

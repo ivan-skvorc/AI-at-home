@@ -216,7 +216,9 @@ class TestLaunchScriptWiring:
     machine. Nothing else asserts the two halves agree.
     """
 
-    SCRIPTS = ("serve.sh", "docker.sh", "deploy.sh")
+    # docker.sh and deploy.sh branch in the library they share;
+    # test_docker_ollama_sync.py runs both of them against each answer.
+    SCRIPTS = ("serve.sh", "docker_launch_lib.sh")
 
     def _script(self, name: str) -> str:
         return (REPO_ROOT / "scripts" / name).read_text(encoding="utf-8")
@@ -236,13 +238,14 @@ class TestLaunchScriptWiring:
     def test_the_bundled_container_is_started_through_the_shared_script(self):
         """One implementation for the automatic door and `make comfy-up`."""
         for name in self.SCRIPTS:
-            assert "scripts/comfyui.sh" in self._script(name), f"{name} does not start the bundled container"
+            assert "/comfyui.sh" in self._script(name), f"{name} does not start the bundled container"
         makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
         assert "./scripts/comfyui.sh up" in makefile
 
     def test_the_docker_paths_export_the_url_they_attach_the_container_for(self):
         """The gateway container resolves it by container name, on the network we attach."""
+        body = self._script("docker_launch_lib.sh")
+        assert IN_NETWORK_URL in body
+        assert "attach" in body, "the in-network URL is exported but the container is never attached to the stack network"
         for name in ("docker.sh", "deploy.sh"):
-            body = self._script(name)
-            assert IN_NETWORK_URL in body, f"{name} does not export {IN_NETWORK_URL}"
-            assert "attach" in body, f"{name} exports the in-network URL but never attaches the container to the stack network"
+            assert "start_bundled_comfyui" in self._script(name), f"{name} never starts the bundled container"

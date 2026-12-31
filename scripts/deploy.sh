@@ -590,67 +590,15 @@ if [ "$sandbox_mode" = "provisioner" ]; then
 fi
 
 # ── SearXNG (web_search backend) ─────────────────────────────────────────────
-# Reuse an existing SearXNG instance on this machine when containers can reach
-# it; otherwise start the bundled service. See scripts/detect_searxng.py.
 
-searxng_resolution="bundled"
-if [ -n "$_detect_python" ]; then
-    _searxng_args=(--context docker --config "$DEER_FLOW_CONFIG_PATH")
-    [ -f "$ENV_FILE" ] && _searxng_args+=(--env-file "$ENV_FILE")
-    searxng_resolution="$("$_detect_python" "$REPO_ROOT/scripts/detect_searxng.py" "${_searxng_args[@]}" || echo bundled)"
-elif ! grep -E 'deerflow\.community\.searxng' "$DEER_FLOW_CONFIG_PATH" 2>/dev/null | grep -qv '^[[:space:]]*#'; then
-    # No Python available for detection: fall back to the config grep only.
-    searxng_resolution="skip"
+resolve_searxng_service "$REPO_ROOT/scripts" "$DEER_FLOW_CONFIG_PATH"
+if [ "$SEARXNG_BUNDLED" = "yes" ]; then
+    services="$services searxng"
 fi
-
-case "$searxng_resolution" in
-    skip)
-        echo -e "${BLUE}SearXNG: config.yaml does not use the SearXNG web_search provider — bundled service not started${NC}"
-        ;;
-    external\ *)
-        export DEER_FLOW_SEARXNG_BASE_URL="${searxng_resolution#external }"
-        echo -e "${GREEN}✓ SearXNG: using existing instance at $DEER_FLOW_SEARXNG_BASE_URL${NC}"
-        ;;
-    *)
-        # Pin the in-network URL so a stale .env value cannot contradict the decision.
-        export DEER_FLOW_SEARXNG_BASE_URL="http://searxng:8080"
-        services="$services searxng"
-        echo -e "${BLUE}SearXNG: no existing instance found — starting the bundled service${NC}"
-        ;;
-esac
 
 # ── ComfyUI (local image/video generation) ───────────────────────────────────
-# Reuse first, provision second. An instance already running on this host is
-# found and exported so the stack never points at a second one; otherwise the
-# bundled container is started AFTER the stack is up (it is not a service of
-# this compose project — `up --remove-orphans` would delete a container it does
-# not know about) and attached to the stack network, which is what makes
-# `http://deer-flow-comfyui:8188` resolve from inside the gateway.
-# detect_comfyui.py answers `bundled hold` when this machine cannot run it.
-comfyui_resolution="skip"
-comfyui_start=false
-if [ -n "$_detect_python" ]; then
-    _comfyui_args=(--context docker --config "$DEER_FLOW_CONFIG_PATH")
-    [ -f "$ENV_FILE" ] && _comfyui_args+=(--env-file "$ENV_FILE")
-    comfyui_resolution="$("$_detect_python" "$REPO_ROOT/scripts/detect_comfyui.py" "${_comfyui_args[@]}" || echo "bundled hold")"
-fi
 
-case "$comfyui_resolution" in
-    external\ *)
-        export DEER_FLOW_COMFYUI_BASE_URL="${comfyui_resolution#external }"
-        echo -e "${GREEN}✓ ComfyUI: using existing instance at $DEER_FLOW_COMFYUI_BASE_URL${NC}"
-        ;;
-    "bundled start")
-        comfyui_start=true
-        # Exported before the gateway starts so it carries the right endpoint;
-        # the name only has to resolve at chat time, not at boot.
-        export DEER_FLOW_COMFYUI_BASE_URL="http://deer-flow-comfyui:8188"
-        echo -e "${BLUE}ComfyUI: no existing instance found — starting the bundled container${NC}"
-        ;;
-    "bundled hold")
-        echo -e "${BLUE}ComfyUI: nothing answered on :8188 and none was started (reason above, if any) — run 'make comfy-up' to start one; local image/video generation stays unavailable until then${NC}"
-        ;;
-esac
+resolve_comfyui_service "$REPO_ROOT/scripts" "$DEER_FLOW_CONFIG_PATH"
 
 # ── DEER_FLOW_DOCKER_SOCKET (aio / pure-DooD mode only) ──────────────────────
 # Only aio mode (AioSandboxProvider without provisioner_url) needs the host
@@ -706,13 +654,12 @@ RESOLVED_BIND_HOST="${RESOLVED_BIND_HOST:-127.0.0.1}"
 
 # ── Tailnet reachability (fork) ──────────────────────────────────────────────
 # Publish nginx on this host's Tailscale CGNAT address IN ADDITION to whatever
-# BIND_HOST already publishes, and merge the tailnet origins into every
-# allowlist that could reject a browser on another tailnet device. A no-op
-# without Tailscale (or with DEER_FLOW_TAILSCALE_PUBLISH=0), so the documented
-# loopback-only default is unchanged for everyone else.
+# BIND_HOST already publishes. A no-op without Tailscale (or with
+# DEER_FLOW_TAILSCALE_PUBLISH=0), so the documented loopback-only default is
+# unchanged for everyone else. No allowlist to widen here: only the Next dev
+# server that docker.sh starts has one.
 DEER_FLOW_TAILNET_PORT="$RESOLVED_PORT"
 tailscale_detect "$RESOLVED_PORT"
-tailscale_merge_origins
 if tailscale_should_publish; then
     COMPOSE_CMD+=(-f "$DOCKER_DIR/docker-compose.tailscale.yaml")
     echo -e "${GREEN}✓ Tailscale detected — also publishing on ${DEER_FLOW_TAILNET_IPV4}:${RESOLVED_PORT} (tailnet only, not the LAN).${NC}"
@@ -796,12 +743,8 @@ if bash "$REPO_ROOT/scripts/sandbox_cad_image.sh" configured "$DEER_FLOW_CONFIG_
 fi
 
 # ── ComfyUI: start and attach once the stack network exists ──────────────────
-if [ "$comfyui_start" = true ]; then
-    if bash "$REPO_ROOT/scripts/comfyui.sh" up; then
-        bash "$REPO_ROOT/scripts/comfyui.sh" attach deer-flow_deer-flow || true
-    else
-        echo -e "${YELLOW}⚠ Could not start the bundled ComfyUI container — local image/video generation will fail until one is reachable (try 'make comfy-up').${NC}" >&2
-    fi
+if [ "$COMFYUI_START" = "yes" ]; then
+    start_bundled_comfyui "$REPO_ROOT/scripts" deer-flow_deer-flow
 fi
 
 echo ""

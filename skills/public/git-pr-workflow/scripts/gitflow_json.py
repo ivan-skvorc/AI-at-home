@@ -38,7 +38,6 @@ from typing import Any
 
 TOKEN_ENV_NAMES = ("GH_TOKEN", "GITHUB_TOKEN")
 LIST_LIMIT = 200
-CHECKPOINT_NAMESPACE = "refs/deerflow-checkpoints/"
 
 # scheme://userinfo@ -- userinfo of an http(s) URL is always hidden; for other
 # schemes only when it carries a password (ssh://git@host stays readable).

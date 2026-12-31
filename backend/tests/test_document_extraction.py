@@ -150,41 +150,26 @@ class TestUploadsMiddlewareWarning:
     nothing.
     """
 
-    def _entry(self, tmp_path: Path, md_body: str) -> list[str]:
-        from deerflow.agents.middlewares.uploads_middleware import UploadsMiddleware, _extraction_warning
-
+    def _entry(self, tmp_path: Path, md_body: str) -> str:
         source = tmp_path / "scan.pdf"
         source.write_bytes(b"%PDF-1.4")
         (tmp_path / "scan.pdf.md").write_text(md_body, encoding="utf-8")
-        lines: list[str] = []
-        UploadsMiddleware(base_dir=str(tmp_path))._format_file_entry(
-            {
-                "filename": "scan.pdf",
-                "size": 1024,
-                "path": "/mnt/user-data/uploads/scan.pdf",
-                "extraction_warning": _extraction_warning(source),
-            },
-            lines,
-        )
-        return lines
+        return _rendered_entry(source, size=1024)
 
     def test_a_scanned_upload_is_flagged_and_routed_to_the_tool(self, tmp_path: Path):
-        lines = self._entry(tmp_path, "\n".join(page_anchor(n) for n in range(1, 41)))
-        rendered = "\n".join(lines)
+        rendered = self._entry(tmp_path, "\n".join(page_anchor(n) for n in range(1, 41)))
         assert "image-based" in rendered
         assert "analyze_document" in rendered
 
     def test_a_readable_upload_is_not_flagged(self, tmp_path: Path):
         body = "\n".join(f"{page_anchor(n)}\n## Section {n}\n\n" + ("word " * 200) for n in range(1, 5))
-        rendered = "\n".join(self._entry(tmp_path, body))
+        rendered = self._entry(tmp_path, body)
         assert "image-based" not in rendered
 
     def test_no_companion_file_means_no_warning(self, tmp_path: Path):
-        from deerflow.agents.middlewares.uploads_middleware import _extraction_warning
-
         source = tmp_path / "lonely.pdf"
         source.write_bytes(b"%PDF-1.4")
-        assert _extraction_warning(source) is None
+        assert "image-based" not in _rendered_entry(source, size=1024)
 
 
 def _rendered_entry(source: Path, *, size: int) -> str:

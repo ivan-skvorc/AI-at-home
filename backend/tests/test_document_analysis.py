@@ -15,6 +15,8 @@ The properties under test:
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from deerflow.documents.analysis import (
@@ -145,6 +147,27 @@ class TestHierarchicalReduce:
         model = _Model(reply="ok", fail_on={1})
         answer, _, _ = await reduce_notes(model, ["a" * 600 for _ in range(6)], "q", limit=1_000)
         assert answer == "ok"
+
+    @pytest.mark.anyio
+    async def test_the_groups_of_a_round_run_together_and_keep_their_order(self):
+        started = asyncio.Event()
+        prompts: list[str] = []
+
+        class _TwoAtOnce:
+            async def ainvoke(self, messages):
+                prompt = messages[0].content
+                prompts.append(prompt)
+                if "consolidating" not in prompt:
+                    return _Response(prompt)
+                if len(prompts) == 2:
+                    started.set()
+                # The first group cannot finish before the second one started.
+                await asyncio.wait_for(started.wait(), timeout=5)
+                return _Response("first" if "a" * 600 in prompt else "second")
+
+        answer, rounds, _ = await reduce_notes(_TwoAtOnce(), ["a" * 600, "b" * 600], "q", limit=1_000, concurrency=2)
+        assert rounds == 1
+        assert "first\n\nsecond" in answer
 
 
 class TestAnalyzeDocumentText:

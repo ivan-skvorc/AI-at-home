@@ -23,27 +23,12 @@ from pathlib import Path
 
 import pytest
 import yaml
+from support.shell import extract_shell_function
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEPLOY_SH = REPO_ROOT / "scripts" / "deploy.sh"
 LAUNCH_LIB = REPO_ROOT / "scripts" / "docker_launch_lib.sh"
 COMPOSE_PATH = REPO_ROOT / "docker" / "docker-compose.yaml"
-
-
-def _extract_shell_function(name: str) -> str:
-    text = DEPLOY_SH.read_text(encoding="utf-8")
-    marker = f"{name}() {{"
-    start = text.index(marker)
-    depth = 0
-    chunks: list[str] = []
-
-    for line in text[start:].splitlines(keepends=True):
-        chunks.append(line)
-        depth += line.count("{") - line.count("}")
-        if depth == 0:
-            return "".join(chunks)
-
-    raise AssertionError(f"Could not extract shell function {name}")
 
 
 def _run_apply_default_auth_mode(
@@ -65,7 +50,7 @@ def _run_apply_default_auth_mode(
     env_file = tmp_path / ".env"
     env_file.write_text("" if env_line is None else env_line + "\n", encoding="utf-8")
 
-    apply_fn = _extract_shell_function("apply_default_auth_mode")
+    apply_fn = extract_shell_function(DEPLOY_SH, "apply_default_auth_mode")
     preset_line = "" if shell_preset is None else f"export DEER_FLOW_AUTH_DISABLED={shell_preset}\n"
 
     script = f"""

@@ -200,7 +200,8 @@ Open items, one line each. The full orchestrator prompts follow.
 - **42. A chat waits for a training run** — one signal from the PC that trains.
 - **49. Ollama models from Settings** — pull and delete by name, sized against the card,
   under operator limits.
-- **52. Search what past conversations concluded** — a full-text index over final answers.
+- **52. Search what past conversations concluded** — the packaged message search on this
+  server, and the same search as a tool for the agent.
 - **60. The deviation monitor's live acceptance** — off and on, one local and one cloud model.
 - **65. Tuned specialists stay out of the model list** — a model FrontalRobotomy tuned sits
   in the same Ollama and is never offered as a chat, lead or subagent model.
@@ -601,8 +602,8 @@ for runs with nobody to ask. It ships switched off, so today nothing pauses.
 - Switch it on for this install, after checking that the owner's scheduled runs still work:
   an unattended call that needs a yes is refused.
 - A switch in Settings beside the existing mode picker.
-- A pre-approval per MCP server or per tool, so a trusted server's reads do not ask each time.
-  A server's own read-only hint stays a hint.
+- A pre-approval per MCP server, so a trusted server's reads do not ask each time. Per tool it
+  exists (`hitl_approval.allow_tools`). A server's own read-only hint stays a hint.
 - The GitHub example in `extensions_config.example.json` starts read-only and uses the current
   official server.
 
@@ -809,22 +810,28 @@ selectable and sized; and a non-admin cannot start one.
 **Goal** — The agent, and the owner, can find "how did we fix the flaky test last week" by
 searching the answers of past conversations.
 
-**Why it fits** — Conversation search matches titles only, and the memory index holds facts
-only. The other half of the old item was dropped on 2026-12-31: build and test commands are
-read from the repository by the shipped skills, and project rules have a reviewed path since
-the upstream merge.
+**Why it fits** — On this server the search finds conversation titles only, and the memory
+index holds facts only. The other half of the old item was dropped on 2026-12-31: build and
+test commands are read from the repository by the shipped skills, and project rules have a
+reviewed path since the upstream merge.
+
+**Where it stands (2026-12-31)** — the owner's half exists upstream: `POST /api/search`, the
+Search panel, and the published `deerflow-extension-workspace-search`, which keeps its own
+index of the visible messages and is installed with one command
+([guide](docs/guide/workspace.md#search-conversations-and-messages)). The route checks the
+owner and the current text again before it returns a hit. Still open: this server does not
+have the extension, and the agent has no such tool.
 
 **Depends on** — nothing.
 
 **Scope**
 
-- A full-text index over the final answers of finished runs, per owner. Not over tool output.
-- The conversation search uses it beside titles, and the agent gets it as a tool that is not
-  bound by default on a small window, because every schema costs tokens there.
-- Deleting a conversation removes its entries. The index can be rebuilt from stored runs.
+- Install the extension on this server, or bundle it as the CAD and Workflows packages are.
+- The agent gets the same search as a tool that is not bound by default on a small window,
+  because every schema costs tokens there.
 
-**Key files** — `backend/app/gateway/routers/threads.py` (search),
-`backend/packages/harness/deerflow/persistence/`, `docs/guide/`.
+**Key files** — `backend/app/gateway/routers/search.py`, `backend/app/gateway/search_corpus.py`,
+`backend/packages/harness/deerflow/tools/`, `docs/guide/workspace.md`.
 
 **Done when** — a phrase from an old answer finds its conversation, for its owner only; a
 deleted conversation is not found; and the 32K context-fit check passes.
@@ -1507,18 +1514,19 @@ to edit.
 
 **Sending a job to a printer.** Slicing now runs in the container: the CAD image carries
 PrusaSlicer (AGPL-3.0, installed from Ubuntu's archive into an image each operator builds
-locally; this repository distributes no binary), and `cadkit.py print --slice` reports grams
-and time without supports and writes `print.gcode`. Sending a job is a consequential action
-that waits for item 36. If it is wanted, it comes later as a separate, optional extension
-that takes the G-code or the 3MF from a version folder.
+locally; this repository distributes no binary), and `cadkit.py print --slice` reports the
+plate's grams and time and each body's grams without and with supports, and writes
+`print.gcode`. Sending a job is a consequential action that waits for item 36. If it is
+wanted, it comes later as a separate, optional extension that takes the G-code or the 3MF
+from a version folder.
 
 **A CAD-specific repair store, and other CAD extras.** Repair patterns go into the
 `cad-modeling` skill's references through the skill learning loop (FORK.md §55), and each
 version folder keeps the `model.scad` it was rendered from for follow-up edits. Consensus
-sampling, FEA (the loop works the loads out by hand), DXF export, parameter sliders (they
-left the design page with the browser renderer, and a slider that re-renders would start a
-container render on every drag), and remixing uploaded STEP files have low measured value
-for this user now, and each needs new UI.
+sampling, DXF export, parameter sliders (they left the design page with the browser
+renderer, and a slider that re-renders would start a container render on every drag), and
+remixing uploaded STEP files have low measured value for this user now, and each needs new
+UI.
 
 **A collected CAD skill loaded as a live skill.** The published CAD skills in
 `docs/skill-library/cad/` were written for other tools (an MCP server, the `cad` CLI,

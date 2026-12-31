@@ -35,12 +35,11 @@ from pydantic import BaseModel, Field
 from app.gateway.authz import _is_internal_caller, authorize_model_use, require_permission
 from app.gateway.deps import get_config, get_current_user_from_request, get_thread_store
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
-from app.gateway.services import build_thread_checkpoint_state_accessor
+from app.gateway.oneshot_requests import read_thread_snapshot, resolve_title_model_name
 from app.gateway.spend_budget import exhausted_message, resolve_run_spend_budget
 from app.gateway.utils import sanitize_log_param
 from deerflow.config.app_config import AppConfig
 from deerflow.runtime.aux_usage import AUX_CATEGORY_ORGANIZE, arecord_aux_usage_metadata
-from deerflow.runtime.checkpoint_mode import CheckpointModeMismatchError, CheckpointModeReconfigurationError
 from deerflow.utils import chat_organize as organize
 from deerflow.utils.oneshot_llm import OneshotResult, run_oneshot_llm_with_usage
 from deerflow.utils.thread_id import ThreadId
@@ -48,8 +47,6 @@ from deerflow.utils.thread_id import ThreadId
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["chat-organize"])
-
-_CHECKPOINT_MODE_ERRORS = (CheckpointModeMismatchError, CheckpointModeReconfigurationError)
 
 
 class FolderChoiceInput(BaseModel):
@@ -112,22 +109,6 @@ def _error(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
-def _resolve_model_name(config: AppConfig, requested: str | None) -> str | None:
-    """The model to call: the caller's pick, checked against the catalog, else the title model.
-
-    The name arrives from a browser and picks what spends money, so an unknown
-    one is refused (400) rather than quietly swapped for another model -- the
-    same rule as the manual rename (FORK.md §38).
-    """
-    name = requested.strip() if isinstance(requested, str) else ""
-    if name:
-        configured = {model_name for model_name in (getattr(model, "name", "") for model in (getattr(config, "models", None) or [])) if model_name}
-        if configured and name not in configured:
-            raise HTTPException(status_code=400, detail=f"Model {name} is not configured")
-        return name
-    return config.title.model_name
-
-
 async def _authorize_model(request: Request, config: AppConfig, model_name: str | None) -> Any:
     """``model:use`` for the effective model, before any conversation text is read."""
     user = await get_current_user_from_request(request)
@@ -141,22 +122,6 @@ async def _require_spend_room(request: Request, config: AppConfig) -> None:
     exceeded = status.exceeded
     if exceeded is not None:
         raise HTTPException(status_code=402, detail=exhausted_message(exceeded, status.currency))
-
-
-async def _read_thread_state(request: Request, thread_id: str) -> Any:
-    try:
-        accessor, state_config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
-        snapshot = await accessor.aget(state_config)
-    except _CHECKPOINT_MODE_ERRORS as exc:
-        if isinstance(exc, CheckpointModeMismatchError):
-            raise HTTPException(status_code=409, detail=f"Thread {thread_id}: {exc}") from exc
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except Exception:
-        logger.exception("Failed to read state for thread %s", sanitize_log_param(thread_id))
-        raise HTTPException(status_code=500, detail="Failed to read thread state") from None
-    if snapshot is None or not (snapshot.config or {}).get("configurable", {}).get("checkpoint_id"):
-        raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
-    return snapshot
 
 
 async def _call_model(*, system: str, user_content: str, run_name: str, config: AppConfig, model_name: str | None, thread_id: str | None) -> OneshotResult:
@@ -220,11 +185,11 @@ async def suggest_thread_organization(
         # Nothing left to ask a model: answer without reading or spending.
         return OrganizeSuggestResponse(thread_id=thread_id, rename_disabled=rename_disabled)
 
-    model_name = _resolve_model_name(config, body.model_name)
+    model_name = resolve_title_model_name(config, body.model_name)
     await _authorize_model(request, config, model_name)
     await _require_spend_room(request, config)
 
-    snapshot = await _read_thread_state(request, thread_id)
+    snapshot = await read_thread_snapshot(request, thread_id)
     values = snapshot.values or {}
     raw_title = values.get("title")
     current_title = raw_title.strip() if isinstance(raw_title, str) and raw_title.strip() else None
@@ -300,7 +265,7 @@ async def consolidate_chat_categories(
     request: Request,
     config: AppConfig = Depends(get_config),
 ) -> ConsolidateResponse:
-    model_name = _resolve_model_name(config, body.model_name)
+    model_name = resolve_title_model_name(config, body.model_name)
     user = await _authorize_model(request, config, model_name)
 
     items: list[organize.ConsolidationItem] = []

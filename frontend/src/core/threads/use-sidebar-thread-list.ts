@@ -8,11 +8,10 @@ import {
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef } from "react";
 
-import { getAPIClient } from "@/core/api";
 import { listenForDeletedThreads } from "@/core/folder-ledger/events";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 
-import { useInfiniteThreads } from "./hooks";
+import { threadMetadataQueryOptions, useInfiniteThreads } from "./hooks";
 import {
   extensionParentIdOf,
   nestingAncestorsOf,
@@ -57,34 +56,6 @@ function staleTimeOfLookup(
 }
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();
-
-/** The same key and value as `useThreadMetadata` (non-mock): one cache entry. */
-function threadMetadataQueryKey(threadId: string) {
-  return ["thread", "metadata", threadId, false] as const;
-}
-
-function isThreadMissingError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) {
-    return false;
-  }
-  const status: unknown = Reflect.get(error, "status");
-  // 403 reads as missing, as on the chat page: never disclose that a thread
-  // the viewer cannot open exists.
-  return status === 403 || status === 404;
-}
-
-async function fetchParentThread(
-  threadId: string,
-): Promise<AgentThread | null> {
-  try {
-    return (await getAPIClient().threads.get(threadId)) as AgentThread;
-  } catch (error) {
-    if (isThreadMissingError(error)) {
-      return null;
-    }
-    throw error;
-  }
-}
 
 // Module-level so its identity is stable: the observer memoizes the combined
 // value, and the memos below key on it.
@@ -179,13 +150,10 @@ export function useSidebarThreadList(
 
   const lookups = useQueries({
     queries: parentIds.map((threadId) => ({
-      queryKey: threadMetadataQueryKey(threadId),
-      queryFn: () => fetchParentThread(threadId),
+      ...threadMetadataQueryOptions(threadId),
       enabled: !staticDemo,
       staleTime: (query: Query<AgentThread | null>) =>
         staleTimeOfLookup(query.state.dataUpdatedAt, listUpdatedAt),
-      retry: false,
-      refetchOnWindowFocus: false,
     })),
     combine: dataOfLookups,
   });
@@ -203,7 +171,10 @@ export function useSidebarThreadList(
         (deletedIds) => {
           for (const threadId of deletedIds) {
             if (parentIdsRef.current.includes(threadId)) {
-              queryClient.setQueryData(threadMetadataQueryKey(threadId), null);
+              queryClient.setQueryData(
+                threadMetadataQueryOptions(threadId).queryKey,
+                null,
+              );
             }
           }
         },

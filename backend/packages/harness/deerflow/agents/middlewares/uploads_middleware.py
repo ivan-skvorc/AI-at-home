@@ -56,22 +56,12 @@ def _document_quality(source: Path) -> ExtractionQuality | None:
     return None
 
 
-def _extraction_warning(source: Path) -> str | None:
-    """Return a warning when a document's text layer came back empty.
-
-    Without this the agent sees a converted file with no headings and no
-    preview, which is indistinguishable from a short document — so it answers
-    from an empty file rather than saying the PDF is a scan and needs OCR.
-    """
-    quality = _document_quality(source)
-    return quality.describe() if quality is not None and quality.is_sparse else None
-
-
 def _document_signals(source: Path, large_document_chars: int) -> dict:
     """What the agent should know about an upload's size before it opens it.
 
-    A converted companion gives the real extent and catches a scan. Without one
-    — every upload on a default install, where conversion is off, and every
+    A converted companion gives the real extent and catches a scan, which would
+    otherwise look like a short document and be answered from an empty file.
+    Without one — every upload on a default install, where conversion is off, and every
     HTML, text, EPUB or zipped book whatever the setting — the size comes from
     the file or its archive listing instead (``deerflow.documents.formats``), so
     nothing is parsed on the host to produce it. An estimate never raises the

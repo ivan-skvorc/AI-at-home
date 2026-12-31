@@ -31,6 +31,7 @@ from fastapi import HTTPException
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from pydantic import ValidationError
 
+from app.gateway import oneshot_requests
 from app.gateway.routers import chat_organize
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.config.title_config import TitleConfig
@@ -81,7 +82,7 @@ def stubs(monkeypatch):
     accessor = MagicMock()
     accessor.aget = AsyncMock(return_value=_snapshot([HumanMessage(content="Why is the build slow?"), AIMessage(content="Cache misses.")]))
     build_accessor = AsyncMock(return_value=(accessor, {"configurable": {"thread_id": "t-1"}}))
-    monkeypatch.setattr(chat_organize, "build_thread_checkpoint_state_accessor", build_accessor)
+    monkeypatch.setattr(oneshot_requests, "build_thread_checkpoint_state_accessor", build_accessor)
     monkeypatch.setattr(chat_organize, "get_current_user_from_request", AsyncMock(return_value=SimpleNamespace(id="u-1")))
     authorize = MagicMock()
     monkeypatch.setattr(chat_organize, "authorize_model_use", authorize)

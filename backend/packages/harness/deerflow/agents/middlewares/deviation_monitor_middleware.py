@@ -72,7 +72,7 @@ from deerflow.agents.middlewares.completion_review_middleware import current_tur
 from deerflow.agents.middlewares.context_window_guard_middleware import estimate_request_tokens
 from deerflow.agents.middlewares.deviation_monitor_judge import ACTION_MARKER_KEY, JudgeVerdict, ask_judge, build_monitor_evidence, latest_request, request_key
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
-from deerflow.agents.middlewares.subagent_limit_middleware import _count_prior_delegations
+from deerflow.agents.middlewares.subagent_limit_middleware import _append_text, _count_prior_delegations
 from deerflow.agents.middlewares.todo_middleware import (
     _COMPLETION_REMINDER_RESPONSE_STOP_MARKERS,
     _COMPLETION_REMINDER_RUN_STOP_REASONS,
@@ -207,16 +207,6 @@ def _locale(context: Mapping[str, Any]) -> str:
 def _clip(text: str, limit: int) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
-
-
-def _append_text(content: Any, note: str) -> Any:
-    if content is None or content == "":
-        return note
-    if isinstance(content, str):
-        return f"{content}\n\n{note}"
-    if isinstance(content, list):
-        return [*content, {"type": "text", "text": f"\n\n{note}"}]
-    return f"{content}\n\n{note}"
 
 
 def _run_sync[T](coro: Awaitable[T]) -> T:

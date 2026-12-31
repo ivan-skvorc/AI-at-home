@@ -8,15 +8,11 @@ import importlib.util
 import sys
 from pathlib import Path
 
-import requests
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def load(skill_name: str):
-    """Return the generate.py module for skills/public/<skill_name>."""
-    path = REPO_ROOT / "skills" / "public" / skill_name / "scripts" / "generate.py"
-    mod_name = skill_name.replace("-", "_") + "_generate"
+def load_script(path: Path, mod_name: str):
+    """Return the script at ``path`` as the module ``mod_name``."""
     spec = importlib.util.spec_from_file_location(mod_name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[mod_name] = module  # standard pattern; lets the module resolve itself
@@ -33,6 +29,12 @@ def load(skill_name: str):
     return module
 
 
+def load(skill_name: str):
+    """Return the generate.py module for skills/public/<skill_name>."""
+    path = REPO_ROOT / "skills" / "public" / skill_name / "scripts" / "generate.py"
+    return load_script(path, skill_name.replace("-", "_") + "_generate")
+
+
 class FakeResp:
     """Minimal stand-in for requests.Response."""
 
@@ -44,6 +46,9 @@ class FakeResp:
 
     def raise_for_status(self):
         if self.status_code >= 400:
+            # Here, not above: the CAD tests load this file where requests may be missing.
+            import requests
+
             raise requests.HTTPError(f"HTTP {self.status_code}")
 
     def json(self):

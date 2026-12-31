@@ -32,14 +32,10 @@ existing document rather than replacing it.
 
 from __future__ import annotations
 
-import json
-import logging
-import os
-import threading
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from deerflow.config.json_file_store import JsonFileStore
 
 UI_STATE_FILENAME = "ui_state.json"
 CHAT_FOLDERS_KEY = "chat_folders"
@@ -77,11 +73,7 @@ MAX_TITLE_CHARS = 200
 # changes under a stored preference, and an unknown name is dropped at run time.
 MAX_AUTO_TITLE_MODEL_CHARS = 200
 
-# Per-user cache keyed by the file's (mtime, size) so a sibling worker's write or
-# an out-of-band edit is picked up without a restart, matching how
-# ``runtime_settings`` and the config loader invalidate.
-_lock = threading.Lock()
-_cache: dict[str, tuple[Any, dict[str, Any]]] = {}
+_store = JsonFileStore("user_ui_state")
 
 
 def _state_path(user_id: str) -> Path:
@@ -94,37 +86,8 @@ def _state_path(user_id: str) -> Path:
     return get_paths().user_dir(make_safe_user_id(user_id)) / UI_STATE_FILENAME
 
 
-def _signature(path: Path) -> Any:
-    try:
-        stat = path.stat()
-    except OSError:
-        return None
-    return (stat.st_mtime_ns, stat.st_size)
-
-
-def _load(path: Path) -> dict[str, Any]:
-    try:
-        with path.open("r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except FileNotFoundError:
-        return {}
-    except (OSError, json.JSONDecodeError) as exc:
-        logger.warning("user_ui_state: could not read %s (%s); using defaults", path, exc)
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
 def _read_state(user_id: str) -> dict[str, Any]:
-    path = _state_path(user_id)
-    signature = _signature(path)
-    key = str(path)
-    with _lock:
-        cached = _cache.get(key)
-        if cached is not None and cached[0] == signature:
-            return cached[1]
-        data = _load(path)
-        _cache[key] = (signature, data)
-        return data
+    return _store.read(_state_path(user_id))
 
 
 def _clean_text(value: Any, limit: int) -> str | None:
@@ -144,26 +107,12 @@ def _write_state(user_id: str, updates: dict[str, Any]) -> None:
     state (pinned tabs, push subscriptions), and a writer that only knows about
     one of them must not delete the others.
     """
-    path = _state_path(user_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with _lock:
-        data = _load(path)
-        data.update(updates)
-        tmp = path.with_name(f"{path.name}.tmp")
-        try:
-            with tmp.open("w", encoding="utf-8") as handle:
-                json.dump(data, handle, indent=2, sort_keys=True)
-            os.replace(tmp, path)
-        except OSError:
-            tmp.unlink(missing_ok=True)
-            raise
-        _cache[str(path)] = (_signature(path), data)
+    _store.update(_state_path(user_id), lambda data: data.update(updates))
 
 
 def reset_cache_for_tests() -> None:
     """Drop the in-process cache so a test's fresh state file is re-read."""
-    with _lock:
-        _cache.clear()
+    _store.reset()
 
 
 # ---------------------------------------------------------------------------

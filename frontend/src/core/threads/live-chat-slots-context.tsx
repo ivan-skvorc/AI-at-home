@@ -18,6 +18,7 @@ import {
   releaseSlot as releaseSlotModel,
   releaseSlotByThreadId,
   retainSlot,
+  THREAD_CHAT_RESET_EVENT,
   updateSlotThreadId,
   type ChatSlot,
 } from "./live-chat-slots";
@@ -58,10 +59,6 @@ export type LiveChatSlotsContextValue = {
 const LiveChatSlotsContext = createContext<LiveChatSlotsContextValue | null>(
   null,
 );
-
-// Delete flow (recent-chat-list) dispatches this; kept in sync with
-// components/workspace/chats/use-thread-chat.ts.
-const THREAD_CHAT_RESET_EVENT = "deer-flow:thread-chat-reset";
 
 export function LiveChatSlotsProvider({ children }: { children: ReactNode }) {
   const enabled = env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true";

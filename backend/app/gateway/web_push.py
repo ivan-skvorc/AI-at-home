@@ -83,17 +83,22 @@ def generate_vapid_keys(subject: str = DEFAULT_VAPID_SUBJECT) -> VapidKeys:
 def load_or_create_vapid_keys(subject: str = DEFAULT_VAPID_SUBJECT, path: Path | None = None) -> VapidKeys:
     """Read the instance's VAPID keys, minting them on first use.
 
-    Regenerating the keypair silently invalidates every subscription a user has
-    already made, so an existing file is always preferred — including one whose
-    subject differs from the argument.
+    Regenerating the keypair invalidates every subscription a user has already
+    made, so an existing file is always preferred — including one whose subject
+    differs from the argument — and replacing an unusable one is logged.
     """
     path = path or _vapid_path()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(data, dict) and data.get("public_key") and data.get("private_key"):
             return VapidKeys(public_key=data["public_key"], private_key=data["private_key"], subject=data.get("subject") or subject)
-    except (OSError, json.JSONDecodeError):
-        pass
+        problem: Exception | str | None = "it holds no key pair"
+    except FileNotFoundError:
+        problem = None  # first use
+    except (OSError, json.JSONDecodeError) as exc:
+        problem = exc
+    if problem is not None:
+        logger.warning("web push: %s cannot be used (%s) and is replaced; existing subscriptions stop working until each device subscribes again", path, problem)
 
     keys = generate_vapid_keys(subject)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -111,7 +116,7 @@ def push_availability() -> tuple[bool, str]:
     try:
         import pywebpush  # noqa: F401
     except ImportError:
-        return False, "The `pywebpush` package is not installed. Run `cd backend && uv sync --extra webpush` to enable push notifications."
+        return False, "The `pywebpush` package is not installed. Set `UV_EXTRAS=camoufox,webpush` in .env, with every other extra this install needs, and start DeerFlow again (Docker: `make up`)."
     return True, ""
 
 

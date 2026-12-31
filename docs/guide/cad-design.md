@@ -1,11 +1,12 @@
 # CAD design page
 
-**Designs**, in the sidebar right under New chat, opens a page of its own for
+**Designs**, in the sidebar right under Democracy, opens a page of its own for
 designing a part with the assistant. You describe the part on the left; the
-assistant writes it as parametric OpenSCAD in this design's own sandbox
-container, renders every body, checks the bodies against each other and against
-the printer, and each render becomes a version you can open on the right: the
-bodies in 3D, the view images, the check results, the code and the files. It is a bundled extension,
+assistant writes it as parametric code (OpenSCAD, CadQuery or SolidCraft, picked
+on New design) in this design's own sandbox container, renders every body, checks
+the bodies against each other and against the printer, and each render becomes a
+version you can open on the right: the bodies in 3D, the view images, the check
+results, the code and the files. It is a bundled extension,
 `examples/deerflow-extension-cad-design`, on by default; the maintainer's
 reasoning is in [FORK.md §58](../../FORK.md).
 
@@ -471,8 +472,8 @@ the model is sent on its next turn; the page still shows everything.
   Messages the chat hides and subagents' messages are not shown.
 - **What the model keeps.** A long design run is compacted: the model gets a
   summary and the newest part of the conversation. On a model whose entry
-  declares a large `context_window` (the stock Claude Fable, Opus and Sonnet
-  entries, for example) compaction starts at 150,000 tokens, keeps the newest 30,000
+  declares a large `context_window` (every stock entry an API key switches on,
+  except Claude Haiku 5.5) compaction starts at 150,000 tokens, keeps the newest 30,000
   and shows the summary whole up to 32,000 characters. On a model with no
   declared window (Claude Haiku 5.5, whose long prompts cost five times as much, or
   a ChatGPT-plan model, for example) it starts at 32,000 tokens, keeps 16,000

@@ -12,21 +12,19 @@ is backend/tests/test_sandbox_cad_image.py's to check.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import re
 import shlex
-import sys
-import types
 from pathlib import Path
 from unittest import mock
 
+import cadkit_support
 import pytest
 import yaml
+from cadkit_support import CADKIT, cadkit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "skills" / "public" / "cad-modeling"
-CADKIT = SKILL / "scripts" / "cadkit.py"
 PAGES = [
     "SKILL.md",
     "references/bosl2.md",
@@ -43,22 +41,6 @@ PAGES = [
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig")
-
-
-def _load():
-    spec = importlib.util.spec_from_file_location("cadkit_for_skill_test", CADKIT)
-    module = importlib.util.module_from_spec(spec)
-    # A scripts/__pycache__ would land in the committed skill tree, which the skill review scans.
-    previous = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = previous
-    return module
-
-
-cadkit = _load()
 
 
 class _Captured(Exception):
@@ -83,12 +65,7 @@ def _cli() -> tuple[argparse.ArgumentParser, dict[str, argparse.ArgumentParser]]
 PARSER, COMMANDS = _cli()
 FLAGS = {name: {flag for action in command._actions for flag in action.option_strings} for name, command in COMMANDS.items()}
 
-
-@pytest.fixture
-def numpy_only(monkeypatch):
-    """cadkit's lazy import asks for numpy and trimesh; the helpers used here need numpy alone."""
-    pytest.importorskip("numpy")
-    monkeypatch.setitem(sys.modules, "trimesh", types.ModuleType("trimesh"))
+numpy_only = cadkit_support.numpy_only
 
 
 # ---------------------------------------------------------------- the skill's shape

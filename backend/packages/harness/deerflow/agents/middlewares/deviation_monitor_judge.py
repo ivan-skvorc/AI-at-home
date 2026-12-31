@@ -41,6 +41,7 @@ from deerflow.agents.middlewares.input_sanitization_middleware import neutralize
 from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY
 from deerflow.agents.middlewares.tool_transform_meta import read_tool_transforms
 from deerflow.model_ids import normalize_reported_model_name
+from deerflow.runtime.goal import _goal_evaluator_usage_record
 from deerflow.utils.context_budget import REQUEST_FIT_SHARE, ContextBudget, estimate_tokens
 from deerflow.utils.llm_text import extract_response_text, strip_markdown_code_fence, strip_think_blocks_outside_json_strings
 from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, message_content_to_text
@@ -488,34 +489,13 @@ def parse_judge_reply(text: str) -> JudgeVerdict:
 
 
 def judge_usage_record(response: Any, *, source_id: str, model_name: str | None, model: Any) -> dict[str, int | str | None]:
-    """A run-journal usage record for one judge call; never retains text."""
-    usage = getattr(response, "usage_metadata", None)
-    metadata = getattr(response, "response_metadata", None)
-    names = [metadata.get("model_name"), metadata.get("model")] if isinstance(metadata, Mapping) else []
-    names.extend([getattr(model, "model_name", None), getattr(model, "model", None), model_name])
-    served = next((name for name in names if isinstance(name, str) and name), None)
-    usage = usage if isinstance(usage, Mapping) else {}
+    """A run-journal usage record for one judge call; never retains text.
 
-    def tokens(key: str) -> int | None:
-        value = usage.get(key)
-        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
-
-    input_tokens, output_tokens = tokens("input_tokens"), tokens("output_tokens")
-    total = tokens("total_tokens") or (input_tokens or 0) + (output_tokens or 0)
-    details = usage.get("input_token_details")
-    cache_read = details.get("cache_read", 0) if isinstance(details, Mapping) else 0
-    cache_read = cache_read if isinstance(cache_read, int) and not isinstance(cache_read, bool) and cache_read >= 0 else 0
-    return {
-        "source_run_id": source_id,
-        "caller": USAGE_CALLER,
-        "model_name": normalize_reported_model_name(served),
-        "input_tokens": input_tokens or 0,
-        "output_tokens": output_tokens or 0,
-        "total_tokens": total,
-        "cache_read_tokens": min(cache_read, input_tokens or 0),
-        "count_call": 1,
-        "usage_missing": int(input_tokens is None or output_tokens is None or total <= 0),
-    }
+    The goal evaluator's record under this monitor's caller label. The name is
+    normalized here, because the journal's "usage missing" bucket stores it as given.
+    """
+    record = _goal_evaluator_usage_record(response, source_id=source_id, model_name=model_name, model=model)
+    return {**record, "caller": USAGE_CALLER, "model_name": normalize_reported_model_name(record["model_name"])}
 
 
 async def ask_judge(
