@@ -1,7 +1,8 @@
-"""Shared steps of the routes that spend one model call on a stored conversation.
+"""Shared steps of the routes that spend one model call on stored conversations.
 
-Used by the manual rename (``routers/threads.py``, FORK.md §38) and the chat
-clean-up pass (``routers/chat_organize.py``).
+Used by the manual rename (``routers/threads.py``, FORK.md §38), the chat
+clean-up pass (``routers/chat_organize.py``) and agent generation
+(``routers/agent_generation.py``).
 """
 
 from __future__ import annotations
@@ -19,8 +20,8 @@ from deerflow.config.app_config import AppConfig
 logger = logging.getLogger(__name__)
 
 
-def resolve_title_model_name(config: AppConfig, requested: str | None) -> str | None:
-    """The caller's pick, checked against the catalog, else ``title.model_name``.
+def resolve_requested_model_name(config: AppConfig, requested: str | None, *, default: str | None) -> str | None:
+    """The caller's pick, checked against the catalog, else *default*.
 
     The name arrives from a browser and selects which model spends money, so an
     unknown one is refused (400). The per-run auto-title preference drops an
@@ -30,11 +31,16 @@ def resolve_title_model_name(config: AppConfig, requested: str | None) -> str | 
     """
     name = requested.strip() if isinstance(requested, str) else ""
     if not name:
-        return config.title.model_name
+        return default
     configured = {model_name for model_name in (getattr(model, "name", "") for model in (getattr(config, "models", None) or [])) if model_name}
     if configured and name not in configured:
         raise HTTPException(status_code=400, detail=f"Model {name} is not configured")
     return name
+
+
+def resolve_title_model_name(config: AppConfig, requested: str | None) -> str | None:
+    """The caller's pick, checked against the catalog, else ``title.model_name``."""
+    return resolve_requested_model_name(config, requested, default=config.title.model_name)
 
 
 async def read_thread_snapshot(request: Request, thread_id: str) -> Any:

@@ -10,11 +10,13 @@ be demoted before restoration; role-only writes preserve credentials and lifecyc
 fields. Regressions: `tests/test_admin_users_router.py` and
 `tests/test_disabled_admin_demotion_auth.py`.
 
-`authz.authorize_model_use` shares the `model:use` decision between model details
-and follow-up suggestions, including the factory's first configured model when
-the caller omits `model_name`. Suggestions check admission before their
-best-effort LLM error handler: explicit denies return 403 without invoking the
-model, while provider failures honor `authorization.fail_closed`.
+`authz.authorize_model_use` makes the `model:use` decision for model details and
+for the routes that call a model outside an agent run: follow-up suggestions,
+input polish, goal from chat, chat clean-up, Auto rename and agent generation.
+It covers the factory's first configured model when the caller omits
+`model_name`. Each route checks admission before its LLM error handler: explicit
+denies return 403 without invoking the model, while provider failures honor
+`authorization.fail_closed`.
 
 `authz.py::resolve_route_permissions()` is shared by HTTP, decorator-only auth, and Live Browser WebSocket admission. It evaluates full `resource:action` targets; provider errors follow `authorization.fail_closed`, while disabled authorization preserves legacy permissions. Owner/admin checks stay separate. Live requires `threads:write` with `is_internal=False` after login/Origin checks; denial closes 4403 and setup errors close 4501. Admission is connection-scoped. On disconnect, Live drains owned `stop_screencast()` cleanup before releasing the session lease. Tests: `test_authorization_route_permissions.py`, `test_browser_readonly_security.py`, `test_auth.py`, `test_auth_middleware.py`.
 

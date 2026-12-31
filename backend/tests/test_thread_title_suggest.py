@@ -1,6 +1,6 @@
 """Manual "Auto rename" from the chat header (fork feature, FORK.md §38).
 
-Five properties, each silent when broken:
+Six properties, each silent when broken:
 
 * an Ultra turn's subagent transcript lives in ``ToolMessage`` results, and a
   title written from those describes the models' deliberation instead of the
@@ -12,7 +12,9 @@ Five properties, each silent when broken:
 * the call is billed to the conversation, or the chat header understates the
   thread by exactly what the user chose to spend on renaming it;
 * with ``pii_redaction`` on, the model gets placeholders, as it does from the
-  automatic rename and the clean-up pass.
+  automatic rename and the clean-up pass;
+* a role denied the model by ``authorization`` gets a 403 before the
+  conversation is read, and an install that never enabled it notices nothing.
 """
 
 import asyncio
@@ -23,8 +25,10 @@ import pytest
 from fastapi import HTTPException
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from app.gateway import oneshot_requests
+from app.gateway import authz, oneshot_requests
+from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_SESSION, get_auth_disabled_user
 from app.gateway.routers import threads
+from deerflow.config.authorization_config import AuthorizationConfig
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.config.title_config import TitleConfig
 from deerflow.runtime import aux_usage
@@ -43,6 +47,7 @@ def _config(
     models: list[str] | None = ("title-model", "big-model"),
     enabled: bool = True,
     pii: PiiRedactionConfig | None = None,
+    authorization: AuthorizationConfig | None = None,
 ) -> SimpleNamespace:
     """A minimal config-shaped stub.
 
@@ -54,6 +59,7 @@ def _config(
         title=TitleConfig(model_name=model_name, enabled=enabled),
         models=None if models is None else [SimpleNamespace(name=name) for name in models],
         pii_redaction=pii,
+        authorization=authorization or AuthorizationConfig(),
     )
 
 
@@ -72,6 +78,8 @@ def _install_route_stubs(monkeypatch, *, messages: list, config, response_conten
         AsyncMock(return_value=(accessor, {"configurable": {"thread_id": "t-1"}})),
     )
     monkeypatch.setattr(threads, "get_app_config", lambda: config)
+    monkeypatch.setattr(authz, "_get_route_authorization_config", lambda: config.authorization)
+    monkeypatch.setattr(authz, "_route_provider_entry", None)
 
     fake_model = MagicMock()
     fake_model.ainvoke = AsyncMock(return_value=MagicMock(content=response_content, response_metadata={}, usage_metadata={"input_tokens": 90, "output_tokens": 5, "total_tokens": 95}))
@@ -82,8 +90,10 @@ def _install_route_stubs(monkeypatch, *, messages: list, config, response_conten
     return fake_model, recorded
 
 
-def _call(body: threads.ThreadTitleSuggestRequest):
-    return asyncio.run(threads.suggest_thread_title.__wrapped__("t-1", body, request=None))
+def _call(body: threads.ThreadTitleSuggestRequest, *, user=None):
+    """Press the button; without *user* as the single user of an install with login off."""
+    state = SimpleNamespace(user=user or get_auth_disabled_user(), auth_source=AUTH_SOURCE_SESSION if user else AUTH_SOURCE_AUTH_DISABLED)
+    return asyncio.run(threads.suggest_thread_title.__wrapped__("t-1", body, request=SimpleNamespace(state=state, headers={})))
 
 
 # ---------------------------------------------------------------------------
@@ -355,6 +365,52 @@ class TestTheEndpoint:
         _call(threads.ThreadTitleSuggestRequest())
 
         mutation.assert_not_awaited()
+
+
+class TestModelUsePermission:
+    """The real RBAC provider decides; only the config it is read from is a stub."""
+
+    @staticmethod
+    def _restricted() -> AuthorizationConfig:
+        roles = {"admin": {"models": {"allow": "*"}}, "user": {"models": {"allow": ["title-model"]}}}
+        return AuthorizationConfig(enabled=True, provider={"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": roles}})
+
+    @staticmethod
+    def _user(role: str) -> SimpleNamespace:
+        return SimpleNamespace(id="u-1", system_role=role, oauth_provider=None, oauth_id=None)
+
+    @pytest.mark.parametrize(
+        ("picked", "config_kwargs"),
+        [
+            ("big-model", {}),
+            (None, {"model_name": "big-model"}),
+            # No title model either: the factory takes the first configured one.
+            (None, {"model_name": None, "models": ["big-model", "title-model"]}),
+        ],
+        ids=["picked", "title default", "first configured"],
+    )
+    def test_a_denied_model_is_a_403_before_the_conversation_is_read(self, monkeypatch, picked, config_kwargs):
+        config = _config(authorization=self._restricted(), **config_kwargs)
+        _install_route_stubs(monkeypatch, messages=[HumanMessage(content="hi"), AIMessage(content="hello")], config=config)
+
+        with pytest.raises(HTTPException) as excinfo:
+            _call(threads.ThreadTitleSuggestRequest(model_name=picked), user=self._user("user"))
+
+        assert excinfo.value.status_code == 403
+        assert "big-model" in excinfo.value.detail
+        oneshot_requests.build_thread_checkpoint_state_accessor.assert_not_awaited()
+        assert oneshot_llm.create_chat_model.called is False
+
+    @pytest.mark.parametrize(("role", "picked"), [("user", "title-model"), ("admin", "big-model")])
+    def test_an_allowed_role_is_not_held_up(self, monkeypatch, role, picked):
+        _install_route_stubs(monkeypatch, messages=[HumanMessage(content="hi"), AIMessage(content="hello")], config=_config(authorization=self._restricted()))
+
+        assert _call(threads.ThreadTitleSuggestRequest(model_name=picked), user=self._user(role)).title == "Fixing The Flaky Test"
+
+    def test_without_authorization_an_ordinary_role_may_use_every_model(self, monkeypatch):
+        _install_route_stubs(monkeypatch, messages=[HumanMessage(content="hi"), AIMessage(content="hello")], config=_config())
+
+        assert _call(threads.ThreadTitleSuggestRequest(model_name="big-model"), user=self._user("user")).title == "Fixing The Flaky Test"
 
 
 class TestTitleCleaning:

@@ -2565,6 +2565,9 @@ async def suggest_thread_title(thread_id: ThreadId, body: ThreadTitleSuggestRequ
         raise HTTPException(status_code=404, detail="Conversation renaming is disabled")
 
     model_name = resolve_title_model_name(config, body.model_name)
+    # Before the conversation is read, as in the clean-up pass.
+    user = await get_current_user_from_request(request)
+    await asyncio.to_thread(authorize_model_use, user, model_name, is_internal=_is_internal_caller(request, user), app_config=config)
     snapshot = await read_thread_snapshot(request, thread_id)
 
     exchanges = extract_visible_exchanges((snapshot.values or {}).get("messages"), limit=body.exchanges)
