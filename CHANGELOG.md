@@ -2491,6 +2491,18 @@ This section accumulates work toward the **2.3.0** milestone
 
 ### Fixed
 
+- **models:** a chat can go on with a model of another provider. After a reply by Claude or GPT with reasoning, every further message to an Ollama model or to Gemini failed. The other provider's private blocks are left out of the request only, so switching back works too, and a chat that stays on one model is sent unchanged. (FORK.md §14)
+- **threads:** a failed read of the chat folders no longer lets the next folder change overwrite the stored list, and a change that could not be saved is undone with a message. (FORK.md §32)
+- **spend caps:** a chat that was stopped at the cap can be continued on Claude and GPT; the stop left a tool call without a result in the history. (FORK.md §10)
+- **spend caps:** the caps and the per-model tables count each run at the price it recorded, so re-pricing or removing a model no longer changes what past runs count for. The figure can move once after the update. (FORK.md §10, §17)
+- **notifications:** the notification for a finished run is really sent, opens the right page, and waits up to a day for a phone that is asleep. Only runs you started, over 30 seconds, that you did not stop. (FORK.md §16)
+- **auth:** with sign-in on, turning phone notifications on or off, dictation through your own server and read-aloud no longer fail for a missing CSRF token, and a failed turn-off says so.
+- **privacy:** Auto rename redacts personal data before the model sees the text when `pii_redaction.enabled` is on.
+- **auth:** Auto rename and Generate from history check the `model:use` permission, and Generate from history refuses a model that is not in `config.yaml`. Installs without `authorization` notice nothing.
+- **projects:** purging a project document also deletes the second copy of its converted text. Documents purged before this version keep theirs.
+- **uploads:** `analyze_document` and the upload notice no longer take your own `report.md` for the text of `report.pdf`, and never overwrite it. A document converted by an earlier version is converted once more at its next question.
+- **docker:** `DEER_FLOW_TAILSCALE_PUBLISH=0 # note` in `.env` switches the tailnet publish off. All host scripts now read `.env` with one parser.
+- **media:** in Docker, the Gateway gets the ComfyUI address that `make up` found or started, and `make comfy-up` joins a stack that already runs. An address in `media.comfyui.base_url` wins over a detected one. (FORK.md §26)
 - **models:** a Grok reply that fails in the middle of a Responses stream is retried as an error instead of being shown as a finished answer. In a Gateway process that has loaded a Grok client, this also covers other models on the Responses API, such as GPT-6. (FORK.md §41)
 - **gateway:** editing an answer no longer sends Grok or a ChatGPT-plan model its encrypted reasoning for the answer you replaced. (FORK.md §18)
 - **threads:** Deleting a conversation also deletes its edited versions, its Side Chats and the background tasks it started. They are in no list, so their messages and files stayed on the server with nothing left to delete them from; before, only the browser removed Side Chats, and not those of an edited version. If an edited version or a Side Chat is still working, the delete is refused and nothing is lost; a running background task is stopped. `DELETE /api/threads/{id}` returns their IDs in `cascaded_thread_ids`, and a delete step that leaves rows behind is now logged as a warning. (FORK.md §18)
