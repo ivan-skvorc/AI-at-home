@@ -150,8 +150,8 @@ broken:
   hidden with it, so a design thread's workflow steps do not pour into the
   sidebar as orphans. `filterThreadSearchResults` drops those within one
   response; `useSidebarThreadList` looks up to 20 parents no loaded page holds
-  and sorts each with `listingOfFetchedParent`. Nothing cascades on delete or
-  archive.
+  and sorts each with `listingOfFetchedParent`. Deleting or archiving a parent
+  does not touch its children.
 - **A child inherits its parent's placement unless it has its own.** It follows
   the parent's effective pin, folder and project; a placement of its own that
   differs keeps it top-level there. Each conversation still appears exactly

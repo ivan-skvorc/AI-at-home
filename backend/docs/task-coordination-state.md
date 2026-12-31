@@ -172,6 +172,10 @@ through them. Files presented under the same path in different turns
 have separate IDs and URLs. The task detail's `execution.artifacts` lists
 deliveries produced by that execution.
 
+Deleting the conversation that started a background worker stops the worker and
+deletes its thread, files, task, inputs and captured deliveries. Tasks created
+through the API have no such conversation and stay.
+
 ## Authorization and restart recovery
 
 Dispatch commits the task, grant, first Worker assignment and frozen turn in

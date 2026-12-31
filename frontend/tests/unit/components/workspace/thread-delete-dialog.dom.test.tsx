@@ -20,11 +20,15 @@ import {
 import { DEFAULT_LOCALE } from "@/core/i18n";
 import { I18nProvider } from "@/core/i18n/context";
 
-const { deleteThread } = rs.hoisted(() => ({ deleteThread: rs.fn() }));
+const { deleteThread, replace, params } = rs.hoisted(() => ({
+  deleteThread: rs.fn(),
+  replace: rs.fn(),
+  params: {} as { thread_id?: string },
+}));
 rs.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: rs.fn() }),
+  useRouter: () => ({ replace }),
   usePathname: () => "/workspace/chats/new",
-  useParams: () => ({}),
+  useParams: () => params,
 }));
 rs.mock("sonner", () => ({ toast: { error: rs.fn() } }));
 rs.mock("@/components/workspace/chats/use-thread-chat", () => ({
@@ -61,6 +65,8 @@ function Trigger() {
 let ledger: unknown = { available: false, folders: [] };
 
 beforeEach(() => {
+  params.thread_id = undefined;
+  replace.mockReset();
   ledger = { available: false, folders: [] };
   rs.stubGlobal(
     "fetch",
@@ -165,6 +171,30 @@ describe("thread deletion confirmation copy", () => {
       expect(
         screen.getByTestId("thread-delete-shared-folders").textContent,
       ).toBe("Shared folders it used outside /mnt/user-data are kept.");
+      client.clear();
+    });
+  }
+});
+
+describe("the page after a deletion", () => {
+  // A search hit or the worker panel opens a hidden thread of the chat.
+  for (const [open, leaves] of [
+    ["thread-1", true],
+    ["version-of-thread-1", true],
+    ["another-chat", false],
+  ] as const) {
+    it(`${leaves ? "leaves" : "stays on"} ${open}`, async () => {
+      params.thread_id = open;
+      deleteThread.mockImplementationOnce(
+        async ({ onDeleted }: { onDeleted: (ids: string[]) => void }) =>
+          onDeleted(["version-of-thread-1"]),
+      );
+      const client = renderDialog();
+      fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(replace.mock.calls).toEqual(
+        leaves ? [["/workspace/chats/new"]] : [],
+      );
       client.clear();
     });
   }

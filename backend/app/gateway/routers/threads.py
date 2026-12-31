@@ -18,9 +18,9 @@ import inspect
 import logging
 import shutil
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import AsyncExitStack, ExitStack, suppress
 from functools import partial
 from itertools import batched
 from pathlib import Path
@@ -54,6 +54,7 @@ from app.gateway.checkpoint_mode_errors import (
 )
 from app.gateway.conversation_reader import read_visible_message_page
 from app.gateway.deps import get_checkpointer, get_config, get_current_user_from_request, get_run_event_store, get_run_manager, get_run_store
+from app.gateway.edit_version_family import EDIT_ROOT_THREAD_ID_KEY, EDIT_VERSION_FLAG_KEY
 from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.hitl_approval import find_pending_interrupts
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
@@ -170,6 +171,8 @@ _SERVER_RESERVED_METADATA_KEYS: frozenset[str] = frozenset({"owner_id", "user_id
 # without them; the thread row keeps the client's metadata as sent.
 _CHECKPOINT_OWNED_METADATA_KEYS: frozenset[str] = frozenset({"step", "source", "writes", "parents", "created_at", "counters_since_delta_snapshot", CHECKPOINT_AGENT_NAME_METADATA_KEY})
 _SIDECAR_METADATA_KEY = "deerflow_sidecar"
+_SIDECAR_PARENT_METADATA_KEY = "parent_thread_id"
+_DEPENDENT_PAGE_SIZE = 100
 _BRANCH_METADATA_KEY = "deerflow_branch"
 _BRANCH_TITLE_SEQUENCE_METADATA_KEY = "branch_title_sequence"
 # Thread-scoped runtime channels a branch must NOT inherit from its parent:
@@ -702,6 +705,9 @@ class ThreadDeleteResponse(BaseModel):
 
     success: bool
     message: str
+    # Hidden threads deleted along with this one: its edit versions, its Side
+    # Chats and its background workers.
+    cascaded_thread_ids: list[str] = Field(default_factory=list)
 
 
 class _MetadataRedactingResponse(BaseModel):
@@ -1090,25 +1096,111 @@ async def delete_thread_data(thread_id: str, request: Request) -> ThreadDeleteRe
     Cleans DeerFlow-managed thread directories, removes checkpoint data,
     and removes the thread_meta row from the configured ThreadMetaStore
     (sqlite or memory).
+
+    Fork: the threads that can only be reached through this one go with it
+    (its edit versions, its Side Chats and its background workers). Permissions
+    and conflicts are settled for all of them before the first is deleted, and
+    this thread goes last, so a failure halfway can be retried from here.
     """
     from app.gateway.coordination_workers import managed_task
+    from deerflow.persistence.coordination.sql import TaskConflict, TaskNotFound
 
-    if await managed_task(request, thread_id) is not None:
+    user_id = get_effective_user_id()
+    worker_task_id = await managed_task(request, thread_id)
+    if worker_task_id is not None and not await _is_abandoned_worker(request, thread_id, user_id):
         raise HTTPException(409, "Managed worker threads cannot be deleted directly")
-    run_manager = get_run_manager(request)
     try:
-        async with goal_thread_lock(thread_id):
-            async with run_manager.reserve_thread_operation(
-                thread_id,
-                kind=ThreadOperationKind.delete,
-                user_id=get_effective_user_id(),
-            ):
-                return await _delete_thread_data_with_reservation(thread_id, request)
-    except ConflictError:
+        async with AsyncExitStack() as held:
+            await held.enter_async_context(goal_thread_lock(thread_id))
+            await held.enter_async_context(get_run_manager(request).reserve_thread_operation(thread_id, kind=ThreadOperationKind.delete, user_id=user_id))
+            hold_hidden = partial(_hold_hidden_threads, request, thread_id, user_id, held, {thread_id})
+            dependents = await hold_hidden(with_workers=False)
+
+            async def before_first_delete() -> list[str]:
+                # A worker's thread can be reserved only now that its run has ended. A Side Chat is a plain
+                # thread create, which this thread's reservation does not refuse, so look for new ones too.
+                late = await hold_hidden(with_workers=True)
+                if worker_task_id is not None:
+                    with suppress(TaskNotFound):  # Another delete of this worker finished first.
+                        await await_drained(request.app.state.coordination_workers.repo.delete_worker(user_id, worker_task_id))
+                return late
+
+            return await _delete_thread_data_with_reservation(thread_id, request, dependents=dependents, before_first_delete=before_first_delete)
+    except (ConflictError, TaskConflict):
         raise HTTPException(
             status_code=409,
             detail="Thread has work in flight. Delete it after the work finishes.",
         ) from None
+
+
+async def _is_abandoned_worker(request: Request, thread_id: str, user_id: str) -> bool:
+    """Whether a worker outlived the conversation that started it (deleted by an older version)."""
+    from app.gateway.deps import get_thread_store
+
+    thread_store = get_thread_store(request)
+    record = await thread_store.get(thread_id, user_id=user_id)
+    parent = ((record or {}).get("metadata") or {}).get(DEERFLOW_PARENT_THREAD_KEY)
+    return isinstance(parent, str) and await thread_store.get(parent, user_id=None) is None
+
+
+async def _hidden_threads(request: Request, thread_id: str, user_id: str) -> tuple[list[str], list[str]]:
+    """The threads only reachable through ``thread_id``: its edit versions and Side Chats, and its workers.
+
+    No list shows them, so nobody could delete them once ``thread_id`` is gone.
+    Each comes after the thread it belongs to.
+    """
+    thread_store = getattr(request.app.state, "thread_store", None)
+    if thread_store is None:
+        return [], []
+    workers = getattr(request.app.state, "coordination_workers", None)
+    dependents: list[str] = []
+    worker_threads: list[str] = []
+    seen = {thread_id}
+    pending = [thread_id]
+    while pending:
+        anchor = pending.pop(0)
+        if workers is not None:
+            fresh = [worker for worker in await workers.repo.parent_worker_threads(user_id, anchor) if worker not in seen]
+            seen.update(fresh)
+            pending += fresh
+            worker_threads += fresh
+        for link in ({EDIT_VERSION_FLAG_KEY: True, EDIT_ROOT_THREAD_ID_KEY: anchor}, {_SIDECAR_METADATA_KEY: True, _SIDECAR_PARENT_METADATA_KEY: anchor}):
+            offset = 0
+            while page := await thread_store.search(metadata=link, limit=_DEPENDENT_PAGE_SIZE, offset=offset, user_id=user_id):
+                fresh = [row["thread_id"] for row in page if row["thread_id"] not in seen]
+                seen.update(fresh)
+                pending += fresh
+                dependents += fresh
+                offset += len(page)
+    return dependents, worker_threads
+
+
+async def _hold_hidden_threads(request: Request, thread_id: str, user_id: str, held: AsyncExitStack, held_ids: set[str], *, with_workers: bool) -> list[str]:
+    """Reserve the hidden threads of ``thread_id`` until ``held`` closes; return the new ones, without workers."""
+    dependents, worker_threads = await _hidden_threads(request, thread_id, user_id)
+    fresh = [hidden for hidden in (*dependents, *(worker_threads if with_workers else ())) if hidden not in held_ids]
+    try:
+        for hidden in fresh:
+            # Reserve before waiting for the goal lock: the links are client-written, and two
+            # threads that name each other would otherwise wait for each other forever.
+            await held.enter_async_context(get_run_manager(request).reserve_thread_operation(hidden, kind=ThreadOperationKind.delete, user_id=user_id))
+            await held.enter_async_context(goal_thread_lock(hidden))
+            held_ids.add(hidden)
+    except ConflictError:
+        raise HTTPException(409, "A Side Chat, an edited version or a background task of this thread has work in flight. Delete it after the work finishes.") from None
+    return [hidden for hidden in fresh if hidden in dependents]
+
+
+async def _delete_hidden_thread(thread_id: str, request: Request) -> list[str]:
+    """Delete a hidden thread whose reservation is held; return every thread that went."""
+    from app.gateway.deps import get_thread_store
+
+    response = await _delete_thread_data_with_reservation(thread_id, request)
+    # A row left behind is only logged for a listed thread, which the user can delete again.
+    # Nobody could reach this one, so its conversation has to stay for the retry.
+    if await get_thread_store(request).get(thread_id, user_id=get_effective_user_id()) is not None:
+        raise HTTPException(500, "Failed to delete a hidden thread of this conversation.")
+    return [thread_id, *response.cascaded_thread_ids]
 
 
 def _event_delete_owner_kwargs(delete_by_thread: Any, user_id: str) -> dict[str, str]:
@@ -1129,8 +1221,19 @@ def _event_delete_owner_kwargs(delete_by_thread: Any, user_id: str) -> dict[str,
     return {}
 
 
-async def _delete_thread_data_with_reservation(thread_id: str, request: Request) -> ThreadDeleteResponse:
-    """Delete a thread while its durable exclusive reservation is held."""
+async def _delete_thread_data_with_reservation(
+    thread_id: str,
+    request: Request,
+    *,
+    dependents: Sequence[str] = (),
+    before_first_delete: Callable[[], Awaitable[list[str]]] | None = None,
+) -> ThreadDeleteResponse:
+    """Delete a thread while its durable exclusive reservation is held.
+
+    Fork: ``dependents`` are the reserved edit versions and Side Chats that go
+    before it. ``before_first_delete`` runs once their workers have stopped; it
+    can still refuse, and returns the dependents it found late.
+    """
     from app.gateway.deps import get_thread_store
 
     # One owner identity for every cleanup step below: the filesystem bucket, the
@@ -1143,8 +1246,9 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
     if workers is not None:
         auth = getattr(request.state, "auth", None)
         allow_cancel = auth is None or auth.has_permission("runs", "cancel")
-        if not allow_cancel and await workers.repo.has_active_parent_workers(user_id, thread_id):
-            require_cancel_permission_if(request, True)
+        if not allow_cancel:
+            for anchor in (thread_id, *dependents):
+                require_cancel_permission_if(request, await workers.repo.has_active_parent_workers(user_id, anchor))
     batch_repo = getattr(request.app.state, "subagent_batch_repo", None)
     approval_store = getattr(request.app.state, "approval_store", None)
     # Hold cleanup capacity across worker shutdown on a private single-thread
@@ -1165,9 +1269,12 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
             from deerflow.persistence.coordination.sql import TaskCancelPermissionRequired
 
             try:
-                await await_drained(workers.stop_parent_workers(user_id, thread_id, allow_cancel=allow_cancel))
+                for anchor in (thread_id, *dependents):
+                    await await_drained(workers.stop_parent_workers(user_id, anchor, allow_cancel=allow_cancel))
             except TaskCancelPermissionRequired:
                 require_cancel_permission_if(request, True)
+        if before_first_delete is not None:
+            dependents = [*dependents, *await before_first_delete()]
         if purge is not None:
             await _sandbox_deletion_step(deletion_executor, thread_id, purge)
     finally:
@@ -1177,6 +1284,13 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
             logger.exception("Failed to release sandbox deletion resources for thread %s", sanitize_log_param(thread_id))
         finally:
             deletion_executor.shutdown(wait=False)
+    # Fork: after the cleanup capacity above is released, because each hidden
+    # thread's own sandbox storage needs it. The task rows stay until every
+    # worker thread is gone: they are the only list of them.
+    cascaded: list[str] = []
+    worker_threads = await workers.repo.parent_worker_threads(user_id, thread_id) if workers is not None else []
+    for hidden in (*reversed(dependents), *worker_threads):
+        cascaded += await _delete_hidden_thread(hidden, request)
     if approval_store is not None:
         await await_drained(approval_store.delete_thread(thread_id, user_id=user_id))
     if batch_repo is not None:
@@ -1218,7 +1332,7 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         if delete_runs is not None:
             await delete_runs(thread_id, user_id=user_id)
     except Exception:
-        logger.debug("Could not delete run records for thread %s (not critical)", sanitize_log_param(thread_id))
+        logger.warning("Could not delete run records for thread %s; they stay in the database", sanitize_log_param(thread_id), exc_info=True)
 
     # Drop this worker's in-memory copies too. ``RunManager.get()`` and
     # ``list_by_thread()`` answer from the process-local registry before the
@@ -1239,7 +1353,7 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         delete_events = get_run_event_store(request).delete_by_thread
         await delete_events(thread_id, **_event_delete_owner_kwargs(delete_events, user_id))
     except Exception:
-        logger.debug("Could not delete run events for thread %s (not critical)", sanitize_log_param(thread_id))
+        logger.warning("Could not delete run events for thread %s; they stay in the database", sanitize_log_param(thread_id), exc_info=True)
 
     # Remove persisted feedback best-effort. This cleans existing rows; fencing
     # already-admitted writes across thread deletion is a separate lifecycle
@@ -1250,12 +1364,12 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         if feedback_repo is not None:
             await feedback_repo.delete_by_thread(thread_id, user_id=user_id)
     except Exception:
-        logger.debug("Could not delete feedback for thread %s (not critical)", sanitize_log_param(thread_id))
+        logger.warning("Could not delete feedback for thread %s; they stay in the database", sanitize_log_param(thread_id), exc_info=True)
 
-    # Keep the parent link fencing reopens through storage cleanup. Detach while
-    # the parent still exists so a failed detach can be retried.
+    # Keep the parent link fencing reopens through storage cleanup. Delete the
+    # tasks while the parent still exists so a failed delete can be retried.
     if workers is not None:
-        await await_drained(workers.repo.detach_parent_thread(user_id, thread_id))
+        await await_drained(workers.repo.delete_parent_workers(user_id, thread_id))
 
     # Remove thread_meta row (best-effort) — required for sqlite backend
     # so the deleted thread no longer appears in /threads/search.
@@ -1263,7 +1377,7 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         thread_store = get_thread_store(request)
         await thread_store.delete(thread_id, user_id=user_id)
     except Exception:
-        logger.debug("Could not delete thread_meta for %s (not critical)", sanitize_log_param(thread_id))
+        logger.warning("Could not delete thread_meta for %s; the thread stays listed", sanitize_log_param(thread_id), exc_info=True)
 
     # Fork: tombstone the thread's folder-ledger touches (best-effort), so a
     # shared mount folder only this thread used can be offered for deletion.
@@ -1288,7 +1402,7 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         if task_event_repo is not None:
             await task_event_repo.delete_by_thread(thread_id, user_id=user_id)
     except Exception:
-        logger.debug("Could not delete scheduled task events for thread %s (not critical)", sanitize_log_param(thread_id))
+        logger.warning("Could not delete scheduled task events for thread %s; they stay in the database", sanitize_log_param(thread_id), exc_info=True)
 
     # Remove every user's read marker for the thread (best-effort): the thread
     # is gone, so its unread state is meaningless for all of them.
@@ -1297,7 +1411,7 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
         if thread_read_repo is not None:
             await thread_read_repo.delete_by_thread(thread_id)
     except Exception:
-        logger.debug("Could not delete read markers for thread %s (not critical)", sanitize_log_param(thread_id))
+        logger.warning("Could not delete read markers for thread %s; they stay in the database", sanitize_log_param(thread_id), exc_info=True)
 
     # Tear down any live browser session (best-effort). Sessions are keyed only
     # by thread_id, so leaving one alive after the owner deletes the thread lets
@@ -1335,6 +1449,7 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
     except Exception:
         logger.debug("Could not close MCP sessions for %s (not critical)", sanitize_log_param(thread_id))
 
+    response.cascaded_thread_ids = cascaded
     return response
 
 

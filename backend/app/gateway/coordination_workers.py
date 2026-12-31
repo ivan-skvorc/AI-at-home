@@ -442,6 +442,8 @@ class CoordinationWorkers:
                     continue
                 try:
                     runs, grant_id = await self.authority(owner, task_id, cancelling=status == TaskStatus.CANCELLING)
+                except TaskNotFound:
+                    continue  # Fork: deleted with its conversation since this page was read.
                 except AgentRunError as exc:
                     if exc.status_code != 403:
                         raise
@@ -716,6 +718,11 @@ class CoordinationWorkers:
                 for batch in await self.repo.active_batches(owner, task_id):
                     await batch_service.cancel_batch(batch_id=batch.id, user_id=owner)
             await self.repo.confirm_cancel(owner, task_id, execution_epoch=epoch)
+            # Fork: the caller deletes the worker's thread next, and a driver that is
+            # still admitting a turn would create it again. Waited for, not cancelled:
+            # a cancelled SQLite write can keep the database locked for seconds.
+            if (driver := self._drivers.get((owner, task_id))) is not None:
+                await asyncio.wait({driver})
 
         try:
             async with asyncio.timeout(CANCEL_RESPONSE_TIMEOUT), asyncio.TaskGroup() as group:

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from uuid import uuid4
 
-from sqlalchemy import case, func, or_, select, text, update
+from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.orm import aliased, load_only
 
 from deerflow.persistence.clock import db_now
@@ -496,6 +496,38 @@ class CoordinationWorkerRepository(CoordinationTaskRepository):
     async def task_for_thread(self, thread_id):
         async with self._sessions() as session:
             return await session.scalar(select(Assignment.task_id).filter_by(thread_id=thread_id))
+
+    async def _parent_subtree_ids(self, session, query):
+        rows = [row for task in (await session.scalars(query)).all() for row in await self._subtree(session, task)]
+        return list({row.id: None for row in rows})
+
+    async def parent_worker_threads(self, owner, thread_id) -> list[str]:
+        """The threads of every worker that ``thread_id`` started."""
+        async with self._sessions() as session:
+            ids = await self._parent_subtree_ids(session, select(CoordinationTaskRow).filter_by(owner_id=owner, parent_thread_id=thread_id))
+            return list(await session.scalars(select(Assignment.thread_id).where(Assignment.task_id.in_(ids)).order_by(Assignment.thread_id)))
+
+    async def delete_parent_workers(self, owner, thread_id) -> None:
+        """Delete the tasks ``thread_id`` started. Their threads must be gone already: the rows are the only list of them."""
+        async with self._write() as session:
+            query = await self._lock_parent_workers(session, owner, thread_id)
+            await self._delete_tasks(session, await self._parent_subtree_ids(session, query))
+
+    async def delete_worker(self, owner, task_id) -> None:
+        """Delete one finished task and the tasks below it."""
+        async with self._write() as session:
+            rows = await self._subtree(session, await self._lock_tree(session, owner, task_id))
+            if any(row.status not in (TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED) for row in rows):
+                raise TaskConflict("Task is still open")
+            await self._delete_tasks(session, [row.id for row in rows])
+
+    @staticmethod
+    async def _delete_tasks(session, ids) -> None:
+        # Children before the rows their foreign keys point at.
+        await session.execute(delete(Artifact).where(Artifact.execution_id.in_(select(Execution.id).where(Execution.task_id.in_(ids)))))
+        for model in (Execution, Assignment, Grant, CoordinationInputRow):
+            await session.execute(delete(model).where(model.task_id.in_(ids)))
+        await session.execute(delete(CoordinationTaskRow).where(CoordinationTaskRow.id.in_(ids)))
 
     @staticmethod
     def _latest(task_id):

@@ -61,7 +61,6 @@ import { PROJECTS_QUERY_KEY } from "../projects/api";
 import type { LocalSettings } from "../settings";
 import { copyThreadContextOverride, getLocalSettings } from "../settings/local";
 import { getThreadEffortOverride } from "../settings/store";
-import { isSidecarThread, SIDECAR_METADATA_KEY } from "../sidecar/thread";
 import { useSubtaskContext, useUpdateSubtask } from "../tasks/context";
 import { taskEventToSubtaskUpdate } from "../tasks/lifecycle";
 import { promptInputFilePartToFile, uploadFiles } from "../uploads";
@@ -315,13 +314,6 @@ export function buildHitlApprovalSubmitOptions({
 type ThreadDeleteClient = {
   threads: {
     delete: (threadId: string) => Promise<unknown>;
-    search: (query: Record<string, unknown>) => Promise<AgentThread[]>;
-  };
-};
-
-type ThreadSidecarSearchClient = {
-  threads: {
-    search: (query: Record<string, unknown>) => Promise<AgentThread[]>;
   };
 };
 
@@ -5513,103 +5505,35 @@ async function deleteLocalThreadData(threadId: string) {
   }
 }
 
+/**
+ * Delete a conversation. Resolves with the hidden threads the Gateway deleted
+ * along with it: its edit versions, its Side Chats and its background workers.
+ */
 async function deleteThreadEverywhere(
   apiClient: ThreadDeleteClient,
   threadId: string,
-) {
+): Promise<string[]> {
+  let cascadedIds: string[] = [];
   try {
-    await apiClient.threads.delete(threadId);
+    cascadedIds = readCascadedThreadIds(
+      await apiClient.threads.delete(threadId),
+    );
   } catch (error) {
     // A previous attempt may have deleted the remote thread before local
     // cleanup failed. Only 404 is success here; authorization failures are not.
     if (getHttpStatus(error) !== 404) throw error;
   }
   await deleteLocalThreadData(threadId);
+  return cascadedIds;
 }
 
-export async function findSidecarThreadIdsForParent(
-  apiClient: ThreadSidecarSearchClient,
-  parentThreadId: string,
-) {
-  const threadIds: string[] = [];
-  const limit = 100;
-  let offset = 0;
-
-  while (true) {
-    const response = await apiClient.threads.search({
-      metadata: {
-        [SIDECAR_METADATA_KEY]: true,
-        parent_thread_id: parentThreadId,
-      },
-      limit,
-      offset,
-      sortBy: "updated_at",
-      sortOrder: "desc",
-      select: ["thread_id", "metadata"],
-    });
-
-    for (const thread of response) {
-      if (
-        isSidecarThread(thread) &&
-        thread.metadata?.parent_thread_id === parentThreadId
-      ) {
-        threadIds.push(thread.thread_id);
-      }
-    }
-
-    if (response.length < limit) {
-      break;
-    }
-    offset += response.length;
-  }
-
-  return threadIds;
-}
-
-async function deleteSidecarThreadsForParent(
-  apiClient: ThreadDeleteClient,
-  parentThreadId: string,
-) {
-  let sidecarThreadIds: string[];
-  try {
-    sidecarThreadIds = await findSidecarThreadIdsForParent(
-      apiClient,
-      parentThreadId,
-    );
-  } catch (err) {
-    console.warn(
-      `Failed to look up sidecar threads for parent ${parentThreadId}; skipping cascade cleanup. Orphaned sidecar threads may remain.`,
-      err,
-    );
-    return [];
-  }
-
-  const results = await Promise.allSettled(
-    sidecarThreadIds.map((threadId) =>
-      deleteThreadEverywhere(apiClient, threadId),
-    ),
-  );
-
-  const failedDeletions = results
-    .map((result, index) =>
-      result.status === "rejected"
-        ? { threadId: sidecarThreadIds[index], reason: result.reason }
-        : null,
-    )
-    .filter((entry): entry is { threadId: string; reason: unknown } =>
-      Boolean(entry),
-    );
-
-  if (failedDeletions.length > 0) {
-    console.warn(
-      `Failed to delete ${failedDeletions.length} sidecar thread(s) for parent ${parentThreadId}; orphaned sidecar threads may remain.`,
-      failedDeletions,
-    );
-  }
-
-  return sidecarThreadIds.filter((_, index) => {
-    return results[index]?.status === "fulfilled";
-  });
+// The SDK types a delete as `void` but passes the Gateway's body through.
+function readCascadedThreadIds(response: unknown): string[] {
+  const ids = (response as { cascaded_thread_ids?: unknown } | undefined)
+    ?.cascaded_thread_ids;
+  return Array.isArray(ids)
+    ? ids.filter((id): id is string => typeof id === "string")
+    : [];
 }
 
 export function useDeleteThread() {
@@ -5621,28 +5545,14 @@ export function useDeleteThread() {
       onDeleted,
     }: {
       threadId: string;
-      onDeleted?: () => void;
+      onDeleted?: (cascadedIds: string[]) => void;
     }) => {
-      const deletedSidecarThreadIds = await deleteSidecarThreadsForParent(
-        apiClient,
-        threadId,
-      );
-      try {
-        await deleteThreadEverywhere(apiClient, threadId);
-      } catch (error) {
-        // The Side Chat threads are gone even though the conversation is not
-        // (a run in flight, a refusal). A retry finds no sidecars, so this is
-        // the only chance to offer the folders only they used.
-        if (deletedSidecarThreadIds.length > 0) {
-          notifyThreadsDeleted(deletedSidecarThreadIds);
-        }
-        throw error;
-      }
-      onDeleted?.();
-      return deletedSidecarThreadIds;
+      const cascadedIds = await deleteThreadEverywhere(apiClient, threadId);
+      onDeleted?.(cascadedIds);
+      return cascadedIds;
     },
-    onSuccess(deletedSidecarThreadIds, { threadId }) {
-      const deletedThreadIds = new Set([threadId, ...deletedSidecarThreadIds]);
+    onSuccess(cascadedIds, { threadId }) {
+      const deletedThreadIds = new Set([threadId, ...cascadedIds]);
       queryClient.setQueriesData(
         {
           queryKey: ["threads", "search"],
@@ -5688,19 +5598,18 @@ export function useDeleteThread() {
 export type BulkDeleteThreadsResult = {
   /** The selected conversations that are gone, in the order they went. */
   deleted: string[];
-  /** Side Chat threads removed along with them (never shown in the lists). */
-  deletedSidecarIds: string[];
+  /** Hidden threads the Gateway removed along with them. */
+  cascadedIds: string[];
   failed: BulkThreadFailure[];
 };
 
 /**
  * Delete several conversations — the bulk form of {@link useDeleteThread}.
  *
- * One at a time, each through the same cascade as a single delete (its Side
- * Chat threads first, then the remote thread, then the Gateway's local data),
- * so a bulk delete removes exactly what N single deletes would. A failure — a
- * 409 while a run is in flight, a 403 — is recorded and the loop moves on; it
- * is never retried. `onDeleted` fires after each conversation is fully gone,
+ * One at a time, each exactly like a single delete (the Gateway removes its
+ * hidden threads with it), so a bulk delete removes what N single deletes
+ * would. A failure — a 409 while a run is in flight, a 403 — is recorded and
+ * the loop moves on; it is never retried. `onDeleted` fires after each conversation is fully gone,
  * which is when the open chat may navigate away. The caches are filtered and
  * invalidated once at the end, and the folder ledger hears about the whole
  * batch in one notification, so its orphan check runs once rather than per
@@ -5716,27 +5625,26 @@ export function useDeleteThreads() {
       onProgress,
     }: {
       threadIds: readonly string[];
-      onDeleted?: (threadId: string) => void;
+      onDeleted?: (threadId: string, cascadedIds: string[]) => void;
       /** After each conversation, deleted or failed: how many are done. */
       onProgress?: (done: number, total: number) => void;
     }): Promise<BulkDeleteThreadsResult> => {
       const ids = uniqueThreadIds(threadIds);
       const deleted: string[] = [];
-      const deletedSidecarIds: string[] = [];
+      const cascadedIds: string[] = [];
       const failed: BulkThreadFailure[] = [];
       for (const [index, threadId] of ids.entries()) {
+        let hiddenIds: string[] = [];
         try {
-          deletedSidecarIds.push(
-            ...(await deleteSidecarThreadsForParent(apiClient, threadId)),
-          );
-          await deleteThreadEverywhere(apiClient, threadId);
+          hiddenIds = await deleteThreadEverywhere(apiClient, threadId);
+          cascadedIds.push(...hiddenIds);
           deleted.push(threadId);
         } catch (error) {
           failed.push({ threadId, error, status: httpStatusOf(error) });
         }
         try {
           if (deleted.at(-1) === threadId) {
-            onDeleted?.(threadId);
+            onDeleted?.(threadId, hiddenIds);
           }
           onProgress?.(index + 1, ids.length);
         } catch (error) {
@@ -5745,10 +5653,10 @@ export function useDeleteThreads() {
           console.error("Failed to handle a deleted chat:", error);
         }
       }
-      return { deleted, deletedSidecarIds, failed };
+      return { deleted, cascadedIds, failed };
     },
-    onSuccess({ deleted, deletedSidecarIds }) {
-      const deletedThreadIds = new Set([...deleted, ...deletedSidecarIds]);
+    onSuccess({ deleted, cascadedIds }) {
+      const deletedThreadIds = new Set([...deleted, ...cascadedIds]);
       if (deletedThreadIds.size === 0) {
         return;
       }

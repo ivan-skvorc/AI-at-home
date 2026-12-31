@@ -29,9 +29,9 @@ function uniqueIds(threadIds: readonly unknown[]): string[] {
 }
 
 /**
- * Announce conversations that were deleted (including their Side Chat
- * threads). Call it once per user action: a bulk delete passes every id in one
- * call rather than one call per conversation.
+ * Announce conversations that were deleted (including the hidden threads that
+ * went with them). Call it once per user action: a bulk delete passes every id
+ * in one call rather than one call per conversation.
  */
 export function notifyThreadsDeleted(threadIds: readonly string[]): void {
   if (typeof window === "undefined") {

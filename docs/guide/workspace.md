@@ -205,7 +205,7 @@ serialized. This clears duplicate hits even for conversations that have not chan
 
 ## Chat Archive
 
-Deleting a chat from the sidebar requires confirmation showing its title. Deletion removes the conversation and its own folder (`/mnt/user-data`, with every file in it) and cannot be undone. Folders it used in a writable custom mount are kept; see [Shared folders](sandbox.md#shared-folders-in-writable-mounts).
+Deleting a chat from the sidebar requires confirmation showing its title. Deletion removes the conversation and its own folder (`/mnt/user-data`, with every file in it) and cannot be undone. Its edited versions, its Side Chats and the background tasks it started go with it, each with its own folder; if one of them is still working, nothing is deleted until it ends (a running background task is stopped instead). Conversations a workflow started from it and remembered facts stay. Folders it used in a writable custom mount are kept; see [Shared folders](sandbox.md#shared-folders-in-writable-mounts).
 
 Use **Archive chat** in a recent chat's sidebar menu to hide completed work while keeping its messages, files, and original link. The success message offers **Undo**. Open **Chats → Archived** to find archived conversations and restore them individually; an open archived conversation also shows a restore button in its header. Search filters the titles of loaded conversations, with **Load more** for older entries.
 

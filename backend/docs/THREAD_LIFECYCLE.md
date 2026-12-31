@@ -14,6 +14,13 @@ returns 409. Checkpoint deletion and seed publication are serialized, so a
 successful delete also removes any seed that committed first. Recreating the
 same thread ID starts with the new thread's metadata.
 
+**Delete invariant (fork)**: deleting a thread also deletes its hidden threads:
+edit versions, Side Chats and background workers. Permissions are checked, workers
+stopped and all of them reserved before the first is deleted. The requested
+thread's row and task rows go last, because they are the only way to find the
+others after a failure. A new kind of hidden thread needs its link added to
+`_hidden_threads` in `routers/threads.py`. See FORK.md §18.
+
 **Branch/regenerate checkpoint invariant**: `app/gateway/checkpoint_lineage.py`
 walks `parent_config` rather than globally ordered checkpoint history so replay
 anchors stay on the selected lineage after regenerations create sibling branches.

@@ -137,8 +137,11 @@ export function ThreadBulkDeleteDialog({
       const result = await deleteThreads({
         threadIds: threads.map((thread) => thread.thread_id),
         onProgress: (done) => setProgress(done),
-        onDeleted: (threadId) => {
-          const isCurrent = currentThreadIds.has(threadId);
+        onDeleted: (threadId, cascadedIds) => {
+          // The open page can also be a hidden thread of the deleted chat.
+          const isCurrent =
+            currentThreadIds.has(threadId) ||
+            cascadedIds.includes(threadIdFromPath);
           resetThreadChatAfterDelete({
             deletedThreadId: threadId,
             nextPath,

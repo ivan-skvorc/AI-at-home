@@ -218,12 +218,12 @@ External: none
 Tests: backend/tests/test_shares_router.py, backend/tests/test_share_snapshots.py, frontend/tests/unit/core/threads/export.test.ts, frontend/tests/unit/components/shares/thread-share-dialog.dom.test.tsx, frontend/tests/e2e/share-snapshot.spec.ts
 
 ### Archive and trash
-What: archive a conversation out of the list, delete it with confirmation, and restore or purge deleted project documents from the trash.
+What: archive a conversation out of the list, delete it with confirmation (its edited versions, Side Chats and background workers go with it), and restore or purge deleted project documents from the trash.
 Entry points: chat row menu Archive and Delete, /workspace/trash, /api/trash
-Files: backend/app/gateway/routers/trash.py, backend/packages/harness/deerflow/projects/trash.py, frontend/src/components/workspace/trash/**, frontend/src/components/workspace/thread-archive-status.tsx, frontend/src/components/workspace/use-thread-archive-action.ts, frontend/src/components/workspace/thread-delete-dialog.tsx, frontend/src/core/trash/**, frontend/src/app/workspace/trash/page.tsx
+Files: backend/app/gateway/routers/trash.py, backend/app/gateway/routers/threads.py, backend/packages/harness/deerflow/projects/trash.py, frontend/src/components/workspace/trash/**, frontend/src/components/workspace/thread-archive-status.tsx, frontend/src/components/workspace/use-thread-archive-action.ts, frontend/src/components/workspace/thread-delete-dialog.tsx, frontend/src/core/trash/**, frontend/src/app/workspace/trash/page.tsx
 Data: thread_meta (archived flag), project documents
 External: none
-Tests: backend/tests/test_trash_router.py, backend/tests/test_thread_archive.py, frontend/tests/unit/core/trash/api.test.ts, frontend/tests/unit/core/threads/archive.dom.test.tsx, frontend/tests/e2e/thread-archive.spec.ts
+Tests: backend/tests/test_trash_router.py, backend/tests/test_threads_router.py, backend/tests/test_thread_archive.py, frontend/tests/unit/core/threads/delete-thread.dom.test.tsx, frontend/tests/unit/core/trash/api.test.ts, frontend/tests/unit/core/threads/archive.dom.test.tsx, frontend/tests/e2e/thread-archive.spec.ts
 
 ### Custom agents
 What: create agents with their own SOUL.md, model, skills and tools, and chat with them. Letting agents work together in a team is an extension from the Extension Registry.

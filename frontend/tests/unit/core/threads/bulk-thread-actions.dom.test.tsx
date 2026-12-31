@@ -12,13 +12,12 @@ import type { PropsWithChildren } from "react";
 
 const mocks = rs.hoisted(() => ({
   remove: rs.fn(),
-  search: rs.fn(),
   fetch: rs.fn(),
   notifyThreadsDeleted: rs.fn(),
 }));
 rs.mock("@/core/api", () => ({
   getAPIClient: () => ({
-    threads: { delete: mocks.remove, search: mocks.search },
+    threads: { delete: mocks.remove },
   }),
 }));
 rs.mock("@/core/api/fetcher", () => ({ fetch: mocks.fetch }));
@@ -74,7 +73,6 @@ function setup<T>(hook: () => T, threadIds: string[]) {
 
 beforeEach(() => {
   mocks.remove.mockReset().mockResolvedValue(undefined);
-  mocks.search.mockReset().mockResolvedValue([]);
   mocks.fetch
     .mockReset()
     .mockImplementation(async () => new Response(null, { status: 204 }));
@@ -91,21 +89,10 @@ describe("useDeleteThreads", () => {
           { status: 409 },
         );
       }
+      return {
+        cascaded_thread_ids: threadId === "first" ? ["first-sidecar"] : [],
+      };
     });
-    mocks.search.mockImplementation(
-      async ({ metadata }: { metadata: { parent_thread_id: string } }) =>
-        metadata.parent_thread_id === "first"
-          ? [
-              {
-                thread_id: "first-sidecar",
-                metadata: {
-                  deerflow_sidecar: true,
-                  parent_thread_id: "first",
-                },
-              },
-            ]
-          : [],
-    );
     const onDeleted = rs.fn();
     const onProgress = rs.fn();
     const { result, listIds, invalidate, callsFor, client } = setup(
@@ -123,14 +110,13 @@ describe("useDeleteThreads", () => {
     });
 
     expect(outcome!.deleted).toEqual(["first", "last"]);
-    expect(outcome!.deletedSidecarIds).toEqual(["first-sidecar"]);
+    expect(outcome!.cascadedIds).toEqual(["first-sidecar"]);
     expect(
       outcome!.failed.map((failure) => [failure.threadId, failure.status]),
     ).toEqual([["busy", 409]]);
     // Each conversation is deleted once, in order, and the busy one never
     // reaches local cleanup.
     expect(mocks.remove.mock.calls.map(([id]) => id)).toEqual([
-      "first-sidecar",
       "first",
       "busy",
       "last",
@@ -140,7 +126,10 @@ describe("useDeleteThreads", () => {
         String(url).endsWith("/api/threads/busy"),
       ),
     ).toBe(false);
-    expect(onDeleted.mock.calls.map(([id]) => id)).toEqual(["first", "last"]);
+    expect(onDeleted.mock.calls).toEqual([
+      ["first", ["first-sidecar"]],
+      ["last", []],
+    ]);
     expect(onProgress.mock.calls).toEqual([
       [1, 3],
       [2, 3],

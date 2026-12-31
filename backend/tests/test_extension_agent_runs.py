@@ -6551,15 +6551,21 @@ async def test_deleting_parent_stops_active_worker_and_suppresses_pending_wakeup
     parent_run = await state.run_manager.get(source.run_id, user_id=owner)
     await asyncio.wait_for(asyncio.shield(parent_run.task), 5)
 
+    worker_run = await state.run_manager.get(active["execution"]["run_id"], user_id=owner)
+    worker_threads = sorted(await service.repo.parent_worker_threads(owner, parent))
+    assert len(worker_threads) == 2
+
     deleted = await client.delete(f"/api/threads/{parent}")
     assert deleted.is_success, deleted.text
-    assert await state.thread_store.get(parent, user_id=owner) is None
-    assert (await service.repo.get(owner, active_id))["status"] == "cancelled"
-    for task_id in (active_id, finished_id):
-        detached = await service.repo.get(owner, task_id)
-        assert detached["parent_thread_id"] is detached["parent_run_id"] is None
-    run = await state.run_store.get(active["execution"]["run_id"], user_id=owner)
-    assert run["status"] == "interrupted"
+    assert worker_run.status.value == "interrupted"
+    # The workers are reachable only through this conversation, so nothing of them stays.
+    assert sorted(deleted.json()["cascaded_thread_ids"]) == worker_threads
+    for thread_id in (parent, *worker_threads):
+        assert await state.thread_store.get(thread_id, user_id=owner) is None
+        assert await state.run_store.list_by_thread(thread_id, user_id=owner) == []
+    assert await _stored_task_rows(service.repo) == {}
+    assert service._drivers == {}
+    await service.recover_once()
     await service.recover_wakeups()
     assert await service.repo.wakeup_page("") == []
 
@@ -6599,11 +6605,12 @@ async def test_deleting_parent_with_active_worker_requires_runs_cancel_permissio
     await asyncio.wait_for(asyncio.shield(parent_run.task), 5)
     active_before = await service.repo.get(owner, active_id)
 
+    hidden = await _add_hidden_threads(state, owner, parent)
     request.state.auth.permissions = ["threads:delete"]
     denied = await client.delete(f"/api/threads/{parent}")
     assert denied.status_code == 403
     assert denied.json()["detail"] == "Permission denied: runs:cancel"
-    assert await state.thread_store.get(parent, user_id=owner) is not None
+    assert await _still_stored(state, owner, [parent, *hidden]) == [parent, *hidden]
     active_after = await service.repo.get(owner, active_id)
     assert active_after["status"] == "running"
     assert active_after["execution_epoch"] == active_before["execution_epoch"]
@@ -6617,11 +6624,42 @@ async def test_deleting_parent_with_active_worker_requires_runs_cancel_permissio
     assert await state.thread_store.get(plain, user_id=owner) is None
 
     request.state.auth.permissions = ["threads:delete", "runs:cancel"]
+    worker_run = await state.run_manager.get(active["execution"]["run_id"], user_id=owner)
     deleted_parent = await client.delete(f"/api/threads/{parent}")
     assert deleted_parent.is_success, deleted_parent.text
     assert await state.thread_store.get(parent, user_id=owner) is None
-    assert (await service.repo.get(owner, active_id))["status"] == "cancelled"
-    assert (await state.run_store.get(active["execution"]["run_id"], user_id=owner))["status"] == "interrupted"
+    assert worker_run.status.value == "interrupted"
+    assert await _stored_task_rows(service.repo) == {}
+
+
+async def _stored_task_rows(repo) -> dict[str, int]:
+    """Rows left in every coordination table, empty tables omitted."""
+    from sqlalchemy import func, select
+
+    from deerflow.persistence.coordination import model
+
+    counts = {}
+    async with repo._sessions() as session:
+        for name in ("Task", "Input", "Assignment", "Grant", "Execution", "Artifact"):
+            row = getattr(model, f"Coordination{name}Row")
+            if count := await session.scalar(select(func.count()).select_from(row)):
+                counts[row.__tablename__] = count
+    return counts
+
+
+async def _add_hidden_threads(state, owner, conversation) -> list[str]:
+    """An edit version and a Side Chat of ``conversation``, as the frontend links them."""
+    links = {
+        "version-of": {"deerflow_edit_version": True, "edit_root_thread_id": conversation},
+        "side-chat-of": {"deerflow_sidecar": True, "parent_thread_id": conversation},
+    }
+    for name, metadata in links.items():
+        await state.thread_store.create(f"{name}-{conversation}", user_id=owner, metadata=metadata)
+    return [f"{name}-{conversation}" for name in links]
+
+
+async def _still_stored(state, owner, thread_ids) -> list[str]:
+    return [thread_id for thread_id in thread_ids if await state.thread_store.get(thread_id, user_id=owner) is not None]
 
 
 @pytest_asyncio.fixture
@@ -6701,10 +6739,13 @@ async def test_parent_delete_waits_for_worker_shutdown_before_purging_storage(wo
     marker.write_text("keep until stopped", encoding="utf-8")
     run = await state.run_manager.get(workers.active["execution"]["run_id"], user_id=owner)
 
+    purged = []
+
     class Storage:
         def delete_thread_storage(self, thread_id, *, user_id):
-            assert (thread_id, user_id) == (parent, owner)
-            marker.unlink()
+            assert user_id == owner
+            purged.append(thread_id)
+            marker.unlink(missing_ok=True)
 
     remote = workspace_provider._create_sandbox.return_value
     if legacy:
@@ -6712,11 +6753,13 @@ async def test_parent_delete_waits_for_worker_shutdown_before_purging_storage(wo
     else:
 
         def purge(command, *, timeout):
-            marker.unlink()
+            purged.append(command)
+            marker.unlink(missing_ok=True)
             return SimpleNamespace(exit_code=0)
 
         remote._run.side_effect = purge
 
+    hidden = await _add_hidden_threads(state, owner, parent)
     workers.release.clear()
     run_lease_clock.track_loop()
     deleting = asyncio.create_task(client.delete(f"/api/threads/{parent}"))
@@ -6727,8 +6770,9 @@ async def test_parent_delete_waits_for_worker_shutdown_before_purging_storage(wo
                 await asyncio.sleep(0.01)
         await run_lease_clock.advance_past(run_lease_clock.current + timedelta(seconds=coordination_workers.CANCEL_RESPONSE_TIMEOUT))
         assert (await asyncio.wait_for(deleting, 5)).status_code == 409
-        assert await state.thread_store.get(parent, user_id=owner) is not None
+        assert await _still_stored(state, owner, [parent, *hidden]) == [parent, *hidden]
         assert marker.read_text(encoding="utf-8") == "keep until stopped"
+        assert purged == []
         assert [row[0] for row in await state.coordination_workers.repo.wakeup_page("")] == [workers.finished_id]
         if not legacy:
             remote.destroy.assert_called_once()
@@ -6745,8 +6789,10 @@ async def test_parent_delete_waits_for_worker_shutdown_before_purging_storage(wo
     await asyncio.wait_for(recovery, 5)
     deleted = await client.delete(f"/api/threads/{parent}")
     assert deleted.is_success, deleted.text
-    assert await state.thread_store.get(parent, user_id=owner) is None
+    assert await _still_stored(state, owner, [parent, *hidden]) == []
     assert not marker.exists()
+    # The storage of the conversation, its two workers and its two hidden threads.
+    assert len(purged) == 5
 
 
 @pytest.mark.asyncio
@@ -6827,14 +6873,13 @@ async def test_parent_delete_does_not_deadlock_with_upload_delete_and_single_fil
             workers.release.set()
             with pytest.raises(asyncio.CancelledError):
                 await asyncio.wait_for(deleting, 5)
-            remote._run.assert_not_called()
         else:
             workers.release.set()
             deleted = await asyncio.wait_for(deleting, 5)
             assert deleted.is_success, deleted.text
-            remote._run.assert_called_once()
 
-        remote.destroy.assert_called_once()
+        # A finished delete also purges the storage of the two workers.
+        assert (remote._run.call_count, remote.destroy.call_count) == ((0, 1) if cancel_delete else (3, 3))
         await asyncio.wait_for(upload_delete_task, 5)
         await asyncio.wait_for(publish_task, 5)
         assert await asyncio.wait_for(probe, 5) == "ok"
@@ -6903,15 +6948,15 @@ async def test_parent_delete_replays_only_accepted_inputs_while_worker_is_runnin
         else:
             deleted = await asyncio.wait_for(deleting, 5)
             assert deleted.is_success, deleted.text
-    remote.destroy.assert_called_once()
-    assert await state.coordination_workers.repo.list_inputs(owner, task_id) == [receipt]
     if disconnect:
+        remote.destroy.assert_called_once()
         remote._run.assert_not_called()
+        assert await state.coordination_workers.repo.list_inputs(owner, task_id) == [receipt]
         assert (await state.run_store.get(active["execution"]["run_id"], user_id=owner))["status"] == "running"
         retry = await client.post(url, json={"request_id": "fresh", "content": "New update"})
         assert retry.status_code == 200
     else:
-        remote._run.assert_called_once()
+        assert await _stored_task_rows(state.coordination_workers.repo) == {}
 
 
 @pytest.mark.asyncio
@@ -7021,16 +7066,145 @@ async def test_failed_sandbox_cleanup_leaves_parent_workers_and_wakeups_intact(w
 
     # Once sandbox storage succeeds, retrying deletion cleans up workers and wakeups.
     provider._create_sandbox.side_effect = None
+    worker_run = await state.run_manager.get(active["execution"]["run_id"], user_id=owner)
     deleted = await client.delete(f"/api/threads/{parent}")
     assert deleted.is_success, deleted.text
-    provider._create_sandbox.return_value._run.assert_called_once()
+    # One purge for the conversation and one for each worker.
+    assert provider._create_sandbox.return_value._run.call_count == 3
     assert await state.thread_store.get(parent, user_id=owner) is None
-    assert (await service.repo.get(owner, active_id))["status"] == "cancelled"
-    assert (await state.run_store.get(active["execution"]["run_id"], user_id=owner))["status"] == "interrupted"
-    for task_id in (active_id, finished_id):
-        detached = await service.repo.get(owner, task_id)
-        assert detached["parent_thread_id"] is detached["parent_run_id"] is None
-    assert await service.repo.wakeup_page("") == []
+    assert worker_run.status.value == "interrupted"
+    assert await _stored_task_rows(service.repo) == {}
+
+
+@pytest.mark.asyncio
+async def test_parent_delete_retries_after_a_worker_thread_could_not_be_deleted(worker_gateway, parent_with_workers, monkeypatch):
+    from app.gateway.routers import threads
+
+    client, _, state, _, owner = worker_gateway
+    repo = state.coordination_workers.repo
+    parent = parent_with_workers.parent
+    first, second = await repo.parent_worker_threads(owner, parent)
+    delete_checkpoints = threads.delete_thread_checkpoints
+
+    async def fail_on_second(checkpointer, thread_id):
+        if thread_id == second:
+            raise OSError("disk I/O error")
+        await delete_checkpoints(checkpointer, thread_id)
+
+    monkeypatch.setattr(threads, "delete_thread_checkpoints", fail_on_second)
+    failed = await client.delete(f"/api/threads/{parent}")
+    assert failed.status_code == 500
+    # The conversation and the task rows stay, because they are the only way back to the second worker.
+    assert await state.thread_store.get(parent, user_id=owner) is not None
+    assert await state.thread_store.get(first, user_id=owner) is None
+    assert await repo.parent_worker_threads(owner, parent) == [first, second]
+
+    monkeypatch.setattr(threads, "delete_thread_checkpoints", delete_checkpoints)
+    assert (await client.delete(f"/api/threads/{parent}")).is_success
+    assert await state.thread_store.get(second, user_id=owner) is None
+    assert await _stored_task_rows(repo) == {}
+
+
+@pytest.mark.asyncio
+async def test_parent_delete_keeps_everything_while_a_worker_thread_is_busy(worker_gateway, parent_with_workers):
+    from deerflow.runtime import ThreadOperationKind
+
+    client, _, state, _, owner = worker_gateway
+    parent = parent_with_workers.parent
+    family = [parent, *await state.coordination_workers.repo.parent_worker_threads(owner, parent), *await _add_hidden_threads(state, owner, parent)]
+    finished = (await state.coordination_workers.repo.view(owner, parent_with_workers.finished_id))["assignment"]["thread_id"]
+    async with state.run_manager.reserve_thread_operation(finished, kind=ThreadOperationKind.artifact_archive, user_id=owner):
+        refused = await client.delete(f"/api/threads/{parent}")
+    assert refused.status_code == 409
+    assert "background task" in refused.json()["detail"]
+    assert await _still_stored(state, owner, family) == family
+    deleted = await client.delete(f"/api/threads/{parent}")
+    assert set(deleted.json()["cascaded_thread_ids"]) == set(family[1:])
+    assert await _still_stored(state, owner, family) == []
+
+
+@pytest.mark.asyncio
+async def test_parent_delete_takes_a_side_chat_opened_while_its_workers_stop(worker_gateway, parent_with_workers, monkeypatch):
+    client, _, state, _, owner = worker_gateway
+    parent, workers = parent_with_workers.parent, state.coordination_workers
+    stop, opened = workers.stop_parent_workers, []
+
+    async def open_side_chat_meanwhile(owner, thread_id, **kwargs):
+        if thread_id == parent:
+            opened.extend(await _add_hidden_threads(state, owner, parent))
+        await stop(owner, thread_id, **kwargs)
+
+    monkeypatch.setattr(workers, "stop_parent_workers", open_side_chat_meanwhile)
+    deleted = await client.delete(f"/api/threads/{parent}")
+    assert deleted.is_success, deleted.text
+    assert set(opened) <= set(deleted.json()["cascaded_thread_ids"])
+    assert await _still_stored(state, owner, [parent, *opened]) == []
+
+
+@pytest.mark.asyncio
+async def test_recovery_scan_survives_a_conversation_deleted_during_it(worker_gateway, parent_with_workers, monkeypatch):
+    client, _, state, _, _ = worker_gateway
+    workers = state.coordination_workers
+    recovery_page = workers.repo.recovery_page
+    pages = []
+
+    async def delete_after_reading(after):
+        page = await recovery_page(after)
+        if page:
+            pages.append(page)
+            assert (await client.delete(f"/api/threads/{parent_with_workers.parent}")).is_success
+        return page
+
+    monkeypatch.setattr(workers.repo, "recovery_page", delete_after_reading)
+    await workers.recover_once()
+    assert len(pages) == 1
+
+
+@pytest.mark.asyncio
+async def test_worker_can_be_deleted_only_after_its_conversation_is_gone(worker_gateway, parent_with_workers, runtime):
+    import asyncio
+
+    from sqlalchemy import update
+
+    from deerflow.persistence.coordination.model import CoordinationTaskRow
+
+    client, _, state, _, owner = worker_gateway
+    repo = state.coordination_workers.repo
+    parent, active = parent_with_workers.parent, parent_with_workers.active
+    active_thread = active["assignment"]["thread_id"]
+    finished_thread = (await repo.view(owner, parent_with_workers.finished_id))["assignment"]["thread_id"]
+    assert (await client.delete(f"/api/threads/{finished_thread}")).status_code == 409
+
+    async def link_tasks_to(thread_id, *task_ids):
+        async with repo._write() as session:
+            await session.execute(update(CoordinationTaskRow).where(CoordinationTaskRow.id.in_(task_ids)).values(parent_thread_id=thread_id, parent_run_id=None, wakeup_state=None))
+
+    # What deleting the conversation did before it deleted its workers: detach them.
+    active_id, finished_id = active["task"]["id"], parent_with_workers.finished_id
+    await link_tasks_to(None, active_id, finished_id)
+    await state.thread_store.delete(parent, user_id=owner)
+
+    # An open task still owns its thread.
+    hidden = await _add_hidden_threads(state, owner, active_thread)
+    assert (await client.delete(f"/api/threads/{active_thread}")).status_code == 409
+    assert (await repo.get(owner, active["task"]["id"]))["status"] == "running"
+    assert await _still_stored(state, owner, hidden) == hidden
+
+    # A refusal further down keeps the finished task as well: here its Side Chat runs a background task.
+    [_, side_chat] = await _add_hidden_threads(state, owner, finished_thread)
+    await link_tasks_to(side_chat, active_id)
+    permissions = runtime[2].state.auth.permissions
+    runtime[2].state.auth.permissions = ["threads:delete"]
+    assert (await client.delete(f"/api/threads/{finished_thread}")).status_code == 403
+    assert (await _stored_task_rows(repo))["coord_tasks"] == 2
+    runtime[2].state.auth.permissions = permissions
+    await link_tasks_to(None, active_id)
+
+    # A second click waits for the first delete and then finds nothing left to do.
+    deleted = await asyncio.gather(*(client.delete(f"/api/threads/{finished_thread}") for _ in range(2)))
+    assert [response.status_code for response in deleted] == [200, 200]
+    assert await state.thread_store.get(finished_thread, user_id=owner) is None
+    assert (await _stored_task_rows(repo))["coord_tasks"] == 1
 
 
 @pytest.mark.asyncio
@@ -7145,7 +7319,8 @@ async def test_parent_thread_delete_fences_worker_reopen_and_creation_during_san
     deleted = await asyncio.wait_for(delete_task, 5)
     assert deleted.is_success, deleted.text
     assert await state.thread_store.get(parent, user_id=owner) is None
-    assert (await service.repo.get(owner, finished_id))["status"] == "succeeded"
+    assert await state.thread_store.get(worker_thread_id, user_id=owner) is None
+    assert await _stored_task_rows(service.repo) == {}
 
     # Bidirectional check: a failed retryable delete releases its reservation so reopening still works.
     request.state.auth.permissions = original_permissions
