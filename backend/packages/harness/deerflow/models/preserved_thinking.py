@@ -17,7 +17,10 @@ that produced the answer is fingerprinted, and the fingerprint is stored on the
 answer's ``response_metadata``. Before a later request, every earlier assistant
 turn whose prefix no longer matches its fingerprint loses its thinking blocks.
 Thinking is left out of every fingerprint, because the API does not compare it
-as content. The blocks that are sent must be one unbroken run, each with the
+as content. A string and a list with that string as its one text block get the
+same fingerprint: the API defines the string as shorthand for the list, and
+prompt caching sends one message in both forms, as a list while it is new and as
+a string later. The blocks that are sent must be one unbroken run, each with the
 same previous block it had when Claude produced it, so the guard keeps the
 newest such run and drops the rest. Leaving thinking out never causes an error;
 it costs only the reasoning.
@@ -27,6 +30,7 @@ If a request is still rejected, it is retried once with
 recovery. The warning it logs means the mirror missed a change.
 
 Docs: https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
+String content as shorthand: https://platform.claude.com/docs/en/api/messages/create
 """
 
 from __future__ import annotations
@@ -100,12 +104,35 @@ def _without_thinking(message: Any) -> Any:
     return message
 
 
+def _string_form(content: Any) -> Any:
+    """The string that a list of one plain text block stands for; anything else as it is.
+
+    Only for ``system`` and a message's ``content``. In a tool call's arguments
+    the two are different values. A tool result's content is left as it is,
+    because nothing sends it in both forms: the cache marker goes on the
+    ``tool_result`` block.
+    """
+    if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict):
+        block = content[0]
+        if block.get("type") == "text" and isinstance(block.get("text"), str) and block.keys() <= {"type", "text", "cache_control"}:
+            return block["text"]
+    return content
+
+
+def _compared_message(message: Any) -> Any:
+    """*message* as the fingerprint reads it: no thinking, and one text block as its string."""
+    message = _without_thinking(message)
+    if isinstance(message, dict) and "content" in message:
+        return {**message, "content": _string_form(message["content"])}
+    return message
+
+
 def _prefix_fingerprints(payload: Mapping[str, Any]) -> list[str]:
     """Fingerprint ``i`` covers system, tools and ``messages[:i]``, thinking left out."""
-    current = _digest("", {"system": payload.get("system"), "tools": payload.get("tools")})
+    current = _digest("", {"system": _string_form(payload.get("system")), "tools": payload.get("tools")})
     fingerprints = [current]
     for message in payload.get("messages") or []:
-        current = _digest(current, _without_thinking(message))
+        current = _digest(current, _compared_message(message))
         fingerprints.append(current)
     return fingerprints
 
