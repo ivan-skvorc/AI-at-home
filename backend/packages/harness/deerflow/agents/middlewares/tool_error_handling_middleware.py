@@ -605,6 +605,15 @@ def _build_runtime_middlewares(
 
     tail.append(SandboxAuditMiddleware())
 
+    # Check after an edit (fork, CHAIN.md 12b): outer of ReadBeforeWrite, which
+    # stamps the version it reads back after its handler returned. Only assembled
+    # when harness_guard.check_after_edit is on and applies to this sandbox.
+    if getattr(getattr(app_config, "harness_guard", None), "check_after_edit", None) is True:
+        from deerflow.agents.middlewares.edit_check_middleware import EditCheckMiddleware, edit_check_roots
+
+        if check_roots := edit_check_roots(app_config):
+            tail.append(EditCheckMiddleware(app_config.harness_guard, roots=check_roots))
+
     # ReadBeforeWriteMiddleware is the outermost write gate: it blocks writes to files
     # the model hasn't read in their current version.  It must sit outside ToolProgress
     # and ToolErrorHandling so that a blocked write returns immediately without consuming

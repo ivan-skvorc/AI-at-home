@@ -8,7 +8,8 @@ properties a refactor must keep are in [FORK.md §55](../../FORK.md#55-a-coding-
 
 ## Gates on every edit
 
-On by default; nothing to configure.
+On by default. The first two need no configuration; the third needs a project
+that has a checker.
 
 - **An ambiguous edit is refused.** `str_replace` with `replace_all` off
   requires `old_str` to match exactly one place. When it matches several, the
@@ -25,6 +26,56 @@ On by default; nothing to configure.
   a false warning. To *block* an edit that breaks a previously valid file
   instead, set `harness_guard.write_verify_syntax: true`; it uses the same
   parsers.
+- **The project's own checker runs on the edited file.** After a successful
+  `write_file` or `str_replace`, the result carries the checker's first
+  problems, so the agent sees an unused import or a wrong type in the same
+  step instead of at the end:
+
+  ```text
+  OK
+
+  [check after edit] ruff: report.py:3:8 F401 `os` imported but unused
+  (2 more)
+  ```
+
+  | File | Checker | Runs when |
+  | --- | --- | --- |
+  | `.py`, `.pyi` | ruff | the project configures ruff (`ruff.toml`, `.ruff.toml` or `[tool.ruff]` in `pyproject.toml`) and has it in `.venv/bin` or on the `PATH` |
+  | `.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts` | ESLint, errors only | there is an ESLint configuration and `node_modules/.bin/eslint` |
+  | `.ts`, `.tsx`, `.mts`, `.cts` | tsc, lines about the edited file only | there is a `tsconfig.json` that covers the file, and `node_modules/.bin/tsc` |
+  | `.go` | gofmt | the file is in a Go module and `gofmt` is on the `PATH` |
+
+  The project is the nearest folder with those settings, from the file's own
+  folder up to the workspace, uploads, outputs or mounted folder it is in. When
+  `tsconfig.json` has an empty file list and only refers to other
+  configurations, as in the Vite and Nx templates, tsc uses the
+  `tsconfig.app.json` or `tsconfig.lib.json` next to it. A file that only a
+  third configuration covers, such as `vite.config.ts`, is not type-checked.
+  Nothing is installed, fixed or written. It is advice: the edit stays a
+  success, and a checker that is missing, misconfigured or crashes says
+  nothing. A checker reports every problem of the file, including those that
+  were there before the edit.
+
+  `harness_guard.check_after_edit` switches it off (`true` in
+  `config.example.yaml`; a configuration without the key has it off).
+  `harness_guard.check_after_edit_timeout_seconds` (default 8) limits each
+  checker, so an edit can take that much longer: twice that for TypeScript,
+  which has two checkers, and up to 10 seconds more if the sandbox itself stops
+  answering. A checker that runs out of time or memory in a project is skipped
+  there for the rest of the run, which is what to expect of ESLint and tsc in a
+  large project unless you raise the limit. A subagent finds that out for
+  itself.
+
+  One check runs at a time in a conversation, because ESLint or tsc can take
+  1 GB of a larger project's sandbox, which has 2 GB unless you raise
+  `DEER_FLOW_SANDBOX_MEMORY`. An edit made in parallel waits for its turn for at
+  most the time limit and then goes unchecked.
+
+  The check needs a sandbox that offers the agent `bash`, so it does nothing
+  with the local sandbox. It stays off while `hitl_approval` or a guardrails
+  provider is on, because those judge each command and would not see this one.
+  Appended parts of a file are not checked. With the AIO sandbox it needs an
+  image that has the `bash.exec` endpoint (1.9.3 or newer).
 
 ## Verify before finishing
 
@@ -35,7 +86,8 @@ model call follows with a hidden reminder — run the tests, the linter or the
 program, or say why you could not — so the second answer reports the result.
 It fires at most once per run, never after a spend, token or loop cap, never
 while a to-do list is open, and only when the agent has `bash`. Docs, data and
-config edits do not count as code. Cost: at most one extra model call in a run
+config edits do not count as code, and the check after an edit does not count as
+a command the agent ran. Cost: at most one extra model call in a run
 that edited code and never ran it.
 
 ## Skills the agent learns, uses and retires

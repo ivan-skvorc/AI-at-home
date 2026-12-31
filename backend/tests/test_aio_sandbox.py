@@ -2949,6 +2949,23 @@ class TestReadFile:
         assert isinstance(content, ReadFailureText)
 
 
+def test_the_check_after_an_edit_leaves_the_persistent_shell_alone(sandbox):
+    """It gets a transient session, so the agent's working directory and exports survive it."""
+    from deerflow.sandbox.edit_check import EditCheck
+
+    output = "\n@deerflow-edit-check ruff 1 /mnt/user-data/workspace\na.py:1:8: F401 `os` imported but unused\n"
+    sandbox._client.bash.exec = MagicMock(return_value=SimpleNamespace(data=SimpleNamespace(command_id="c1")))
+    done = SimpleNamespace(status="completed", exit_code=0)
+    sandbox._client.bash.output = MagicMock(return_value=SimpleNamespace(data=SimpleNamespace(stdout=output, stderr="", offset=1, stderr_offset=0, command=done)))
+
+    result = EditCheck("/mnt/user-data/workspace/a.py", "/mnt/user-data/workspace", timeout_seconds=8).run(sandbox)
+
+    assert result.report == "[check after edit] ruff: a.py:1:8 F401 `os` imported but unused"
+    assert sandbox._client.shell.mock_calls == []
+    session = sandbox._client.bash.exec.call_args.kwargs["session_id"]
+    assert sandbox._client.bash.close_session.call_args.args == (session,)
+
+
 _AIO_PATH = "/mnt/user-data/outputs/f.txt"
 
 

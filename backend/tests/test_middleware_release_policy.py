@@ -282,6 +282,12 @@ def _make_harness_guard_middleware():
     return HarnessGuardMiddleware()
 
 
+def _make_edit_check_middleware():
+    from deerflow.agents.middlewares.edit_check_middleware import EditCheckMiddleware
+
+    return EditCheckMiddleware()
+
+
 # Single source of truth for "which middlewares declare a release policy" so
 # the existence check and the construct-call-hash check below can never drift
 # apart into two separately-maintained middleware lists. Every entry here is
@@ -325,6 +331,8 @@ _MIDDLEWARE_DECLARATIONS = [
     # Fork (FORK.md §62): whether a look's images stay past one call.
     ("deerflow.agents.middlewares.view_image_middleware", "ViewImageMiddleware", _make_view_image_middleware),
     ("deerflow.agents.middlewares.harness_guard_middleware", "HarnessGuardMiddleware", _make_harness_guard_middleware),
+    # Fork (FORK.md §55): the folders the check after an edit covers and its time box.
+    ("deerflow.agents.middlewares.edit_check_middleware", "EditCheckMiddleware", _make_edit_check_middleware),
 ]
 
 
@@ -638,6 +646,8 @@ def test_harness_guard_policy_is_declared_not_probed():
         ("enabled", False),
         ("write_verify_syntax", True),
         ("block_on_syntax_error", False),
+        ("check_after_edit", True),
+        ("check_after_edit_timeout_seconds", 20),
         ("targeted_hints_enabled", False),
         ("max_repeated_error_signatures", 5),
         ("detect_alternating_loops", False),

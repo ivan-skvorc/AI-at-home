@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-31, level 1, "the roadmap is compared with every change, and pruned"
+Synced by change cycle: 2026-12-31, level 1, "checks that run themselves after an edit"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -284,6 +284,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py` | Chat with the agent, No request bigger than the window |
 | `backend/packages/harness/deerflow/agents/middlewares/deviation_monitor_judge.py` | Deviation monitor |
 | `backend/packages/harness/deerflow/agents/middlewares/deviation_monitor_middleware.py` | Deviation monitor |
+| `backend/packages/harness/deerflow/agents/middlewares/edit_check_middleware.py` | Coding gates |
 | `backend/packages/harness/deerflow/agents/middlewares/folder_ledger_middleware.py` | Conversation files and shared folders |
 | `backend/packages/harness/deerflow/agents/middlewares/harness_guard_middleware.py` | Coding gates |
 | `backend/packages/harness/deerflow/agents/middlewares/input_sanitization_middleware.py` | Guardrails and safety checks, Democracy panels |
@@ -433,6 +434,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/runtime/stream_bridge/**` | Chat with the agent, Concurrent chats |
 | `backend/packages/harness/deerflow/runtime/visible_conversation.py` | Mentions and conversation references, Session goals and todos, Chat with the agent |
 | `backend/packages/harness/deerflow/sandbox/**` | Sandbox and file tools |
+| `backend/packages/harness/deerflow/sandbox/edit_check.py` | Coding gates |
 | `backend/packages/harness/deerflow/sandbox/skill_view.py` | Sandbox and file tools, Skills |
 | `backend/packages/harness/deerflow/sandbox/syntax_check.py` | Coding gates |
 | `backend/packages/harness/deerflow/sandbox/tools.py` | Sandbox and file tools, Coding gates |
