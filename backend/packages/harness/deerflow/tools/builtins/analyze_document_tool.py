@@ -192,17 +192,16 @@ def _write_notes(result: AnalysisResult, outputs_dir: Path, source_name: str) ->
     A resumed call (``start_part`` > 1) writes its own file: overwriting the
     first pass's notes would destroy the only record of the pages it read.
     """
-    try:
-        notes_dir = outputs_dir / _NOTES_DIRNAME
-        notes_dir.mkdir(parents=True, exist_ok=True)
-        suffix = f".from-part-{result.start_part}" if result.start_part > 1 else ""
-        notes_path = notes_dir / f"{source_name}{suffix}.notes.md"
-        body = "\n\n".join(note.render() for note in result.notes)
-        notes_path.write_text(f"# Notes for {source_name}\n\n{result.coverage_line()}\n\n{body}\n", encoding="utf-8")
-        return f"/mnt/user-data/outputs/{_NOTES_DIRNAME}/{notes_path.name}"
-    except OSError:
+    suffix = f".from-part-{result.start_part}" if result.start_part > 1 else ""
+    name = f"{source_name}{suffix}.notes.md"
+    body = "\n\n".join(note.render() for note in result.notes)
+    text = f"# Notes for {source_name}\n\n{result.coverage_line()}\n\n{body}\n"
+    # The sandbox can write to outputs too. A link at the notes' name is replaced
+    # and one at their folder is refused, so neither leads to another file.
+    if not _write_restored_output(str(outputs_dir / _NOTES_DIRNAME / name), text.encode("utf-8")):
         logger.warning("Could not write analysis notes for %s", source_name)
         return None
+    return f"/mnt/user-data/outputs/{_NOTES_DIRNAME}/{name}"
 
 
 async def _analyze_document_impl(
@@ -291,7 +290,7 @@ async def _analyze_document_impl(
     )
 
     outputs_dir = paths.sandbox_outputs_dir(thread_id, user_id=user_id)
-    notes_path = _write_notes(result, outputs_dir, filename)
+    notes_path = await await_drained(run_file_io(_write_notes, result, outputs_dir, filename))
 
     answer = result.answer
     if len(answer) > settings.answer_max_chars:

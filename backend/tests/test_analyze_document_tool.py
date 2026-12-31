@@ -117,9 +117,9 @@ class TestPathContainment:
 
 class TestLinksInTheThreadsFolders:
     """The sandbox owns the thread's folders, so it can put a link in them that
-    leads to any file the Gateway can read. A link at an upload, its conversion,
-    its transcript or the uploads folder is not followed, also not one that
-    replaces a file after it was checked."""
+    leads to any file the Gateway can read or write. A link at an upload, its
+    conversion, its transcript, its notes or the folder of one of them is not
+    followed, also not one that replaces a file after it was checked."""
 
     SECRET = "host secret " * 100
 
@@ -170,6 +170,28 @@ class TestLinksInTheThreadsFolders:
         assert await self._ask(uploads, name) == f"Error: {name} is not in this thread's uploads."
         assert model.prompts == []
         assert [entry.name for entry in up.iterdir()] == [name]
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("linked", ["the notes file", "the notes folder"])
+    async def test_the_notes_are_not_written_through_a_link(self, uploads, outside, model, linked):
+        (uploads.sandbox_uploads_dir(THREAD) / "a.txt").write_text("the uploaded text " * 100, encoding="utf-8")
+        victim = outside / "a.txt.notes.md"
+        victim.write_text("host file", encoding="utf-8")
+        notes_dir = uploads.sandbox_outputs_dir(THREAD) / "document-analysis"
+        if linked == "the notes file":
+            notes_dir.mkdir(parents=True)
+            symlink_or_skip(notes_dir / victim.name, victim)
+        else:
+            symlink_or_skip(notes_dir, outside, target_is_directory=True)
+
+        out = await self._ask(uploads, "a.txt")
+
+        assert "a finding" in out
+        assert victim.read_text(encoding="utf-8") == "host file"
+        if linked == "the notes file":
+            assert (notes_dir / victim.name).read_text(encoding="utf-8").startswith("# Notes for a.txt")
+        else:
+            assert "per-part notes" not in out
 
     @pytest.mark.anyio
     async def test_an_uploads_folder_that_is_a_link_is_refused(self, uploads, outside, model):
