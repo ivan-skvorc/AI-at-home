@@ -491,6 +491,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/utils/chat_organize.py` | Clean-up mode |
 | `backend/packages/harness/deerflow/utils/context_budget.py` | No request bigger than the window, Big documents on small models |
 | `backend/packages/harness/deerflow/utils/custom_events.py` | Chat with the agent |
+| `backend/packages/harness/deerflow/utils/damaged_file.py` | Multi-user mode toggle, Spend caps and run limits, Sidebar chat folders, Conversation titles |
 | `backend/packages/harness/deerflow/utils/file_conversion.py` | Upload files |
 | `backend/packages/harness/deerflow/utils/goal_objective.py` | Session goals and todos |
 | `backend/packages/harness/deerflow/utils/image_format.py` | IM channels, Chat with the agent |

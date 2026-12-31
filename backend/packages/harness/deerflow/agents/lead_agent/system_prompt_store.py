@@ -25,7 +25,8 @@ from pathlib import Path
 from string import Formatter
 
 from deerflow.config.paths import get_paths
-from deerflow.utils.atomic_write import keep_damaged_copy, publish_bytes_atomically
+from deerflow.utils.atomic_write import publish_bytes_atomically
+from deerflow.utils.damaged_file import keep_damaged_copy
 
 logger = logging.getLogger(__name__)
 
