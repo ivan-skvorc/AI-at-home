@@ -567,6 +567,18 @@ def test_grok_gets_an_image_in_the_form_xai_documents(xai_wire, kind):
     assert sent[-2] == {"type": "function_call_output", "call_id": "call-one", "output": [{"type": "input_text", "text": "A view"}, image]}
 
 
+def test_grok_gets_a_note_in_place_of_an_image_type_it_refuses(xai_wire):
+    """The picture stays in the thread, so a refused one would fail every later turn."""
+    model = providers.GrokResponsesSubscriptionChatModel(model="grok-4.7")
+    gif = {"type": "image_url", "image_url": {"url": "data:image/gif;base64,R0lGODlhAQABAAAAACw="}}
+    result = ToolMessage(content=[{"type": "text", "text": "A view"}, gif], tool_call_id="call-one")
+    model.invoke([HumanMessage(content="Look"), _CALL_MESSAGE, result, HumanMessage(content=[gif, _shown_image("chat-completions")])])
+    sent = xai_wire[0]["input"]
+    note = {"type": "input_text", "text": "[Image omitted: xAI reads JPEG, PNG, WebP and ICO. Convert it to PNG to look at it.]"}
+    assert sent[-1]["content"] == [note, {"type": "input_image", "image_url": _IMAGE_DATA_URL}]
+    assert sent[-2]["output"] == [{"type": "input_text", "text": "A view"}, note]
+
+
 # The effort each mode sends, and the one where a contract lists ``xhigh`` (both tables are in
 # frontend/src/core/models/reasoning.ts). Flash is the one mode with thinking off.
 _MODES = {"flash": (False, "minimal"), "thinking": (True, "low"), "pro": (True, "medium"), "ultra": (True, "high")}

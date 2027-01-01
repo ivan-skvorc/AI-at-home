@@ -140,6 +140,31 @@ def _as_grok_history(message: BaseMessage) -> BaseMessage:
     return AIMessage(content=content, tool_calls=message.tool_calls, invalid_tool_calls=message.invalid_tool_calls)
 
 
+# docs.grok.com/developers/model-capabilities/images/understanding (read 2027-01-01) names these and ICO.
+_IMAGE_TYPES = ("data:image/jpeg", "data:image/jpg", "data:image/png", "data:image/webp", "data:image/x-icon", "data:image/vnd.microsoft.icon")
+
+
+def _without_unreadable_images(item: dict) -> dict:
+    """The input item with a note in place of each inline image whose type xAI does not take.
+
+    A picture stays in the thread, so one refused GIF, which ``view_image`` and
+    an upload both allow, would fail every later turn.
+    """
+    field = "output" if item.get("type") == "function_call_output" else "content"
+    parts = item.get(field)
+    if not isinstance(parts, list):
+        return item
+
+    def readable(part: Any) -> bool:
+        url = part.get("image_url") if isinstance(part, dict) and part.get("type") == "input_image" else None
+        return not isinstance(url, str) or not url.lower().startswith("data:") or url.lower().startswith(_IMAGE_TYPES)
+
+    if all(readable(part) for part in parts):
+        return item
+    note = {"type": "input_text", "text": "[Image omitted: xAI reads JPEG, PNG, WebP and ICO. Convert it to PNG to look at it.]"}
+    return {**item, field: [part if readable(part) else note for part in parts]}
+
+
 class GrokResponsesMixin:
     """Keeps Grok's encrypted reasoning with the thread and sends it back.
 
@@ -168,7 +193,8 @@ class GrokResponsesMixin:
         messages = [_as_grok_history(message) for message in self._convert_input(input_).to_messages()]
         payload = super()._get_request_payload(messages, stop=stop, **kwargs)
         # LangChain writes `"id": null` on a text that came without an id.
-        payload["input"] = [{key: value for key, value in item.items() if key != "id" or value is not None} for item in payload["input"]]
+        items = ({key: value for key, value in item.items() if key != "id" or value is not None} for item in payload["input"])
+        payload["input"] = [_without_unreadable_images(item) for item in items]
         return payload
 
     # A refusal comes before the first chunk, so the second request repeats no output.
