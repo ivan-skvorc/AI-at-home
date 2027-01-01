@@ -241,9 +241,8 @@ Claude blocks use `ClaudeChatModel`, which sets explicit cache breakpoints; an o
 `config.yaml` that still names `ChatAnthropic` sends no `cache_control`.
 
 **Suggested order for 79** (see *Where item 79 stands* in
-[docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)). The live checks first: one command on the
-owner's server answers C1, C2, A2, B3, B4 and F2, and a table in that document says what to
-change for each answer. Then the image, once OpenSCAD has a stable release after 2021.01: a
+[docs/cad-parity-fixes.md](docs/cad-parity-fixes.md)). The live checks ran on
+2027-01-01 and settled C1, A2, B3, B4, F2 and Grok's part of C2. Next is the image, once OpenSCAD has a stable release after 2021.01: a
 current OpenSCAD (E2), and G4's memory and CPU limits measured in it. Item 69's bench then
 measures the gain, and the owner's comparison closes the item.
 
@@ -1305,16 +1304,15 @@ blocks), `agents/middlewares/` (`summarization_middleware.py`,
 source; `backend/extensions/sources/deerflow-extension-cad-design/` is its bundled copy),
 `frontend/src/core/models/reasoning.ts`, `frontend/src/core/threads/run-context.ts`.
 
-**Status (2026-12-31)** — Everything that can be built without a live answer is in;
+**Status (2027-01-01)** — Everything that the live checks could settle is in;
 [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md) has a row for every entry and a section on
 what is left. Grok on an xAI key keeps its reasoning since this date (B4), and every model that
 can declare its window does (A1). Still open:
 
-- **The owner runs one command** on the server:
-  `docker exec deer-flow-gateway sh -c "cd /app/backend && .venv/bin/python scripts/cad_endpoint_checks.py"`.
-  C1's flag, C2, A2's ChatGPT tag and the Grok halves of B3 and F2 wait for its answers, and B4
-  is confirmed by it. A `yes` for B4 is followed by a config migration, because an xAI entry
-  already in `config.yaml` keeps the old client.
+- **Kimi's image key** (C2) waits for a connected Kimi plan. The owner ran the live checks on
+  2027-01-01: ChatGPT and Grok plan models read images and follow the mode's effort, ChatGPT's
+  window is known, and older xAI entries move to the client that keeps Grok's reasoning. Not seen
+  live yet: a picture through the Grok plan, and one inside a tool result on the ChatGPT plan.
 - **E2, with G4's image limits after it,** waits for a stable OpenSCAD release after 2021.01 (or
   the owner's pick of a release candidate) and a host with Docker; CI builds and smoke-tests the
   image.

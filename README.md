@@ -634,7 +634,7 @@ allowance. One connection is active per provider.
 | Provider | Connect in settings | What it uses |
 | --- | --- | --- |
 | ChatGPT | Continue with ChatGPT → sign in on OpenAI's page → paste the final return URL | Your eligible ChatGPT plan through OpenAI's public Responses API |
-| Grok | Sign in to Grok → open the official sign-in page and enter the displayed device code | Subscription access through xAI's documented CLI proxy |
+| Grok | Sign in to Grok → open the official sign-in page and enter the displayed device code | Subscription access through xAI's public API, or its documented CLI proxy for the models that need it |
 | Kimi Code | Enter your **Kimi Code subscription key** | The coding-plan endpoint, distinct from a Moonshot paid API key |
 
 **ChatGPT sign-in can stay in the browser.** Select **Continue with ChatGPT**,
@@ -681,6 +681,12 @@ streamed response rather than live text deltas.
 
 Use **Refresh models** to discover additions or remove models the account no
 longer offers. A temporary discovery error preserves the previous catalog.
+It also reads what each model can do. A ChatGPT model gets image input and its
+context window from the plan's catalog, and a Grok model that runs on xAI's public
+API gets image input and its reasoning efforts from xAI's list, so the mode you pick
+sets how hard it thinks. A model that reads images says so in the picker. Nothing
+refreshes by itself: on a plan you connected before DeerFlow read these (January
+2027), press the button once.
 **Disconnect** removes that provider's discovered models and stored credentials
 from future calls and attempts to revoke its renewable OAuth session. If remote
 revocation cannot be confirmed, settings says so; disconnect the app at the
@@ -1927,7 +1933,9 @@ document stops at `max_chunks` parts — and when it does, the answer says which
 "nothing in this document says that" and "nothing in the first 40% of it says
 that" are different claims. Following that to the end is what makes the first
 one true. OCR needs a model with `supports_vision: true`; without one it says so
-instead of returning an empty answer.
+instead of returning an empty answer. A connected plan's model that reads
+images counts too: when no configured model reads images, the scanned pages go to that
+provider on your plan. Name another model in `documents.ocr.model_name` to change that.
 
 Both the reading and the OCR are on by default, and OCR only ever runs on a document whose text
 layer is actually missing:

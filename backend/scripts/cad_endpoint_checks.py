@@ -1,8 +1,9 @@
 """Ask the model endpoints what docs/cad-parity-fixes.md still waits on, in one run.
 
-Several fixes are built but switched off, because only the server that holds the
-subscriptions can see how the providers answer. This asks each question once,
-through the repository's own clients and the grants or keys it already stores:
+Only the server that holds the subscriptions can see how the providers answer, so
+a fix that depends on an answer waits for a run of this. The run of 2027-01-01
+settled all but Kimi; run it again when a provider or a plan changes. It asks each
+question once, through the repository's own clients and the grants or keys it already stores:
 
 * C1  Does ChatGPT's plan endpoint take an image, and which catalog key says so?
 * A2  Does ChatGPT's catalog give a context window per model, and under which key?
