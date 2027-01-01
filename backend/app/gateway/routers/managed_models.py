@@ -153,6 +153,13 @@ def _build_probe(body: SaveModelRequest):
     )
 
 
+def _text_size(value: object) -> int:
+    """The characters a chunk brought, without the keys around them: Grok's thinking is one block per word."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    return sum(map(_text_size, value)) if isinstance(value, list) else len(str(value))
+
+
 @router.post("/test")
 async def test_model(request: Request, body: SaveModelRequest):
     """Send a bounded streaming tool-call probe without saving the profile."""
@@ -165,7 +172,7 @@ async def test_model(request: Request, body: SaveModelRequest):
             probe = await asyncio.to_thread(_build_probe, body)
             async with aclosing(probe.astream([HumanMessage(content="Call connection_check.")], config={"callbacks": []})) as stream:
                 async for chunk in stream:
-                    size += len(str(chunk.content)) + len(str(chunk.tool_call_chunks)) + len(str(chunk.additional_kwargs))
+                    size += _text_size([chunk.content, chunk.tool_call_chunks, chunk.additional_kwargs])
                     chunks += 1
                     if size > 16384 or chunks > 256:
                         return {"ok": False, "message": "response_limit"}

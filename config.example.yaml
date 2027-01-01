@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 86
+config_version: 87
 
 # Optional operator-owned literal prompt extensions (see CONFIGURATION.md):
 # lead_prompt_overlay:
@@ -1086,8 +1086,14 @@ models:
   # `PatchedChatGrok` calls xAI's Responses API, because Chat Completions, which
   # xAI deprecates, has no field for Grok's encrypted reasoning: every tool call
   # would lose it without an error (docs/cad-parity-fixes.md, B4). It sets
-  # `use_responses_api`, `store: false` and `include` itself. In an entry added
-  # before 2026-12-31, change `use:` by hand; nothing rewrites it.
+  # `use_responses_api`, `store: false` and `include` itself. Config migration 87
+  # moves an entry from before 2026-12-31, unless it sets an effort, a Responses
+  # option or a request option of its own.
+  # Effort: each block's `reasoning:` contract sends the mode's effort as
+  # `reasoning.effort`, with the values api.x.ai took on 2027-01-01 (F2). Grok 4.7
+  # always thinks: it refuses `none`, so a call that names no effort (titles,
+  # summaries, memory) runs at `high`, as xAI's API does on its own. Grok 4.3 sends
+  # `none` with thinking off.
   # The startup auto-config (scripts/sync-api-key-models.py) uncomments the
   # entries below when it finds a real XAI_API_KEY in your .env.
   # === BEGIN auto-model-config: xai (uncommented at startup when XAI_API_KEY is set) ===
@@ -1103,6 +1109,13 @@ models:
   #   context_window: 500000       # 500K (docs.x.ai; docs/model-audit-log.md, 2026-10-02 pass)
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: required
+  #     dialect: none
+  #     effort:
+  #       values: [low, medium, high, xhigh]
+  #       default: high
+  #       aliases: {minimal: low, max: xhigh}
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 2.0
@@ -1120,6 +1133,17 @@ models:
   #   context_window: 1000000      # 1M (xAI's models table; docs/model-audit-log.md, 2026-08-26 pass)
   #   supports_vision: true
   #   supports_thinking: true
+  #   reasoning:
+  #     thinking: optional
+  #     dialect: none
+  #     effort:
+  #       values: [none, low, medium, high, xhigh]
+  #       default: low                 # when no effort is named; it wins over when_thinking_enabled
+  #       aliases: {minimal: low, max: xhigh}
+  #   when_thinking_enabled:
+  #     reasoning_effort: medium
+  #   when_thinking_disabled:
+  #     reasoning_effort: none
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
   #     input: 1.25

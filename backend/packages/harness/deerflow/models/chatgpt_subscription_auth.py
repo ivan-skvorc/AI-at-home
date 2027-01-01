@@ -65,12 +65,13 @@ def discover_chatgpt_models(access_token: str) -> list[dict]:
             "model": slug,
             "use": "deerflow.models.subscription_providers:ChatGPTSubscriptionChatModel",
             "subscription_provider": "chatgpt",
-            # The transport sends images as input_image parts, but whether the
-            # plan endpoint takes them, and which catalog key says so, is not
-            # established: subscriptions._VISION_KEYS names no key for ChatGPT, so
-            # this stays False until the live check (docs/cad-parity-fixes.md C1).
             "supports_vision": catalog_reads_images("chatgpt", item),
         }
+        # Not max_context_window: that one is for a client that asks for it, and
+        # this one is what the plan gives a request like ours.
+        window = item.get("context_window")
+        if type(window) is int and window > 0:
+            profile["context_window"] = window
         efforts = item.get("supported_reasoning_levels")
         values = [level.get("effort") for level in efforts if isinstance(level, dict)] if isinstance(efforts, list) else []
         values = [value for value in values if value in {"none", "low", "medium", "high", "xhigh"}]

@@ -491,7 +491,8 @@ def _home_openai_compat_model(
     the window, as for ``_openrouter_model``.
 
     ``effort_contract`` holds the entry's ``reasoning:`` contract and any
-    ``when_thinking_*`` templates that go with it (``_openai_gpt6_effort_contract``).
+    ``when_thinking_*`` templates that go with it (``_openai_gpt6_effort_contract``,
+    ``_grok_effort_contract``).
 
     ``use`` names another client for a lab whose endpoint needs one (MiniMax, xAI).
     """
@@ -535,6 +536,25 @@ def _openai_gpt6_effort_contract(*, always_reasons: bool) -> dict:
         effort["default"] = "medium"
         return {"reasoning": {"thinking": "required", "dialect": "none", "effort": effort}}
     effort["values"].insert(0, "none")
+    return {
+        "reasoning": {"thinking": "optional", "dialect": "none", "effort": effort},
+        "when_thinking_enabled": {"reasoning_effort": "medium"},
+        "when_thinking_disabled": {"reasoning_effort": "none"},
+    }
+
+
+def _grok_effort_contract(*, always_reasons: bool) -> dict:
+    """The direct Grok entries' contract: the efforts api.x.ai took on 2027-01-01 (docs/cad-parity-fixes.md, F2).
+
+    Grok 4.7 refuses `none`, so it always reasons, at xAI's own default `high` unless
+    a mode picks another effort. Grok 4.3 sends `none` with thinking off. Its `default`
+    answers a call with thinking on that names no effort, and wins over the template.
+    """
+    effort: dict = {"values": ["low", "medium", "high", "xhigh"], "default": "high", "aliases": {"minimal": "low", "max": "xhigh"}}
+    if always_reasons:
+        return {"reasoning": {"thinking": "required", "dialect": "none", "effort": effort}}
+    effort["values"].insert(0, "none")
+    effort["default"] = "low"
     return {
         "reasoning": {"thinking": "optional", "dialect": "none", "effort": effort},
         "when_thinking_enabled": {"reasoning_effort": "medium"},
@@ -673,9 +693,30 @@ OPENAI_HOME_BUNDLE_MODELS: list[dict] = [
 PATCHED_GROK = "deerflow.models.patched_grok:PatchedChatGrok"
 XAI_HOME_BUNDLE_MODELS: list[dict] = [
     # 500K (docs.x.ai; docs/model-audit-log.md, 2026-10-02 pass).
-    _home_openai_compat_model("xai-grok-4.7", "Grok 4.7 (xAI)", "grok-4.7", api_key_env="XAI_API_KEY", base_url="https://api.x.ai/v1", supports_vision=True, context_window=500000, use=PATCHED_GROK),
+    _home_openai_compat_model(
+        "xai-grok-4.7",
+        "Grok 4.7 (xAI)",
+        "grok-4.7",
+        api_key_env="XAI_API_KEY",
+        base_url="https://api.x.ai/v1",
+        supports_vision=True,
+        context_window=500000,
+        effort_contract=_grok_effort_contract(always_reasons=True),
+        use=PATCHED_GROK,
+    ),
     # 1M (xAI's models table; docs/model-audit-log.md, 2026-08-26 pass).
-    _home_openai_compat_model("xai-grok-4.3", "Grok 4.3 (xAI)", "grok-4.3", api_key_env="XAI_API_KEY", base_url="https://api.x.ai/v1", supports_vision=True, max_tokens=16000, context_window=1000000, use=PATCHED_GROK),
+    _home_openai_compat_model(
+        "xai-grok-4.3",
+        "Grok 4.3 (xAI)",
+        "grok-4.3",
+        api_key_env="XAI_API_KEY",
+        base_url="https://api.x.ai/v1",
+        supports_vision=True,
+        max_tokens=16000,
+        context_window=1000000,
+        effort_contract=_grok_effort_contract(always_reasons=False),
+        use=PATCHED_GROK,
+    ),
 ]
 
 # Google: Gemini 4 Neon (flagship, the routed and doubled entry) + 3.8 Flash +

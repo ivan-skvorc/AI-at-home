@@ -191,6 +191,35 @@ def test_catalog_only_allows_no_reasoning_when_the_server_declares_it(monkeypatc
     assert profiles[1]["reasoning"]["thinking"] == "required"
 
 
+def test_discovery_reads_image_input_and_the_window_the_plan_uses(monkeypatch):
+    """The keys and values of the catalog read on 2027-01-01 (docs/cad-parity-fixes.md, C1 and A2)."""
+    import httpx
+
+    seen = {"visibility": "list", "context_window": 272000, "max_context_window": 872000, "auto_compact_token_limit": 244800, "input_modalities": ["text", "image"], "supports_image_detail_original": True}
+    models = [
+        {"slug": "seen", **seen},
+        {"slug": "larger", **seen, "context_window": 500000},
+        {"slug": "text-only", **seen, "input_modalities": ["text"]},
+        # Every form below says nothing certain, so it gives neither eyes nor a window.
+        {"slug": "other-form", **seen, "input_modalities": "image", "context_window": "272000"},
+        {"slug": "flag", **seen, "input_modalities": {"image": True}, "context_window": True},
+        {"slug": "zero", **seen, "input_modalities": None, "context_window": 0},
+        # Only the plan's own client asks for the larger window.
+        {"slug": "silent", "visibility": "list", "max_context_window": 872000, "supports_image_detail_original": True},
+    ]
+    monkeypatch.setattr(auth.httpx, "get", lambda url, **kwargs: httpx.Response(200, json={"models": models}, request=httpx.Request("GET", url)))
+    found = {item["model"]: (item["supports_vision"], item.get("context_window")) for item in auth.discover_chatgpt_models("test-token")}
+    assert found == {
+        "seen": (True, 272000),
+        "larger": (True, 500000),
+        "text-only": (False, 272000),
+        "other-form": (False, None),
+        "flag": (False, None),
+        "zero": (False, None),
+        "silent": (False, None),
+    }
+
+
 def test_local_helper_reuses_registration_and_validates_callback():
     url = login.build_authorization_url(client_id="oaiapp_saved", host_id="urn:uuid:same-host", redirect_uri="http://127.0.0.1:54321/auth/callback", state="state", nonce="nonce", verifier="verifier", id_token_hint="private-id-token")
     params = parse_qs(urlsplit(url).query)

@@ -1531,6 +1531,33 @@ def test_a_plain_text_reply_is_sent_unchanged_to_every_adapter(target):
     assert _run_sync(ModelContentCompatibilityMiddleware(), request) is request
 
 
+@pytest.mark.parametrize("target", _ADAPTERS)
+def test_a_chatgpt_plan_reply_is_sent_the_same_with_and_without_its_provider_mark(target):
+    """Since 2027-01-01 the plan's replies carry a mark once its window is known; a thread can hold both kinds."""
+    writer, _ = _adapter("chatgpt")
+    response = {
+        "model": "gpt-6",
+        "output": [
+            {"type": "reasoning", "id": "rs_1", "encrypted_content": "PRIVATE", "summary": []},
+            {"type": "message", "content": [{"type": "output_text", "text": "Reading the file."}]},
+            {"type": "function_call", "namespace": "deerflow", "name": "read_file", "call_id": "call_1", "arguments": '{"path": "a.txt"}'},
+        ],
+    }
+    older = writer._parse_response(response).generations[0].message
+    marked = writer.model_copy(update={"profile": {"max_input_tokens": 272_000}})._parse_response(response).generations[0].message
+    assert older.response_metadata.get("model_provider") is None and marked.response_metadata["model_provider"] == "openai"
+    model, convert = _adapter(target)
+
+    def sent(reply):
+        request = _model_request(_thread_with(reply.model_copy(update={"id": "reply-1"})), model=model)
+        return str(convert(_run_sync(ModelContentCompatibilityMiddleware(), request).messages))
+
+    assert sent(marked) == sent(older)
+    assert "Reading the file." in sent(marked) or target == "gemini"
+    # Only the plan's own client takes its sealed reasoning back.
+    assert ("PRIVATE" in sent(marked)) == (target == "chatgpt")
+
+
 @pytest.mark.parametrize("target", ["ollama", "gemini", "responses", "chat-completions", "chatgpt"])
 def test_a_reply_that_was_only_a_thought_does_not_become_empty(target):
     model, convert = _adapter(target)

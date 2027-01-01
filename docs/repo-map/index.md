@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2026-12-31, level 2, "fix the five bugs found beside the logged ones"
+Synced by change cycle: 2027-01-01, level 2, "item 79: switch on what the live checks showed"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

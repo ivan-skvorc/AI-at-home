@@ -14,6 +14,7 @@ _ANTHROPIC = "deerflow.models.claude_provider:ClaudeChatModel"
 _DEEPSEEK = "deerflow.models.patched_deepseek:PatchedChatDeepSeek"
 _MINIMAX = "deerflow.models.patched_minimax:PatchedChatMiniMax"
 _STEPFUN = "deerflow.models.patched_stepfun:PatchedChatStepFun"
+GROK_ADAPTER = "deerflow.models.patched_grok:PatchedChatGrok"
 MOONSHOT_K31_MODELS = frozenset({"kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"})
 # Current Claude ids with adaptive thinking and five effort levels. The
 # always-on ones reject `thinking: {type: disabled}` and a forced tool choice;
@@ -68,16 +69,36 @@ def get_managed_model_provider(provider: str) -> ManagedModelProvider:
         raise ValueError("Unknown model provider") from None
 
 
-def _is_official_deepseek_endpoint(base_url: str) -> bool:
+def _is_official_endpoint(base_url: str, hosts: set[str], paths: set[str]) -> bool:
     endpoint = urlsplit(base_url)
-    if endpoint.scheme != "https" or endpoint.hostname != "api.deepseek.com":
-        return False
-    return endpoint.port in (None, 443) and endpoint.path.rstrip("/") in ("", "/v1")
+    return endpoint.scheme == "https" and endpoint.hostname in hosts and endpoint.port in (None, 443) and endpoint.path.rstrip("/") in paths
 
 
-def resolve_managed_model_provider(base_url: str) -> dict[str, Any]:
-    """Legacy endpoint contract, kept intact for old encrypted custom profiles."""
-    if _is_official_deepseek_endpoint(base_url):
+def _direct_grok_contract(model: str) -> dict[str, Any]:
+    """What the stock xAI key blocks declare (config.example.yaml); nothing for a Grok id that was not measured."""
+    if model not in {"grok-4.7", "grok-4.3"}:
+        return {}
+    effort: dict[str, Any] = {"values": ["low", "medium", "high", "xhigh"], "default": "high", "aliases": {"minimal": "low", "max": "xhigh"}}
+    result: dict[str, Any] = {"supports_vision": True, "reasoning": {"thinking": "required", "dialect": "none", "effort": effort}}
+    if model == "grok-4.3":
+        effort["values"].insert(0, "none")
+        effort["default"] = "low"
+        result["reasoning"]["thinking"] = "optional"
+        result["when_thinking_enabled"] = {"reasoning_effort": "medium"}
+        result["when_thinking_disabled"] = {"reasoning_effort": "none"}
+    return result
+
+
+def resolve_managed_model_provider(base_url: str, model: str) -> dict[str, Any]:
+    """The client of a custom profile, by its endpoint; old encrypted profiles depend on it.
+
+    DeepSeek and xAI have an official endpoint that the plain client does not serve
+    well. At xAI it calls Chat Completions, which loses Grok's reasoning at every
+    tool call without an error. xAI's own pages name api.grok.com since December 2026.
+    """
+    if _is_official_endpoint(base_url, {"api.x.ai", "api.grok.com"}, {"/v1"}):
+        return {"use": GROK_ADAPTER, "base_url": base_url, **_direct_grok_contract(model)}
+    if _is_official_endpoint(base_url, {"api.deepseek.com"}, {"", "/v1"}):
         return {
             "use": _DEEPSEEK,
             "api_base": base_url,

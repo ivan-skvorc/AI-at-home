@@ -44,7 +44,7 @@ const MODE_EFFORT_PRESETS: Record<InputMode, GenericReasoningEffort> = {
 
 /**
  * The ladder for a declared contract that lists `xhigh` (Claude, ChatGPT
- * catalogs, managed GPT-6): each mode one rung up, so Pro keeps the API's
+ * catalogs, GPT-6, Grok): each mode one rung up, so Pro keeps the API's
  * usual `high` and Ultra reaches `xhigh`. `max` stays a manual pick.
  */
 const XHIGH_MODE_EFFORT_PRESETS: Record<InputMode, ReasoningEffortValue> = {

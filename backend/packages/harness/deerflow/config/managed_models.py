@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationInfo, fi
 from deerflow.config._boolean_guards import reject_boolean
 from deerflow.config.extensions_config import extensions_config_file_lock
 from deerflow.config.file_signature import get_config_signature
-from deerflow.config.managed_model_providers import OPENAI_GPT6_MODELS, get_managed_model_provider, resolve_managed_model_provider, resolve_preset_model
+from deerflow.config.managed_model_providers import GROK_ADAPTER, OPENAI_GPT6_MODELS, get_managed_model_provider, resolve_managed_model_provider, resolve_preset_model
 from deerflow.config.model_config import ModelConfig, ReasoningCapabilities
 from deerflow.config.runtime_paths import runtime_home
 from deerflow.config.secret_file import read_or_create_secret_file
@@ -107,7 +107,7 @@ class ManagedModel(BaseModel):
     def runtime_config(self) -> ModelConfig:
         api_key = self.api_key.get_secret_value() if self.api_key else None
         if self.provider == "openai-compatible":
-            settings = {**resolve_managed_model_provider(self.base_url), "api_key": api_key or "not-required"}
+            settings = {**resolve_managed_model_provider(self.base_url, self.model), "api_key": api_key or "not-required"}
         else:
             if not api_key:
                 raise ValueError("This provider requires an API key")
@@ -132,8 +132,9 @@ class ManagedModel(BaseModel):
                         if not template:
                             settings.pop(field)
             reasoning = self.reasoning
-            if self.provider == "openai" and self.model in OPENAI_GPT6_MODELS and effort is not None:
-                # The preset owns Responses routing. Translate stored wire paths
+            on_responses_api = settings["use"] == GROK_ADAPTER or (self.provider == "openai" and self.model in OPENAI_GPT6_MODELS)
+            if on_responses_api and effort is not None:
+                # The server owns Responses routing. Translate stored wire paths
                 # on a runtime copy; ChatOpenAI serializes this as reasoning.effort.
                 reasoning = reasoning.model_copy(update={"effort": effort.model_copy(update={"path": "reasoning_effort"})})
             settings["reasoning"] = reasoning

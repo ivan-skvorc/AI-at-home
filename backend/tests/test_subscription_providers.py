@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain.agents.middleware.types import ModelRequest
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
 from support import xai_responses
 
@@ -164,6 +165,64 @@ def test_chatgpt_keeps_an_image_it_cannot_fetch_as_text(wire):
     block = {"type": "image_url", "image_url": {"url": "/mnt/user-data/outputs/part.png"}}
     providers.ChatGPTSubscriptionChatModel(model="account-model").invoke([HumanMessage(content=[{"type": "text", "text": "Look"}, block])])
     assert wire.requests[0][1]["input"] == [{"role": "user", "content": "Look\n" + json.dumps(block)}]
+
+
+def _through_the_compatibility_middleware(model, messages, supports_vision=True):
+    """The history as a run hands it to *model*: what the model cannot take is replaced in the request."""
+    from deerflow.agents.middlewares.model_content_compatibility_middleware import ModelContentCompatibilityMiddleware
+
+    seen = []
+    request = ModelRequest(model=model, messages=messages, tools=[])
+    ModelContentCompatibilityMiddleware(supports_vision=supports_vision).wrap_model_call(request, lambda prepared: seen.append(prepared.messages))
+    return seen[0]
+
+
+def _shown_image(kind):
+    """An image as the MCP layer, view_image, a Responses tool and a Claude thread store it."""
+    return {
+        "standard": {"type": "image", "base64": _IMAGE_BASE64, "mime_type": "image/png"},
+        "chat-completions": {"type": "image_url", "image_url": {"url": _IMAGE_DATA_URL}},
+        "responses": {"type": "input_image", "image_url": _IMAGE_DATA_URL},
+        "anthropic": {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _IMAGE_BASE64}},
+        "older-langchain": {"type": "image", "source_type": "base64", "mime_type": "image/png", "data": _IMAGE_BASE64},
+    }[kind]
+
+
+_CALL_MESSAGE = AIMessage(content="", tool_calls=[{"name": "lookup", "args": {}, "id": "call-one"}])
+
+
+@pytest.mark.parametrize("kind", ["standard", "chat-completions", "responses", "anthropic", "older-langchain"])
+def test_chatgpt_sends_the_images_of_a_tool_result_inside_the_result(wire, kind):
+    """The base class would paste a screenshot from an MCP tool as its base64; OpenAI takes a list of parts as the output."""
+    model = providers.ChatGPTSubscriptionChatModel(model="account-model")
+    result = ToolMessage(content=[{"type": "text", "text": "Two views"}, _shown_image(kind), _shown_image("standard")], tool_call_id="call-one")
+    model.invoke(_through_the_compatibility_middleware(model, [HumanMessage(content="Look"), _CALL_MESSAGE, result]))
+    image = {"type": "input_image", "image_url": _IMAGE_DATA_URL, "detail": "auto"}
+    assert wire.requests[0][1]["input"] == [
+        {"role": "user", "content": "Look"},
+        {"type": "function_call", "namespace": "deerflow", "name": "lookup", "arguments": "{}", "call_id": "call-one"},
+        {"type": "function_call_output", "call_id": "call-one", "output": [{"type": "input_text", "text": "Two views"}, image, image]},
+    ]
+    # Anthropic's image in a user message takes the same form.
+    model.invoke([HumanMessage(content=[_shown_image(kind)])])
+    assert wire.requests[1][1]["input"] == [{"role": "user", "content": [image]}]
+
+
+def test_chatgpt_keeps_a_text_result_as_one_string_and_still_drops_a_blank_call_id(wire):
+    model = providers.ChatGPTSubscriptionChatModel(model="account-model")
+    model.invoke([HumanMessage(content="Look"), _CALL_MESSAGE, ToolMessage(content=[{"type": "text", "text": "One"}, "Two"], tool_call_id="call-one"), ToolMessage(content=[_shown_image("standard")], tool_call_id=" ")])
+    assert wire.requests[0][1]["input"][2:] == [{"type": "function_call_output", "call_id": "call-one", "output": "One\nTwo"}]
+
+
+def test_a_chat_keeps_its_images_for_when_it_returns_to_a_model_that_sees(wire):
+    """A model without vision gets a note in the request; the stored thread keeps the picture."""
+    model = providers.ChatGPTSubscriptionChatModel(model="account-model")
+    thread = [HumanMessage(content=[{"type": "text", "text": "Like this"}, _shown_image("chat-completions")]), _CALL_MESSAGE, ToolMessage(content=[_shown_image("standard")], tool_call_id="call-one")]
+    model.invoke(_through_the_compatibility_middleware(model, thread, supports_vision=False))
+    blind = json.dumps(wire.requests[0][1]["input"])
+    assert _IMAGE_BASE64 not in blind and blind.count("Image omitted") == 2
+    model.invoke(_through_the_compatibility_middleware(model, thread))
+    assert json.dumps(wire.requests[1][1]["input"]).count("input_image") == 2
 
 
 @pytest.mark.asyncio
@@ -367,6 +426,49 @@ def test_subscription_factory_never_uses_paid_fallbacks_or_api_prices(wire):
     assert _price_response(build_pricing_map(config.models), config.models[0]) is None
 
 
+_PLAN_WINDOW = 272_000
+
+
+@pytest.mark.parametrize("window", [_PLAN_WINDOW, None], ids=["window", "record-without-window"])
+def test_a_reported_total_counts_for_compaction_only_with_the_plans_window(wire, monkeypatch, window):
+    """A2 (docs/cad-parity-fixes.md): without a window the trigger is 32,000 tokens, which a whole request
+    passes long before its messages do, so a record from before the window was read stays as it was."""
+    from deerflow.agents.middlewares.summarization_middleware import create_summarization_middleware
+    from deerflow.config.app_config import AppConfig
+    from deerflow.models.factory import create_chat_model
+    from deerflow.utils.context_budget import resolve_context_budget
+
+    usage = {"input_tokens": 139_000, "output_tokens": 1_000, "total_tokens": 140_000}
+    plan = {
+        "name": "subscription-chatgpt-account-model",
+        "model": "account-model",
+        "use": "deerflow.models.subscription_providers:ChatGPTSubscriptionChatModel",
+        "subscription_provider": "chatgpt",
+        **({"context_window": window} if window else {}),
+    }
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [plan], "summarization": {"enabled": True, "trigger": {"type": "tokens", "value": 150_000}}})
+    model = create_chat_model(plan["name"], app_config=config, attach_tracing=False)
+    reply = model._parse_response({"model": "account-model", "output": [{"type": "message", "content": [{"type": "output_text", "text": "Hi"}]}], "usage": usage}).generations[0].message
+    middleware = create_summarization_middleware(app_config=config, run_model_name=plan["name"])
+    messages = [HumanMessage(content="Hello"), reply, HumanMessage(content="Go on")]
+
+    assert middleware.token_trigger == (_PLAN_WINDOW // 2 if window else 32_000)
+    assert middleware._should_summarize(messages, middleware.token_counter(messages)) is bool(window)
+    params = model._get_ls_params()
+    if window:
+        assert reply.response_metadata["model_provider"] == params["ls_provider"] == "openai"
+        # LangSmith prices a trace by provider and model id, and this one is paid for by the plan.
+        assert params["ls_model_name"] == reply.response_metadata["model"] == "subscription-chatgpt-account-model"
+    else:
+        assert "model_provider" not in reply.response_metadata
+        assert params["ls_provider"] != "openai" and params["ls_model_name"] == "account-model"
+
+    # An API entry for the same model id has a window of its own, and comes first in the config.
+    paid = {"name": "paid", "model": "account-model", "use": "langchain_openai:ChatOpenAI", "api_key": "paid-key", "context_window": 1_050_000}
+    both = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [paid, plan]})
+    assert resolve_context_budget(model, both).context_window == (window or 1_050_000)
+
+
 @pytest.mark.parametrize("effort", ["none", "xhigh"])
 def test_chatgpt_sends_the_catalog_effort_chosen_in_a_thinking_mode(wire, effort):
     """A catalog that lists ``none`` and ``xhigh``: either one, picked in a thinking mode, is the effort on the wire."""
@@ -434,6 +536,88 @@ async def test_grok_responses_models_replay_reasoning_on_xais_public_api(monkeyp
         assert body["store"] is False and body["include"] == ["reasoning.encrypted_content"]
     serialized = json.dumps(model.to_json(), default=str)
     assert "grok-secret" not in serialized and "accidental-paid-key" not in serialized
+
+
+@pytest.fixture
+def xai_wire(monkeypatch):
+    """What reaches api.x.ai on the plan's grant; each request is answered with a short text."""
+    bodies = []
+    monkeypatch.setattr(providers, "get_access_token", lambda provider: "grok-secret")
+
+    def send(client, request, **kwargs):
+        bodies.append(json.loads(request.content))
+        response = xai_responses.reply(bodies[-1], xai_responses.message("Done"))
+        response.request = request
+        return response
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    return bodies
+
+
+@pytest.mark.parametrize("kind", ["standard", "chat-completions", "responses", "anthropic", "older-langchain"])
+def test_grok_gets_an_image_in_the_form_xai_documents(xai_wire, kind):
+    """``input_image`` with a data URL, in a user message (Image understanding) and in a tool result (Responses reference)."""
+    model = providers.GrokResponsesSubscriptionChatModel(model="grok-4.7")
+    look = HumanMessage(content=[{"type": "text", "text": "Here are the images you've viewed:"}, _shown_image(kind), _shown_image("chat-completions")])
+    result = ToolMessage(content=[{"type": "text", "text": "A view"}, _shown_image(kind)], tool_call_id="call-one")
+    model.invoke(_through_the_compatibility_middleware(model, [HumanMessage(content="Look"), _CALL_MESSAGE, result, look]))
+    image = {"type": "input_image", "image_url": _IMAGE_DATA_URL}
+    sent = xai_wire[0]["input"]
+    assert sent[-1] == {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Here are the images you've viewed:"}, image, image]}
+    assert sent[-2] == {"type": "function_call_output", "call_id": "call-one", "output": [{"type": "input_text", "text": "A view"}, image]}
+
+
+def test_grok_gets_a_note_in_place_of_an_image_type_it_refuses(xai_wire):
+    """The picture stays in the thread, so a refused one would fail every later turn."""
+    model = providers.GrokResponsesSubscriptionChatModel(model="grok-4.7")
+    gif = {"type": "image_url", "image_url": {"url": "data:image/gif;base64,R0lGODlhAQABAAAAACw="}}
+    result = ToolMessage(content=[{"type": "text", "text": "A view"}, gif], tool_call_id="call-one")
+    model.invoke([HumanMessage(content="Look"), _CALL_MESSAGE, result, HumanMessage(content=[gif, _shown_image("chat-completions")])])
+    sent = xai_wire[0]["input"]
+    note = {"type": "input_text", "text": "[Image omitted: xAI reads JPEG, PNG, WebP and ICO. Convert it to PNG to look at it.]"}
+    assert sent[-1]["content"] == [note, {"type": "input_image", "image_url": _IMAGE_DATA_URL}]
+    assert sent[-2]["output"] == [{"type": "input_text", "text": "A view"}, note]
+
+
+# The effort each mode sends, and the one where a contract lists ``xhigh`` (both tables are in
+# frontend/src/core/models/reasoning.ts). Flash is the one mode with thinking off.
+_MODES = {"flash": (False, "minimal"), "thinking": (True, "low"), "pro": (True, "medium"), "ultra": (True, "high")}
+_XHIGH_MODES = {"flash": (False, "minimal"), "thinking": (True, "medium"), "pro": (True, "high"), "ultra": (True, "xhigh")}
+
+
+@pytest.mark.parametrize(
+    ("model_name", "efforts", "default", "sent"),
+    [
+        # Flash asks for no thinking, which grok-4.7 refuses, so it gets the least there is.
+        ("grok-4.7", ["low", "medium", "high", "xhigh"], "high", {"flash": "low", "thinking": "medium", "pro": "high", "ultra": "xhigh"}),
+        ("grok-4.3", ["none", "low", "medium", "high", "xhigh"], "low", {"flash": "none", "thinking": "medium", "pro": "high", "ultra": "xhigh"}),
+        # The list decides, not what the endpoint would take: xAI's page names only these for the two.
+        ("grok-4.3", ["none", "low", "medium"], "low", {"flash": "none", "thinking": "low", "pro": "medium", "ultra": "medium"}),
+        ("grok-4.5", ["low", "medium", "high"], "high", {"flash": "low", "thinking": "low", "pro": "medium", "ultra": "high"}),
+    ],
+)
+def test_each_mode_sends_its_effort_to_a_grok_plan_model(xai_wire, monkeypatch, model_name, efforts, default, sent):
+    """From xAI's list to the request. The first two rows are what the grant took on 2027-01-01 (docs/cad-parity-fixes.md, F2)."""
+    from deerflow.config.app_config import AppConfig
+    from deerflow.models import subscriptions
+    from deerflow.models.factory import create_chat_model
+
+    listed = {model_name: {"image": True, "efforts": efforts, "default_effort": default}}
+    monkeypatch.setattr(subscriptions, "_request_json", lambda *args, **kwargs: {"data": [{"id": model_name, "api_backend": "responses", "context_window": 500000}]})
+    (profile,) = subscriptions._catalog("grok", "token", {"api": "available", "language_models": listed})
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [profile]})
+
+    def effort(thinking_enabled, reasoning_effort):
+        create_chat_model(profile["name"], thinking_enabled=thinking_enabled, reasoning_effort=reasoning_effort, app_config=config, attach_tracing=False).invoke("Hello")
+        assert "reasoning_effort" not in xai_wire[-1]
+        return xai_wire[-1]["reasoning"]["effort"]
+
+    assert {mode: effort(*asked) for mode, asked in (_XHIGH_MODES if "xhigh" in efforts else _MODES).items()} == sent
+    # A caller that asks for nothing gets what xAI ran before. ``none`` and ``max``, picked on another model,
+    # get the least and the most there is.
+    assert effort(True, None) == default
+    assert effort(True, "none") == efforts[0]
+    assert effort(True, "max") == efforts[-1]
 
 
 @pytest.mark.live

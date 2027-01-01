@@ -275,6 +275,36 @@ class TestBundledGpt6Routing:
         assert len(clients) == 5, "expected two entries in each source, and the wizard's provider for any other Grok model"
         assert {resolve_class(client) for client in clients} == {PatchedChatGrok}
 
+    def test_direct_grok_entries_declare_the_efforts_xai_took(self):
+        """Measured on api.x.ai on 2027-01-01 (docs/cad-parity-fixes.md, F2), in both sources.
+
+        grok-4.7 refuses ``none`` with a 400, so its thinking is required. A Grok added in
+        Settings → Models at xAI's own endpoint gets the same contract.
+        """
+        import sys
+
+        from deerflow.config.managed_model_providers import resolve_managed_model_provider
+        from deerflow.config.model_config import ModelConfig
+
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        from wizard.providers import HOME_API_BUNDLES
+
+        aliases = {"minimal": "low", "max": "xhigh"}
+        measured = {
+            "grok-4.7": {"reasoning": {"thinking": "required", "dialect": "none", "effort": {"values": ["low", "medium", "high", "xhigh"], "default": "high", "aliases": aliases}}},
+            "grok-4.3": {
+                "reasoning": {"thinking": "optional", "dialect": "none", "effort": {"values": ["none", "low", "medium", "high", "xhigh"], "default": "low", "aliases": aliases}},
+                "when_thinking_enabled": {"reasoning_effort": "medium"},
+                "when_thinking_disabled": {"reasoning_effort": "none"},
+            },
+        }
+        direct = [*TestBundledModelPricing._marker_blocks()["xai"], *HOME_API_BUNDLES["xai"][1]]
+        assert [entry["model"] for entry in direct] == ["grok-4.7", "grok-4.3"] * 2
+        for entry in [*direct, *({"name": model, "model": model, **resolve_managed_model_provider("https://api.x.ai/v1", model)} for model in measured)]:
+            assert {key: entry[key] for key in ("reasoning", "when_thinking_enabled", "when_thinking_disabled") if key in entry} == measured[entry["model"]], entry["name"]
+            loaded = ModelConfig.model_validate(entry)
+            assert loaded.supports_thinking and loaded.supports_reasoning_effort, entry["name"]
+
     def test_direct_gpt6_entries_declare_the_managed_preset_contract(self):
         """A direct GPT-6 key block reasons exactly as the same model added in Settings → Models.
 

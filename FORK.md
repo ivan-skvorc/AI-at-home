@@ -181,7 +181,7 @@ once you know to look. The 2026-09-09 sync hit all three at once:
   `pii_redaction.token_secret` generator is upstream's 47 and the fork's 58, pinned by
   `test_config_upgrade_script.py::TestMigrations::test_a_fork_stamped_config_with_redaction_on_gets_a_token_secret`.
   The 2026-12-30 sync ported upstream's 73 (an existing fraction trigger of `summarization`
-  stays without the new `max_trigger_tokens` limit) as 84, the current `config_version`, and
+  stays without the new `max_trigger_tokens` limit) as 84, then the current `config_version`, and
   left upstream's 72 out: it protects custom recursion limits from the `lead_agent.max_turns: 50`
   that upstream's example ships, and this fork's example ships null (§46).
 - **Upstream putting `uv run` back into a script the fork keeps uv-free.** The 2026-09-29
@@ -475,7 +475,7 @@ First, the mechanical gates:
 - [ ] **Old tool results as pointers** (§65): `cd backend && uv run pytest tests/test_tool_result_masking_middleware.py -q` and `uv run pytest tests/test_summarization_middleware.py -k "masks or masked or masking or remote_sandbox" -q`, after a merge that touches `_build_runtime_middlewares`, `ToolOutputBudgetMiddleware`'s save helpers or preview text, `_prepare_compaction`, the sandbox lease manager or the limits in `loop_detection_middleware.py`. Silent: if the middleware drops out or the compaction trigger counts stored text again, a local model just starts summarising every few calls; a stricter loop guard can stop a run that returns to one file. A new upstream tool that returns the user's words or an approval belongs in `NEVER_MASKED_TOOLS`.
 - [ ] **What a design run is told follows its model** (§66): `cd backend && uv run pytest tests/test_extension_policy.py tests/test_extension_stack_wiring.py tests/test_extension_api_contracts.py -q`. The rest runs elsewhere: the tokens in the first critical check, and the extension's `test_variants.py` and `test_cad_design_end_to_end.py -k what_its_model_calls_for` in the CAD design page row. Silent when broken: a builder that drops `AgentBuildContext.model` or fills it from the requested model instead of the authorized one, a compaction count that is not the run's own, and a provider that renames a model so that its id no longer starts with its family's words. The run then gets the plain brief or no note, and nothing says so. On a live install a logged run's `run.variant_reason` must not read "unknown model".
 - [ ] **The CAD bench runs what the page runs** (§66): `cd backend && uv run pytest tests/test_bench_cad.py -q`; its run over the real routes and the frontend's half (`composer-controls`) are in the CAD design page row. The bench copies the page's run context and prompt payload, and grades by the file names, keys and lines `cadkit.py` writes. If a merge changes one side only, the bench still prints a result, for runs the owner never gets or parts it misreads. `contracts/cad_bench_run_context.json` holds both sides to the same cases.
-- [ ] **Grok keeps its reasoning between tool calls, and vision is never guessed** (§41): `cd backend && uv run pytest tests/test_patched_grok.py tests/test_subscription_providers.py tests/test_cad_endpoint_checks.py tests/test_subscriptions.py -q`. Silent: a langchain-openai upgrade that changes the stream converter, or an xAI entry put back on `langchain_openai:ChatOpenAI` (the price-fields row runs `test_config_integrity.py`), still answers 200 and only loses the reasoning (`test_the_reasoning_of_a_tool_call_goes_back_as_it_came`); half an answer that passes as a whole one (`test_a_stream_that_fails_is_not_a_finished_reply`); a Grok thread that fails on Ollama or Gemini (`test_a_grok_thread_continues_on_any_other_model`); a guessed key in `_VISION_KEYS`, which offers `view_image` to an endpoint that may reject images; and a changed client error text that puts a credential in a block the owner pastes.
+- [ ] **Grok keeps its reasoning between tool calls, and vision is never guessed** (§41): `cd backend && uv run pytest tests/test_patched_grok.py tests/test_subscription_providers.py tests/test_cad_endpoint_checks.py tests/test_subscriptions.py tests/test_grok_features.py tests/test_chatgpt_subscription_auth.py tests/test_managed_provider_presets.py -q` (migration 87 runs with the third critical check). Silent: a langchain-openai upgrade that changes the stream converter, or an xAI entry put back on `langchain_openai:ChatOpenAI` (the price-fields row runs `test_config_integrity.py`), still answers 200 and only loses the reasoning (`test_the_reasoning_of_a_tool_call_goes_back_as_it_came`); half an answer that passes as a whole one (`test_a_stream_that_fails_is_not_a_finished_reply`); a Grok thread that fails on Ollama or Gemini (`test_a_grok_thread_continues_on_any_other_model`); a guessed key in `_VISION_KEYS`, which offers `view_image` to an endpoint that may reject images; a ChatGPT-plan reply marked `model_provider` without the catalog's window or without the same `ls_provider`, which moves compaction or switches the reported total off (`test_a_reported_total_counts_for_compaction_only_with_the_plans_window`); and a changed client error text that puts a credential in a block the owner pastes.
 - [ ] **Local-model subagent parallelism** (§34): `cd backend && uv run pytest tests/test_subagent_local_residency.py tests/test_subagent_executor.py -k "residency or capacity or gpu" -q`. Everything this defends is silent: Ollama answers an over-dispatch by queueing inside the daemon or evicting a model, never by failing. `TestGate::test_a_model_that_fits_the_card_once_runs_one_subagent_at_a_time` and `test_a_model_the_card_holds_twice_runs_two_at_a_time` are the feature; `test_models_that_co_reside_run_in_parallel` is the half a "just serialize local models" simplification would delete. `test_a_small_model_does_not_jump_the_queue_ahead_of_a_waiting_large_one` pins strict FIFO (throughput here is bought with starvation), `test_a_model_bigger_than_the_card_runs_alone_rather_than_never` pins that an offloaded model is slow, not barred, and `test_an_unknown_model_is_not_gated_at_all` pins that a hosted model or an unsized entry dispatches exactly as before. `test_aexecute_holds_gpu_residency_for_a_local_model_for_the_whole_run` is the wiring: the gate is nested inside the process capacity slot and wraps the model call, and it goes red if either is undone. Waiting for the card must not run a delegation's time limit down (`test_waiting_for_the_gpu_does_not_consume_execution_timeout`, `test_the_task_tool_waits_for_the_card_before_it_reports_a_timeout`).
 - [ ] **Sidebar chat folders, multi-select, clean-up and sub-conversations** (§32, §52, §53, §59): `cd frontend && pnpm test chat-folders thread-selection sidebar-selection bulk-thread-actions chat-organize chat-cleanup thread-children thread-list-model recent-chat-list` and `cd backend && uv run pytest tests/test_user_ui_state.py tests/test_chat_folders_settings_router.py tests/test_chat_organize_router.py tests/test_threads_router.py -k "folder or pin or ui_state or chat_folders or recency or organize or link_of_a_child" -q`. Silent when broken, each a list that still renders: the partition both ways (`lists a filed chat inside its folder and NOT at the root`, `falls back to the root for a folder that no longer exists`) and the tree repair (`breaks a parent cycle instead of hanging or hiding the branch`, `promotes a folder whose parent is unknown rather than dropping it`), or chats duplicate or vanish; sub-conversations once with every group open, a gone parent's steps kept and a hidden one's dropped (`steps of a parent that is gone stay top-level; …`), and the cap counting top-level rows; the recency exemption, shape-guarded per key (`test_patch_thread_folder_with_a_wrong_typed_value_still_bumps_updated_at`) and `test_update_thread_state_rename_preserves_recency_only_when_asked` (SQL needs `flag_modified`), or filing and clean-up reshuffle the list; `whole-list writes run one at a time…` and `creates all new folders with a single PUT…`, or a new folder blinks out; `test_folders_and_push_subscriptions_do_not_clobber_each_other`. Add `pnpm test:e2e sidebar-chat-folders sidebar-multi-select chat-cleanup sidebar-extension-children` when the sidebar was touched (`is labelled, not a bare icon`, `a subfolder lives inside its parent`).
 - [ ] **Sidebar list scroll margin** (§35): `cd frontend && pnpm test thread-list-scroll-margin thread-list-virtualizer`. The lists virtualize inside a scroll container they do not own; a stale offset selects the wrong rows and positions them correctly (an empty band, no error). Three signals each cover a hole the others do not: `re-measures on a re-render, which is how an expanding folder reports` (no dependency list, on purpose), `re-measures when a section above the list grows` **with** `re-measures and re-observes when a section mounts after the list` (the ResizeObserver/MutationObserver pair), and `still corrects itself on scroll when nothing else reported` (the backstop). `keeps the offset scroll-invariant` makes re-measuring mid-scroll safe. Add `pnpm test:e2e sidebar-long-chat-list` when the sidebar or the virtualizer was touched.
@@ -750,7 +750,7 @@ Provider APIs change model IDs and request-shape rules faster than upstream Deer
 - **Thinking config matches the model family** — the adaptive Claude models (every bundled one) reject the old `thinking: {type: enabled, budget_tokens: N}` form with a 400; use `type: adaptive`. Only pre-adaptive models (Haiku 4.5 and older, none bundled) still take `budget_tokens` (min 1024, `< max_tokens`). All but Haiku 5.5 additionally reject `type: disabled`, so their disabled state must stay on adaptive. Sampling params (`temperature`/`top_p`/`top_k`) are rejected on the newest Claude models — don't add them to those entries.
 - **No deprecated fields** — drop anything the provider has removed (e.g. `budget_tokens` on adaptive models, `output_format` in favour of `output_config.format`, retired tool-version strings). If a `supports_*` flag no longer maps to a real capability, remove it.
 - **`supports_thinking: true` is load-bearing** — without it DeerFlow silently runs the model in non-thinking mode even with the UI toggle on.
-- **The key blocks carry an effort contract** — the six direct Claude blocks and the four direct GPT-6 blocks declare `reasoning:`, so a mode's effort reaches the API (§62). A new Claude block copies the Claude contract: `effort.path: effort`, no `default` (a caller that chooses no effort sends none), and `max_without_thinking: high` on a model that accepts `thinking: {type: disabled}` only at `high` or below. A direct GPT-6 block copies the Settings → Models preset, `_capabilities("openai", id)`. A Claude block that offers `xhigh` sets `max_tokens: 64000`, the room Anthropic asks for there. The wizard bundle matches the example field for field: `test_the_anthropic_wizard_bundle_matches_the_example`, `test_direct_gpt6_entries_declare_the_managed_preset_contract` and `test_claude_blocks_that_offer_xhigh_allow_64000_output` fail on drift.
+- **The key blocks carry an effort contract** — the six direct Claude blocks, the four direct GPT-6 blocks (§62) and the two direct xAI blocks (§41) declare `reasoning:`, so a mode's effort reaches the API. The xAI values are those api.x.ai took on 2027-01-01 (`backend/scripts/cad_endpoint_checks.py`, the `F2` lines); a new Grok block needs its own run, because Grok 4.7 refuses `none` and Grok 4.3 takes it. A new Claude block copies the Claude contract: `effort.path: effort`, no `default` (a caller that chooses no effort sends none), and `max_without_thinking: high` on a model that accepts `thinking: {type: disabled}` only at `high` or below. A direct GPT-6 block copies the Settings → Models preset, `_capabilities("openai", id)`. A Claude block that offers `xhigh` sets `max_tokens: 64000`, the room Anthropic asks for there. The wizard bundle matches the example field for field: `test_the_anthropic_wizard_bundle_matches_the_example`, `test_direct_gpt6_entries_declare_the_managed_preset_contract` and `test_claude_blocks_that_offer_xhigh_allow_64000_output` fail on drift.
 - **Pricing uses one currency** — the console cost display sums across models, so every priced entry must share a currency; mixed currencies disable the feature. Write the price as `price:` (`input` / `output`, optional `cache_hit`, optional `currency`) with an optional `discount:` beside it (§17); the older `pricing:` block (`input_per_million` / `output_per_million` / `input_cache_hit_per_million`) is still read for configs written before that. Prices are per 1M tokens either way. `TestBundledModelPricing::test_price_blocks_are_well_formed_and_single_currency` pins the rule across the whole bundle.
 - **Regression-test the change** — `python3 scripts/sync-api-key-models.py --dry-run` must still uncomment the block cleanly, and `cd backend && uv run pytest tests/test_sync_api_key_models.py tests/test_config_integrity.py` must stay green.
 
@@ -1285,7 +1285,7 @@ The model picker can be **sorted by name or by price**, ascending or descending,
 - **The collapsed trigger keeps the price, not the provider.** The composer's model button is capped at `max-w-40` / `sm:max-w-56`, and the price sits in the _middle_ of a bundled name, so the promo half — the number you most want — was the first thing lost. Two changes fix it, and both are needed. (1) `compactModelDisplayName` drops trailing non-price groups (`(OpenRouter)`, `(Anthropic)`, and each lab's own home suffix) while keeping the `(p)` privacy marker, which is worth more at a glance than the provider and was previously truncated away first; the full name stays on hover via `title` and in the open list. (2) `ModelDisplayName variant="compact"` lays the segments out so only the **leading model name** may ellipsize — the price pair and `(p)` are `shrink-0`. **The host `ModelSelectorName` must carry `w-full`**, which is the actual pre-existing bug: it sits in a `flex-col items-start` container where its own `flex-1` sizes the _cross_ axis (height), so it defaulted to `fit-content`, rendered **past** the capped button, and its `truncate` never fired at all. Measured in Chromium: a bundled promo name is 315px inside a 160px button; with `w-full` it is bounded to 142px and both prices stay visible at `max-w-40` and `sm:max-w-56` alike. If a trigger ever shows a clipped price again, check that `w-full` is still on all three `ModelSelectorName` triggers before touching the segment logic.
 - **A row is three columns, not one string: provider, name, price at the edge.** The row used to render one `display_name` — `Claude Sonnet 5 (Anthropic) ($3/15)` — so the one number worth comparing across two dozen models landed wherever each name happened to end, and no two rows lined up. `modelRowParts` splits what `modelNameSegments` joins: the provider leads (as the **literal** suffix, so `(xAI)` reads "xAI" rather than being collapsed into the four-way sort bucket's "Other"), the name follows, and the price is pinned with `ml-auto`. Only the **name** may ellipsize — provider and price are `shrink-0`, the same rule the compact trigger follows, because a truncated price is worse than a truncated name. The splitter is total in the same way the segment splitter is: `name` is the display name minus exactly the provider group and exactly the price group that were _recognized_, so an unrecognized format is rendered verbatim rather than half-swallowed into `GLM-5.2 ( → )`. Grouped mode drops the per-row provider, which the section heading already carries. The trigger button keeps `modelNameSegments` — one flowing string is the right answer inside 160px.
 - **The second line carries what a local model costs you in GPU.** Beside the model id: the weights on disk and the context window the entry was sized for (`qwen3:8b · 5.2 GiB · 32K ctx`), from `size_bytes` (§1) and `context_window` on `/api/models`. Those two are one question — a 20 GiB model and a 32K window do not both fit on a 24 GiB card — and a hosted model, which has neither, shows the id alone rather than empty slots. Sizes are **GiB, not GB**: the number only matters next to `ollama.vram_gb`, which is read as GiB, and quoting the weights base-10 would put the two figures ~7% apart in the one comparison the number exists for.
-- **The second line also says whether a model reads images (2026-12-08, roadmap item 79, C5).** `supports_vision` on `/api/models` (the model's own `supports_vision`, `false` when unset) ends the line with `reads images` (zh `可读图`), as in `<id> · reads images` on a hosted model. Only such a model is offered `view_image`, so only it can look at its render on the Designs page or at a screenshot in a chat; before the mark, a model that could not look drew exactly like one that could. False and absent (an older Gateway) both show nothing, like a hosted model's missing weights and window. The mark is its own `shrink-0` span after the truncating id, size and window, so a long id on a narrow screen is cut before the mark is, as §8 keeps the deciding facts. The Designs page mounts the composer's own picker (`context.composerControls`, §58), so the one row change reaches it, the chat's lead and subagent pickers, the sidecar and `ModelSelect`. A subscription model shows the mark only when its catalog sets the flag: ChatGPT's stay off until a live check (docs/cad-parity-fixes.md C1), and Grok's and Kimi's rest on a catalog key nobody has read live (C2). That is accurate, because the same flag is what offers `view_image`. Pinned by `backend/tests/test_model_picker_metadata.py` (`test_a_model_that_reads_images_says_so`, and the single-model route agreeing with the list) and `model-select.dom.test.tsx` ("a model that reads images says so on its second line"; "the image mark sits outside the truncating id").
+- **The second line also says whether a model reads images (2026-12-08, roadmap item 79, C5).** `supports_vision` on `/api/models` (the model's own `supports_vision`, `false` when unset) ends the line with `reads images` (zh `可读图`), as in `<id> · reads images` on a hosted model. Only such a model is offered `view_image`, so only it can look at its render on the Designs page or at a screenshot in a chat; before the mark, a model that could not look drew exactly like one that could. False and absent (an older Gateway) both show nothing, like a hosted model's missing weights and window. The mark is its own `shrink-0` span after the truncating id, size and window, so a long id on a narrow screen is cut before the mark is, as §8 keeps the deciding facts. The Designs page mounts the composer's own picker (`context.composerControls`, §58), so the one row change reaches it, the chat's lead and subagent pickers, the sidecar and `ModelSelect`. A subscription model shows the mark only when its catalog sets the flag: ChatGPT's comes from the catalog's `input_modalities` and that of a Grok model on `api.x.ai` from xAI's own `/language-models`, both read live on 2027-01-01 (docs/cad-parity-fixes.md C1 and C2); a model on the Grok CLI proxy has none, and Kimi's rests on a catalog key nobody has read live. A plan connected before that shows the mark after one **Refresh models**. That is accurate, because the same flag is what offers `view_image`. Pinned by `backend/tests/test_model_picker_metadata.py` (`test_a_model_that_reads_images_says_so`, and the single-model route agreeing with the list) and `model-select.dom.test.tsx` ("a model that reads images says so on its second line"; "the image mark sits outside the truncating id").
 - **Every picker renders rows through `ModelPickerRow`.** Four sites drew that markup by hand (the composer's two pickers, the sidecar, and `ModelSelect`), which is the same silent drift as the flat-list bug below one level down: a hand-rolled row is not an error, it just lines up with nothing and drops the local model's size on that one screen. `model-picker-sites.test.ts` fails any component that drives `ModelPickerList` without it.
 - **What the controls do.** Sort key `Default` (config order, the out-of-the-box default so nothing changes until you opt in) / `Name` / `Price`; a direction toggle (disabled for `Default`); and a **Group by provider** switch. Price sorts on the current **output** price (the dominant cost driver); unpriced models always sink to the bottom in both directions. The subagent picker additionally keeps tool-incapable models last (§3's `(no tool support)` rule) via the sorter's `demoteLast` option, and its "Follow lead" entry stays pinned at the top. While you type in the search box, `cmdk` orders by match relevance (the sort governs the browse order).
 - **Where it lives.** The preference (`{ sortKey, sortDir, groupByProvider }`) is persisted **per browser** in `deerflow.local-settings` (`core/settings/local.ts`, `modelPicker`) — shared across threads _and across screens_, unlike the per-thread model selection. Shared UI in `components/workspace/model-picker-controls.tsx` (`ModelPickerControls` + `ModelPickerList` + `ModelDisplayName`). i18n keys live in `core/i18n/locales/{en-US,zh-CN}.ts`.
@@ -4904,7 +4904,10 @@ on provider HTTP calls. Since 2026-12-08 (roadmap item 79, C1) the ChatGPT
 transport sends the images in a user message as Responses `input_image` parts (a
 `data:` or `http(s)` URL, with `detail`), where upstream's Codex flattening would
 paste each block's JSON, base64 included, into the prompt; text-only content is
-sent byte for byte as before, and the legacy Codex CLI provider is untouched.
+sent byte for byte as before, and the legacy Codex CLI provider is untouched. Since
+2027-01-01 an image in a tool result goes out as a list of parts in the result's
+`output`, which OpenAI documents; the same flattening would have pasted its base64 once
+the models could see.
 
 Grok uses the first-party device protocol and documented subscription proxy,
 including its per-model routing header and mandatory streaming. Kimi's supported
@@ -4988,18 +4991,46 @@ The wrapper steps aside once a release reads these events itself (1.8.11 does). 
 refuses a request whose history holds reasoning (400 or 422), it is sent once more
 without it, so a thread never gets stuck on it. The text and the calls go back without
 xAI's item ids, in the order reasoning, text, calls. An edited answer (§18) drops the
-reasoning of the answer it replaces. **An entry that is already in `config.yaml` keeps
-Chat Completions until its `use:` line is changed.** There is no migration on purpose:
-nothing has reached xAI yet, and it follows when the `B4` line of the command below reads
-`yes`. Pins: `test_patched_grok.py`,
+reasoning of the answer it replaces. On 2027-01-01 the `B4` line of the command below
+read `yes` for grok-4.7, and xAI refused a damaged copy, so it reads what goes back.
+
+**Config migration 87 (`config_version` 87) moves an entry that is already in
+`config.yaml`.** It edits lines as migration 82 does (§62) and shares its helpers: a
+grok-4.7 or grok-4.3 entry at `https://api.x.ai/v1`, active or commented between the
+key-sync markers, gets `PatchedChatGrok` and the effort contract. It moves only when every
+setting is on a list of settings that mean the same on both APIs (names, prices, limits,
+timeouts, headers, fallbacks, `temperature`, `top_p`). One with its own effort or thinking,
+Responses options, `extra_body`, `model_kwargs` or any other key stays whole: `seed`,
+`stop`, `n`, `logprobs`, `logit_bias` and the penalties make the Responses client raise on
+every request. The upgrade output names the entries that moved, not those that stayed.
+
+**The mode's effort reaches Grok (F2).** Both blocks declare the efforts api.x.ai took that
+day, sent as `reasoning.effort`. Grok 4.7 always thinks: Reasoning `medium`, Pro `high`,
+Ultra `xhigh`, and `high` on a call that names no effort. Grok 4.3 sends `none` in Flash and
+on titles, summaries and memory, `low` with thinking on and no effort named, and the same
+three rungs above. Its `default: low` wins over `when_thinking_enabled`. The text of xAI's
+page describes only `none`, `low` and `medium` for Grok 4.3, so whether the top two think
+longer is not known.
+
+**Settings → Models.** There is no xAI preset, so an xAI key is added as a custom endpoint,
+which got Chat Completions. `resolve_managed_model_provider` now gives
+`https://api.x.ai/v1` and `https://api.grok.com/v1` the same client, and the two measured
+ids the contract and image input. The saved record is not rewritten. The connection test
+counts a reply's text without the keys around it, because Grok's thinking arrives in one
+block per word and an import needs the test to pass. Pins:
+`test_config_upgrade_script.py -k TestStockGrokMigration`,
+`test_managed_provider_presets.py -k "xai or grok"`, `test_patched_grok.py`,
 `test_subscription_providers.py::test_grok_responses_models_replay_reasoning_on_xais_public_api`,
-`test_config_integrity.py -k test_direct_grok_entries_send_their_reasoning_back`.
+`test_config_integrity.py -k test_direct_grok_entries` (client, and the same contract in the
+example, the wizard and Settings → Models).
 
 Not established: whether the live Grok proxy stalls this way (no credentials
 were available, so the fix was tested against fakes), and whether xAI's proxy
 emits `reasoning_content` deltas at all or takes them back. The command below
-answers the second on the host that holds the grant; the switch turns on for Grok only
-on that evidence (docs/cad-parity-fixes.md B3). The sync `_stream` path gets the
+asks the second on the host that holds the grant. On 2027-01-01 it got no answer: no saved
+model of the connected plan used the proxy, all ran on `api.x.ai`, where the reasoning
+travels as encrypted items. So the switch stays off for the proxy
+(docs/cad-parity-fixes.md B3). The sync `_stream` path gets the
 same transport timeout but still has no chunk timer. Two other suspects stay open: a
 429 with a long `Retry-After` is slept through with only a transient toast, and
 the chat's "Working (Ns)" counts from turn start whatever the stream is doing,
@@ -5011,10 +5042,22 @@ for the model call, while the others log "Transient LLM error on attempt" or a
 and
 `test_llm_error_handling_middleware.py::test_sync_openai_network_errors_exhaust_the_configured_budget`.
 
-Not established (2026-12-08): whether the SIWC endpoint accepts `input_image`
-parts, and which catalog key names image input. Discovered ChatGPT models stay
-`supports_vision: false` until a live check, so nothing sends them an image yet;
-the command below asks. Pins:
+**What a ChatGPT plan's catalog says is used (2027-01-01, roadmap item 79, C1 and A2).**
+The command below showed that the plan's endpoint takes `input_image` parts, that
+`input_modalities` names image input, and that `context_window` gives a window per model
+(272,000 or 500,000; `max_context_window` is not used). Discovery stores both, and a value
+in any other form counts as absent. With a window, compaction starts at 136,000 or
+150,000 tokens instead of 32,000, and the reply carries `model_provider: openai` with the
+same `ls_provider`, so its reported total is what compaction compares. Without one neither
+is set: that total counts the system prompt and the tools, and would pass 32,000 long
+before the messages do. The client also carries the window as `context_window`, because the
+budget lookup goes by model id and would find an API entry's larger window. A LangSmith
+trace names the model `subscription-chatgpt-<model>`, so it is not priced as the API. A
+record saved before this has neither value and works as it did until **Refresh models**;
+nothing refreshes by itself. Pins:
+`test_chatgpt_subscription_auth.py::test_discovery_reads_image_input_and_the_window_the_plan_uses`,
+`test_subscription_providers.py::test_a_reported_total_counts_for_compaction_only_with_the_plans_window`,
+`::test_chatgpt_sends_the_images_of_a_tool_result_inside_the_result`,
 `test_subscription_providers.py::test_chatgpt_sends_a_viewed_image_as_an_input_image_part`
 and `::test_chatgpt_keeps_an_image_it_cannot_fetch_as_text`.
 
@@ -5039,7 +5082,8 @@ a manual snippet of its own.
 - The key that marks a model as reading images is one name per provider in
   `subscriptions._VISION_KEYS`, read by `catalog_reads_images`, which fails closed.
 
-It has not run against a real provider yet. A "yes" for B3 shows that the field is
+It ran on the owner's server on 2027-01-01 with a ChatGPT plan and a Grok plan connected;
+docs/cad-parity-fixes.md records each answer under its entry. A "yes" for B3 shows that the field is
 accepted, not that the model reads it. Coverage: `test_cad_endpoint_checks.py` (real
 clients over a faked wire, secrets planted in the responses) and
 `test_subscriptions.py::test_a_catalog_marks_vision_only_from_a_key_that_is_named_for_its_provider`.
@@ -5132,7 +5176,7 @@ beside the local tiers, never a replacement for them.
 the Grok CLI's public client ID, and whether xAI's API accepts that grant is a
 per-plan fact some subscribers report as "no". `_probe_grok` therefore runs on
 connect and on Refresh, with no generation: the model listing grouped by
-`output_modalities`, and the voice list. Only a 401/403 is a verdict
+`output_modalities`, the language-model list (since 2027-01-01) and the voice list. Only a 401/403 is a verdict
 (`not_on_plan`, switch locked). An outage or a listing that omits a family reads
 `unknown` and stays switchable: locking on silence would let a change in xAI's
 listing take a paid feature away with no error anywhere. The probe never raises,
@@ -5170,6 +5214,28 @@ catalog, are listed once the probe shows API reach, on
 (streamed replies lost the encrypted part until 2026-12-31, §41), and the usage
 identity renamed on the Responses stream, which bypasses the chat-completions converter §41
 relied on.
+
+**Their image input and effort come from xAI's own list (2027-01-01, roadmap item 79, C2
+and F2).** The CLI proxy's catalog names neither. `GET /v1/language-models` on `api.x.ai`
+gives `input_modalities` and `capabilities.reasoning_effort` per model, and `_catalog` uses
+it only for the models that run there; a model on the proxy stays blind. The efforts become
+a reasoning contract of words DeerFlow knows: thinking is optional when `none` is among them
+and required otherwise, `minimal` (and `none` where it is refused) goes to the lowest and
+`max` to the highest. So grok-4.7 sends `medium` in Reasoning, `high` in Pro and `xhigh` in
+Ultra, and Flash is not offered; grok-4.3 sends `none` in Flash. Before, every mode ran at
+xAI's default, `high` on the first and `low` on the second. The list decides, not what the
+endpoint would take, and the check did not print its values: a model listed without `xhigh`
+(grok-4.5 on xAI's page) gets the older ladder of `low`, `medium` and `high`. A multi-agent
+model gets no contract, because there the same field sets how many agents work on a request,
+4 or 16. A name that the list describes in two ways gets neither. An outage keeps the last
+answer. A 401 or 403 costs image input and the effort choice, never a chat model. A GIF, which
+xAI does not read, goes to every Grok model as a note, because a refused picture would fail each
+later turn of its thread. Pins:
+`test_grok_features.py::test_models_on_xais_api_take_vision_and_effort_from_its_language_model_list`,
+`::test_a_name_that_xai_describes_in_two_ways_gets_neither`,
+`test_subscription_providers.py::test_each_mode_sends_its_effort_to_a_grok_plan_model`,
+`::test_grok_gets_an_image_in_the_form_xai_documents`,
+`::test_grok_gets_a_note_in_place_of_an_image_type_it_refuses`.
 
 **Extension-first:** recorded exception — the tools need the core-owned Grok
 credential, and the extension contract has no credential capability.
@@ -5713,8 +5779,8 @@ absolute `tokens` trigger to half the run model's prompt space. Half, because th
 system prompt and tool schemas ride on every request. Where a reply carries a usage
 total tagged with the model's own provider (`ChatAnthropic`, every `ChatOpenAI`
 route, `ChatOllama`), LangChain compares that whole-request total with the trigger;
-the ChatGPT-subscription transport carries no tag, so there it estimates the
-messages only (roadmap item 79, A2, waits on that route's window). The configured
+the ChatGPT-subscription transport carries the tag only with the window its catalog
+names, and without one it estimates the messages only (§41, roadmap item 79, A2). The configured
 value stays a ceiling. On a small window §47 lowers it further, to what the guard
 leaves after those fixed tokens — 10,118 on a synced 32K entry, not 12,288.
 

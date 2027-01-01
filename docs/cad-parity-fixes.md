@@ -91,7 +91,7 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | D1 | The model's picture is drawn with a depth buffer and edges | `cadkit.py`, and the page's card | Landed (#194; `cadkit.py` only, the card unchanged) |
 | B2 | A viewed render stays in the conversation | Middleware | Landed (#195: the skill's step 5 sentence; #203: the middleware half) |
 | E4 | One cadkit command runs the whole check cycle | `cadkit.py`, skill text | Landed (#194; the parse pass inside `render` with item 78) |
-| C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Landed in part (#198: the transport); the flag waits for the owner's run of the [endpoint checks](#the-live-checks-in-one-command) |
+| C1 | ChatGPT-subscription models can see a render | Transport, then a flag | Landed (#198: the transport; 2027-01-01: the flag, from the plan's catalog) |
 | G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Landed (#199: the brief line; the detector unchanged) |
 | G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
 | E6 | The skill shows how to round an edge | Skill text | Landed (#195) |
@@ -100,13 +100,13 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | E1 | A B-rep body where OpenSCAD cannot make the shape | Owner's decision | Decided 2026-12-11: moved to item 80, CadQuery as a design language of its own |
 | A3 | More than ten messages kept | Config and a migration | Landed (#191) |
 | A4 | The summary is not cut in the middle | Middleware | Landed (#191) |
-| F2 | A higher mode buys more reasoning | Mode table and config | Landed in part (#201: ChatGPT; #202: Claude); the Grok half waits for the [endpoint checks](#the-live-checks-in-one-command); xAI's page already names the values (2026-12-31) |
-| C2 | Grok and Kimi vision rests on a key nobody has seen | Catalog parsing and fixtures | The parser takes the key as one name (2026-12-31); waits for the [endpoint checks](#the-live-checks-in-one-command) to show it |
+| F2 | A higher mode buys more reasoning | Mode table and config | Landed (#201: ChatGPT; #202: Claude; 2027-01-01: Grok, on a key and on the plan) |
+| C2 | Grok and Kimi vision rests on a key nobody has seen | Catalog parsing and fixtures | Landed for Grok (2027-01-01: from xAI's own model list); Kimi's key waits for a connected Kimi plan |
 | F8 | A larger output limit | Config and a migration | Landed (#202: the six direct Claude blocks; the others keep theirs) |
 | A5 | The skill's pages survive compaction | Middleware | Landed (#204: the reminder names the pages read) |
 | E5 | The concept question does not block the first version | Skill text | Landed (#195) |
-| B3 | Grok on the CLI proxy is sent its own reasoning back | Transport, then a live check | Landed in part (#198: one replay switch); Grok's half waits for the [endpoint checks](#the-live-checks-in-one-command) |
-| B4 | Grok on an xAI key keeps its reasoning between tool calls | Model adapter, then a live check | Landed (2026-12-31) on xAI's documentation; the [endpoint checks](#the-live-checks-in-one-command) confirm it |
+| B3 | Grok on the CLI proxy is sent its own reasoning back | Transport, then a live check | Closed (#198: one replay switch; 2027-01-01: no Grok plan model uses the proxy, so nothing to switch on) |
+| B4 | Grok on an xAI key keeps its reasoning between tool calls | Model adapter, then a live check | Landed (2026-12-31), confirmed live on 2027-01-01; config migration 87 moves older entries |
 | C3 | The section numbers go to every model | Skill text | Landed (#195) |
 | F7 | The direct OpenAI key block sends no effort | Config | Landed (#202) |
 | F6 | A Claude model added in Settings → Models gets `max_tokens` 4096 and no thinking | Managed presets | Landed (#202) |
@@ -115,7 +115,7 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | H1 | A question shows as a question | Page | Landed (#197) |
 | H2 | A question is a valid place to stop | Reminder text | Landed (#197) |
 | G5 | Plan mode on a design run | Extension | Landed (#199) |
-| A2 | One measure of "full" for every route | Transport, then a live check | Landed in part (#191: the FORK.md §45 correction); the transport tag waits for the [endpoint checks](#the-live-checks-in-one-command) |
+| A2 | One measure of "full" for every route | Transport, then a live check | Landed (#191: the FORK.md §45 correction; 2027-01-01: the tag, with the window from the plan's catalog) |
 | E7 | The general prompt stops arguing with the brief | Brief text | Landed in part (#199: the path clause); "Think concisely" moved to item 37 (2026-12-08) |
 | C4 | A text-only model says it could not look, or asks one that can | Skill text | Landed in part (#195: the report line); the subagent half declined under *Deliberately not* (the lead cannot tell which subagents read images) |
 | C5 | The Designs page shows which models can see | Gateway field and pickers | Landed (#196) |
@@ -151,10 +151,9 @@ What is not fully landed, and what each part waits on:
   2026-12-12 the owner removed FORK.md §58's outputs-only line, which landed C6 and H3,
   and asked for a step limit chosen per design, which landed G1: the default stays 1000,
   and a larger budget is now each design's owner's choice, up to the server's ceiling.
-- **A live check of an endpoint.** C1's flag, C2's keys, B3's Grok half, F2's Grok half and
-  A2's transport tag. One command answers all five on the host that holds the grants, and a
-  table says which lines change for each answer:
-  [the live checks](#the-live-checks-in-one-command). It also confirms B4, which is on already.
+- **A live check of an endpoint.** Only C2's Kimi half, for when a Kimi plan is connected. The
+  owner ran [the live checks](#the-live-checks-in-one-command) on 2027-01-01 with a ChatGPT and
+  a Grok plan, which settled C1, A2, B3, B4, F2 and Grok's part of C2.
 - **A source.** Nothing: the six windows A1 still missed got one on 2026-12-31.
 - **A release and an image build.** E2, a current OpenSCAD, waits for the first stable
   OpenSCAD release after 2021.01, or the owner's choice to pin a release candidate, and for a
@@ -213,7 +212,7 @@ What to change for each answer. `P/` stands for `H/models/`.
 | `C1 chatgpt catalog window-key KEY` | sizes per model | A2: `discover_chatgpt_models` stores `item["KEY"]` as `context_window`, and `ChatGPTSubscriptionChatModel` sets `response_metadata["model_provider"] = "openai"` in `_parse_response`, with a `_get_ls_params` that returns the same `ls_provider`: the reported total counts only when the two agree. All in one change, or compaction starts earlier than today |
 | | `window-key none` | Nothing: A2's tag is declined |
 | `C2 grok-proxy catalog image-key KEY`, `C2 kimi catalog image-key KEY` | a key that is not `supports_image_in` or `supports_vision` | `_VISION_KEYS["grok"]` or `["kimi"]` gains `"KEY"`; a dotted name such as `_meta.KEY` works as printed. For Grok only if `C2 grok-proxy image` says `yes` |
-| | `image-key none` | `C2 xai language-models image-key` may still name it for the Grok models served by api.x.ai: `_probe_grok` would read that list, a change of its own |
+| | `image-key none` | Nothing for Grok: `_probe_grok` reads `C2 xai language-models image-key`'s list for the models served by api.x.ai, and a proxy model stays blind |
 | `C2 grok-proxy image` | `no` | Proxy models stay blind: `_VISION_KEYS["grok"] = ()` if the catalog claims otherwise |
 | `B3 grok-proxy reasoning` | `yes` | `P/subscription_providers.py`, `GrokSubscriptionChatModel.replay_reasoning_content = True`, and the Grok halves of `test_proxy_tools_always_stream_refresh_and_preserve_kimi_reasoning` and `test_reasoning_replay_is_one_switch_on_the_shared_base` turn round. It shows the field is accepted, not that the model reads it |
 | | `no` or `nothing-to-send` | Display only stays; record it here and in FORK.md §41 |
@@ -321,6 +320,13 @@ transport is not built: without a window for that route, A1's 32,000 fallback co
 with the whole-request total would compact earlier than today. It waits on whether
 the ChatGPT `/models` payload carries a window, and under which key, which the
 [live checks](#the-live-checks-in-one-command) print.
+
+**Status (2027-01-01):** landed. The live catalog gives `context_window` for all nine models,
+272,000 or 500,000, and `max_context_window` 872,000, which is not used. Discovery stores the
+first; with it compaction starts at 136,000 or 150,000 tokens, and a reply's reported total
+counts, because its `model_provider` and the client's `ls_provider` both say `openai`. A model
+without a window keeps the 32,000 fallback and the estimate. It takes effect at the next
+**Refresh models**. FORK.md §41.
 
 **A3. More than ten messages kept.** *Checked.* `keep` is 10 messages
 (`config.example.yaml:4135-4138`), about five tool rounds. Keep by tokens, or raise it for
@@ -498,6 +504,11 @@ refusal counts only when the same follow-up works without the field.
 `test_grok_proxy_takes_its_reasoning_back_live` in `test_subscription_providers.py` asks the
 same from a checkout, for a model you name in `GROK_SUBSCRIPTION_TEST_MODEL`.
 
+**Status (2027-01-01):** nothing to switch on. The check found no saved model on the CLI proxy:
+every model of the connected Grok plan runs on `api.x.ai`, where the encrypted reasoning
+already goes back (B4). Whether the proxy takes `reasoning_content` stays unknown, so its
+models keep it for display only.
+
 **B4. Grok on an xAI key keeps its reasoning between tool calls.** *Checked; found on
 2026-12-31, after the review.* The two direct entries, `xai-grok-4.7` and `xai-grok-4.3`,
 called Chat Completions, which has no field for a Grok model's encrypted reasoning. A design
@@ -559,16 +570,21 @@ as JSON again, and a reply goes back as reasoning, then text, then calls, also w
 reasoned again after the text. Tests: `test_patched_grok.py`, and
 `test_subscription_providers.py` with the recorded stream shape. FORK.md §41.
 
-*An existing install keeps what it has.* The key sync only uncomments a block, so an entry
-that is already in `config.yaml`, active or still commented, stays on Chat Completions and
-works as before, without the reasoning. To move it, change its `use:` to
-`deerflow.models.patched_grok:PatchedChatGrok` and restart the Gateway.
-`openrouter-grok-4.7` is not changed.
+*An existing install* kept Chat Completions until config migration 87 (status of 2027-01-01
+below). `openrouter-grok-4.7` is not changed.
 
 *Live check for B4:* the `B4` line of [the live checks](#the-live-checks-in-one-command). It
 makes one tool call on grok-4.7 through the entry's own client, streamed, and sends the
 encrypted reasoning back with the result. It then sends a damaged copy, which xAI says it
 refuses: only that refusal shows that the endpoint reads the items.
+
+**Status (2027-01-01):** confirmed on the owner's server for grok-4.7: the reasoning was taken
+back and the damaged copy refused. Config migration 87 moves a stock grok-4.7 or grok-4.3
+entry that is already in `config.yaml` to `PatchedChatGrok` and adds the contract under F2; an
+entry with effort, Responses or request options of its own stays as it is. A model added in
+Settings → Models at `https://api.x.ai/v1` had the same fault and gets the same client.
+Grok-4.3's replay was not asked. Tests: `test_config_upgrade_script.py` and
+`test_managed_provider_presets.py`. FORK.md §41.
 
 ## C. What the model can see
 
@@ -598,6 +614,13 @@ prints every key of the plan's `/models` items with what each image key says per
 `catalog_reads_images`, and `_VISION_KEYS` names no key for ChatGPT, so every model stays
 `supports_vision: False` until the check has shown one.
 
+**Status (2027-01-01):** landed. The plan's endpoint named the colour of the picture, and
+`input_modalities` lists `image` for all nine models, so `_VISION_KEYS["chatgpt"]` names that
+key. An image inside a tool result now goes out as an image part of the result, where the flag
+alone would have pasted its base64 as text; OpenAI documents that form, and it was not part of
+the check. It takes effect at the next **Refresh models**; `view_image`'s schema (about 155
+tokens) then rides every request to these models. FORK.md §41.
+
 **C2. Grok and Kimi vision rests on a key nobody has seen.** *Needs a live check.* A model
 gets vision only when its catalog entry has a top-level `supports_image_in` or
 `supports_vision` (`H/models/subscriptions.py:510-511`). No test catalog has either key,
@@ -617,6 +640,15 @@ Grok proxy the same picture as C1.
 **Status (2026-12-31):** `_catalog` reads the key through `catalog_reads_images`, fail-closed and
 per provider: a flag must be literally true, a list of input types must hold `"image"`, and a
 dotted name reaches into `_meta`. Which names count is unchanged until the check has shown one.
+
+**Status (2027-01-01):** landed for Grok. The CLI proxy's catalog has no image key and no saved
+model used the proxy, so `_VISION_KEYS["grok"]` is empty and a proxy model stays blind. A model
+on `api.x.ai` reads images when xAI's `/language-models` lists `image` among its
+`input_modalities`, as it did for all seven; `_probe_grok` reads that list on connect and on
+**Refresh models**. An outage keeps the last answer, a refusal costs only the flags, and a name
+that the list describes in two ways stays blind. No picture has gone to `api.x.ai` on the plan
+yet; the form sent is the one xAI documents, and a GIF, which it does not read, goes as a note. Kimi was not connected, so its two names stay
+unconfirmed. FORK.md §43.
 
 **C3. The section numbers go to every model.** *Checked.* `cadkit.py section --at` prints
 each cut's area, holes and centres as text that stays in the thread, but in the
@@ -957,6 +989,28 @@ documents the same values for both.
 six stock Claude blocks send Flash `low`, Reasoning `medium`, Pro `high` and Ultra `xhigh`
 as `output_config.effort`, where every mode ran at the API default before
 (`test_stock_claude_blocks_send_the_requested_effort`).
+
+**Status (2027-01-01):** the Grok half landed. api.x.ai took `low`, `medium`, `high` and `xhigh`
+on grok-4.7 and refused `none`; grok-4.3 took all five; a made-up value was refused on both. Both
+blocks declare those values, so grok-4.3 has `high` and `xhigh` in `values`, not in `aliases` as
+sketched above. Both send Reasoning `medium`, Pro `high` and Ultra `xhigh`. Flash is `none` on
+grok-4.3 and becomes Reasoning on grok-4.7. A title, summary or memory call sends `high` on
+grok-4.7 and `none` on grok-4.3. Migration 87 adds the contracts to an existing install.
+The check asked Chat Completions; the entries send the value as `reasoning.effort` on the
+Responses API, which xAI documents for both models. Accepted does not mean different: the text of
+xAI's page describes only `none`, `low` and `medium` for grok-4.3, while its model data lists all
+five (`test_patched_grok.py::test_each_mode_sends_its_effort_from_the_stock_entry`). FORK.md §41.
+
+**Status (2027-01-01):** landed for the Grok plan. Asked over Chat Completions, the grant took
+`low`, `medium`, `high` and `xhigh` on grok-4.7 and refused `none`; on grok-4.3 it took all five.
+The plan's models get their contract from the efforts that xAI's `/language-models` names for
+each, whose values the check did not print. With the values above, Flash sends `low` to grok-4.7
+when a client asks for it (the chat does not offer Flash there) and `none` to grok-4.3;
+Reasoning sends `medium`, Pro `high` and Ultra `xhigh`. So grok-4.7 thinks less than before in
+Reasoning, where it ran at `high`, and grok-4.3 more, where it ran at `low`. A model listed
+without `xhigh` sends `low`, `medium` and `high` in those modes, so grok-4.5 also thinks less in
+Pro. A multi-agent model gets no contract, because its effort is a number of agents.
+FORK.md §43.
 
 **F3. Flash does not stick to new designs.** *Checked.* A new design copies the last
 choice (`X/store.py:193`, `U/page.js:1365-1369`), so one Flash run starts later designs in

@@ -168,8 +168,8 @@ setting beats that switch both ways.
 
 **The room for messages** is smaller than `traits.compaction_tokens`. Where a reply reports
 its usage, as the Ollama, OpenAI and Anthropic clients do, the host compares that number with
-the whole last request, system prompt and tool schemas included; the ChatGPT subscription
-route counts the messages alone. Compaction then keeps the newest tokens, at most half of the
+the whole last request, system prompt and tool schemas included; so does the ChatGPT
+subscription route once its catalog has named the window. Compaction then keeps the newest tokens, at most half of the
 trigger, so the room is the larger of that kept tail and the trigger minus the fixed part.
 *Measured* 2026-12-31 with the shipped `keep` and the fixed parts of a design run under
 *Token and window budgets* (7,830 in Flash, 10,555 in Ultra): on a synced 32K entry the
@@ -270,7 +270,7 @@ not built.
 | Model (config names) | Traits that decide | Variant at start | Notes |
 | --- | --- | --- | --- |
 | **Claude Opus 5.5**: `claude-opus-5-5` (ChatAnthropic), `openrouter-opus-5-5`; key `claude-opus-5-5` | Cloud, tools, vision, thinking always on; a declared 1M `context_window` on both entries (since roadmap item 79), so compaction at 150,000 | `standard`; `extended` is the challenger | 1M-token window (OpenRouter catalog). A `SKILL.md` read costs about $0.009 at $4/M |
-| **GPT-6.2 Astra**: `openai-gpt-6.2-astra`, `openrouter-gpt-6.2-astra`; key `gpt-6-2-astra` | Cloud, tools, vision (a `subscription-chatgpt-<slug>` copy has vision off); no sourced window yet, so compaction at 32,000 until a model-audit pass declares one | `standard`; `extended` challenger, benched last (most expensive) | "GPT Astra" is assumed to be GPT-6.2 Astra, the only Astra in the example config (*unverified*) |
+| **GPT-6.2 Astra**: `openai-gpt-6.2-astra`, `openrouter-gpt-6.2-astra`; key `gpt-6-2-astra` | Cloud, tools, vision (a `subscription-chatgpt-<slug>` copy has the vision and the window its catalog names, since 2027-01-01); no sourced window yet, so compaction at 32,000 until a model-audit pass declares one | `standard`; `extended` challenger, benched last (most expensive) | "GPT Astra" is assumed to be GPT-6.2 Astra, the only Astra in the example config (*unverified*) |
 | **Grok 4.7**: `xai-grok-4.7`, `openrouter-grok-4.7`; key `grok-4-7` | Cloud, tools, vision; a declared 500K `context_window` on both entries (since roadmap item 79), so compaction at 150,000 | `standard`; `extended` challenger, benched first (cheapest, $2/$6) | Grok 4.20 and Grok 4.7 Fast have other keys and are the same family |
 | **Qwen 27B**: the synced `qwen3.8:27b` (17 GB), confirmed by the owner (2026-12-03); his `ollama list` also holds `qwen3.8-mtp2:27b`, `qwen3.6:27b` and `orcarouter/Qwen3.8-27B-Uncensored:q5_K_S`, which are not it; key `qwen3-8-27b` | Local; synced 32K compacts at a count of 10,118 and a small window; the VRAM-sized window is *unverified* (it depends on the attention geometry: `qwen3.6:27b`, also 17 GB, gets 102,400 with an f16 cache or 192,512 with q8_0 on a 24 GB card) | `compact` | Its Ollama vision flag is *unverified*. If it reports vision, `view_image` is bound and its tool set differs from the teacher's |
 | **gpt-oss-120b**: the synced `gpt-oss:120b`; a hand entry `gpt-oss-120b` must keep `use: ChatOllama` or be pinned | Local, text only, thinking; synced 32K compacts at a count of 10,118; sized to 24 GB, 86,016 (f16) or 131,072 (q8_0) | `compact` (the teacher) | Same variant as the student: one local class. Its level is set by hand as `reasoning: high` (*unverified owner config*) |
@@ -442,7 +442,7 @@ Tests: `ModelTraits` defaults to unknown; an `AgentBuildContext`
 built without `model` still constructs; `API_VERSION` is 0.2.22; `project_model_traits` on
 every bundled cloud entry (each compared with the middleware a run would get), a synced `gpt-oss:120b` at 32,768 (local, no vision,
 small, compaction 10,118), `qwen3.8:27b` at a fixture window of 102,400 (not small, compaction at half its prompt space, 47,104 with an 8,192-token reply reserve; its real sized window is *unverified*), a
-`subscription-chatgpt-*` copy (no vision), `supports_tools: false`, and a hand entry
+`subscription-chatgpt-*` copy (vision and window as its catalog says), `supports_tools: false`, and a hand entry
 `gpt-oss-120b` with `ChatOllama`; an entry without a window beside another with the same model
 id reports no window; the trigger counts the whole request where replies report usage; the
 lead receives the traits of the model left after the

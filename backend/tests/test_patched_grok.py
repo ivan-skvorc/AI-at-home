@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import openai
 import pytest
+import yaml
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage, message_chunk_to_message
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_ollama import ChatOllama
@@ -27,7 +30,54 @@ from deerflow.models.subscription_providers import ChatGPTSubscriptionChatModel
 TOOL = {"type": "function", "function": {"name": "lookup", "description": "Look up a value", "parameters": {"type": "object", "properties": {}}}}
 QUESTION = HumanMessage("Find the value")
 RESULT = ToolMessage("42", tool_call_id="call-one")
+# What the page sends per mode: a contract that lists `xhigh` puts every mode one rung up
+# (frontend/src/core/models/reasoning.ts). The page turns Flash into Reasoning on a model
+# that always thinks; an API caller can still ask for it.
+MODES = {"flash": (False, "minimal"), "thinking": (True, "medium"), "pro": (True, "high"), "ultra": (True, "xhigh")}
 ENTRY = {"name": "xai-grok-4.7", "use": "deerflow.models.patched_grok:PatchedChatGrok", "model": "grok-4.7", "api_key": "xai-key", "base_url": "https://api.x.ai/v1", "max_retries": 0, "max_tokens": 32000, "supports_thinking": True}
+
+
+def _stock_entries() -> dict[str, dict]:
+    """The xAI blocks of config.example.yaml, uncommented as the key sync does it."""
+    example = (Path(__file__).resolve().parents[2] / "config.example.yaml").read_text(encoding="utf-8")
+    block = example.split("BEGIN auto-model-config: xai", 1)[1].split("\n", 1)[1].split("# === END auto-model-config: xai", 1)[0]
+    return {entry["model"]: {**entry, "api_key": "xai-key"} for entry in yaml.safe_load(re.sub(r"(?m)^( *)# ?", r"\1", block))}
+
+
+@pytest.mark.parametrize(
+    ("model", "sent", "nothing_asked"),
+    [
+        ("grok-4.7", {"flash": "low", "thinking": "medium", "pro": "high", "ultra": "xhigh"}, {False: "high", True: "high"}),
+        ("grok-4.3", {"flash": "none", "thinking": "medium", "pro": "high", "ultra": "xhigh"}, {False: "none", True: "low"}),
+    ],
+)
+def test_each_mode_sends_its_effort_from_the_stock_entry(model, sent, nothing_asked):
+    """Without a contract no effort was sent, and every mode ran at xAI's default (roadmap item 79, F2).
+
+    ``nothing_asked`` is a call without a mode, by its thinking switch: titles, summaries and
+    memory ask for no thinking, an IM channel for thinking. Neither may name an effort that
+    xAI refuses, and ``none`` is refused by grok-4.7.
+    """
+    requests = []
+
+    def handle(request):
+        requests.append((str(request.url), json.loads(request.content)))
+        return xai_responses.reply(requests[-1][1], xai_responses.message("Hi"))
+
+    config = AppConfig(models=[ModelConfig(**_stock_entries()[model])], sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"))
+
+    def effort(thinking: bool, asked: str | None) -> str:
+        with httpx.Client(transport=httpx.MockTransport(handle), trust_env=False) as client:
+            chat = create_chat_model(app_config=config, thinking_enabled=thinking, reasoning_effort=asked, attach_tracing=False, http_client=client)
+            assert chat.invoke([QUESTION]).content == "Hi"
+        url, body = requests[-1]
+        assert url == "https://api.x.ai/v1/responses"
+        assert "reasoning_effort" not in body, "the Responses API takes the effort as reasoning.effort"
+        return body["reasoning"]["effort"]
+
+    assert {mode: effort(*asked) for mode, asked in MODES.items()} == sent
+    assert {thinking: effort(thinking, None) for thinking in (False, True)} == nothing_asked
+    assert effort(True, "max") == "xhigh"
 
 
 @pytest.fixture
