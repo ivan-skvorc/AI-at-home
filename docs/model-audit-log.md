@@ -11,6 +11,15 @@ Newest first. Append a pass; never rewrite one. A dated line is what tells the
 next person whether the roster was checked last week or last year, and _which_
 providers that pass could actually reach.
 
+- **2027-01-01 — the efforts of the two xAI entries only (roadmap item 79, F2 and B4). No price,
+  slug, window or roster was checked and none changed. `config_version` 87.** Read off api.x.ai
+  by `backend/scripts/cad_endpoint_checks.py` with the owner's Grok plan: `grok-4.7` takes `low`,
+  `medium`, `high` and `xhigh` and refuses `none`; `grok-4.3` takes those and `none`. xAI's
+  reasoning page (`docs.x.ai`, read that day) says the same of `grok-4.7` and lists only `none`,
+  `low` and `medium` for `grok-4.3`, so its top two are accepted and not known to differ. Both
+  blocks got the effort contract in both synced sources, and migration 87 carries it and the
+  client of 2026-12-31 to an entry already in a `config.yaml`.
+
 - **2026-12-31 — the client of the two xAI entries only (roadmap item 79, B4). No price, slug,
   window or roster was checked and none changed. No `config_version` bump.** `xai-grok-4.7` and
   `xai-grok-4.3` moved from `langchain_openai:ChatOpenAI` to

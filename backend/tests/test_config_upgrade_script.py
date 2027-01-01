@@ -12,6 +12,7 @@ Pins the config-regeneration integrity guarantees:
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import sys
 import textwrap
@@ -1253,6 +1254,338 @@ class TestModelBundleEffortMigration:
         assert upgraded["config_version"] >= 82
         assert upgraded["models"][0]["max_tokens"] == 64000
         assert upgraded["models"][0]["reasoning"]["effort"]["max_without_thinking"] == "high"
+
+
+class TestStockGrokMigration:
+    """Migration 87: a direct xAI entry moves to xAI's Responses API and is sent an effort (roadmap item 79, B4, F2).
+
+    On Chat Completions a Grok entry answers and loses its thinking at every tool
+    call, without an error. The entry moves only when every setting in it does the
+    same on the new client; one with a setting of its own for the effort, the API or
+    the request stays as it is, whole.
+    """
+
+    CHAT = "langchain_openai:ChatOpenAI"
+    GROK = "deerflow.models.patched_grok:PatchedChatGrok"
+    FLAGSHIP = (
+        "reasoning:",
+        "  thinking: required",
+        "  dialect: none",
+        "  effort:",
+        "    values: [low, medium, high, xhigh]",
+        "    default: high",
+        "    aliases: {minimal: low, max: xhigh}",
+    )
+    CHEAPER = (
+        "reasoning:",
+        "  thinking: optional",
+        "  dialect: none",
+        "  effort:",
+        "    values: [none, low, medium, high, xhigh]",
+        "    default: low                 # when no effort is named; it wins over when_thinking_enabled",
+        "    aliases: {minimal: low, max: xhigh}",
+        "when_thinking_enabled:",
+        "  reasoning_effort: medium",
+        "when_thinking_disabled:",
+        "  reasoning_effort: none",
+    )
+
+    STOCK = textwrap.dedent(
+        """\
+        config_version: 86
+        # my settings
+        models:
+          # my own copy of the stock block
+          - name: my-grok
+            display_name: Grok 4.7 (xAI)
+            use: langchain_openai:ChatOpenAI   # the xAI key
+            model: grok-4.7
+            api_key: $XAI_API_KEY
+            base_url: https://api.x.ai/v1
+            request_timeout: 600.0
+            max_retries: 2
+            max_tokens: 32000
+            supports_vision: true
+            supports_thinking: true            # mine
+            price:
+              currency: USD
+              input: 2.0
+              output: 6.0
+          # Routed, so it is not xAI's own API.
+          - name: openrouter-grok-4.7
+            use: langchain_openai:ChatOpenAI
+            model: x-ai/grok-4.7
+            api_key: $OPENROUTER_API_KEY
+            base_url: https://openrouter.ai/api/v1
+            supports_thinking: true
+          # === BEGIN auto-model-config: xai (uncommented at startup when XAI_API_KEY is set) ===
+          # - name: xai-grok-4.7
+          #   display_name: Grok 4.7 (xAI)
+          #   use: langchain_openai:ChatOpenAI
+          #   model: grok-4.7
+          #   api_key: $XAI_API_KEY
+          #   base_url: https://api.x.ai/v1
+          #   max_tokens: 32000
+          #   supports_vision: true
+          #   supports_thinking: true
+          #
+          # - name: xai-grok-4.3
+          #   display_name: Grok 4.3 (xAI)
+          #   use: langchain_openai:ChatOpenAI
+          #   model: grok-4.3
+          #   api_key: $XAI_API_KEY
+          #   base_url: https://api.x.ai/v1
+          #   max_tokens: 16000
+          #   supports_vision: true
+          #   supports_thinking: true
+          #   price:                          # per 1M tokens
+          #     currency: USD
+          #     input: 1.25
+          #     output: 2.5
+          # === END auto-model-config: xai ===
+        new_section:
+          enabled: true
+        sandbox:
+          use: deerflow.sandbox.local:LocalSandboxProvider
+        """
+    )
+    BLOCKS = "  # === BEGIN auto-model-config: xai"
+
+    @staticmethod
+    def _lines(prefix: str, lines: tuple[str, ...]) -> str:
+        return "".join(f"{prefix}{line}\n" for line in lines)
+
+    def _migrated(self, text: str) -> str:
+        active, commented = text.replace("config_version: 86", "config_version: 87").split(self.BLOCKS)
+        active = active.replace(f"use: {self.CHAT}   # the xAI key\n", f"use: {self.GROK}   # the xAI key\n")
+        active = active.replace("    supports_thinking: true            # mine\n", "    supports_thinking: true            # mine\n" + self._lines("    ", self.FLAGSHIP))
+        commented = commented.replace(f"use: {self.CHAT}\n", f"use: {self.GROK}\n")
+        commented = commented.replace("  #   supports_thinking: true\n  #\n", "  #   supports_thinking: true\n" + self._lines("  #   ", self.FLAGSHIP) + "  #\n")
+        commented = commented.replace("  #   supports_thinking: true\n  #   price:", "  #   supports_thinking: true\n" + self._lines("  #   ", self.CHEAPER) + "  #   price:")
+        return active + self.BLOCKS + commented
+
+    def _upgrade(self, tmp_path: Path, text: str) -> str:
+        config = tmp_path / "config.yaml"
+        config.write_text(text, encoding="utf-8")
+        assert config_upgrade.upgrade(config, _write_example(tmp_path, version=87), REPO_ROOT) == 0
+        return config.read_text(encoding="utf-8")
+
+    def test_the_stock_entries_move_and_only_their_lines_change(self, tmp_path, capsys):
+        upgraded = self._upgrade(tmp_path, self.STOCK)
+
+        assert upgraded == self._migrated(self.STOCK)
+        mine, routed = yaml.safe_load(upgraded)["models"]
+        assert mine["use"] == self.GROK and mine["reasoning"]["effort"]["default"] == "high"
+        assert routed == yaml.safe_load(self.STOCK)["models"][1]
+        out = capsys.readouterr().out
+        assert "my-grok" in out and "xai-grok-4.3" in out and "openrouter-grok-4.7" not in out
+        assert (tmp_path / "config.yaml.bak").read_text(encoding="utf-8") == self.STOCK
+
+    def test_the_key_sync_still_uncomments_the_moved_blocks_into_working_models(self, tmp_path):
+        from deerflow.config.app_config import AppConfig
+        from deerflow.models.factory import create_chat_model
+        from deerflow.models.patched_grok import PatchedChatGrok
+
+        enabled = _load_key_sync().sync(self._upgrade(tmp_path, self.STOCK), {"xai"})
+
+        entries = [{**entry, "api_key": "test"} for entry in yaml.safe_load(enabled)["models"] if entry["base_url"] == "https://api.x.ai/v1"]
+        assert [entry["name"] for entry in entries] == ["my-grok", "xai-grok-4.7", "xai-grok-4.3"]
+        config = AppConfig.model_validate({"models": entries, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+        for entry, flash in zip(entries, ("low", "low", "none")):
+            for asked, sent in ((("xhigh", True), "xhigh"), (("minimal", False), flash)):
+                model = create_chat_model(entry["name"], thinking_enabled=asked[1], reasoning_effort=asked[0], app_config=config, attach_tracing=False)
+                assert isinstance(model, PatchedChatGrok)
+                assert model._get_request_payload("hi")["reasoning"] == {"effort": sent}, entry["name"]
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            # The effort or the thinking is the owner's choice.
+            "reasoning_effort: high",
+            "supports_reasoning_effort: true",
+            "reasoning: {thinking: optional, dialect: none}",
+            "thinking: {type: enabled}",
+            "when_thinking_enabled: {reasoning_effort: high}",
+            "when_thinking_disabled: {reasoning_effort: low}",
+            # So is the API.
+            "use_responses_api: true",
+            "use_responses_api: false",
+            "output_version: responses/v1",
+            "store: true",
+            "include: [reasoning.encrypted_content]",
+            # Written for a Chat Completions body, or refused by the Responses client.
+            "extra_body: {reasoning_effort: high}",
+            "model_kwargs: {user: me}",
+            "seed: 7",
+            "stop: [END]",
+            "n: 1",
+            "logprobs: true",
+            "logit_bias: {'1': 1}",
+            "frequency_penalty: 0.1",
+            "presence_penalty: 0.1",
+            # A key nobody has tried is not guessed at.
+            "some_future_option: 1",
+        ],
+    )
+    def test_an_entry_with_a_setting_of_its_own_stays_whole(self, tmp_path, line):
+        original = self.STOCK.replace("    max_retries: 2\n", f"    max_retries: 2\n    {line}\n", 1)
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert upgraded.split(self.BLOCKS)[0] == original.split(self.BLOCKS)[0].replace("config_version: 86", "config_version: 87")
+        # The commented blocks still move.
+        assert upgraded.split(self.BLOCKS)[1] == self._migrated(original).split(self.BLOCKS)[1]
+
+    @pytest.mark.parametrize(
+        ("old", "new"),
+        [
+            ("    model: grok-4.7\n", "    model: grok-4.6\n"),
+            ("    base_url: https://api.x.ai/v1\n", "    base_url: https://proxy.example.com/v1\n"),
+            ("    use: langchain_openai:ChatOpenAI   #", "    use: deerflow.models.patched_openai:PatchedChatOpenAI   #"),
+            ("    supports_thinking: true            # mine\n", "    supports_thinking: false           # mine\n"),
+        ],
+        ids=["other-model", "other-endpoint", "other-client", "thinking-off"],
+    )
+    def test_an_entry_that_is_not_the_stock_one_stays_whole(self, tmp_path, old, new):
+        original = self.STOCK.replace(old, new, 1)
+        assert original != self.STOCK
+
+        upgraded = self._upgrade(tmp_path, original)
+
+        assert upgraded.split(self.BLOCKS)[0] == original.split(self.BLOCKS)[0].replace("config_version: 86", "config_version: 87")
+
+    # A value for each setting that may move, and where it shows in the request (None: not in the body).
+    CARRIED = {
+        "description": ("Mine", None),
+        "aliases": (["grok"], None),
+        "timeout": (30.0, None),
+        "context_window": (500000, None),
+        "pricing": ({"currency": "USD", "input_per_million": 2.0, "output_per_million": 6.0}, None),
+        "discount": ({"input": 1.0, "output": 3.0}, None),
+        "fallback": (["other"], None),
+        "fallbacks": (["other"], None),
+        "request_admission": ({"requests_per_minute": 60}, None),
+        "temperature": (0.5, ("temperature", 0.5)),
+        "top_p": (0.9, ("top_p", 0.9)),
+        "streaming": (True, None),
+        "stream_usage": (True, None),
+        "stream_chunk_timeout": (300.0, None),
+        "default_headers": ({"x-team": "cad"}, None),
+    }
+
+    @pytest.mark.parametrize("key", CARRIED)
+    def test_a_setting_that_works_on_both_clients_moves_with_its_entry(self, tmp_path, key):
+        import httpx
+        from support import xai_responses
+
+        from deerflow.config.app_config import AppConfig
+        from deerflow.config.model_config import ModelConfig
+        from deerflow.models.factory import create_chat_model
+
+        value, shown = self.CARRIED[key]
+        original = self.STOCK.replace("    max_retries: 2\n", "    max_retries: 2\n" + f"    {key}: {json.dumps(value)}\n", 1)
+        entry = yaml.safe_load(self._upgrade(tmp_path, original))["models"][0]
+        assert (entry["use"], entry[key]) == (self.GROK, value)
+
+        # The new client takes it: a key it does not know fails every request with a TypeError.
+        bodies = []
+
+        def handle(request):
+            bodies.append(json.loads(request.content))
+            return xai_responses.reply(bodies[-1], xai_responses.message("Hi"))
+
+        config = AppConfig.model_validate({"models": [ModelConfig(**{**entry, "api_key": "test"})], "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+        with httpx.Client(transport=httpx.MockTransport(handle), trust_env=False) as client:
+            model = create_chat_model(app_config=config, attach_tracing=False, http_client=client)
+            assert model.invoke("hi").text == "Hi"
+        assert shown is None or bodies[0][shown[0]] == shown[1]
+
+    def test_every_setting_that_may_move_was_tried(self):
+        stock = {"name", "display_name", "use", "model", "api_key", "base_url", "request_timeout", "max_retries", "max_tokens", "supports_vision", "supports_thinking", "price"}
+        assert config_upgrade._GROK_CARRIED_SETTINGS == stock | set(self.CARRIED)
+
+    def test_an_entry_already_on_the_new_client_gains_the_contract_alone(self, tmp_path):
+        """Seeded from the example of 2026-12-31, or changed by hand as the guide said then."""
+        original = self.STOCK.replace(f"use: {self.CHAT}   # the xAI key", f"use: {self.GROK}   # the xAI key").replace(f"  #   use: {self.CHAT}", f"  #   use: {self.GROK}")
+
+        assert self._upgrade(tmp_path, original) == self._migrated(self.STOCK)
+
+    def test_it_runs_once(self, tmp_path):
+        migrated, changes = config_upgrade.move_stock_grok_to_the_responses_api(self.STOCK)
+        assert len(changes) == 3
+        assert config_upgrade.move_stock_grok_to_the_responses_api(migrated) == (migrated, [])
+        # An operator who goes back to the old client after the upgrade keeps it.
+        stamped = self.STOCK.replace("config_version: 86", "config_version: 87")
+        assert self._upgrade(tmp_path, stamped) == stamped
+
+    def test_a_crlf_file_moves_too(self):
+        expected = self._migrated(self.STOCK).replace("config_version: 87", "config_version: 86")
+        assert config_upgrade.move_stock_grok_to_the_responses_api(self.STOCK.replace("\n", "\r\n"))[0] == expected.replace("\n", "\r\n")
+
+    def test_a_config_make_setup_wrote_ends_on_the_current_bundle(self):
+        from wizard.providers import XAI_HOME_BUNDLE_MODELS
+        from wizard.writer import build_minimal_config
+
+        contract = {"reasoning", "when_thinking_enabled", "when_thinking_disabled"}
+        old = [{key: value for key, value in entry.items() if key not in contract} | {"use": self.CHAT} for entry in XAI_HOME_BUNDLE_MODELS]
+        text = build_minimal_config(provider_use="x", model_name="m", display_name="d", api_key_field="api_key", env_var="E", config_version=86, model_entries=old)
+
+        migrated, changes = config_upgrade.move_stock_grok_to_the_responses_api(text)
+
+        assert len(changes) == 2
+        assert yaml.safe_load(migrated)["models"] == XAI_HOME_BUNDLE_MODELS
+
+    @staticmethod
+    def _previous_example(client: str) -> str:
+        """Today's example with its xAI blocks as they were at version 86: no contract, and ``client``."""
+        example = (REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8")
+        begin, end = (example.index(f"=== {edge} auto-model-config: xai") for edge in ("BEGIN", "END"))
+        block, contracts = re.subn(r"  #   (?:reasoning|when_thinking_enabled|when_thinking_disabled):\n(?:  #     .*\n)+", "", example[begin:end])
+        assert contracts == 4
+        block, clients = re.subn(r"use: deerflow\.models\.patched_grok:PatchedChatGrok", f"use: {client}", block)
+        assert clients == 2
+        note = config_upgrade._GROK_NEW_NOTE
+        assert example.count(note) == 1
+        old = (example[:begin] + block + example[end:]).replace(note, config_upgrade._GROK_OLD_NOTE)
+        return re.sub(r"(?m)^config_version: .*$", "config_version: 86", old)
+
+    @pytest.mark.parametrize("client", [CHAT, GROK])
+    def test_the_previous_example_migrates_to_the_shipped_blocks(self, client):
+        migrated, changes = config_upgrade.move_stock_grok_to_the_responses_api(self._previous_example(client))
+
+        assert len(changes) == 2
+        assert migrated == re.sub(r"(?m)^config_version: .*$", "config_version: 86", (REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8"))
+
+    @pytest.mark.parametrize("version", [60, 81, 86])
+    def test_an_update_from_an_older_config_ends_with_working_grok_models(self, tmp_path, version):
+        """What ``git pull`` and a restart do on a server with an xAI key: the upgrade, then the key sync.
+
+        Against the real example. From an older version the new sections force a structural
+        rewrite, which keeps the lines that the text migration wrote.
+        """
+        from deerflow.config.app_config import AppConfig
+        from deerflow.models.factory import create_chat_model
+
+        key_sync = _load_key_sync()
+        text = key_sync.sync(self._previous_example(self.CHAT), {"xai"}).replace("config_version: 86", f"config_version: {version}")
+        if version < 86:
+            text = text.replace("\ntool_output:\n", "\nmy_old_section:\n")
+        config = tmp_path / "config.yaml"
+        config.write_text(text, encoding="utf-8")
+
+        assert config_upgrade.upgrade(config, REPO_ROOT / "config.example.yaml", REPO_ROOT) == 0
+        upgraded = key_sync.sync(config.read_text(encoding="utf-8"), {"xai"})
+
+        assert ("# ── xAI Grok" in upgraded) == (version == 86), "the structural rewrite drops comments; the text path keeps them"
+        example = yaml.safe_load(key_sync.sync((REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8"), {"xai"}))
+        loaded = yaml.safe_load(upgraded)
+        assert loaded["models"] == example["models"]
+        assert loaded["config_version"] == example["config_version"] >= 87
+        entries = [{**entry, "api_key": "test"} for entry in loaded["models"]]
+        app_config = AppConfig.model_validate({"models": entries, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+        for entry in entries:
+            model = create_chat_model(entry["name"], thinking_enabled=True, reasoning_effort="high", app_config=app_config, attach_tracing=False)
+            assert model._get_request_payload("hi")["reasoning"] == {"effort": "high"}
 
 
 class TestAnExistingSandboxSection:

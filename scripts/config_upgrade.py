@@ -33,6 +33,7 @@ import re
 import secrets
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -519,9 +520,10 @@ _CLAUDE_NEW_NOTE = """\
   # is the room Anthropic asks for at `xhigh` and `max`, where thinking and the
   # answer share one limit.
 """
-_KEY_SYNC_REGIONS = ("anthropic", "openai")
 _MODELS_SECTION = re.compile(r"^models:[ \t]*(#.*)?$")
 _ITEM_START = re.compile(r"^( *)-( +)\S")
+# One entry, the file's lines, the same lines as the parser sees them, and the entry's span.
+_EntryEdit = Callable[[object, list[str], list[str], tuple[int, int]], "tuple[dict[int, list[str]], dict, str] | None"]
 
 
 def _stock_effort_contract(entry: object) -> tuple[str, ...] | None:
@@ -607,43 +609,34 @@ def _apply_edits(lines: list[str], edits: dict[int, list[str]]) -> list[str]:
     return result
 
 
-def _describe(entry: dict, place: str) -> str:
-    name = entry.get("name") or entry.get("model")
-    if entry["use"] == _ANTHROPIC_CHAT:
-        return f"{place}{name}: reasoning contract added (the mode's effort is sent as output_config.effort)"
-    return f"{place}{name}: reasoning contract added (the same effort as the managed OpenAI preset)"
-
-
 def _uncomment_like_the_key_sync(line: str) -> str:
     """scripts/sync-api-key-models.py's ``uncomment_line``, which a commented block must survive."""
     new = re.sub(r"^(\s*)#\s?", r"\1", line, count=1)
     return "" if new.strip() == "" else new
 
 
-def add_stock_model_effort_contracts(raw_text: str) -> tuple[str, list[str]]:
-    """Give the stock Claude and direct GPT-6 blocks their ``reasoning:`` contract, and the Claude blocks 64,000 output tokens.
+def _edit_model_entries(raw_text: str, key_sync_regions: tuple[str, ...], edit: _EntryEdit) -> tuple[list[str], list[dict], list[str]]:
+    """Apply ``edit`` to each active ``models:`` entry and each entry commented between the named key-sync markers.
 
-    A block qualifies when it still holds the shipped client, model id and
-    thinking templates and sets no effort of its own. Its lines are inserted
-    right after its ``supports_thinking: true`` in that line's own prefix, so a
-    commented block between the anthropic or openai key-sync markers stays a
-    block the key sync can uncomment whole. A Claude block's limit moves only
-    from the shipped 32,000, and its shipped comments are reworded. Each pass is
-    checked by parsing: the active ``models:`` must change by exactly the
-    inserted keys, and so must the commented region as the key sync would
-    uncomment it; a pass that does not is dropped.
+    ``edit(entry, lines, view, span)`` returns an entry's line edits, the entry they
+    must make and a description, or None to leave it alone. Lines are inserted in an
+    edited line's own prefix, so a commented block stays a block the key sync can
+    uncomment whole. Each pass is checked by parsing: the active ``models:`` must
+    become exactly the expected entries, and so must the commented region as the key
+    sync would uncomment it; a pass that does not is dropped. Returns the lines, the
+    entries that changed as they were, and the descriptions.
     """
+    lines = raw_text.splitlines(keepends=True)
     try:
         data = yaml.safe_load(raw_text)
     except yaml.YAMLError:
-        return raw_text, []
+        return lines, [], []
     if not isinstance(data, dict):
-        return raw_text, []
-    lines = raw_text.splitlines(keepends=True)
+        return lines, [], []
     view = [line.rstrip("\r\n") for line in lines]
     accepted: dict[int, list[str]] = {}
+    changed: list[dict] = []
     changes: list[str] = []
-    claude_changed = False
 
     models = data.get("models")
     heads = [i for i, line in enumerate(view) if _MODELS_SECTION.match(line)]
@@ -653,14 +646,15 @@ def add_stock_model_effort_contracts(raw_text: str) -> tuple[str, list[str]]:
         if spans is not None and len(spans) == len(models):
             edits: dict[int, list[str]] = {}
             expected = list(models)
+            edited_entries: list[dict] = []
             described: list[str] = []
             for position, (entry, span) in enumerate(zip(models, spans)):
-                contract = _stock_effort_contract(entry)
-                found = _contract_edits(entry, contract, lines, view, span) if contract else None
+                found = edit(entry, lines, view, span)
                 if found is not None:
                     edits.update(found[0])
                     expected[position] = found[1]
-                    described.append(_describe(entry, "models: "))
+                    edited_entries.append(entry)
+                    described.append(f"models: {found[2]}")
             if edits:
                 try:
                     result = yaml.safe_load("".join(_apply_edits(lines, edits)))
@@ -668,10 +662,10 @@ def add_stock_model_effort_contracts(raw_text: str) -> tuple[str, list[str]]:
                     result = None
                 if isinstance(result, dict) and result.get("models") == expected and {k: v for k, v in result.items() if k != "models"} == {k: v for k, v in data.items() if k != "models"}:
                     accepted.update(edits)
+                    changed.extend(edited_entries)
                     changes.extend(described)
-                    claude_changed = any(entry.get("use") == _ANTHROPIC_CHAT for entry, new in zip(models, expected) if entry is not new)
 
-    for slug in _KEY_SYNC_REGIONS:
+    for slug in key_sync_regions:
         begin = next((i for i, line in enumerate(view) if f"BEGIN auto-model-config: {slug}" in line), None)
         if begin is None:
             continue
@@ -688,15 +682,16 @@ def add_stock_model_effort_contracts(raw_text: str) -> tuple[str, list[str]]:
             continue
         edits = {}
         expected = list(entries)
+        edited_entries = []
         described = []
         for position, (entry, span) in enumerate(zip(entries, spans)):
             commented = all(not line.strip() or line.lstrip().startswith("#") for line in view[span[0] : span[1]])
-            contract = _stock_effort_contract(entry) if commented else None
-            found = _contract_edits(entry, contract, lines, region, span) if contract else None
+            found = edit(entry, lines, region, span) if commented else None
             if found is not None:
                 edits.update(found[0])
                 expected[position] = found[1]
-                described.append(_describe(entry, f"{slug} key block (commented): "))
+                edited_entries.append(entry)
+                described.append(f"{slug} key block (commented): {found[2]}")
         if not edits:
             continue
         edited = _apply_edits(lines, edits)
@@ -707,26 +702,135 @@ def add_stock_model_effort_contracts(raw_text: str) -> tuple[str, list[str]]:
             continue
         if result == expected:
             accepted.update(edits)
+            changed.extend(edited_entries)
             changes.extend(described)
-            claude_changed = claude_changed or any(entry.get("use") == _ANTHROPIC_CHAT for entry, new in zip(entries, expected) if entry is not new)
 
-    if not accepted:
-        return raw_text, []
-    migrated = _apply_edits(lines, accepted)
-    if claude_changed:
-        migrated = _reword_note(migrated)
+    return _apply_edits(lines, accepted), changed, changes
+
+
+def _add_effort_contract(entry: object, lines: list[str], view: list[str], span: tuple[int, int]) -> tuple[dict[int, list[str]], dict, str] | None:
+    contract = _stock_effort_contract(entry)
+    found = _contract_edits(entry, contract, lines, view, span) if contract else None
+    if found is None:
+        return None
+    sent = "the mode's effort is sent as output_config.effort" if entry["use"] == _ANTHROPIC_CHAT else "the same effort as the managed OpenAI preset"
+    return *found, f"{entry.get('name') or entry.get('model')}: reasoning contract added ({sent})"
+
+
+def add_stock_model_effort_contracts(raw_text: str) -> tuple[str, list[str]]:
+    """Give the stock Claude and direct GPT-6 blocks their ``reasoning:`` contract, and the Claude blocks 64,000 output tokens.
+
+    A block qualifies when it still holds the shipped client, model id and
+    thinking templates and sets no effort of its own. Its lines are inserted
+    right after its ``supports_thinking: true``. A Claude block's limit moves only
+    from the shipped 32,000, and its shipped comments are reworded.
+    """
+    migrated, changed, changes = _edit_model_entries(raw_text, ("anthropic", "openai"), _add_effort_contract)
+    if any(entry["use"] == _ANTHROPIC_CHAT for entry in changed):
+        migrated = _reword_note(migrated, _CLAUDE_OLD_NOTE, _CLAUDE_NEW_NOTE)
     return "".join(migrated), changes
 
 
-def _reword_note(lines: list[str]) -> list[str]:
-    """Swap the example's old Opus 5 / Haiku 5.5 note for the effort note, whatever the line endings."""
-    old = _CLAUDE_OLD_NOTE.splitlines()
+def _reword_note(lines: list[str], old_note: str, new_note: str) -> list[str]:
+    """Swap a note that the example shipped for the current one, whatever the line endings."""
+    old = old_note.splitlines()
     bodies = [line.rstrip("\r\n") for line in lines]
     for i in range(len(lines) - len(old) + 1):
         if bodies[i : i + len(old)] == old:
             ending = lines[i + len(old) - 1][len(bodies[i + len(old) - 1]) :] or "\n"
-            return lines[:i] + [line + ending for line in _CLAUDE_NEW_NOTE.splitlines()] + lines[i + len(old) :]
+            return lines[:i] + [line + ending for line in new_note.splitlines()] + lines[i + len(old) :]
     return lines
+
+
+# Grok on an xAI key (roadmap item 79, B4 and F2). The two direct entries shipped on
+# Chat Completions, which has no field for Grok's encrypted reasoning, so every tool
+# call lost it without an error, and they sent no effort. The live check of 2027-01-01
+# showed that api.x.ai takes the reasoning back and which efforts it accepts.
+# Migration 87 moves an entry to the Responses client and adds the contract, or leaves
+# it whole. The list below is what an entry may set and still move: the shipped keys,
+# DeerFlow's own metadata, and the request options that both clients take. Any other
+# key keeps the entry where it is, because the OpenAI SDK raises a TypeError on a Chat
+# Completions option (`seed`, `stop`, `n`, `logprobs`, `logit_bias`, the penalties) in
+# every Responses request, and `extra_body` was written for the other request shape.
+_XAI_BASE_URL = "https://api.x.ai/v1"
+_GROK_CHAT = "deerflow.models.patched_grok:PatchedChatGrok"
+_GROK_CARRIED_SETTINGS = frozenset(
+    {
+        *("name", "display_name", "description", "aliases", "use", "model", "api_key", "base_url"),
+        *("request_timeout", "timeout", "max_retries", "max_tokens", "context_window", "supports_vision", "supports_thinking"),
+        *("price", "pricing", "discount", "fallback", "fallbacks", "request_admission"),
+        *("temperature", "top_p", "streaming", "stream_usage", "stream_chunk_timeout", "default_headers"),
+    }
+)
+_GROK_CONTRACTS = {
+    "grok-4.7": (
+        "reasoning:",
+        "  thinking: required",
+        "  dialect: none",
+        "  effort:",
+        "    values: [low, medium, high, xhigh]",
+        "    default: high",
+        "    aliases: {minimal: low, max: xhigh}",
+    ),
+    "grok-4.3": (
+        "reasoning:",
+        "  thinking: optional",
+        "  dialect: none",
+        "  effort:",
+        "    values: [none, low, medium, high, xhigh]",
+        "    default: low                 # when no effort is named; it wins over when_thinking_enabled",
+        "    aliases: {minimal: low, max: xhigh}",
+        "when_thinking_enabled:",
+        "  reasoning_effort: medium",
+        "when_thinking_disabled:",
+        "  reasoning_effort: none",
+    ),
+}
+# The end of the example's prose above the xai key block, before and after.
+_GROK_OLD_NOTE = """\
+  # `use_responses_api`, `store: false` and `include` itself. In an entry added
+  # before 2026-12-31, change `use:` by hand; nothing rewrites it.
+"""
+_GROK_NEW_NOTE = """\
+  # `use_responses_api`, `store: false` and `include` itself. Config migration 87
+  # moves an entry from before 2026-12-31, unless it sets an effort, a Responses
+  # option or a request option of its own.
+  # Effort: each block's `reasoning:` contract sends the mode's effort as
+  # `reasoning.effort`, with the values api.x.ai took on 2027-01-01 (F2). Grok 4.7
+  # always thinks: it refuses `none`, so a call that names no effort (titles,
+  # summaries, memory) runs at `high`, as xAI's API does on its own. Grok 4.3 sends
+  # `none` with thinking off.
+"""
+
+
+def _move_grok_entry(entry: object, lines: list[str], view: list[str], span: tuple[int, int]) -> tuple[dict[int, list[str]], dict, str] | None:
+    """The edits that put one stock xAI entry on the Responses client with its contract."""
+    if not isinstance(entry, dict) or entry.get("use") not in (_OPENAI_CHAT, _GROK_CHAT) or entry.get("supports_thinking") is not True:
+        return None
+    contract = _GROK_CONTRACTS.get(str(entry.get("model")))
+    if contract is None or str(entry.get("base_url", "")).rstrip("/") != _XAI_BASE_URL or not entry.keys() <= _GROK_CARRIED_SETTINGS:
+        return None
+    found = _contract_edits(entry, contract, lines, view, span)
+    if found is None:
+        return None
+    edits, expected = found
+    name = entry.get("name") or entry["model"]
+    if entry["use"] == _GROK_CHAT:
+        return edits, expected, f"{name}: reasoning contract added (the mode's effort is sent as reasoning.effort)"
+    client = re.compile(rf"^ *use:[ \t]*([\"']?){re.escape(_OPENAI_CHAT)}\1[ \t]*(#.*)?$")
+    hits = [i for i in range(span[0] + 1, span[1]) if client.match(view[i])]
+    if len(hits) != 1:
+        return None
+    edits[hits[0]] = [lines[hits[0]].replace(_OPENAI_CHAT, _GROK_CHAT, 1)]
+    return edits, {**expected, "use": _GROK_CHAT}, f"{name}: moved to xAI's Responses API, which keeps Grok's reasoning between tool calls; reasoning contract added"
+
+
+def move_stock_grok_to_the_responses_api(raw_text: str) -> tuple[str, list[str]]:
+    """Move the stock direct xAI entries to ``PatchedChatGrok`` and give them their ``reasoning:`` contract."""
+    migrated, changed, changes = _edit_model_entries(raw_text, ("xai",), _move_grok_entry)
+    if changed:
+        migrated = _reword_note(migrated, _GROK_OLD_NOTE, _GROK_NEW_NOTE)
+    return "".join(migrated), changes
 
 
 # Ultra's helper agents (FORK.md §63): the example shipped three at a time
@@ -985,6 +1089,14 @@ MIGRATIONS = {
         # own recursion limits, needs no port: the fork's example ships null.
         "description": "Keep existing fraction triggers without an upper limit",
         "data_transform": keep_unlimited_fraction_triggers,
+    },
+    87: {
+        # The two direct xAI entries lost Grok's reasoning at every tool call and
+        # sent no effort (roadmap item 79, FORK.md §41). Only an entry whose every
+        # setting means the same on the new client moves, by line edits, so the
+        # user's comments survive.
+        "description": "Move the stock xAI entries to xAI's Responses API and give them their effort contract",
+        "text_transform": move_stock_grok_to_the_responses_api,
     },
     # Future migrations go here:
     # 60: {
