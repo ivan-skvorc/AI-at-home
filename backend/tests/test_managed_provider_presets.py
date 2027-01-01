@@ -8,8 +8,9 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 from pydantic import SecretStr, ValidationError
+from support import xai_responses
 
 from app.gateway.routers import managed_models as router
 from deerflow.config.app_config import AppConfig, get_app_config, reset_app_config, set_app_config
@@ -286,6 +287,90 @@ async def test_probe_and_chat_share_real_sdk_protocol_and_auth(store, wire, prov
         token_field = "max_completion_tokens" if provider == "openai" else "max_tokens"
         assert probe_body[token_field] == 32
         assert chat_body[token_field] == 64
+
+
+@pytest.fixture
+def xai_wire(monkeypatch):
+    """A fake api.x.ai: Chat Completions is not there, and the first answer calls the tool."""
+    requests = []
+
+    async def send(client, request, **kwargs):
+        body = json.loads(request.content)
+        requests.append((request, body))
+        if request.url.path != "/v1/responses":
+            return httpx.Response(404, request=request)
+        answered = any(item.get("type") == "function_call_output" for item in body["input"])
+        output = [xai_responses.message("Connected.")] if answered else [xai_responses.REASONING, {**xai_responses.CALL, "name": "connection_check"}]
+        response = xai_responses.reply(body, *output)
+        response.request = request
+        return response
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    return requests
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model_id", "effort", "forced"),
+    [("grok-4.7", {"reasoning": {"effort": "high"}}, False), ("grok-4.3", {"reasoning": {"effort": "none"}}, True), ("grok-4.5", {}, True)],
+)
+async def test_a_custom_profile_at_xai_keeps_groks_reasoning(store, xai_wire, model_id, effort, forced):
+    """There is no xAI preset, so an xAI key is added as a custom endpoint, and it got Chat Completions.
+
+    There Grok answers and loses its thinking at every tool call (roadmap item 79, B4). A saved
+    profile needs no edit: the client follows from its endpoint at each start. A Grok id whose
+    efforts were not measured gets the client and no contract.
+    """
+    profile = ManagedModel(model=model_id, base_url="https://api.x.ai/v1/", api_key="secret-test-key")
+    assert await router.test_model(_ADMIN, router.SaveModelRequest(config=profile)) == {"ok": True, "message": "success"}
+    saved = store.save(profile, expected_revision=None)
+    model = create_chat_model(saved.name, app_config=merge_managed_models(AppConfig.model_validate({"sandbox": {"use": "test"}})), attach_tracing=False)
+
+    history = [HumanMessage(content="Call connection_check.")]
+    for answer in ("", "Connected."):
+        reply = None
+        async for chunk in model.bind_tools([_TOOL]).astream(history):
+            reply = chunk if reply is None else reply + chunk
+        assert reply.text == answer
+        history += [reply, *(ToolMessage("ok", tool_call_id=call["id"]) for call in reply.tool_calls)]
+
+    probe, first, followup = (body for _, body in xai_wire)
+    assert {str(request.url) for request, _ in xai_wire} == {"https://api.x.ai/v1/responses"}
+    assert probe["tool_choice"] == ({"type": "function", "name": "connection_check"} if forced else "auto")
+    for body in (probe, first, followup):
+        assert {key: body[key] for key in ("reasoning",) if key in body} == effort
+        assert body["store"] is False
+    assert followup["input"][1] == xai_responses.REASONING
+
+
+@pytest.mark.parametrize("base_url", ["https://api.x.ai/v1", "https://API.X.AI:443/v1/", "https://api.grok.com/v1"])
+def test_both_of_xais_own_hosts_get_the_grok_client(base_url):
+    config = ManagedModel(model="grok-4.7", base_url=base_url, api_key="test").runtime_config()
+    assert config.use == "deerflow.models.patched_grok:PatchedChatGrok"
+    assert config.base_url == base_url.rstrip("/")
+    assert config.supports_vision and config.supports_reasoning_effort
+
+
+@pytest.mark.parametrize("base_url", ["https://proxy.example.com/v1", "https://api.x.ai.example.com/v1", "http://api.x.ai/v1", "https://api.x.ai:8443/v1", "https://api.x.ai/openai/v1"])
+def test_a_grok_id_behind_another_endpoint_stays_a_plain_custom_model(base_url):
+    config = ManagedModel(model="grok-4.7", base_url=base_url, api_key="test").runtime_config()
+    assert config.use == "langchain_openai:ChatOpenAI"
+    assert config.reasoning is None and not config.supports_vision
+
+
+@pytest.mark.parametrize("path", ["reasoning_effort", "extra_body.reasoning_effort", "output_config.effort", "effort"])
+def test_an_administrators_settings_win_over_the_xai_defaults(path):
+    """The effort path named a Chat Completions field; on the Responses API the one place is reasoning.effort."""
+    contract = {"thinking": "required", "dialect": "none", "effort": {"values": ["low", "high"], "default": "low", "path": path}}
+    profile = ManagedModel(model="grok-4.7", base_url="https://api.x.ai/v1", api_key="test", reasoning=contract, supports_vision=False, max_tokens=100)
+    config = profile.runtime_config()
+    assert not config.supports_vision
+    assert config.reasoning.effort.values == ["low", "high"]
+    model = create_chat_model(app_config=AppConfig.model_validate({"models": [config], "sandbox": {"use": "test"}}), attach_tracing=False)
+    payload = model._get_request_payload("hi")
+    assert payload["reasoning"] == {"effort": "low"} and payload["max_output_tokens"] == 100
+    assert not {"extra_body", "output_config", "effort", "reasoning_effort"} & payload.keys()
+    assert profile.reasoning.effort.path == path, "the saved record is not rewritten"
 
 
 def test_anthropic_preset_keeps_one_attempt_layer_and_its_own_key():

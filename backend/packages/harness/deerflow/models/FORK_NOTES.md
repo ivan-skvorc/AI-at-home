@@ -59,8 +59,8 @@ Grok always streams with its routing/auth headers. Responses-only Grok models
 probe shows the grant gets there; they replay encrypted reasoning with
 `store: false` and must keep renaming usage to the subscription identity. The
 probe, feature switches and Grok tools: [xai guide](../community/xai/AGENTS.md).
-That class and `PatchedChatGrok`, the client of the xAI key entries, share
-`patched_grok.py`. It wraps langchain-openai's private stream converter, because
+That class and `PatchedChatGrok`, the client of the xAI key entries and of a
+Settings model at xAI's own endpoint, share `patched_grok.py`. It wraps langchain-openai's private stream converter, because
 1.2.1 drops the encrypted part of a streamed reasoning item and the events of a
 failed stream without an error. Once imported, the wrapper serves every Responses
 model in the process, GPT-6 included. The class keeps Responses content blocks out

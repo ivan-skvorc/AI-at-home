@@ -590,7 +590,7 @@ are:
 | `minimax-token-plan` | MiniMax Token Plan, international, separate key/plan | `https://api.minimax.io/v1` | Chat Completions / Bearer |
 | `minimax-cn-token-plan` | MiniMax Token Plan, China, separate key/plan | `https://api.minimax.cn/v1` | Chat Completions / Bearer |
 | `stepfun` | StepFun, ordinary API | `https://api.stepfun.com/v1` | Chat Completions / Bearer |
-| `openai-compatible` | Custom OpenAI-compatible, including unauthenticated local endpoints | Administrator-supplied HTTP(S) base URL | Chat Completions / optional key |
+| `openai-compatible` | Custom OpenAI-compatible, including unauthenticated local endpoints | Administrator-supplied HTTP(S) base URL | Chat Completions, at xAI's own endpoint Responses / optional key |
 
 Keys for different regions and Coding Plans are not interchangeable. These
 presets do not route China keys to international endpoints or infer a Coding
@@ -744,6 +744,13 @@ keys and endpoint semantics. Official HTTPS DeepSeek endpoints (root or `/v1`,
 default port) continue to use the legacy DeepSeek adapter. A proxy with a
 DeepSeek-like model ID remains a generic custom OpenAI-compatible endpoint.
 Reads and startup do not rewrite or migrate the encrypted catalog.
+
+A custom endpoint at `https://api.x.ai/v1` or `https://api.grok.com/v1` uses the
+stock xAI blocks' client, `PatchedChatGrok`: there is no xAI preset, and on Chat
+Completions Grok answers but loses its reasoning at every tool call. The exact IDs
+`grok-4.7` and `grok-4.3` also get those blocks' effort contract and image input;
+another Grok ID gets the client alone. Settings in the profile still win, and an
+effort path is translated to `reasoning.effort` at run time.
 
 Managed entries are merged after YAML models. YAML names win and conflicts are
 shown by the management list; YAML and `$ENV_VAR` references are unchanged.
