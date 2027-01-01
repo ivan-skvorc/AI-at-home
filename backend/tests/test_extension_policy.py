@@ -173,10 +173,19 @@ def test_a_large_declared_window_compacts_at_the_shipped_ceiling():
     assert (traits.context_window, traits.small_window, traits.compaction_tokens) == (1_000_000, False, 150_000)
 
 
-def test_a_chatgpt_subscription_copy_has_no_vision(monkeypatch):
+@pytest.mark.parametrize(
+    ("catalog_says", "vision", "window", "compaction"),
+    [
+        # A record saved before the catalog's image and window keys were read, or a catalog without them.
+        ({}, False, (None, None), 32_000),
+        ({"input_modalities": ["text", "image"], "context_window": 272_000}, True, (272_000, False), 136_000),
+    ],
+    ids=["silent", "seen"],
+)
+def test_a_chatgpt_subscription_copy_has_what_its_catalog_says(monkeypatch, catalog_says, vision, window, compaction):
     from deerflow.models import chatgpt_subscription_auth
 
-    catalog = {"models": [{"slug": "gpt-6.3-astra", "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}]}]}
+    catalog = {"models": [{"slug": "gpt-6.3-astra", "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}], **catalog_says}]}
     response = SimpleNamespace(raise_for_status=lambda: None, content=b"{}", json=lambda: catalog)
     monkeypatch.setattr(chatgpt_subscription_auth.httpx, "get", lambda *args, **kwargs: response)
     (profile,) = chatgpt_subscription_auth.discover_chatgpt_models("token")
@@ -184,9 +193,9 @@ def test_a_chatgpt_subscription_copy_has_no_vision(monkeypatch):
 
     traits = project_model_traits(model, _models_config(model))
     assert (traits.name, traits.family) == ("subscription-chatgpt-gpt-6.3-astra", "gpt-6-3-astra")
-    assert (traits.local, traits.tools, traits.vision, traits.thinking) == (False, True, False, True)
-    # The account's catalog names no window, so the host compacts at its fallback.
-    assert (traits.context_window, traits.small_window, traits.compaction_tokens) == (None, None, 32_000)
+    assert (traits.local, traits.tools, traits.vision, traits.thinking) == (False, True, vision, True)
+    # Without a window the host compacts at its fallback.
+    assert (traits.context_window, traits.small_window, traits.compaction_tokens) == (*window, compaction)
 
 
 @pytest.mark.parametrize(

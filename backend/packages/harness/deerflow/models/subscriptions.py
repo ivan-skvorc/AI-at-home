@@ -41,10 +41,10 @@ KIMI_BASE = "https://api.kimi.ai/coding/v1"
 # after scripts/cad_endpoint_checks.py has seen it in that provider's live catalog
 # (docs/cad-parity-fixes.md, C1 and C2): a guess would offer view_image to an
 # endpoint that rejects images, and every run would fail after its first look.
-# ``a.b`` reaches into a nested object. Grok's and Kimi's names are older than that
-# script, and no live catalog has confirmed them yet.
+# ``a.b`` reaches into a nested object. ChatGPT's key was seen on 2027-01-01; Grok's
+# and Kimi's names are older than that script, and no live catalog has confirmed them.
 _VISION_KEYS: dict[str, tuple[str, ...]] = {
-    "chatgpt": (),
+    "chatgpt": ("input_modalities",),
     "grok": ("supports_image_in", "supports_vision"),
     "kimi": ("supports_image_in", "supports_vision"),
 }

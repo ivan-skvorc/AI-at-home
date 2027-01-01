@@ -474,10 +474,13 @@ the model is sent on its next turn; the page still shows everything.
   summary and the newest part of the conversation. On a model whose entry
   declares a large `context_window` (most stock entries an API key switches on)
   compaction starts at 150,000 tokens, or at about half of a window of 200K to
-  262K, as on the Kimi K3.1 Pro entry of OpenRouter. It keeps the newest 30,000
+  262K, as on the Kimi K3.1 Pro entry of OpenRouter. A ChatGPT-plan model has the
+  window its catalog names: 272K starts at 136,000 tokens, 500K at 150,000 (a plan
+  connected before January 2027 needs one **Refresh models** in Settings → Models →
+  Subscriptions). It keeps the newest 30,000
   and shows the summary whole up to 32,000 characters. On a model with no
-  declared window (Claude Haiku 5.5, whose long prompts cost five times as much, or
-  a ChatGPT-plan model, for example) it starts at 32,000 tokens, keeps 16,000
+  declared window (Claude Haiku 5.5, whose long prompts cost five times as much,
+  for example) it starts at 32,000 tokens, keeps 16,000
   and cuts a summary over 6,000 characters in the middle; adding the model's
   `context_window` to its entry lifts all three.
   The skill's reminder line keeps the path of its `SKILL.md` and, after a

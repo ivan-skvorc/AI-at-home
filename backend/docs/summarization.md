@@ -243,8 +243,10 @@ provider profile) is held to 32,000. The shipped value is 150,000, which a
 declared 500K or 1M window reaches; it was 32,000 until `config_version` 81,
 whose migration moves only that exact shipped value. Where a reply carries a
 usage total tagged with the model's own provider (`ChatAnthropic`, `ChatOpenAI`,
-`ChatOllama`), the trigger compares that whole-request total; on the
-ChatGPT-subscription transport it estimates the messages only.
+`ChatOllama`), the trigger compares that whole-request total. The
+ChatGPT-subscription transport does so once its catalog has named the model's
+window; a connection saved before that was read estimates the messages only, until
+**Refresh models** in Settings → Models → Subscriptions.
 
 **`tokens` and `fraction` clauses count old tool results the way the request
 carries them (fork).** On a window below `tool_output.masking.max_window_tokens`,

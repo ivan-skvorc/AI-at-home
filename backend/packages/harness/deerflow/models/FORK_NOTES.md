@@ -43,12 +43,16 @@ validation error, or log. Route mutations use drained workers.
 
 `subscription_providers.py` keeps the public ChatGPT SIWC transport separate from
 legacy Codex CLI auth. Preserve namespace/tool-result correlation, encrypted
-reasoning replay, user images as `input_image` parts, stream terminal checks and
-subscription-specific usage names.
+reasoning replay, images in a user message or a tool result as `input_image` parts,
+stream terminal checks and subscription-specific usage names.
 A discovered model reads images only by the catalog key `_VISION_KEYS` names for its
-provider, and ChatGPT has none yet. Add a key only after
-`scripts/cad_endpoint_checks.py` printed it from the live catalog: a guess offers
-`view_image` to an endpoint that may reject images.
+provider. Add a key only after `scripts/cad_endpoint_checks.py` printed it
+from the live catalog: a guess offers `view_image` to an endpoint that may reject images.
+ChatGPT's `model_provider` mark and its `ls_provider` go together and only with the
+catalog's window: compaction compares a reply's reported total with its trigger when
+they agree, and without a window that trigger is 32,000 tokens.
+Catalog flags reach a connected account only through **Refresh models**; nothing
+refreshes by itself, and a record saved by an older release keeps working without them.
 Grok always streams with its routing/auth headers. Responses-only Grok models
 (`GrokResponsesSubscriptionChatModel`, `api.x.ai`) are listed only after the reach
 probe shows the grant gets there; they replay encrypted reasoning with

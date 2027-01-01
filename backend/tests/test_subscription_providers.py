@@ -8,7 +8,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain.agents.middleware.types import ModelRequest
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables.config import var_child_runnable_config
 from support import xai_responses
 
@@ -164,6 +165,64 @@ def test_chatgpt_keeps_an_image_it_cannot_fetch_as_text(wire):
     block = {"type": "image_url", "image_url": {"url": "/mnt/user-data/outputs/part.png"}}
     providers.ChatGPTSubscriptionChatModel(model="account-model").invoke([HumanMessage(content=[{"type": "text", "text": "Look"}, block])])
     assert wire.requests[0][1]["input"] == [{"role": "user", "content": "Look\n" + json.dumps(block)}]
+
+
+def _through_the_compatibility_middleware(model, messages, supports_vision=True):
+    """The history as a run hands it to *model*: what the model cannot take is replaced in the request."""
+    from deerflow.agents.middlewares.model_content_compatibility_middleware import ModelContentCompatibilityMiddleware
+
+    seen = []
+    request = ModelRequest(model=model, messages=messages, tools=[])
+    ModelContentCompatibilityMiddleware(supports_vision=supports_vision).wrap_model_call(request, lambda prepared: seen.append(prepared.messages))
+    return seen[0]
+
+
+def _shown_image(kind):
+    """An image as the MCP layer, view_image, a Responses tool and a Claude thread store it."""
+    return {
+        "standard": {"type": "image", "base64": _IMAGE_BASE64, "mime_type": "image/png"},
+        "chat-completions": {"type": "image_url", "image_url": {"url": _IMAGE_DATA_URL}},
+        "responses": {"type": "input_image", "image_url": _IMAGE_DATA_URL},
+        "anthropic": {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": _IMAGE_BASE64}},
+        "older-langchain": {"type": "image", "source_type": "base64", "mime_type": "image/png", "data": _IMAGE_BASE64},
+    }[kind]
+
+
+_CALL_MESSAGE = AIMessage(content="", tool_calls=[{"name": "lookup", "args": {}, "id": "call-one"}])
+
+
+@pytest.mark.parametrize("kind", ["standard", "chat-completions", "responses", "anthropic", "older-langchain"])
+def test_chatgpt_sends_the_images_of_a_tool_result_inside_the_result(wire, kind):
+    """A screenshot from an MCP tool used to reach the prompt as its base64; OpenAI takes a list of parts as the output."""
+    model = providers.ChatGPTSubscriptionChatModel(model="account-model")
+    result = ToolMessage(content=[{"type": "text", "text": "Two views"}, _shown_image(kind), _shown_image("standard")], tool_call_id="call-one")
+    model.invoke(_through_the_compatibility_middleware(model, [HumanMessage(content="Look"), _CALL_MESSAGE, result]))
+    image = {"type": "input_image", "image_url": _IMAGE_DATA_URL, "detail": "auto"}
+    assert wire.requests[0][1]["input"] == [
+        {"role": "user", "content": "Look"},
+        {"type": "function_call", "namespace": "deerflow", "name": "lookup", "arguments": "{}", "call_id": "call-one"},
+        {"type": "function_call_output", "call_id": "call-one", "output": [{"type": "input_text", "text": "Two views"}, image, image]},
+    ]
+    # Anthropic's image in a user message takes the same form.
+    model.invoke([HumanMessage(content=[_shown_image(kind)])])
+    assert wire.requests[1][1]["input"] == [{"role": "user", "content": [image]}]
+
+
+def test_chatgpt_keeps_a_text_result_as_one_string_and_still_drops_a_blank_call_id(wire):
+    model = providers.ChatGPTSubscriptionChatModel(model="account-model")
+    model.invoke([HumanMessage(content="Look"), _CALL_MESSAGE, ToolMessage(content=[{"type": "text", "text": "One"}, "Two"], tool_call_id="call-one"), ToolMessage(content=[_shown_image("standard")], tool_call_id=" ")])
+    assert wire.requests[0][1]["input"][2:] == [{"type": "function_call_output", "call_id": "call-one", "output": "One\nTwo"}]
+
+
+def test_a_chat_keeps_its_images_for_when_it_returns_to_a_model_that_sees(wire):
+    """A model without vision gets a note in the request; the stored thread keeps the picture."""
+    model = providers.ChatGPTSubscriptionChatModel(model="account-model")
+    thread = [HumanMessage(content=[{"type": "text", "text": "Like this"}, _shown_image("chat-completions")]), _CALL_MESSAGE, ToolMessage(content=[_shown_image("standard")], tool_call_id="call-one")]
+    model.invoke(_through_the_compatibility_middleware(model, thread, supports_vision=False))
+    blind = json.dumps(wire.requests[0][1]["input"])
+    assert _IMAGE_BASE64 not in blind and blind.count("Image omitted") == 2
+    model.invoke(_through_the_compatibility_middleware(model, thread))
+    assert json.dumps(wire.requests[1][1]["input"]).count("input_image") == 2
 
 
 @pytest.mark.asyncio
@@ -365,6 +424,49 @@ def test_subscription_factory_never_uses_paid_fallbacks_or_api_prices(wire):
     model = create_chat_model("subscription-chatgpt-account-model", app_config=config, attach_tracing=False)
     assert isinstance(model, providers.ChatGPTSubscriptionChatModel)
     assert _price_response(build_pricing_map(config.models), config.models[0]) is None
+
+
+_PLAN_WINDOW = 272_000
+
+
+@pytest.mark.parametrize("window", [_PLAN_WINDOW, None], ids=["window", "record-without-window"])
+def test_a_reported_total_counts_for_compaction_only_with_the_plans_window(wire, monkeypatch, window):
+    """A2 (docs/cad-parity-fixes.md): without a window the trigger is 32,000 tokens, which a whole request
+    passes long before its messages do, so a record from before the window was read stays as it was."""
+    from deerflow.agents.middlewares.summarization_middleware import create_summarization_middleware
+    from deerflow.config.app_config import AppConfig
+    from deerflow.models.factory import create_chat_model
+    from deerflow.utils.context_budget import resolve_context_budget
+
+    usage = {"input_tokens": 139_000, "output_tokens": 1_000, "total_tokens": 140_000}
+    plan = {
+        "name": "subscription-chatgpt-account-model",
+        "model": "account-model",
+        "use": "deerflow.models.subscription_providers:ChatGPTSubscriptionChatModel",
+        "subscription_provider": "chatgpt",
+        **({"context_window": window} if window else {}),
+    }
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [plan], "summarization": {"enabled": True, "trigger": {"type": "tokens", "value": 150_000}}})
+    model = create_chat_model(plan["name"], app_config=config, attach_tracing=False)
+    reply = model._parse_response({"model": "account-model", "output": [{"type": "message", "content": [{"type": "output_text", "text": "Hi"}]}], "usage": usage}).generations[0].message
+    middleware = create_summarization_middleware(app_config=config, run_model_name=plan["name"])
+    messages = [HumanMessage(content="Hello"), reply, HumanMessage(content="Go on")]
+
+    assert middleware.token_trigger == (_PLAN_WINDOW // 2 if window else 32_000)
+    assert middleware._should_summarize(messages, middleware.token_counter(messages)) is bool(window)
+    params = model._get_ls_params()
+    if window:
+        assert reply.response_metadata["model_provider"] == params["ls_provider"] == "openai"
+        # LangSmith prices a trace by provider and model id, and this one is paid for by the plan.
+        assert params["ls_model_name"] == reply.response_metadata["model"] == "subscription-chatgpt-account-model"
+    else:
+        assert "model_provider" not in reply.response_metadata
+        assert params["ls_provider"] != "openai" and params["ls_model_name"] == "account-model"
+
+    # An API entry for the same model id has a window of its own, and comes first in the config.
+    paid = {"name": "paid", "model": "account-model", "use": "langchain_openai:ChatOpenAI", "api_key": "paid-key", "context_window": 1_050_000}
+    both = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [paid, plan]})
+    assert resolve_context_budget(model, both).context_window == (window or 1_050_000)
 
 
 @pytest.mark.parametrize("effort", ["none", "xhigh"])

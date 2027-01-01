@@ -14,9 +14,9 @@ from typing import Any, ClassVar
 
 import httpx
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
-from langchain_core.language_models import LanguageModelInput
+from langchain_core.language_models import LangSmithParams, LanguageModelInput
 from langchain_core.language_models.chat_models import BaseChatModel, agenerate_from_stream, generate_from_stream
-from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_core.runnables.config import RunnableConfig, ensure_config
 
@@ -47,19 +47,24 @@ def _image_url(block: Any) -> str | None:
     """The URL of an image block, if the Responses API can fetch it.
 
     Accepts the ``image_url`` block (dict or string form) that view_image and
-    OCR emit, and LangChain's standard ``image`` block by URL or base64. Only a
+    OCR emit, LangChain's standard ``image`` block by URL or base64, which the MCP
+    layer emits, and the forms another provider's tool result may have stored: the
+    Responses ``input_image`` and Anthropic's ``image`` with a ``source``. Only a
     ``data:`` or ``http(s)`` URL counts, as in the content-compatibility
     middleware; anything else stays text.
     """
     if not isinstance(block, dict):
         return None
-    if block.get("type") == "image_url":
+    if block.get("type") in {"image_url", "input_image"}:
         value = block.get("image_url")
         url = value.get("url") if isinstance(value, dict) else value
     elif block.get("type") == "image":
-        url = block.get("url")
-        if url is None and isinstance(block.get("base64"), str) and isinstance(block.get("mime_type"), str):
-            url = f"data:{block['mime_type']};base64,{block['base64']}"
+        source = block["source"] if isinstance(block.get("source"), dict) else {}
+        # ``data`` beside ``source_type`` is how LangChain before 1.0 named ``base64``.
+        data, mime_type = source.get("data") or block.get("base64") or block.get("data"), source.get("media_type") or block.get("mime_type")
+        url = source.get("url") or block.get("url")
+        if url is None and isinstance(data, str) and isinstance(mime_type, str):
+            url = f"data:{mime_type};base64,{data}"
     else:
         return None
     if not isinstance(url, str):
@@ -90,8 +95,27 @@ class ChatGPTSubscriptionChatModel(CodexChatModel):
         self.retry_max_attempts = 1
         BaseChatModel.model_post_init(self, __context)
 
+    @property
+    def context_window(self) -> int | None:
+        """The plan's window for this model, or ``None`` when its catalog named none.
+
+        The factory puts it in the profile. ``utils.context_budget`` reads this name
+        before it looks the model id up in the config, where an API entry for the
+        same id has a window several times larger.
+        """
+        return (self.profile or {}).get("max_input_tokens")
+
+    def _get_ls_params(self, stop: list[str] | None = None, **kwargs: Any) -> LangSmithParams:
+        params = super()._get_ls_params(stop=stop, **kwargs)
+        if self.context_window:
+            # Compaction counts a reply's reported total only when this equals the
+            # mark on the reply (_parse_response). Under OpenAI's name a trace would be
+            # priced as the paid API, so the model carries the plan's own name.
+            params.update(ls_provider="openai", ls_model_name=f"subscription-chatgpt-{self.model}")
+        return params
+
     def _image_parts(self, content: Any) -> list[dict] | None:
-        """Responses input parts for user content that holds an image, else None.
+        """Responses input parts for content that holds an image, else None.
 
         Upstream's ``_normalize_content`` flattens every block to text, so an
         image would reach the model as its base64 in the prompt. Content with
@@ -108,7 +132,7 @@ class ChatGPTSubscriptionChatModel(CodexChatModel):
                     parts.append({"type": "input_text", "text": text})
                 continue
             image = block.get("image_url")
-            detail = image.get("detail") if isinstance(image, dict) else None
+            detail = (image if isinstance(image, dict) else block).get("detail")
             # The SDK marks `detail` required, and the preview endpoint is strict.
             parts.append({"type": "input_image", "image_url": url, "detail": detail if detail in {"low", "high", "auto"} else "auto"})
         return parts
@@ -122,8 +146,8 @@ class ChatGPTSubscriptionChatModel(CodexChatModel):
                 if content:
                     instructions.append(content)
                 continue
-            parts = self._image_parts(message.content) if isinstance(message, HumanMessage) else None
-            if parts is not None:
+            parts = self._image_parts(message.content) if isinstance(message, HumanMessage | ToolMessage) else None
+            if parts is not None and isinstance(message, HumanMessage):
                 input_items.append({"role": "user", "content": parts})
                 continue
             if isinstance(message, AIMessage):
@@ -132,10 +156,15 @@ class ChatGPTSubscriptionChatModel(CodexChatModel):
                 for item in message.additional_kwargs.get(_REASONING_ITEMS, []):
                     if isinstance(item, dict) and item.get("type") == "reasoning":
                         input_items.append(deepcopy(item))
-            _, items = super()._convert_messages([message])
+            # A tool result with an image goes through empty: the base class checks its
+            # call id, and would paste the image as text.
+            _, items = super()._convert_messages([message if parts is None else message.model_copy(update={"content": ""})])
             for item in items:
                 if item.get("type") == "function_call":
                     item["namespace"] = _TOOL_NAMESPACE
+                elif parts is not None and item.get("type") == "function_call_output":
+                    # A list of parts is a documented output (OpenAI, Function calling).
+                    item["output"] = parts
             input_items.extend(items)
         return "\n\n".join(instructions) or "You are a helpful assistant.", input_items
 
@@ -182,11 +211,17 @@ class ChatGPTSubscriptionChatModel(CodexChatModel):
             if item.get("type") == "function_call" and item.get("namespace") not in (None, _TOOL_NAMESPACE):
                 raise ValueError("ChatGPT returned a tool outside the DeerFlow namespace")
         result = super()._parse_response(response)
-        result.generations[0].message.response_metadata["model"] = f"subscription-chatgpt-{self.model}"
+        message = result.generations[0].message
+        message.response_metadata["model"] = f"subscription-chatgpt-{self.model}"
+        if self.context_window:
+            # Only with a window. Without one compaction starts at 32,000 tokens, and a
+            # reported total, which counts the system prompt and the tools too, would
+            # reach that long before the messages do.
+            message.response_metadata["model_provider"] = "openai"
         result.llm_output["model_name"] = f"subscription-chatgpt-{self.model}"
         reasoning = [deepcopy(item) for item in response.get("output", []) if item.get("type") == "reasoning"]
         if reasoning:
-            result.generations[0].message.additional_kwargs[_REASONING_ITEMS] = reasoning
+            message.additional_kwargs[_REASONING_ITEMS] = reasoning
         return result
 
 
