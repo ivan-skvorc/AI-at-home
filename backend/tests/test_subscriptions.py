@@ -229,8 +229,8 @@ def test_a_catalog_marks_vision_only_from_a_key_that_is_named_for_its_provider(m
     """C1 and C2 of docs/cad-parity-fixes.md: acting on a live answer is one name in ``_VISION_KEYS``."""
     from deerflow.models import chatgpt_subscription_auth as auth
 
-    # Seen in the live catalog on 2027-01-01.
-    assert service._VISION_KEYS["chatgpt"] == ("input_modalities",)
+    # Seen in the live catalogs on 2027-01-01. The Grok CLI proxy's has no such key, so its models stay blind.
+    assert (service._VISION_KEYS["chatgpt"], service._VISION_KEYS["grok"]) == (("input_modalities",), ())
     items = [
         {"id": "listed", "input_modalities": ["text", "image"]},
         {"id": "text-only", "input_modalities": ["text"]},

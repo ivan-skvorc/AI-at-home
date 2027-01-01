@@ -538,6 +538,70 @@ async def test_grok_responses_models_replay_reasoning_on_xais_public_api(monkeyp
     assert "grok-secret" not in serialized and "accidental-paid-key" not in serialized
 
 
+@pytest.fixture
+def xai_wire(monkeypatch):
+    """What reaches api.x.ai on the plan's grant; each request is answered with a short text."""
+    bodies = []
+    monkeypatch.setattr(providers, "get_access_token", lambda provider: "grok-secret")
+
+    def send(client, request, **kwargs):
+        bodies.append(json.loads(request.content))
+        response = xai_responses.reply(bodies[-1], xai_responses.message("Done"))
+        response.request = request
+        return response
+
+    monkeypatch.setattr(httpx.Client, "send", send)
+    return bodies
+
+
+@pytest.mark.parametrize("kind", ["standard", "chat-completions", "responses", "anthropic", "older-langchain"])
+def test_grok_gets_an_image_in_the_form_xai_documents(xai_wire, kind):
+    """``input_image`` with a data URL, in a user message (Image understanding) and in a tool result (Responses reference)."""
+    model = providers.GrokResponsesSubscriptionChatModel(model="grok-4.7")
+    look = HumanMessage(content=[{"type": "text", "text": "Here are the images you've viewed:"}, _shown_image(kind), _shown_image("chat-completions")])
+    result = ToolMessage(content=[{"type": "text", "text": "A view"}, _shown_image(kind)], tool_call_id="call-one")
+    model.invoke(_through_the_compatibility_middleware(model, [HumanMessage(content="Look"), _CALL_MESSAGE, result, look]))
+    image = {"type": "input_image", "image_url": _IMAGE_DATA_URL}
+    sent = xai_wire[0]["input"]
+    assert sent[-1] == {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Here are the images you've viewed:"}, image, image]}
+    assert sent[-2] == {"type": "function_call_output", "call_id": "call-one", "output": [{"type": "input_text", "text": "A view"}, image]}
+
+
+# The effort each mode sends where a contract lists ``xhigh`` (XHIGH_MODE_EFFORT_PRESETS in
+# frontend/src/core/models/reasoning.ts). Flash is the one mode with thinking off.
+_MODES = {"flash": (False, "minimal"), "thinking": (True, "medium"), "pro": (True, "high"), "ultra": (True, "xhigh")}
+
+
+@pytest.mark.parametrize(
+    ("model_name", "efforts", "default", "sent"),
+    [
+        # Flash asks for no thinking, which grok-4.7 refuses, so it gets the least there is.
+        ("grok-4.7", ["low", "medium", "high", "xhigh"], "high", {"flash": "low", "thinking": "medium", "pro": "high", "ultra": "xhigh"}),
+        ("grok-4.3", ["none", "low", "medium", "high", "xhigh"], "low", {"flash": "none", "thinking": "medium", "pro": "high", "ultra": "xhigh"}),
+    ],
+)
+def test_each_mode_sends_its_effort_to_a_grok_plan_model(xai_wire, monkeypatch, model_name, efforts, default, sent):
+    """The values that the grant took on 2027-01-01 (docs/cad-parity-fixes.md, F2), from the catalog to the request."""
+    from deerflow.config.app_config import AppConfig
+    from deerflow.models import subscriptions
+    from deerflow.models.factory import create_chat_model
+
+    listed = {model_name: {"image": True, "efforts": efforts, "default_effort": default}}
+    monkeypatch.setattr(subscriptions, "_request_json", lambda *args, **kwargs: {"data": [{"id": model_name, "api_backend": "responses", "context_window": 500000}]})
+    (profile,) = subscriptions._catalog("grok", "token", {"api": "available", "language_models": listed})
+    config = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [profile]})
+
+    def effort(thinking_enabled, reasoning_effort):
+        create_chat_model(profile["name"], thinking_enabled=thinking_enabled, reasoning_effort=reasoning_effort, app_config=config, attach_tracing=False).invoke("Hello")
+        assert "reasoning_effort" not in xai_wire[-1]
+        return xai_wire[-1]["reasoning"]["effort"]
+
+    assert {mode: effort(*asked) for mode, asked in _MODES.items()} == sent
+    # A caller that asks for nothing gets what xAI ran before, and ``max``, picked on another model, the most there is.
+    assert effort(True, None) == default
+    assert effort(True, "max") == "xhigh"
+
+
 @pytest.mark.live
 @pytest.mark.skipif(
     os.getenv("DEER_FLOW_RUN_LIVE_TESTS") != "1" or not os.getenv("GROK_SUBSCRIPTION_TEST_MODEL") or bool(os.getenv("CI")),

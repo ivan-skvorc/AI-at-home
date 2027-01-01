@@ -18,8 +18,9 @@ to the developer team's credits and refused with 403 "spending-limit" even on a
 plan with Imagine (FORK.md §43). Do not move media back to `XAI_API`.
 
 **Reach is measured, never assumed.** `_probe_grok` (in `models/subscriptions.py`)
-runs on connect and on Refresh: `GET /models` (grouped by `output_modalities`)
-and `GET /tts/voices`, both on the public API. Only a 401/403 is `not_on_plan`;
+runs on connect and on Refresh: `GET /models` (grouped by `output_modalities`),
+`GET /language-models` (image input and efforts of the chat models there) and
+`GET /tts/voices`, all on the public API. Only a 401/403 is `not_on_plan`;
 an outage or a listing that omits a family is `unknown`, keeps the previous
 answer, and stays switchable — do not "tighten" that into a lock, or an xAI
 listing change locks operators out of features they pay for. Image and video are

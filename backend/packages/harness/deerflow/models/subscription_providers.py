@@ -323,8 +323,9 @@ class GrokSubscriptionChatModel(_SubscriptionChatOpenAI):
 
     subscription_provider: ClassVar[str] = "grok"
     subscription_endpoint: ClassVar[str] = "https://cli-chat-proxy.grok.com/v1"
-    # Display only until a live check shows the proxy streams the field and
-    # takes it back (docs/cad-parity-fixes.md B3).
+    # Display only. Nobody has seen whether the proxy takes the field back: on
+    # 2027-01-01 no model of the connected plan used this route, all were on api.x.ai
+    # (docs/cad-parity-fixes.md B3).
     replay_reasoning_content: ClassVar[bool] = False
 
     def _subscription_headers(self, access_token: str) -> dict[str, str]:

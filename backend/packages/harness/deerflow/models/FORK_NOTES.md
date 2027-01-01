@@ -46,7 +46,8 @@ legacy Codex CLI auth. Preserve namespace/tool-result correlation, encrypted
 reasoning replay, images in a user message or a tool result as `input_image` parts,
 stream terminal checks and subscription-specific usage names.
 A discovered model reads images only by the catalog key `_VISION_KEYS` names for its
-provider. Add a key only after `scripts/cad_endpoint_checks.py` printed it
+provider; a Grok model on `api.x.ai` only by xAI's own `/language-models`, which also
+gives its efforts. Add a key only after `scripts/cad_endpoint_checks.py` printed it
 from the live catalog: a guess offers `view_image` to an endpoint that may reject images.
 ChatGPT's `model_provider` mark and its `ls_provider` go together and only with the
 catalog's window: compaction compares a reply's reported total with its trigger when
@@ -67,7 +68,8 @@ of the thread, so a reply is plain text for every other adapter (GPT-6's blocks
 stay, and `foreign_content.py` leaves them out for another provider). Run
 `tests/test_patched_grok.py` after a langchain-openai upgrade.
 Kimi preserves reasoning on
-tool followups (`replay_reasoning_content`; off for Grok until a live check) and
+tool followups (`replay_reasoning_content`; off for Grok's proxy, which no model used
+at the 2027-01-01 check) and
 rejects inherited non-interactive policy before auth/network.
 Subscription-selected models bypass API fallback chains and per-token pricing.
 The Grok and Kimi classes derive from `GuardedChatOpenAI`, because they stream

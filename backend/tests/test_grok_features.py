@@ -26,6 +26,31 @@ LISTING = {
 }
 
 
+def _described(model_id, *, inputs=("text", "image"), efforts=(), default=None, aliases=()):
+    """One item of ``GET /v1/language-models`` (docs.x.ai, REST API reference, Models)."""
+    return {
+        "id": model_id,
+        "object": "model",
+        "input_modalities": list(inputs),
+        "output_modalities": ["text"],
+        "prompt_image_token_price": 12500,
+        "aliases": list(aliases),
+        "capabilities": {"reasoning_effort": list(efforts), "default_reasoning_effort": default},
+    }
+
+
+# What the plan's own grant reached on 2027-01-01 (docs/cad-parity-fixes.md, C2 and F2).
+LANGUAGE_MODELS = {
+    "models": [
+        _described("grok-4.7", efforts=["low", "medium", "high", "xhigh"], default="high", aliases=["grok-latest"]),
+        _described("grok-4.3", efforts=["none", "low", "medium", "high", "xhigh"], default="low"),
+        _described("grok-4.20-multi-agent-0309", efforts=["low", "medium", "high", "xhigh"], aliases=["grok-team"]),
+        _described("grok-4.20-0309-non-reasoning"),
+        _described("grok-text", inputs=["text"]),
+    ]
+}
+
+
 @pytest.fixture
 def store(tmp_path, monkeypatch):
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
@@ -53,14 +78,14 @@ def _xai(responses: dict):
 
 
 def test_probe_classifies_the_listing_and_only_refusals_lock_a_feature(store, monkeypatch):
-    request, calls = _xai({"api.x.ai/v1/models": LISTING, "/tts/voices": {"voices": [{"voice_id": "eve"}]}})
+    request, calls = _xai({"api.x.ai/v1/models": LISTING, "/language-models": LANGUAGE_MODELS, "/tts/voices": {"voices": [{"voice_id": "eve"}]}})
     monkeypatch.setattr(service, "_request_json", request)
     probe = service._probe_grok("token")
     assert probe["api"] == "available" and probe["voice"] == "available"
     assert probe["models"] == {"image": ["grok-imagine-image-2.0", "grok-imagine-image"], "video": ["grok-imagine-video"], "text": ["grok-4.3"]}
-    assert calls == [f"{service.XAI_API}/models", f"{service.XAI_API}/tts/voices"]
+    assert calls == [f"{service.XAI_API}/models", f"{service.XAI_API}/language-models", f"{service.XAI_API}/tts/voices"]
 
-    refused, _ = _xai({"/models": 403, "/tts/voices": 401})
+    refused, _ = _xai({"/models": 403, "/language-models": 403, "/tts/voices": 401})
     monkeypatch.setattr(service, "_request_json", refused)
     locked = service._probe_grok("token", probe)
     assert locked["api"] == "not_on_plan" and locked["voice"] == "not_on_plan"
@@ -71,10 +96,11 @@ def test_probe_classifies_the_listing_and_only_refusals_lock_a_feature(store, mo
     assert availability["image"] == availability["video"] == "unknown"
 
     # An outage is not a verdict: the previous answer survives it.
-    outage, _ = _xai({"/models": 0, "/tts/voices": 502})
+    outage, _ = _xai({"/models": 0, "/language-models": 502, "/tts/voices": 502})
     monkeypatch.setattr(service, "_request_json", outage)
     kept = service._probe_grok("token", probe)
     assert kept["api"] == "available" and kept["voice"] == "available" and kept["models"] == probe["models"]
+    assert kept["language_models"] == probe["language_models"]
     assert service._feature_availability(service._probe_grok("token"))["image"] == "unknown"
 
 
@@ -86,7 +112,7 @@ def test_a_listing_that_omits_a_family_leaves_it_switchable():
 
 def test_new_grant_starts_switched_off_and_lists_responses_models_only_when_api_reaches(store, monkeypatch):
     catalog = {"data": [{"id": "grok-chat"}, {"id": "grok-agentic", "apiBackend": "responses"}]}
-    request, _ = _xai({"oauth2/token": {"access_token": "access", "refresh_token": "refresh", "expires_in": 3600}, "grok.com/v1/models": catalog, "api.x.ai/v1/models": LISTING, "/tts/voices": {}})
+    request, _ = _xai({"oauth2/token": {"access_token": "access", "refresh_token": "refresh", "expires_in": 3600}, "grok.com/v1/models": catalog, "api.x.ai/v1/models": LISTING, "/language-models": LANGUAGE_MODELS, "/tts/voices": {}})
     monkeypatch.setattr(service, "_request_json", request)
     store.save("grok", {"pending_flow": {"flow_id": "flow", "owner": "owner", "device_code": "code", "interval": 5, "expires_at": 10**12, "deadline": 10**12, "next_poll_at": 0}})
     assert service.poll_grok_connection("owner", "flow")["status"] == "connected"
@@ -103,10 +129,70 @@ def test_new_grant_starts_switched_off_and_lists_responses_models_only_when_api_
     assert "private" not in json.dumps(status) and "access" not in json.dumps(status["features"])
 
     # A grant the API refuses keeps chat but hides the Responses-only models.
-    refused, _ = _xai({"grok.com/v1/models": catalog, "api.x.ai/v1/models": 403, "/tts/voices": 403})
+    refused, _ = _xai({"grok.com/v1/models": catalog, "api.x.ai/v1/models": 403, "/language-models": 403, "/tts/voices": 403})
     monkeypatch.setattr(service, "_request_json", refused)
     service.refresh_subscription("grok")
     assert [model["model"] for model in store.get("grok")["models"]] == ["grok-chat"]
+
+
+def test_models_on_xais_api_take_vision_and_effort_from_its_language_model_list(store, monkeypatch):
+    """C2 and F2: the CLI proxy's catalog names neither, so ``Refresh models`` asks api.x.ai."""
+    served = ["grok-4.7", "grok-latest", "grok-4.3", "grok-4.20-multi-agent-0309", "grok-team", "grok-4.20-0309-non-reasoning", "grok-text", "grok-unlisted"]
+    catalog = {"data": [*({"id": name, "api_backend": "responses"} for name in served), {"id": "grok-proxied", "supports_vision": True, "supports_image_in": True}]}
+    described = {"models": [*LANGUAGE_MODELS["models"], _described("grok-proxied", efforts=["low"], default="low")]}
+    answers = {"grok.com/v1/models": catalog, "api.x.ai/v1/models": LISTING, "/language-models": described, "/tts/voices": {}}
+    # A record saved before the list was read has neither; only the refresh adds them.
+    _connected(store, api_probe={"api": "available", "models": {"text": ["grok-4.7"]}, "voice": "available"})
+
+    def refreshed(**changed):
+        request, _ = _xai({**answers, **changed})
+        monkeypatch.setattr(service, "_request_json", request)
+        service.refresh_subscription("grok")
+        return {model["model"]: model for model in store.get("grok")["models"]}
+
+    models = refreshed()
+    assert {name for name, model in models.items() if model["supports_vision"]} == {"grok-4.7", "grok-latest", "grok-4.3", "grok-4.20-multi-agent-0309", "grok-team", "grok-4.20-0309-non-reasoning"}
+    required = {"thinking": "required", "on_disable_request": "keep_enabled", "dialect": "none", "history": "preserve"}
+    effort = {"values": ["low", "medium", "high", "xhigh"], "default": "high", "aliases": {"minimal": "low", "max": "xhigh"}, "path": "reasoning_effort"}
+    assert models["grok-4.7"]["reasoning"] == {**required, "effort": effort}
+    assert "when_thinking_disabled" not in models["grok-4.7"]
+    # An alias may have a default of its own, which the list does not give.
+    assert models["grok-latest"]["reasoning"]["effort"] == {key: value for key, value in effort.items() if key != "default"}
+    assert models["grok-4.3"]["reasoning"] == {**required, "thinking": "optional", "effort": {**effort, "values": ["none", "low", "medium", "high", "xhigh"], "default": "low"}}
+    assert models["grok-4.3"]["when_thinking_disabled"] == {"reasoning_effort": "none"}
+    # Effort is the number of agents on a multi-agent model, so it gets no contract, by any of its names.
+    assert [name for name, model in models.items() if "reasoning" not in model] == ["grok-4.20-multi-agent-0309", "grok-team", "grok-4.20-0309-non-reasoning", "grok-text", "grok-unlisted", "grok-proxied"]
+
+    # An outage, or an answer in another shape, keeps the last answer.
+    assert refreshed(**{"/language-models": 0}) == models
+    assert refreshed(**{"/language-models": {"models": "moved"}}) == models
+    # A refusal costs the two marks and never a chat model.
+    refused = refreshed(**{"/language-models": 403})
+    assert list(refused) == list(models)
+    assert not any(model["supports_vision"] or "reasoning" in model for model in refused.values())
+
+
+def test_only_effort_words_deerflow_knows_become_a_contract():
+    odd = [
+        {"id": "renamed", "input_modalities": "image", "aliases": "grok", "capabilities": {"reasoning_effort": ["max", "turbo", "none", "low", 3, None], "default_reasoning_effort": "turbo"}},
+        {"id": "only-none", "capabilities": {"reasoning_effort": ["none"], "default_reasoning_effort": "none"}},
+        {"id": "no-list", "capabilities": {"reasoning_effort": "high"}},
+        {"id": "no-capabilities", "capabilities": None},
+        {"id": " "},
+        "grok",
+    ]
+    listed = service._classify_language_models(odd)
+    assert list(listed) == ["renamed", "only-none", "no-list", "no-capabilities"]
+    assert not any(entry["image"] for entry in listed.values())
+    contracts = {name: service._grok_reasoning(entry) for name, entry in listed.items()}
+    assert contracts["renamed"]["reasoning"] == {
+        "thinking": "optional",
+        "history": "preserve",
+        "dialect": "none",
+        # A word between two accepted ones goes down, never up: a higher effort costs more.
+        "effort": {"values": ["none", "low", "max"], "default": None, "aliases": {"minimal": "low", "medium": "low", "high": "low", "xhigh": "low"}},
+    }
+    assert [contracts[name] for name in ("only-none", "no-list", "no-capabilities")] == [{}, {}, {}]
 
 
 def test_switches_refuse_a_plan_refusal_and_reach_the_run_snapshot(store):

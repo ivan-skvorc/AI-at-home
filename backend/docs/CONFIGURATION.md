@@ -455,7 +455,10 @@ and recorded. On a contract whose `effort.values`
 include `xhigh`, the chat's modes climb one rung (Reasoning `medium`, Pro `high`,
 Ultra and the modes built on it `xhigh`); other models keep minimal, low,
 medium and high. A ChatGPT-subscription model is sent the value picked from its
-catalog in every thinking mode, `none` included. A run's metadata, its "Create Agent" log
+catalog in every thinking mode, `none` included. A Grok-subscription model that
+runs on `api.x.ai` gets such a contract from the efforts xAI lists for it: on
+grok-4.7 thinking is always on and the modes send `medium`, `high` and `xhigh`;
+grok-4.3 also takes `none`, which Flash sends. A run's metadata, its "Create Agent" log
 line and its assembly descriptor record the effort the reasoning policy resolved
 for the model, not the mode's preset: `null` for a model without effort control.
 The provider's own switches still win on the wire: a disable template's

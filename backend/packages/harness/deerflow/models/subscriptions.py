@@ -41,13 +41,18 @@ KIMI_BASE = "https://api.kimi.ai/coding/v1"
 # after scripts/cad_endpoint_checks.py has seen it in that provider's live catalog
 # (docs/cad-parity-fixes.md, C1 and C2): a guess would offer view_image to an
 # endpoint that rejects images, and every run would fail after its first look.
-# ``a.b`` reaches into a nested object. ChatGPT's key was seen on 2027-01-01; Grok's
-# and Kimi's names are older than that script, and no live catalog has confirmed them.
+# ``a.b`` reaches into a nested object. ChatGPT's key was seen on 2027-01-01, when
+# the Grok CLI proxy's catalog had none: a model on the proxy stays blind, and one on
+# api.x.ai asks xAI's own list (_classify_language_models). Kimi's names are older
+# than that script, and no live catalog has confirmed them yet.
 _VISION_KEYS: dict[str, tuple[str, ...]] = {
     "chatgpt": ("input_modalities",),
-    "grok": ("supports_image_in", "supports_vision"),
+    "grok": (),
     "kimi": ("supports_image_in", "supports_vision"),
 }
+# The words for how hard a model thinks, lowest first. xAI documents all but
+# ``minimal``; a word that is not here has no known rank, so it is never offered.
+_EFFORT_LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
 USER_AGENT = "DeerFlow/2 subscription-connect"
 _LOCK = threading.RLock()
 _HELD = threading.local()
@@ -411,12 +416,16 @@ def subscription_status() -> dict:
     return {"providers": providers}
 
 
+def _is_model_id(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= 200
+
+
 def _classify_api_models(data: list) -> dict[str, list[str]]:
     """Group xAI's model listing by what each model outputs."""
     families: dict[str, list[str]] = {"image": [], "video": [], "text": []}
     for item in data[:1000]:
         model_id = item.get("id") if isinstance(item, dict) else None
-        if not isinstance(model_id, str) or not model_id.strip() or len(model_id) > 200:
+        if not _is_model_id(model_id):
             continue
         outputs = item.get("output_modalities")
         if isinstance(outputs, list) and outputs:
@@ -433,6 +442,63 @@ def _classify_api_models(data: list) -> dict[str, list[str]]:
             if model_id not in families[kind] and len(families[kind]) < 100:
                 families[kind].append(model_id)
     return families
+
+
+def _classify_language_models(data: list) -> dict[str, dict]:
+    """What xAI's ``/language-models`` says of each model, under its id and each alias.
+
+    https://docs.x.ai/developers/rest-api-reference/inference/models. Anything
+    unclear is a no: no image input, or no effort that could be chosen.
+    """
+    by_id, by_alias = {}, {}
+    for item in data[:1000]:
+        model_id = item.get("id") if isinstance(item, dict) else None
+        if not _is_model_id(model_id):
+            continue
+        aliases = [alias for alias in item["aliases"][:100] if _is_model_id(alias)] if isinstance(item.get("aliases"), list) else []
+        inputs = item.get("input_modalities")
+        capabilities = item.get("capabilities") if isinstance(item.get("capabilities"), dict) else {}
+        accepted = capabilities.get("reasoning_effort")
+        efforts = [word for word in ("none", *_EFFORT_LEVELS) if word in accepted] if isinstance(accepted, list) else []
+        if any("multi-agent" in name for name in (model_id, *aliases)):
+            # There the same field sets how many agents work on a request, 4 or 16
+            # (docs.x.ai, Multi agent). A mode must not buy that by asking for depth.
+            efforts = []
+        default = capabilities.get("default_reasoning_effort")
+        entry = {"image": isinstance(inputs, list) and "image" in inputs, "efforts": efforts}
+        by_id[model_id] = {**entry, "default_effort": default if default in efforts else None}
+        for alias in aliases:
+            # xAI: an alias may have a default of its own, which the list does not give.
+            by_alias[alias] = {**entry, "default_effort": None}
+    return {**by_alias, **by_id}
+
+
+def _grok_reasoning(listed: dict) -> dict:
+    """The profile settings for the efforts xAI lists for a model; none when it lists no level.
+
+    A value xAI does not take goes to the next accepted one below it, or to the
+    lowest: a request must never think harder, and cost more, than was asked for.
+    """
+    efforts = listed.get("efforts") or []
+    levels = [word for word in efforts if word != "none"]
+    if not levels:
+        return {}
+    aliases = {}
+    for rank, word in enumerate(_EFFORT_LEVELS):
+        if word not in levels:
+            below = [level for level in levels if _EFFORT_LEVELS.index(level) < rank]
+            aliases[word] = below[-1] if below else levels[0]
+    settings: dict = {
+        "reasoning": {
+            "thinking": "optional" if "none" in efforts else "required",
+            "history": "preserve",
+            "dialect": "none",
+            "effort": {"values": efforts, "default": listed.get("default_effort"), "aliases": aliases},
+        }
+    }
+    if "none" in efforts:
+        settings["when_thinking_disabled"] = {"reasoning_effort": "none"}
+    return settings
 
 
 def _probe_grok(token: str, previous: dict | None = None) -> dict:
@@ -455,6 +521,15 @@ def _probe_grok(token: str, previous: dict | None = None) -> dict:
             probe.update(api="not_on_plan", models={})
         else:
             probe.setdefault("api", "unknown")
+    try:
+        described = _request_json("GET", f"{XAI_API}/language-models", headers=headers).get("models")
+        if not isinstance(described, list):
+            raise SubscriptionError("The subscription provider returned an invalid model listing")
+        probe["language_models"] = _classify_language_models(described)
+    except SubscriptionError as exc:
+        if exc.http_status in {401, 403}:
+            # Costs image input and the effort choice, never the models themselves.
+            probe["language_models"] = {}
     try:
         _request_json("GET", f"{XAI_API}/tts/voices", headers=headers, json_object=False)
         probe["voice"] = "available"
@@ -481,11 +556,13 @@ def catalog_reads_images(provider: str, item: dict) -> bool:
     return False
 
 
-def _catalog(provider: str, token: str, include_responses: bool = False) -> list[dict]:
+def _catalog(provider: str, token: str, probe: dict | None = None) -> list[dict]:
+    """The models this account may use. ``probe`` is what ``_probe_grok`` measured on api.x.ai."""
     if provider == "chatgpt":
         from deerflow.models.chatgpt_subscription_auth import discover_chatgpt_models
 
         return discover_chatgpt_models(token)
+    probe = probe or {}
     base = GROK_BASE if provider == "grok" else KIMI_BASE
     headers = {"Authorization": f"Bearer {token}"}
     if provider == "grok":
@@ -503,7 +580,7 @@ def _catalog(provider: str, token: str, include_responses: bool = False) -> list
             backend = item.get("apiBackend") or item.get("api_backend")
             # Responses-only models need xAI's public API, so they are listed
             # only once the probe has shown this grant reaches it.
-            if item.get("hidden", meta.get("hidden")) is True or backend == "messages" or (backend == "responses" and not include_responses):
+            if item.get("hidden", meta.get("hidden")) is True or backend == "messages" or (backend == "responses" and probe.get("api") != "available"):
                 continue
             responses = backend == "responses"
             # Grok's picker slug (`id`) may differ from the inference route.
@@ -512,7 +589,7 @@ def _catalog(provider: str, token: str, include_responses: bool = False) -> list
             model_id = next((value for value in (item.get("model"), item.get("modelId"), item.get("id"), meta.get("model"), meta.get("modelId")) if isinstance(value, str) and value.strip()), None)
         else:
             model_id = item.get("id") or item.get("model")
-        if not isinstance(model_id, str) or not model_id.strip() or len(model_id) > 200 or model_id in seen:
+        if not _is_model_id(model_id) or model_id in seen:
             continue
         seen.add(model_id)
         name = subscription_model_name(provider, model_id)
@@ -543,6 +620,10 @@ def _catalog(provider: str, token: str, include_responses: bool = False) -> list
             # The proxy's routing headers belong to the proxy; xAI's public
             # Responses API takes the model from the request body.
             profile.update(use="deerflow.models.subscription_providers:GrokResponsesSubscriptionChatModel", base_url=XAI_API, default_headers={"User-Agent": USER_AGENT})
+            # The proxy's catalog says nothing of images or effort values; xAI's own
+            # list does, for the models that run there.
+            listed = (probe.get("language_models") or {}).get(model_id) or {}
+            profile.update(_grok_reasoning(listed), supports_vision=listed.get("image") is True)
         elif provider == "grok":
             profile["default_headers"] = {"X-XAI-Token-Auth": "xai-grok-cli", "x-grok-model-override": model_id, "User-Agent": USER_AGENT}
         else:
@@ -731,7 +812,7 @@ def poll_grok_connection(owner: str, flow_id: str) -> dict:
         # A new grant starts with every API feature switched off; the probe
         # only records what the operator could switch on.
         connected["api_probe"] = _probe_grok(connected["access_token"])
-        connected.update(models=_catalog("grok", connected["access_token"], connected["api_probe"].get("api") == "available"), updated_at=time.time())
+        connected.update(models=_catalog("grok", connected["access_token"], connected["api_probe"]), updated_at=time.time())
         store.save("grok", connected)
         return _connected("grok", connected)
 
@@ -744,7 +825,7 @@ def refresh_subscription(provider: str) -> dict:
         record = store.get(provider)
         if provider == "grok":
             record["api_probe"] = _probe_grok(token, record.get("api_probe"))
-            record.update(models=_catalog(provider, token, record["api_probe"].get("api") == "available"), updated_at=time.time())
+            record.update(models=_catalog(provider, token, record["api_probe"]), updated_at=time.time())
         else:
             record.update(models=_catalog(provider, token), updated_at=time.time())
         store.save(provider, record)
