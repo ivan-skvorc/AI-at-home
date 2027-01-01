@@ -343,6 +343,29 @@ async def test_a_custom_profile_at_xai_keeps_groks_reasoning(store, xai_wire, mo
     assert followup["input"][1] == xai_responses.REASONING
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("word", "count", "message"), [(" word", 200, "success"), ("x" * 20_000, 1, "response_limit")])
+async def test_the_connection_test_counts_the_text_of_groks_thinking(store, monkeypatch, word, count, message):
+    """Grok's thinking comes a word at a time, each word in a block of its own. An import needs this test to pass.
+
+    With the blocks' own keys counted, about a hundred words already read as too large an answer.
+    """
+    events = xai_responses.stream_events("grok-4.7", xai_responses.REASONING, {**xai_responses.CALL, "name": "connection_check"})
+    thought = next(event for event in events if event["type"] == "response.reasoning_summary_text.delta")
+    at = events.index(thought)
+    events = [event for event in events if event["type"] != thought["type"]]
+    events[at:at] = [{**thought, "delta": word}] * count
+
+    async def send(client, request, **kwargs):
+        response = xai_responses.event_stream(events)
+        response.request = request
+        return response
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    profile = ManagedModel(model="grok-4.7", base_url="https://api.x.ai/v1", api_key="secret-test-key")
+    assert (await router.test_model(_ADMIN, router.SaveModelRequest(config=profile)))["message"] == message
+
+
 @pytest.mark.parametrize("base_url", ["https://api.x.ai/v1", "https://API.X.AI:443/v1/", "https://api.grok.com/v1"])
 def test_both_of_xais_own_hosts_get_the_grok_client(base_url):
     config = ManagedModel(model="grok-4.7", base_url=base_url, api_key="test").runtime_config()
