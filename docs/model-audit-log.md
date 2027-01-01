@@ -15,10 +15,11 @@ providers that pass could actually reach.
   slug, window or roster was checked and none changed. `config_version` 87.** Read off api.x.ai
   by `backend/scripts/cad_endpoint_checks.py` with the owner's Grok plan: `grok-4.7` takes `low`,
   `medium`, `high` and `xhigh` and refuses `none`; `grok-4.3` takes those and `none`. xAI's
-  reasoning page (`docs.x.ai`, read that day) says the same of `grok-4.7` and lists only `none`,
-  `low` and `medium` for `grok-4.3`, so its top two are accepted and not known to differ. Both
-  blocks got the effort contract in both synced sources, and migration 87 carries it and the
-  client of 2026-12-31 to an entry already in a `config.yaml`.
+  reasoning page (`docs.grok.com`, read that day) says the same of `grok-4.7`. For `grok-4.3`
+  its text describes only `none`, `low` and `medium`, while the model data in the same page lists
+  all five, so the top two are accepted and not known to differ. Both blocks got the effort
+  contract in both synced sources, and migration 87 carries it and the client of 2026-12-31 to an
+  entry already in a `config.yaml`.
 
 - **2026-12-31 — the client of the two xAI entries only (roadmap item 79, B4). No price, slug,
   window or roster was checked and none changed. No `config_version` bump.** `xai-grok-4.7` and
