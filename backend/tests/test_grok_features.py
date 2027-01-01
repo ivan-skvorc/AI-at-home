@@ -39,7 +39,8 @@ def _described(model_id, *, inputs=("text", "image"), efforts=(), default=None, 
     }
 
 
-# What the plan's own grant reached on 2027-01-01 (docs/cad-parity-fixes.md, C2 and F2).
+# Models the plan's own grant listed on 2027-01-01, with their image input (docs/cad-parity-fixes.md,
+# C2). That run did not print the effort lists: these hold the values the two models then took (F2).
 LANGUAGE_MODELS = {
     "models": [
         _described("grok-4.7", efforts=["low", "medium", "high", "xhigh"], default="high", aliases=["grok-latest"]),
@@ -153,12 +154,16 @@ def test_models_on_xais_api_take_vision_and_effort_from_its_language_model_list(
     models = refreshed()
     assert {name for name, model in models.items() if model["supports_vision"]} == {"grok-4.7", "grok-latest", "grok-4.3", "grok-4.20-multi-agent-0309", "grok-team", "grok-4.20-0309-non-reasoning"}
     required = {"thinking": "required", "on_disable_request": "keep_enabled", "dialect": "none", "history": "preserve"}
-    effort = {"values": ["low", "medium", "high", "xhigh"], "default": "high", "aliases": {"minimal": "low", "max": "xhigh"}, "path": "reasoning_effort"}
+    effort = {"values": ["low", "medium", "high", "xhigh"], "default": "high", "aliases": {"none": "low", "minimal": "low", "max": "xhigh"}, "path": "reasoning_effort"}
     assert models["grok-4.7"]["reasoning"] == {**required, "effort": effort}
     assert "when_thinking_disabled" not in models["grok-4.7"]
     # An alias may have a default of its own, which the list does not give.
     assert models["grok-latest"]["reasoning"]["effort"] == {key: value for key, value in effort.items() if key != "default"}
-    assert models["grok-4.3"]["reasoning"] == {**required, "thinking": "optional", "effort": {**effort, "values": ["none", "low", "medium", "high", "xhigh"], "default": "low"}}
+    assert models["grok-4.3"]["reasoning"] == {
+        **required,
+        "thinking": "optional",
+        "effort": {**effort, "values": ["none", "low", "medium", "high", "xhigh"], "default": "low", "aliases": {"minimal": "low", "max": "xhigh"}},
+    }
     assert models["grok-4.3"]["when_thinking_disabled"] == {"reasoning_effort": "none"}
     # Effort is the number of agents on a multi-agent model, so it gets no contract, by any of its names.
     assert [name for name, model in models.items() if "reasoning" not in model] == ["grok-4.20-multi-agent-0309", "grok-team", "grok-4.20-0309-non-reasoning", "grok-text", "grok-unlisted", "grok-proxied"]
@@ -178,11 +183,12 @@ def test_only_effort_words_deerflow_knows_become_a_contract():
         {"id": "only-none", "capabilities": {"reasoning_effort": ["none"], "default_reasoning_effort": "none"}},
         {"id": "no-list", "capabilities": {"reasoning_effort": "high"}},
         {"id": "no-capabilities", "capabilities": None},
+        {"id": "team", "aliases": ["grok-multi-agent"], "capabilities": {"reasoning_effort": ["low", "high"]}},
         {"id": " "},
         "grok",
     ]
     listed = service._classify_language_models(odd)
-    assert list(listed) == ["renamed", "only-none", "no-list", "no-capabilities"]
+    assert list(listed) == ["grok-multi-agent", "renamed", "only-none", "no-list", "no-capabilities", "team"]
     assert not any(entry["image"] for entry in listed.values())
     contracts = {name: service._grok_reasoning(entry) for name, entry in listed.items()}
     assert contracts["renamed"]["reasoning"] == {
@@ -192,7 +198,26 @@ def test_only_effort_words_deerflow_knows_become_a_contract():
         # A word between two accepted ones goes down, never up: a higher effort costs more.
         "effort": {"values": ["none", "low", "max"], "default": None, "aliases": {"minimal": "low", "medium": "low", "high": "low", "xhigh": "low"}},
     }
-    assert [contracts[name] for name in ("only-none", "no-list", "no-capabilities")] == [{}, {}, {}]
+    assert [contracts[name] for name in ("only-none", "no-list", "no-capabilities", "team", "grok-multi-agent")] == [{}] * 5
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_name_that_xai_describes_in_two_ways_gets_neither(reverse):
+    """Which of the two serves it is unclear, so it gets no image input and no effort, in any order."""
+    models = [
+        _described("sees", efforts=["low", "high"], default="high", aliases=["shared", "agreed", "blind"]),
+        _described("sees-too", efforts=["low", "high"], default="low", aliases=["agreed"]),
+        _described("blind", inputs=["text"], aliases=["shared"]),
+        _described("twice"),
+        _described("twice", inputs=["text"]),
+    ]
+    listed = service._classify_language_models(models[::-1] if reverse else models)
+    unclear = {"image": False, "efforts": [], "default_effort": None}
+    assert listed["shared"] == listed["twice"] == unclear
+    assert listed["agreed"] == {"image": True, "efforts": ["low", "high"], "default_effort": None}
+    # A model's own entry says more than another model's alias.
+    assert listed["blind"] == unclear
+    assert listed["sees"]["image"] and listed["sees-too"]["default_effort"] == "low"
 
 
 def test_switches_refuse_a_plan_refusal_and_reach_the_run_snapshot(store):

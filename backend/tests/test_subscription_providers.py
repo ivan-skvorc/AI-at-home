@@ -193,7 +193,7 @@ _CALL_MESSAGE = AIMessage(content="", tool_calls=[{"name": "lookup", "args": {},
 
 @pytest.mark.parametrize("kind", ["standard", "chat-completions", "responses", "anthropic", "older-langchain"])
 def test_chatgpt_sends_the_images_of_a_tool_result_inside_the_result(wire, kind):
-    """A screenshot from an MCP tool used to reach the prompt as its base64; OpenAI takes a list of parts as the output."""
+    """The base class would paste a screenshot from an MCP tool as its base64; OpenAI takes a list of parts as the output."""
     model = providers.ChatGPTSubscriptionChatModel(model="account-model")
     result = ToolMessage(content=[{"type": "text", "text": "Two views"}, _shown_image(kind), _shown_image("standard")], tool_call_id="call-one")
     model.invoke(_through_the_compatibility_middleware(model, [HumanMessage(content="Look"), _CALL_MESSAGE, result]))
@@ -567,9 +567,10 @@ def test_grok_gets_an_image_in_the_form_xai_documents(xai_wire, kind):
     assert sent[-2] == {"type": "function_call_output", "call_id": "call-one", "output": [{"type": "input_text", "text": "A view"}, image]}
 
 
-# The effort each mode sends where a contract lists ``xhigh`` (XHIGH_MODE_EFFORT_PRESETS in
+# The effort each mode sends, and the one where a contract lists ``xhigh`` (both tables are in
 # frontend/src/core/models/reasoning.ts). Flash is the one mode with thinking off.
-_MODES = {"flash": (False, "minimal"), "thinking": (True, "medium"), "pro": (True, "high"), "ultra": (True, "xhigh")}
+_MODES = {"flash": (False, "minimal"), "thinking": (True, "low"), "pro": (True, "medium"), "ultra": (True, "high")}
+_XHIGH_MODES = {"flash": (False, "minimal"), "thinking": (True, "medium"), "pro": (True, "high"), "ultra": (True, "xhigh")}
 
 
 @pytest.mark.parametrize(
@@ -578,10 +579,13 @@ _MODES = {"flash": (False, "minimal"), "thinking": (True, "medium"), "pro": (Tru
         # Flash asks for no thinking, which grok-4.7 refuses, so it gets the least there is.
         ("grok-4.7", ["low", "medium", "high", "xhigh"], "high", {"flash": "low", "thinking": "medium", "pro": "high", "ultra": "xhigh"}),
         ("grok-4.3", ["none", "low", "medium", "high", "xhigh"], "low", {"flash": "none", "thinking": "medium", "pro": "high", "ultra": "xhigh"}),
+        # The list decides, not what the endpoint would take: xAI's page names only these for the two.
+        ("grok-4.3", ["none", "low", "medium"], "low", {"flash": "none", "thinking": "low", "pro": "medium", "ultra": "medium"}),
+        ("grok-4.5", ["low", "medium", "high"], "high", {"flash": "low", "thinking": "low", "pro": "medium", "ultra": "high"}),
     ],
 )
 def test_each_mode_sends_its_effort_to_a_grok_plan_model(xai_wire, monkeypatch, model_name, efforts, default, sent):
-    """The values that the grant took on 2027-01-01 (docs/cad-parity-fixes.md, F2), from the catalog to the request."""
+    """From xAI's list to the request. The first two rows are what the grant took on 2027-01-01 (docs/cad-parity-fixes.md, F2)."""
     from deerflow.config.app_config import AppConfig
     from deerflow.models import subscriptions
     from deerflow.models.factory import create_chat_model
@@ -596,10 +600,12 @@ def test_each_mode_sends_its_effort_to_a_grok_plan_model(xai_wire, monkeypatch, 
         assert "reasoning_effort" not in xai_wire[-1]
         return xai_wire[-1]["reasoning"]["effort"]
 
-    assert {mode: effort(*asked) for mode, asked in _MODES.items()} == sent
-    # A caller that asks for nothing gets what xAI ran before, and ``max``, picked on another model, the most there is.
+    assert {mode: effort(*asked) for mode, asked in (_XHIGH_MODES if "xhigh" in efforts else _MODES).items()} == sent
+    # A caller that asks for nothing gets what xAI ran before. ``none`` and ``max``, picked on another model,
+    # get the least and the most there is.
     assert effort(True, None) == default
-    assert effort(True, "max") == "xhigh"
+    assert effort(True, "none") == efforts[0]
+    assert effort(True, "max") == efforts[-1]
 
 
 @pytest.mark.live

@@ -60,8 +60,7 @@ def _image_url(block: Any) -> str | None:
         url = value.get("url") if isinstance(value, dict) else value
     elif block.get("type") == "image":
         source = block["source"] if isinstance(block.get("source"), dict) else {}
-        # ``data`` beside ``source_type`` is how LangChain before 1.0 named ``base64``.
-        data, mime_type = source.get("data") or block.get("base64") or block.get("data"), source.get("media_type") or block.get("mime_type")
+        data, mime_type = source.get("data") or block.get("base64"), source.get("media_type") or block.get("mime_type")
         url = source.get("url") or block.get("url")
         if url is None and isinstance(data, str) and isinstance(mime_type, str):
             url = f"data:{mime_type};base64,{data}"

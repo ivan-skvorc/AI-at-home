@@ -52,7 +52,7 @@ _VISION_KEYS: dict[str, tuple[str, ...]] = {
 }
 # The words for how hard a model thinks, lowest first. xAI documents all but
 # ``minimal``; a word that is not here has no known rank, so it is never offered.
-_EFFORT_LEVELS = ("minimal", "low", "medium", "high", "xhigh", "max")
+_EFFORT_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 USER_AGENT = "DeerFlow/2 subscription-connect"
 _LOCK = threading.RLock()
 _HELD = threading.local()
@@ -448,8 +448,10 @@ def _classify_language_models(data: list) -> dict[str, dict]:
     """What xAI's ``/language-models`` says of each model, under its id and each alias.
 
     https://docs.x.ai/developers/rest-api-reference/inference/models. Anything
-    unclear is a no: no image input, or no effort that could be chosen.
+    unclear is a no: no image input, or no effort that could be chosen. That
+    includes a name that is described twice, in two ways.
     """
+    unclear = {"image": False, "efforts": [], "default_effort": None}
     by_id, by_alias = {}, {}
     for item in data[:1000]:
         model_id = item.get("id") if isinstance(item, dict) else None
@@ -459,17 +461,19 @@ def _classify_language_models(data: list) -> dict[str, dict]:
         inputs = item.get("input_modalities")
         capabilities = item.get("capabilities") if isinstance(item.get("capabilities"), dict) else {}
         accepted = capabilities.get("reasoning_effort")
-        efforts = [word for word in ("none", *_EFFORT_LEVELS) if word in accepted] if isinstance(accepted, list) else []
+        efforts = [word for word in _EFFORT_LEVELS if word in accepted] if isinstance(accepted, list) else []
         if any("multi-agent" in name for name in (model_id, *aliases)):
             # There the same field sets how many agents work on a request, 4 or 16
             # (docs.x.ai, Multi agent). A mode must not buy that by asking for depth.
             efforts = []
         default = capabilities.get("default_reasoning_effort")
         entry = {"image": isinstance(inputs, list) and "image" in inputs, "efforts": efforts}
-        by_id[model_id] = {**entry, "default_effort": default if default in efforts else None}
+        own = {**entry, "default_effort": default if default in efforts else None}
+        by_id[model_id] = own if by_id.get(model_id, own) == own else unclear
+        # xAI: an alias may have a default of its own, which the list does not give.
+        shared = {**entry, "default_effort": None}
         for alias in aliases:
-            # xAI: an alias may have a default of its own, which the list does not give.
-            by_alias[alias] = {**entry, "default_effort": None}
+            by_alias[alias] = shared if by_alias.get(alias, shared) == shared else unclear
     return {**by_alias, **by_id}
 
 
@@ -485,7 +489,7 @@ def _grok_reasoning(listed: dict) -> dict:
         return {}
     aliases = {}
     for rank, word in enumerate(_EFFORT_LEVELS):
-        if word not in levels:
+        if word not in efforts:
             below = [level for level in levels if _EFFORT_LEVELS.index(level) < rank]
             aliases[word] = below[-1] if below else levels[0]
     settings: dict = {
