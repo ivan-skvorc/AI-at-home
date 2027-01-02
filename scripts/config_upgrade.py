@@ -263,7 +263,7 @@ def ask_before_an_agent_changes_itself(user: dict) -> list[str]:
         block["always_ask_tools"] = ["update_agent", "skill_manage"]
         return ["hitl_approval.always_ask_tools: an agent asks before it changes its own instructions or a skill (update_agent, skill_manage)"]
     changes = _write_out_approval_defaults(block)
-    unasked = {"update_agent", "skill_manage"} - {*block["always_ask_tools"], *(block.get("deny_tools") or [])}
+    unasked = {"update_agent", "skill_manage"} - {*(block["always_ask_tools"] or []), *(block.get("deny_tools") or [])}
     if block["enabled"] and unasked:
         # Not a change, so not returned: the file may need its version line only.
         print(f"NOTE the hitl_approval block was edited and keeps its rules. To be asked before an agent changes itself, add {', '.join(sorted(unasked))} to hitl_approval.always_ask_tools.")
