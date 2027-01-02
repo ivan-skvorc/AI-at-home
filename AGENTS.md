@@ -89,10 +89,10 @@ cd frontend && pnpm rstest run <pattern>
 make check-agent-guidance                          # size budget of these guides
 ```
 
-Fork-only targets, documented in FORK.md: `backup` / `restore` (§13), `comfy-*`
-(§26), `drift-eval` (§25), `auto-update*`, `searxng*`, `sandbox-*`,
-`fetch-browser`, and `up-start` (applies `.env` or `config.yaml` changes without
-a rebuild).
+Fork-only targets (FORK.md): `backup` / `restore` (§13), `comfy-*` (§26),
+`drift-eval` (§25), `bench-local-models` (§1), `auto-update*`, `searxng*`,
+`sandbox-*`, `fetch-browser`, and `up-start` (applies `.env` and `config.yaml`
+without a rebuild).
 
 ## Rules for every change
 
@@ -107,7 +107,7 @@ a rebuild).
   needed. Put extension-specific behavior in the independent package.
 - **Develop new extensions in independent repositories**, after an
   [Extension proposal](https://github.com/bytedance/deer-flow/issues/new?template=extension-proposal.yml)
-  issue for one that belongs upstream. The exceptions are the packages this
+  issue for one that belongs upstream. The exceptions are three packages this
   fork ships installed (CAD design, CAD preview, Workflows): each lives in
   `examples/` with an identical copy in `backend/extensions/sources/`.
 - **Extensions are operator-controlled code.** They load from `plugins:` in

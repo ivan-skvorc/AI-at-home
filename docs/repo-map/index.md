@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2027-01-01, level 2, "item 79: switch on what the live checks showed"
+Synced by change cycle: 2027-01-02, level 1, "roadmap round: 21 items built, CAD first"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
@@ -9,10 +9,10 @@ index.
 
 | Area | Features |
 |---|---|
-| [Chat and the agent loop](chat-and-agent.md) | 20 |
-| [Models and cost](models-and-cost.md) | 11 |
+| [Chat and the agent loop](chat-and-agent.md) | 21 |
+| [Models and cost](models-and-cost.md) | 12 |
 | [Sidebar and workspace](sidebar-and-workspace.md) | 21 |
-| [Generation, media and documents](generation-and-media.md) | 6 |
+| [Generation, media and documents](generation-and-media.md) | 7 |
 | [Tools, skills and integrations](integrations-and-channels.md) | 19 |
 | [Install, run and operate](ops-and-install.md) | 10 |
 
@@ -113,6 +113,7 @@ flowchart LR
 | File | Features |
 |---|---|
 | `Makefile` | ALL |
+| `backend/packages/harness/deerflow/config/companion_apps_config.py` | Companion apps on the welcome screen |
 | `backend/packages/harness/deerflow/config/skill_evolution_config.py` | Skills, Create and review skills, Skill learning loop |
 | `backend/packages/harness/deerflow/projects/trash.py` | Projects, Archive and trash |
 | `backend/packages/harness/deerflow/skills/describe.py` | Skills, Bundled coding skills |
@@ -126,8 +127,8 @@ flowchart LR
 | `deer-flow.code-workspace` | none (dev tooling) |
 | `.github/**` | none (dev tooling) |
 | `.agent/**` | none (dev tooling) |
-| `contracts/cad_bench_run_context.json` | CAD design page |
-| `contracts/deviation_monitor_contract.json` | Deviation monitor |
+| `contracts/cad_bench_run_context.json` | CAD design page, Agent bench |
+| `contracts/deviation_monitor_contract.json` | Deviation monitor, Agent bench |
 | `contracts/knowledge_sources.v1.json` | Knowledge retrieval |
 | `contracts/run_event_stream_contract.json` | Chat with the agent, Conversation history and scroll-back |
 | `contracts/scheduled_goal_notes_contract.json` | Scheduled tasks, Session goals and todos |
@@ -151,6 +152,7 @@ flowchart LR
 | `backend/scripts/**` | none (dev tooling) |
 | `backend/scripts/cad_endpoint_checks.py` | Subscription models |
 | `backend/scripts/benchmark/cad_bench/**` | CAD design page |
+| `backend/scripts/benchmark/agent_bench/**` | Agent bench |
 | `backend/scripts/benchmark/drift_eval/**` | Big documents on small models |
 | `backend/scripts/migrate_*.py` | Install and configure |
 | `backend/packages/harness/pyproject.toml` | ALL |
@@ -162,6 +164,7 @@ flowchart LR
 | `backend/app/__init__.py` | ALL |
 | `backend/app/channels/**` | IM channels |
 | `backend/app/channels/github.py` | GitHub agents |
+| `backend/app/channels/manager.py` | IM channels, Local models wait for a training |
 | `backend/app/mcp_tasks/**` | MCP servers |
 | `backend/app/scheduler/**` | Scheduled tasks |
 | `backend/app/subagent_batches/**` | Delegate to subagents |
@@ -233,15 +236,18 @@ flowchart LR
 | `backend/app/gateway/routers/managed_models.py` | Model providers |
 | `backend/app/gateway/routers/mcp*.py` | MCP servers |
 | `backend/app/gateway/routers/memory.py` | Long-term memory |
-| `backend/app/gateway/routers/models.py` | Model providers, Sortable model picker |
+| `backend/app/gateway/routers/models.py` | Model providers, Sortable model picker, No request bigger than the window |
 | `backend/app/gateway/routers/personal_mcp.py` | MCP servers |
+| `backend/app/gateway/routers/ollama_models.py` | Auto-populated Ollama models |
+| `backend/app/gateway/ollama_models.py` | Auto-populated Ollama models |
+| `backend/app/gateway/conversation_search.py` | Search conversations |
 | `backend/app/gateway/routers/plugins.py` | Extensions and plugins |
 | `backend/app/gateway/routers/project*.py` | Projects |
 | `backend/app/gateway/routers/push.py` | Installable PWA and push notifications |
 | `backend/app/gateway/routers/runs.py` | Chat with the agent |
 | `backend/app/gateway/routers/scheduled_tasks.py` | Scheduled tasks |
 | `backend/app/gateway/routers/search.py` | Search conversations |
-| `backend/app/gateway/routers/settings.py` | Multi-user mode toggle, Self-updating browser and search, Sidebar chat folders, Conversation titles, Spend caps and run limits |
+| `backend/app/gateway/routers/settings.py` | Multi-user mode toggle, Self-updating browser and search, Sidebar chat folders, Conversation titles, Spend caps and run limits, Clarifications and tool approvals |
 | `backend/app/gateway/routers/shares.py` | Share and export a conversation |
 | `backend/app/gateway/routers/skill_mutations.py` | Create and review skills |
 | `backend/app/gateway/routers/skills.py` | Skills |
@@ -281,9 +287,10 @@ flowchart LR
 | `backend/packages/harness/deerflow/agents/memory/**` | Long-term memory |
 | `backend/packages/harness/deerflow/agents/task_continuity/**` | Session goals and todos |
 | `backend/packages/harness/deerflow/agents/middlewares/**` | Chat with the agent |
+| `backend/packages/harness/deerflow/agents/middlewares/announced_step_middleware.py` | Auto-populated Ollama models |
 | `backend/packages/harness/deerflow/agents/middlewares/artifact_*.py` | Artifacts and previews |
 | `backend/packages/harness/deerflow/agents/middlewares/clarification_middleware.py` | Clarifications and tool approvals |
-| `backend/packages/harness/deerflow/agents/middlewares/completion_review_middleware.py` | Coding gates, Skill learning loop |
+| `backend/packages/harness/deerflow/agents/middlewares/completion_review_middleware.py` | Coding gates, Skill learning loop, Auto-populated Ollama models |
 | `backend/packages/harness/deerflow/agents/middlewares/context_budget_middleware.py` | No request bigger than the window |
 | `backend/packages/harness/deerflow/agents/middlewares/context_usage_middleware.py` | No request bigger than the window |
 | `backend/packages/harness/deerflow/agents/middlewares/context_window.py` | No request bigger than the window |
@@ -292,7 +299,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/agents/middlewares/delegation_ledger.py` | Delegate to subagents |
 | `backend/packages/harness/deerflow/agents/middlewares/durable_context_middleware.py` | Chat with the agent, No request bigger than the window |
 | `backend/packages/harness/deerflow/agents/middlewares/deviation_monitor_judge.py` | Deviation monitor |
-| `backend/packages/harness/deerflow/agents/middlewares/deviation_monitor_middleware.py` | Deviation monitor |
+| `backend/packages/harness/deerflow/agents/middlewares/deviation_monitor_middleware.py` | Deviation monitor, Auto-populated Ollama models |
 | `backend/packages/harness/deerflow/agents/middlewares/edit_check_middleware.py` | Coding gates |
 | `backend/packages/harness/deerflow/agents/middlewares/folder_ledger_middleware.py` | Conversation files and shared folders |
 | `backend/packages/harness/deerflow/agents/middlewares/harness_guard_middleware.py` | Coding gates |
@@ -320,6 +327,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/agents/middlewares/tool_result_masking*.py` | No request bigger than the window |
 | `backend/packages/harness/deerflow/agents/middlewares/turn_budget_middleware.py` | Spend caps and run limits, Delegate to subagents, Background workers |
 | `backend/packages/harness/deerflow/agents/middlewares/uploads_middleware.py` | Upload files |
+| `backend/packages/harness/deerflow/agents/middlewares/tool_result_sanitization_middleware.py` | Chat with the agent, Long-term memory |
 | `backend/packages/harness/deerflow/approvals/**` | Clarifications and tool approvals |
 | `backend/packages/harness/deerflow/authz/**` | ALL |
 | `backend/packages/harness/deerflow/capabilities/**` | Extensions and plugins |
@@ -365,7 +373,9 @@ flowchart LR
 | `backend/packages/harness/deerflow/config/memory_config.py` | Long-term memory |
 | `backend/packages/harness/deerflow/config/model_fallback_config.py` | Model fallback chains |
 | `backend/packages/harness/deerflow/config/model_routing_config.py` | Cost-aware subagent routing |
-| `backend/packages/harness/deerflow/config/ollama_config.py` | Auto-populated Ollama models, Delegate to subagents |
+| `backend/packages/harness/deerflow/config/ollama_config.py` | Auto-populated Ollama models, Delegate to subagents, Local models wait for a training |
+| `backend/packages/harness/deerflow/config/pulled_ollama_models.py` | Auto-populated Ollama models |
+| `backend/packages/harness/deerflow/config/tool_approval_overrides.py` | Clarifications and tool approvals |
 | `backend/packages/harness/deerflow/config/pii_redaction_config.py` | Guardrails and safety checks |
 | `backend/packages/harness/deerflow/config/projects_config.py` | Projects |
 | `backend/packages/harness/deerflow/config/read_before_write_config.py` | Sandbox and file tools |
@@ -398,8 +408,9 @@ flowchart LR
 | `backend/packages/harness/deerflow/mcp/**` | MCP servers |
 | `backend/packages/harness/deerflow/models/**` | Model providers |
 | `backend/packages/harness/deerflow/models/chatgpt_subscription_*.py` | Subscription models |
-| `backend/packages/harness/deerflow/models/factory.py` | Model providers, Model fallback chains, Auto-populated Ollama models, Subscription models |
-| `backend/packages/harness/deerflow/models/fallback.py` | Model fallback chains |
+| `backend/packages/harness/deerflow/models/factory.py` | Model providers, Model fallback chains, Auto-populated Ollama models, Subscription models, Local models wait for a training |
+| `backend/packages/harness/deerflow/models/training_gate.py` | Local models wait for a training |
+| `backend/packages/harness/deerflow/models/fallback.py` | Model fallback chains, Local models wait for a training |
 | `backend/packages/harness/deerflow/models/fallbacks.py` | Model fallback chains |
 | `backend/packages/harness/deerflow/models/foreign_content.py` | Model providers, Model fallback chains |
 | `backend/packages/harness/deerflow/models/openai_codex_provider.py` | Subscription models |
@@ -407,6 +418,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/models/patched_grok.py` | Model providers, Subscription models |
 | `backend/packages/harness/deerflow/models/subscription_providers.py` | Subscription models |
 | `backend/packages/harness/deerflow/models/subscriptions.py` | Subscription models |
+| `backend/packages/harness/deerflow/models/local.py` | Model providers, Auto-populated Ollama models |
 | `backend/packages/harness/deerflow/openai_decisions/**` | Guardrails and safety checks |
 | `backend/packages/harness/deerflow/persistence/**` | ALL |
 | `backend/packages/harness/deerflow/persistence/agents/**` | Custom agents |
@@ -443,6 +455,8 @@ flowchart LR
 | `backend/packages/harness/deerflow/runtime/goal*.py` | Session goals and todos |
 | `backend/packages/harness/deerflow/runtime/journal.py` | Chat with the agent, Live cost overview, Spend caps and run limits |
 | `backend/packages/harness/deerflow/runtime/runs/**` | Chat with the agent, Concurrent chats |
+| `backend/packages/harness/deerflow/runtime/runs/input_control.py` | Chat with the agent, Concurrent chats, Delegate to subagents |
+| `backend/packages/harness/deerflow/runtime/runs/worker.py` | Chat with the agent, Concurrent chats, Local models wait for a training |
 | `backend/packages/harness/deerflow/runtime/spend_window.py` | Spend caps and run limits, Spend page |
 | `backend/packages/harness/deerflow/runtime/stream_bridge/**` | Chat with the agent, Concurrent chats |
 | `backend/packages/harness/deerflow/runtime/visible_conversation.py` | Mentions and conversation references, Session goals and todos, Chat with the agent |
@@ -463,6 +477,7 @@ flowchart LR
 | `backend/packages/harness/deerflow/tools/tools.py` | ALL |
 | `backend/packages/harness/deerflow/tools/artifact_*.py` | Artifacts and previews, Extensions and plugins |
 | `backend/packages/harness/deerflow/tools/conversation.py` | Mentions and conversation references |
+| `backend/packages/harness/deerflow/tools/conversation_search.py` | Search conversations |
 | `backend/packages/harness/deerflow/tools/internet_access.py` | Internet switch |
 | `backend/packages/harness/deerflow/tools/mcp_metadata.py` | MCP servers |
 | `backend/packages/harness/deerflow/tools/resource_placeholder.py` | MCP servers |
@@ -570,7 +585,7 @@ flowchart LR
 | `frontend/src/components/workspace/channels/**` | IM channels |
 | `frontend/src/components/workspace/chat-cleanup/**` | Clean-up mode |
 | `frontend/src/components/workspace/chat-folder-row.tsx` | Sidebar chat folders |
-| `frontend/src/components/workspace/chats/chat-instance.tsx` | Chat with the agent, Concurrent chats, Deviation monitor, Per-conversation model and mode, Background workers |
+| `frontend/src/components/workspace/chats/chat-instance.tsx` | Chat with the agent, Concurrent chats, Deviation monitor, Per-conversation model and mode, Background workers, Companion apps on the welcome screen |
 | `frontend/src/components/workspace/chats/chat-providers.tsx` | Concurrent chats |
 | `frontend/src/components/workspace/chats/keep-alive-chat-viewport.tsx` | Concurrent chats |
 | `frontend/src/components/workspace/chats/use-chat-mode.ts` | Per-conversation model and mode |
@@ -602,6 +617,7 @@ flowchart LR
 | `frontend/src/components/workspace/message-details/**` | Live cost overview |
 | `frontend/src/components/workspace/messages/extension-message-card.tsx` | Extensions and plugins |
 | `frontend/src/components/workspace/messages/computer-takeover-card.tsx` | Computer Use |
+| `frontend/src/components/workspace/messages/context-mark-line.tsx` | No request bigger than the window |
 | `frontend/src/components/workspace/messages/human-input-card.tsx` | Clarifications and tool approvals |
 | `frontend/src/components/workspace/messages/knowledge-scope-summary.tsx` | Knowledge retrieval |
 | `frontend/src/components/workspace/messages/message-token-usage.tsx` | Live cost overview |
@@ -609,6 +625,7 @@ flowchart LR
 | `frontend/src/components/workspace/messages/scheduled-*.tsx` | Scheduled tasks |
 | `frontend/src/components/workspace/messages/subtask-card.tsx` | Delegate to subagents, Cost-aware subagent routing |
 | `frontend/src/components/workspace/messages/virtual-message-list*.ts*` | Conversation history and scroll-back |
+| `frontend/src/components/workspace/messages/run-duration.tsx` | Chat with the agent, Local models wait for a training |
 | `frontend/src/components/workspace/mode-hover-guide.tsx` | Per-conversation model and mode, Plus Ultracode |
 | `frontend/src/components/workspace/model-load-error-banner.tsx` | Model providers |
 | `frontend/src/components/workspace/model-picker-*.tsx` | Sortable model picker |
@@ -620,7 +637,9 @@ flowchart LR
 | `frontend/src/components/workspace/plugin-*.tsx` | Extensions and plugins |
 | `frontend/src/components/workspace/projects-section.tsx` | Projects, Select several chats, Sub-conversations |
 | `frontend/src/components/workspace/projects/**` | Projects |
-| `frontend/src/components/workspace/read-aloud-button.tsx` | Grok Imagine and voice |
+| `frontend/src/components/workspace/read-aloud-button.tsx` | Grok Imagine and voice, Voice input |
+| `frontend/src/components/workspace/header-overflow.tsx` | Chat with the agent |
+| `frontend/src/components/workspace/composer-subagent-models.tsx` | Delegate to subagents |
 | `frontend/src/components/workspace/recent-chat-list.tsx` | Sidebar chat folders, Select several chats, Conversation history and scroll-back, Sub-conversations |
 | `frontend/src/components/workspace/*scheduled-task*.tsx` | Scheduled tasks |
 | `frontend/src/components/workspace/scheduled-tasks/**` | Scheduled tasks |
@@ -633,16 +652,20 @@ flowchart LR
 | `frontend/src/components/workspace/settings/channel*.tsx` | IM channels |
 | `frontend/src/components/workspace/settings/deviation-monitor-settings-page.tsx` | Deviation monitor |
 | `frontend/src/components/workspace/settings/maintenance-settings-page.tsx` | Self-updating browser and search |
+| `frontend/src/components/workspace/settings/conversation-search-setting.tsx` | Search conversations |
 | `frontend/src/components/workspace/settings/memory-settings-page.tsx` | Long-term memory |
 | `frontend/src/components/workspace/settings/model-*.tsx` | Model providers, Subscription models, Auto-populated Ollama models |
 | `frontend/src/components/workspace/settings/notification-settings-page.tsx` | Installable PWA and push notifications |
+| `frontend/src/components/workspace/settings/ollama-models-settings.tsx` | Auto-populated Ollama models |
 | `frontend/src/components/workspace/settings/run-limits-settings-page.tsx` | Spend caps and run limits |
 | `frontend/src/components/workspace/settings/subagent-settings-*.ts*` | Delegate to subagents, Plus Ultracode |
 | `frontend/src/components/workspace/settings/ultracode-limits-section.tsx` | Plus Ultracode |
 | `frontend/src/components/workspace/settings/subscription-settings.tsx` | Subscription models, Grok Imagine and voice |
 | `frontend/src/components/workspace/settings/suggestions-settings-page.tsx` | Follow-up suggestions and prompt polish |
 | `frontend/src/components/workspace/settings/system-prompt-settings-page.tsx` | Editable system prompt |
+| `frontend/src/components/workspace/settings/tool-approvals-settings-page.tsx` | Clarifications and tool approvals |
 | `frontend/src/components/workspace/settings/user-settings-page.tsx` | Sign in and accounts |
+| `frontend/src/components/workspace/settings/model-settings-page.tsx` | Auto-populated Ollama models, Model providers, Subscription models, No request bigger than the window |
 | `frontend/src/components/workspace/sidebar-schedule-status.tsx` | Scheduled tasks, Sidebar chat folders, Conversation history and scroll-back |
 | `frontend/src/components/workspace/sidebar-selection*.tsx` | Select several chats |
 | `frontend/src/components/workspace/thread-bulk-delete-dialog.tsx` | Select several chats |
@@ -666,13 +689,15 @@ flowchart LR
 | `frontend/src/components/workspace/thread-share-dialog.tsx` | Share and export a conversation |
 | `frontend/src/components/workspace/thread-subagent-batches.tsx` | Delegate to subagents |
 | `frontend/src/components/workspace/todo-list.tsx` | Session goals and todos |
-| `frontend/src/components/workspace/token-usage-indicator.tsx` | Live cost overview, Spend caps and run limits |
+| `frontend/src/components/workspace/token-usage-indicator.tsx` | Live cost overview, Spend caps and run limits, No request bigger than the window |
 | `frontend/src/components/workspace/tool-approval-mode.tsx` | Clarifications and tool approvals |
 | `frontend/src/components/workspace/usage/**` | Token usage page |
 | `frontend/src/components/workspace/voice-input-controls.tsx` | Voice input |
+| `frontend/src/components/workspace/welcome.tsx` | Chat with the agent, Companion apps on the welcome screen |
 | `frontend/src/components/workspace/workspace-*.tsx` | ALL |
 | `frontend/src/components/workspace/workspace-nav-chat-list.tsx` | Sidebar chat folders, Select several chats, Customize the sidebar menu |
 | `frontend/src/components/workspace/workspace-sidebar-frame.tsx` | Sidebar chat folders, Select several chats |
+| `frontend/src/components/workspace/model-picker-controls.tsx` | Sortable model picker, No request bigger than the window |
 | `frontend/src/content/**` | Docs site and landing page |
 | `frontend/src/core/agent-generation/**` | Generate an agent from history |
 | `frontend/src/core/agents/**` | Custom agents |
@@ -697,6 +722,7 @@ flowchart LR
 | `frontend/src/core/dom/**` | Chat with the agent |
 | `frontend/src/core/extensions/**` | Extensions and plugins |
 | `frontend/src/core/features/**` | ALL |
+| `frontend/src/core/features/companion-apps.ts` | Companion apps on the welcome screen |
 | `frontend/src/core/features/deviation-monitor.ts` | Deviation monitor |
 | `frontend/src/core/folder-ledger/**` | Conversation files and shared folders |
 | `frontend/src/core/i18n/**` | ALL |
@@ -715,6 +741,7 @@ flowchart LR
 | `frontend/src/core/models/*control.ts` | Per-conversation model and mode |
 | `frontend/src/core/models/reasoning.ts` | Per-conversation model and mode |
 | `frontend/src/core/models/subscriptions.ts` | Subscription models |
+| `frontend/src/core/models/management.ts` | Model providers, Auto-populated Ollama models |
 | `frontend/src/core/notification/**` | Installable PWA and push notifications |
 | `frontend/src/core/projects/**` | Projects |
 | `frontend/src/core/scheduled-tasks/**` | Scheduled tasks |
@@ -722,10 +749,12 @@ flowchart LR
 | `frontend/src/core/search/**` | Search conversations |
 | `frontend/src/core/settings/**` | ALL |
 | `frontend/src/core/settings/auto-title-*.ts` | Conversation titles |
+| `frontend/src/core/settings/conversation-search.ts` | Search conversations |
 | `frontend/src/core/settings/dependency-update.ts` | Self-updating browser and search |
 | `frontend/src/core/settings/multi-user-mode.ts` | Multi-user mode toggle |
 | `frontend/src/core/settings/nav-layout.ts` | Customize the sidebar menu, Spend page |
 | `frontend/src/core/settings/run-limits.ts` | Spend caps and run limits |
+| `frontend/src/core/settings/tool-approvals.ts` | Clarifications and tool approvals |
 | `frontend/src/core/settings/preferences-sync.ts` | Per-conversation model and mode |
 | `frontend/src/core/settings/user-preferences*.ts*` | Per-conversation model and mode |
 | `frontend/src/core/shares/**` | Share and export a conversation |
@@ -751,6 +780,7 @@ flowchart LR
 | `frontend/src/core/threads/deviation-monitor.ts` | Deviation monitor |
 | `frontend/src/core/threads/dnd.ts` | Sidebar chat folders |
 | `frontend/src/core/threads/chat-organize.ts` | Clean-up mode |
+| `frontend/src/core/threads/context-marks.ts` | No request bigger than the window |
 | `frontend/src/core/threads/cost-chart.ts` | Live cost overview |
 | `frontend/src/core/threads/democracy.ts` | Democracy panels |
 | `frontend/src/core/threads/edit-versions.ts` | Gaslight mode |
@@ -758,9 +788,10 @@ flowchart LR
 | `frontend/src/core/threads/thread-branch-tree.ts` | Gaslight mode |
 | `frontend/src/core/threads/thread-children.ts` | Sub-conversations |
 | `frontend/src/core/threads/export.ts` | Share and export a conversation |
-| `frontend/src/core/threads/hooks.ts` | Chat with the agent, Conversation history and scroll-back, Concurrent chats, Deviation monitor |
+| `frontend/src/core/threads/hooks.ts` | Chat with the agent, Conversation history and scroll-back, Concurrent chats, Deviation monitor, Local models wait for a training |
 | `frontend/src/core/threads/image-generation.ts` | Local image and video generation |
 | `frontend/src/core/threads/live-chat-slots*.ts*` | Concurrent chats |
+| `frontend/src/core/threads/local-model-wait.ts` | Local models wait for a training |
 | `frontend/src/core/threads/message-order.ts` | Conversation history and scroll-back |
 | `frontend/src/core/threads/origin.ts` | Chat with the agent, Sub-conversations |
 | `frontend/src/core/threads/run-context.ts` | Per-conversation model and mode, Internet switch, Democracy panels, Plus Ultracode |
@@ -770,7 +801,7 @@ flowchart LR
 | `frontend/src/core/threads/thread-search-query.ts` | Search conversations, Sub-conversations |
 | `frontend/src/core/threads/thread-selection.ts` | Select several chats |
 | `frontend/src/core/threads/thread-workflow.ts` | Per-conversation model and mode |
-| `frontend/src/core/threads/token-usage.ts` | Live cost overview, Spend caps and run limits |
+| `frontend/src/core/threads/token-usage.ts` | Live cost overview, Spend caps and run limits, No request bigger than the window |
 | `frontend/src/core/threads/tool-approvals.ts` | Clarifications and tool approvals |
 | `frontend/src/core/threads/ultracode.ts` | Plus Ultracode |
 | `frontend/src/core/threads/use-expanded-parents.ts` | Sub-conversations |
@@ -804,6 +835,7 @@ flowchart LR
 | `docker/docker-compose.sandbox.yml` | Sandbox and file tools |
 | `docker/docker-compose.solidcraft.yaml` | CAD design page |
 | `docker/docker-compose.tailscale.yaml` | Passwordless on your own network |
+| `docker/docker-compose.training-signal.yaml` | Local models wait for a training |
 | `docker/lark-cli-*/**` | Lark integration |
 | `docker/provisioner/**` | Sandbox and file tools |
 | `docker/provisioner/desktop.py` | Computer Use |
@@ -816,6 +848,7 @@ flowchart LR
 | `scripts/backend-python.sh` | Run the stack |
 | `scripts/backup.py` | Backup and restore |
 | `scripts/check.py` | Install and configure |
+| `scripts/bench_local_models.py` | Auto-populated Ollama models |
 | `scripts/check-data-not-in-use.sh` | Run the stack |
 | `scripts/cleanup-containers.sh` | Run the stack |
 | `scripts/compose-dotenv.sh` | Run the stack |
@@ -824,7 +857,7 @@ flowchart LR
 | `scripts/config-upgrade.sh` | Install and configure |
 | `scripts/config_upgrade.py` | Install and configure |
 | `scripts/configure.py` | Install and configure |
-| `scripts/deploy.sh` | Run the stack |
+| `scripts/deploy.sh` | Run the stack, Local models wait for a training |
 | `scripts/docker.sh` | Run the stack |
 | `scripts/docker_launch_lib.sh` | Run the stack, Passwordless on your own network, Web search, Local image and video generation |
 | `scripts/serve.sh` | Run the stack, Passwordless on your own network |
@@ -839,7 +872,7 @@ flowchart LR
 | `scripts/detect_tailscale.py` | Passwordless on your own network |
 | `scripts/tailscale_lib.sh` | Passwordless on your own network |
 | `scripts/detect_uv_extras.py` | Install and configure |
-| `scripts/doctor.py` | Exposure check and doctor |
+| `scripts/doctor.py` | Exposure check and doctor, Local models wait for a training |
 | `scripts/exposure.py` | Exposure check and doctor |
 | `scripts/support_bundle.py` | Exposure check and doctor |
 | `scripts/ensure_camoufox.py` | Web fetch |
@@ -856,7 +889,7 @@ flowchart LR
 | `scripts/setup_wizard.py` | Install and configure |
 | `scripts/wizard/**` | Install and configure |
 | `scripts/sync-api-key-models.py` | API-key model auto-config |
-| `scripts/sync-ollama-models.py` | Auto-populated Ollama models |
+| `scripts/sync-ollama-models.py` | Auto-populated Ollama models, Local models wait for a training |
 | `scripts/wizard/providers.py` | Install and configure, API-key model auto-config |
 | `skills/public/**` | Bundled research skills |
 | `skills/public/chart-visualization/**` | Media generation skills |

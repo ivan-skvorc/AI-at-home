@@ -1751,6 +1751,7 @@ class TestChannelManager:
         "wait-generic-error": ("wait", lambda: RuntimeError("boom"), False, "An internal error occurred. Please try again."),
         "wait-thread-busy": ("wait", "busy", False, None),
         "wait-stale-pin": ("wait", lambda: RuntimeError("model gone"), True, "pin reset"),
+        "wait-training": ("wait", lambda: Exception("LocalCardTrainingError: The training x holds the graphics card."), False, "The training x holds the graphics card."),
         "wait-step-limit": ("wait", lambda: Exception("GraphRecursionError: The run stopped at its step limit."), False, "The run stopped at its step limit."),
         "fire-and-forget-thread-busy": ("create", "busy", False, None),
         "fire-and-forget-stale-pin": ("create", lambda: RuntimeError("model gone"), True, "pin reset"),

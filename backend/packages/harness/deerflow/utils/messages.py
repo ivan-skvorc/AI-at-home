@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Container, Iterable, Mapping, Sequence
 from copy import deepcopy
 from typing import Any
 
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 ORIGINAL_USER_CONTENT_KEY = "original_user_content"
 _UPLOAD_PREAMBLE = re.compile(r"<(current_uploads|uploaded_files)>[\s\S]*?</\1>\s*")
 SUMMARY_MESSAGE_NAME = "summary"
 SUBAGENT_RESULT_MESSAGE_NAME = "subagent-result"
+#: Fork: the hidden "Continue." that ``AnnouncedStepMiddleware`` sends after a
+#: reply that only announced a step, and the stamp on that reply. The web UI
+#: reads the stamp (``isAutoContinued`` in ``frontend/src/core/messages/utils.ts``).
+AUTO_CONTINUE_MESSAGE_NAME = "auto_continue"
+AUTO_CONTINUED_KEY = "deerflow_auto_continued"
 
 
 def find_tool_dispatch_message_id(state: object, tool_call_id: str) -> str | None:
@@ -70,6 +75,26 @@ IMPORTED_HISTORY_CHANNEL = "imported_history"
 IMPORTED_HISTORY_UNRESOLVED = "unresolved"
 
 
+#: Fork: server-owned thread-state channel with one record per compaction, for
+#: the line the chat draws where a summary took messages' place. The worker and
+#: manual compaction write it (``with_compaction_mark``). The page reads it from
+#: the run's frames and the ``POST /history`` head, and after ``/compact``, which
+#: is no run, from ``context_usage``.
+CONTEXT_COMPACTIONS_CHANNEL = "context_compactions"
+
+
+def read_context_compactions(state: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return the usable compaction records of *state*; persisted state is untrusted."""
+    persisted = state.get(CONTEXT_COMPACTIONS_CHANNEL)
+    if not isinstance(persisted, list):
+        return []
+    return [
+        {"before_message_id": mark["before_message_id"], "removed_messages": mark["removed_messages"], "at": mark["at"], **({"in_reply": True} if mark.get("in_reply") is True else {})}
+        for mark in persisted
+        if isinstance(mark, Mapping) and isinstance(mark.get("before_message_id"), str) and type(mark.get("removed_messages")) is int and mark["removed_messages"] > 0 and isinstance(mark.get("at"), str)
+    ]
+
+
 def without_imported_history(messages: list[Any]) -> list[Any]:
     """Drop messages carrying :data:`IMPORTED_HISTORY_KEY`; any truthy value counts."""
     kept = []
@@ -87,18 +112,132 @@ def without_imported_history(messages: list[Any]) -> list[Any]:
 FOLLOWS_IMPORTED_HISTORY_KEY = "deerflow_follows_imported_history"
 
 
-def own_messages_for_memory(messages: list[Any], imported_history: object = None) -> list[Any]:
-    """Drop imported history and mark the remaining copies when the thread is a copy.
+#: Fork: server-written mark on a message whose text came from outside this chat:
+#: a web page, an MCP server, a helper's report, an old chat. Memory does not
+#: learn from it, nor from what the assistant answers after it in the same turn.
+#: A caller's copy is not stripped, because the mark can only keep text out of
+#: that caller's own memory.
+OUTSIDE_CONTENT_KEY = "deerflow_outside_content"
 
-    *imported_history* is the thread's :data:`IMPORTED_HISTORY_CHANNEL` value.
-    The thread also counts as a copy when a message carries the import mark,
-    which covers state written before the channel existed. Nothing is
-    returned for :data:`IMPORTED_HISTORY_UNRESOLVED`.
+#: Fork: mark compaction leaves on a message it keeps, when the outside content
+#: read earlier in that turn is removed. The message's own text is not outside
+#: content; what the assistant answers after it in the turn still builds on some.
+FOLLOWS_OUTSIDE_CONTENT_KEY = "deerflow_follows_outside_content"
+
+#: What memory gets in place of such an answer. The message itself stays, with its
+#: id: a backend finds its place in the chat by the id, and one that wants a user
+#: and an assistant message would drop the user's words with a missing answer.
+WITHHELD_ANSWER_TEXT = "(The assistant answered using web or other outside content; its text is not used for memory.)"
+
+
+def _is_final_reply(message: Any) -> bool:
+    """Whether *message* is an answer, not a step that calls tools or announces one, or a provider failure shown as one."""
+    if not isinstance(message, AIMessage):
+        return False
+    kwargs = message.additional_kwargs
+    return not (message.tool_calls or message.invalid_tool_calls or kwargs.get("tool_calls") or kwargs.get("function_call") or kwargs.get("deerflow_error_fallback") or kwargs.get(AUTO_CONTINUED_KEY))
+
+
+def _after_outside_content(messages: list[Any], known: Container[int] = ()) -> tuple[list[bool], list[int]]:
+    """Say of each message whether its turn had read outside content by then.
+
+    A turn starts with a user message and ends with the assistant's answer. A user
+    message that arrives before that (one sent while the assistant works, or the
+    first one after a stopped run) continues the turn, because the next answer
+    still builds on what was read.
+
+    *known* holds the ``id()`` of messages for which the answer is yes although the
+    messages given here may not show it. The second result lists where they do not.
+    """
+    from deerflow.agents.middlewares.tool_result_sanitization_middleware import OUTSIDE_CONTENT_TOOL_NAMES
+
+    flags: list[bool] = []
+    unseen: list[int] = []
+    outside = False
+    answered = True
+    for index, message in enumerate(messages):
+        kwargs = message.additional_kwargs
+        if answered and is_real_user_message(message):
+            outside = False
+        brings = (
+            kwargs.get(OUTSIDE_CONTENT_KEY)
+            or kwargs.get(FOLLOWS_OUTSIDE_CONTENT_KEY)
+            or (isinstance(message, ToolMessage) and message.name in OUTSIDE_CONTENT_TOOL_NAMES)
+            or (isinstance(message, HumanMessage) and message.name == SUBAGENT_RESULT_MESSAGE_NAME)
+        )
+        if not brings and not outside and id(message) in known:
+            unseen.append(index)
+            brings = True
+        if brings:
+            outside = True
+            answered = False
+        if isinstance(message, (AIMessage, ToolMessage)):
+            answered = _is_final_reply(message)
+        flags.append(outside)
+    return flags, unseen
+
+
+def keep_outside_content_marks(before: list[Any], part: list[Any], *, continues: bool) -> list[Any]:
+    """Mark in *part*, one side of a compaction of *before*, what the other side takes away.
+
+    Compaction can part an answer from the page it was built on, and both sides
+    still reach memory: the removed one at once, the kept one with every later
+    turn. *continues* is true for the kept side, to which the rest of the turn is
+    added. Messages that change are copied.
+    """
+    flags, _ = _after_outside_content(before)
+    known = {id(message) for message, outside in zip(before, flags) if outside}
+    part_flags, unseen = _after_outside_content(part, known)
+    if continues and part and flags and flags[-1] and not part_flags[-1]:
+        unseen.append(len(part) - 1)
+    marked = list(part)
+    for index in unseen:
+        message = marked[index]
+        marked[index] = message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, FOLLOWS_OUTSIDE_CONTENT_KEY: True}})
+    return marked
+
+
+def _without_outside_content(messages: list[Any]) -> list[Any]:
+    """Leave out what memory may not learn from: outside content, and the text of answers built on it.
+
+    Of a turn that read outside content the user's messages stay, an answer written
+    after it keeps its place without its text, and the steps in between go: their
+    arguments and results carry the same content.
+    """
+    flags, _ = _after_outside_content(messages)
+    for index in range(len(messages) - 1, 0, -1):
+        # The step that made the call goes with its results, so a backend that
+        # keeps tool calls never sees one of them alone.
+        if flags[index] and isinstance(messages[index], ToolMessage) and isinstance(messages[index - 1], (AIMessage, ToolMessage)):
+            flags[index - 1] = True
+    kept = []
+    for message, outside in zip(messages, flags):
+        if not outside:
+            kept.append(message)
+        elif _is_final_reply(message):
+            kept.append(AIMessage(content=WITHHELD_ANSWER_TEXT, id=message.id))
+        elif not isinstance(message, (AIMessage, ToolMessage)) and not message.additional_kwargs.get(OUTSIDE_CONTENT_KEY):
+            kept.append(message)
+    return kept
+
+
+def own_messages_for_memory(messages: list[Any], imported_history: object = None) -> list[Any]:
+    """Return the messages memory may learn from, as copies where they differ from the chat.
+
+    Imported history is dropped, and the remaining copies are marked when the
+    thread is a copy. *imported_history* is the thread's
+    :data:`IMPORTED_HISTORY_CHANNEL` value. The thread also counts as a copy when a
+    message carries the import mark, which covers state written before the channel
+    existed. Nothing is returned for :data:`IMPORTED_HISTORY_UNRESOLVED`.
+
+    Fork: answers that build on outside content lose their text, so a sentence on a
+    web page cannot become a lasting fact because the answer repeats it.
     """
     if imported_history == IMPORTED_HISTORY_UNRESOLVED:
         return []
     own = without_imported_history(messages)
     is_copy = len(own) != len(messages) or bool(imported_history)
+    own = _without_outside_content(own)
     if not is_copy:
         return own
     return [message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, FOLLOWS_IMPORTED_HISTORY_KEY: True}}) for message in own]
@@ -358,3 +497,39 @@ def is_real_user_message(message: object) -> bool:
     if message.additional_kwargs.get("hide_from_ui"):
         return False
     return True
+
+
+def _is_shown_in_chat(message: object) -> bool:
+    if not isinstance(message_id := getattr(message, "id", None), str) or not message_id:
+        return False
+    if isinstance(message, AIMessage):
+        return not message.additional_kwargs.get("hide_from_ui")
+    return is_real_user_message(message)
+
+
+def shown_message_after_removed(messages: Sequence[Any], removed: Iterable[Any]) -> tuple[str | None, bool]:
+    """Return the id of the message a line about *removed* is drawn in front of, and ``False``.
+
+    *messages* is the original order, the removed ones included. The line goes
+    before the first message the chat shows after the last removed one. A tool
+    loop can lose every step while the request it works on stays; until the next
+    reply there is nothing shown after it. Then the last shown message that stayed
+    is named with ``True``: the line goes below it, in front of the reply that
+    lost its steps. ``None`` when no shown message stayed.
+    """
+    gone: set[int | str] = set()
+    for message in removed:
+        gone.add(id(message))
+        if message_id := getattr(message, "id", None):
+            gone.add(message_id)
+    last_removed = -1
+    stayed: list[tuple[int, str]] = []
+    for index, message in enumerate(messages):
+        if id(message) in gone or getattr(message, "id", None) in gone:
+            last_removed = index
+        elif _is_shown_in_chat(message):
+            stayed.append((index, message.id))
+    if last_removed < 0 or not stayed:
+        return None, False
+    after = next((message_id for index, message_id in stayed if index > last_removed), None)
+    return (after, False) if after is not None else (stayed[-1][1], True)

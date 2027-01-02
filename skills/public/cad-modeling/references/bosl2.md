@@ -1,10 +1,10 @@
 # BOSL2: gears, threads and rounded edges
 
 The CAD image installs BOSL2 v2.0.791 (BSD-2-Clause) in OpenSCAD's library
-folder, and it runs on the image's OpenSCAD 2021.01. It is the only library you
-may include: everything else in `model.scad` is code you wrote. Include it:
-`use` leaves out its constants, and `Ignoring unknown variable 'BOT'` is a
-defect to `render`.
+folder. It is the only library you may include: everything else in `model.scad`
+is code you wrote. Include it in `model.scad` itself: with `use`, or only in a
+helper file that `model.scad` loads with `use`, even a `cube()` stops at
+`Assertion '(is_list($tags_shown) ...' failed`.
 
 ```openscad
 include <BOSL2/std.scad>
@@ -17,8 +17,8 @@ include <BOSL2/threading.scad>  // threaded_rod, threaded_nut
 - BOSL2 centres a shape on the origin; `anchor=BOT` puts its bottom on z = 0.
 - Pass every argument by name, as below: BOSL2 still renames positional
   arguments between versions. A bad value stops the render with an
-  `ERROR: Assertion` line; a misspelt name prints `not specified as
-  parameter`, another defect.
+  `ERROR: Assertion` line; a misspelt name prints `unexpected argument`,
+  another defect.
 
 ## A gear pair
 
@@ -142,6 +142,6 @@ cyl(d=20, h=10, rounding2=2, chamfer1=0.5, anchor=BOT, $fn=48);  // round top, c
 - `rounding=` rounds and `chamfer=` bevels; `edges=` or `except=` picks the
   edges (`"Z"`, `TOP`, `BOT`, or a list). A rounded edge on the bed face
   overhangs: leave it square or chamfer it (`fdm.md`).
-- These render in about a second on 2021.01, where `minkowski` is slow
-  (`openscad.md`). The STL is still a mesh; a true fillet and an editable STEP
-  need CadQuery (`cadquery.md`).
+- These render in under a second, where a `minkowski` can take minutes. The STL
+  is still a mesh; a true fillet and an editable STEP need CadQuery
+  (`cadquery.md`).

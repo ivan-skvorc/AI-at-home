@@ -512,6 +512,21 @@ class RunRepository(RunStore):
             result = await session.execute(stmt)
             return [self._row_to_dict(row) for row in result.scalars()]
 
+    async def list_replay_runs(
+        self,
+        thread_ids,
+        *,
+        user_id: str | None | _AutoSentinel = AUTO,
+    ):
+        resolved_user_id = await asyncio.to_thread(resolve_owner_scope, user_id, method_name="RunRepository.list_replay_runs")
+        source = RunRow.metadata_json["regenerate_from_run_id"].as_string()
+        stmt = select(RunRow).where(RunRow.thread_id.in_(thread_ids), source.is_not(None), source != "")
+        if resolved_user_id is not None:
+            stmt = stmt.where(RunRow.user_id == resolved_user_id)
+        async with self._sf() as session:
+            result = await session.execute(stmt)
+            return [self._row_to_dict(row) for row in result.scalars()]
+
     async def get_many_by_thread(
         self,
         thread_id,

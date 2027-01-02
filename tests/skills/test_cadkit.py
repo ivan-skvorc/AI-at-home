@@ -598,6 +598,32 @@ def test_views_write_a_shaded_render_and_sections(tmp_path, capsys):
     assert code == 0 and (folder / "shaded-swing--90.png").is_file() and (folder / "sections-swing--90.png").is_file()
 
 
+def test_a_section_draws_its_cut_as_one_artist():
+    """A line artist for each segment of the cut took 1 GB for the 58,000 segments of a plate of 900 holes."""
+    plt = pytest.importorskip("matplotlib.pyplot")
+    trimesh = pytest.importorskip("trimesh")
+    figure, ax = plt.subplots()
+    ball = trimesh.creation.icosphere(subdivisions=3, radius=10)
+    assert cadkit._draw_section(ax, {"ball": ball}, "z", 1.0) == ["ball"]
+    # The one line left is the legend's; the cut is a collection, and it still sets the picture's limits.
+    assert len(ax.lines) == 1 and len(ax.collections) == 1 and len(ax.collections[0].get_segments()) > 40
+    assert ax.dataLim.x0 == pytest.approx(-math.sqrt(99), abs=0.2) and ax.dataLim.y1 == pytest.approx(math.sqrt(99), abs=0.2)
+    plt.close(figure)
+
+
+@needs_cad
+def test_a_body_too_fine_for_a_step_says_what_works(tmp_path, capsys, monkeypatch):
+    design, code, out, err = render(capsys, tmp_path, TWO_BOXES)
+    monkeypatch.setattr(cadkit, "MAX_STEP_TRIANGLES", 10)
+    code, out, err = run(capsys, "export", design, "--step")
+    assert code == 2 and "a has 12 triangles (> 10)" in err and "lower $fn in model.scad and render again, or export --3mf" in err, out + err
+    # A -D names a variable of the file, so cadkit refuses -D '$fn=64' and no message may advise it.
+    with pytest.raises(cadkit.Unusable, match="write name=value"):
+        cadkit._parsed("openscad", tmp_path / "model.scad", ["$fn=64"])
+    assert "-D '$fn" not in CADKIT.read_text()
+    assert run(capsys, "export", design, "--3mf")[0] == 0
+
+
 @needs_cad
 def test_print_flags_a_one_sided_ledge_and_passes_a_bridge(tmp_path, capsys):
     design, code, out, err = render(capsys, tmp_path, BRIDGE_AND_LEDGE, "--print-layout")
@@ -877,7 +903,8 @@ def test_non_finite_pose_numbers_cannot_pass_a_check(tmp_path):
 
 # ---------------------------------------------------------------- the arithmetic cadkit does for the model (offline)
 
-#: Warnings OpenSCAD 2021.01 printed for real files: each exits 0, yet the model is not what the file says.
+#: Warnings OpenSCAD printed for real files: each exits 0, yet the model is not what the file says. First the words of
+#: 2021.01, then those that the image's 2026.12-RC2 words differently or adds.
 DEFECTS = [
     "WARNING: x was assigned on line 2 but was overwritten in file t.scad, line 3",
     "WARNING: Ignoring unknown function 'bar' in file t.scad, line 8",
@@ -887,6 +914,25 @@ DEFECTS = [
     "WARNING: Ignoring 2D child object for 3D operation in file d.scad, line 6",
     "WARNING: undefined operation (string + number) in file u.scad, line 1",
     "WARNING: variable diameter not specified as parameter in file c.scad, line 1",
+    'WARNING: "x" was assigned on line 2 but was overwritten in file t.scad, line 3',
+    'WARNING: Ignoring unknown variable "y" in file t.scad, line 4',
+    'WARNING: unexpected argument "diameter" in file c.scad, line 1',
+    "WARNING: begin is greater than the end, but step is positive in file r.scad, line 1",
+    "WARNING: begin is smaller than the end, but step is negative in file r.scad, line 1",
+    # A file it cannot read, and a list, a move or a size it cannot use: the shape is gone, or drawn as if that were not there.
+    "WARNING: Can't open import file '/work/phone.stl', import() at line 1",
+    "WARNING: Can't open DXF file '/work/gone.dxf'.",
+    "WARNING: Can't open include file 'gone.scad'.",
+    "WARNING: Can't find include file 'gone.scad'. in file i.scad, line 1",
+    "WARNING: Can't open library 'gone.scad'.",
+    "WARNING: The file '/work/gone.dat' couldn't be opened.",
+    "WARNING: Bad range parameter in for statement: too many elements (4294967295) in file r.scad, line 1",
+    "WARNING: Children index (1) out of bounds (1 children)",
+    "WARNING: Point index 7 is out of bounds (from paths[0][3]) in file p.scad, line 1",
+    'WARNING: Unable to convert translate(["a", 5, 0]) parameter to a vec3 or vec2 of numbers in file t.scad, line 1',
+    "WARNING: Problem converting rotate(a=[0, undef, 0]) parameter in file t.scad, line 1",
+    "WARNING: sqrt() parameter could not be converted in file s.scad, line 1",
+    "WARNING: height when specified should be a number in file h.scad, line 1",
 ]
 
 
@@ -895,7 +941,15 @@ def test_the_warnings_that_mean_a_defect_are_recognised(line):
     assert cadkit.DEFECT_WARNING.search(line)
 
 
-@pytest.mark.parametrize("line", ["DEPRECATED: The assign() module will be removed in future releases.", "WARNING: Normalized tree is growing past 200000 elements. Aborting normalization."])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "DEPRECATED: The assign() module will be removed in future releases.",
+        "WARNING: Normalized tree is growing past 200000 elements. Aborting normalization.",
+        'WARNING: Unable to parse color "nocolor" in file c.scad, line 1',
+        'WARNING: Unknown color name "nocolor" in file c.scad, line 1',
+    ],
+)
 def test_warnings_that_do_not_change_the_shape_are_not_defects(line):
     assert not cadkit.DEFECT_WARNING.search(line)
 
@@ -1256,6 +1310,105 @@ def test_a_change_in_an_included_file_or_the_print_layout_is_seen(tmp_path, caps
     dropped = TWO_BOXES.replace("translate([30, 0, 0]) children();", "translate([30, 0, 0]) { children(); mouse_ears(); }")
     _, code, out, _ = render(capsys, tmp_path, dropped, "--print-layout")
     assert code == 1 and "DEFECT: 1 OpenSCAD warning(s)" in out and "    print/b: WARNING: Ignoring unknown module 'mouse_ears'" in out, out
+
+
+@needs_cad
+@pytest.mark.parametrize(
+    ("body", "before", "after"),
+    [
+        ("translate([30 - at, 10, -1]) cylinder(d = 4, h = 7, $fn = 32); translate([30 + at, 10, -1]) cylinder(d = 4, h = 7, $fn = 32);", "10", "10.1"),
+        ('translate([30, 10, 4.4]) linear_extrude(1) text("OOOO", size = 8, halign = "center", valign = "center", spacing = at);', "1", "1.02"),
+    ],
+    ids=["two holes", "cut letters"],
+)
+def test_cuts_that_moved_apart_are_seen_and_an_equal_body_is_not(tmp_path, capsys, body, before, after):
+    """Both leave the box, the volume and the centre of mass as they were, which is all that report.json holds of a place."""
+    source = f'include <dims.scad>\npart = "all";\nBODIES = ["plate"];\ndifference() {{ cube([60, 20, 5]); {body} }}\n'
+    work = tmp_path / "workspace"
+    work.mkdir()
+    for at in (before, after, after):
+        (work / "dims.scad").write_text(f"at = {at};")
+        design, code, out, err = render(capsys, tmp_path, source)
+        assert code == 0, out + err
+    reports = [json.loads((design / version / "report.json").read_text()) for version in ("v1", "v2", "v3")]
+    sizes = ("size_mm", "min_mm", "center_of_mass_mm", "volume_mm3")
+    assert [reports[0]["bodies"]["plate"][key] for key in sizes] == [reports[1]["bodies"]["plate"][key] for key in sizes]
+    assert reports[1]["since"]["bodies"] == {"plate": "reshaped inside the same box (volume and centre of mass as before)"}
+    where = reports[1]["since"]["where"]["plate"]
+    assert where["added"] and where["removed"] and not reports[1]["since"]["same_source"]
+    # Rendered again without a change, it is the same body.
+    assert reports[2]["since"]["bodies"] == {"plate": "unchanged"} and "the edit did not land" in out
+    # A body that is no closed solid has no volume and no centre of mass, so nothing is said of them.
+    for version in ("v1", "v2"):
+        for key in ("volume_mm3", "center_of_mass_mm"):
+            del reports[int(version[1]) - 1]["bodies"]["plate"][key]
+        (design / version / "report.json").write_text(json.dumps(reports[int(version[1]) - 1]))
+    assert cadkit._render_changes(design / "v2", reports[1], design / "v1")["bodies"] == {"plate": "reshaped inside the same box"}
+
+
+@needs_cad
+def test_a_body_that_moved_and_changed_its_shape_says_both(tmp_path, capsys):
+    """The move alone would hide a hole that went elsewhere in the same edit. Where it went is given on the moved body."""
+    source = 'include <dims.scad>\npart = "all";\nBODIES = ["plate", "ball"];\n'
+    source += 'if (part == "plate" || part == "all") translate([0, 0, up]) difference() { cube([40, 20, 5]); translate([hole, 10, -1]) cylinder(d = 8, h = 7, $fn = 32); }\n'
+    source += 'if (part == "ball" || part == "all") translate([up, 100, 0]) sphere(d = 33.3, $fn = 64);\n'
+    work = tmp_path / "workspace"
+    work.mkdir()
+    for up, hole in ((0, 10), (2.3, 25), (7, 25)):
+        (work / "dims.scad").write_text(f"up = {up}; hole = {hole};")
+        design, code, out, err = render(capsys, tmp_path, source)
+        assert code == 0, out + err
+    since = [json.loads((design / version / "report.json").read_text())["since"] for version in ("v2", "v3")]
+    assert since[0]["bodies"] == {"plate": "moved z +2.3 mm and reshaped", "ball": "moved x +2.3 mm"}
+    assert list(since[0]["where"]) == ["plate"]
+    added, removed = (since[0]["where"]["plate"][side] for side in ("added", "removed"))
+    assert [part["where"] for part in added + removed] == ["x 6.0..14.0 y 6.0..14.0 z 2.3..7.3", "x 21.0..29.0 y 6.0..14.0 z 2.3..7.3"]
+    # A move alone stays one, whatever the file's rounding at the new place.
+    assert since[1]["bodies"] == {"plate": "moved z +4.7 mm", "ball": "moved x +4.7 mm"} and "where" not in since[1]
+
+
+@needs_cad
+def test_the_float_noise_of_another_writer_is_no_change(tmp_path):
+    """The same body from another OpenSCAD has other bytes and points a few nanometres off; a file that is gone or open is not compared."""
+    import numpy as np
+    import trimesh
+
+    old = _version(tmp_path, "v1", {"a": BOX, "b": BOX})
+    new = _version(tmp_path, "v2", {"a": BOX, "b": BOX})
+    ball = trimesh.creation.icosphere(subdivisions=4, radius=30)
+    ball.export(old / "a.stl")
+    ball.vertices += np.random.default_rng(1).uniform(-4e-6, 4e-6, ball.vertices.shape)
+    ball.export(new / "a.stl")
+    (new / "b.stl").write_bytes((new / "a.stl").read_bytes())
+    assert (old / "a.stl").read_bytes() != (new / "a.stl").read_bytes()
+    assert cadkit._render_changes(new, json.loads((new / "report.json").read_text()), old)["bodies"] == {"a": "unchanged", "b": "unchanged"}
+
+
+@needs_cad
+def test_a_finer_curve_is_located_in_one_pass():
+    """A ball drawn again with another $fn leaves a sliver for each crossing of the two surfaces.
+
+    Measured one by one, these 1,500 took 16 s, and the 27,000 of a ball of 181,000 triangles were not done after four minutes.
+    """
+    import trimesh
+
+    def moved(subdivisions):
+        ball = trimesh.creation.icosphere(subdivisions=subdivisions, radius=30)
+        turned = ball.copy()
+        turned.apply_transform(trimesh.transformations.rotation_matrix(0.3, [1, 2, 3]))
+        return cadkit._to_manifold("b", turned) - cadkit._to_manifold("a", ball)
+
+    coarse = moved(3)
+    largest = sorted(((part.volume(), part.bounding_box()) for part in coarse.decompose()), key=lambda part: -part[0])
+    pieces = cadkit._largest_pieces(coarse, 3)
+    assert [volume for volume, _ in pieces] == pytest.approx([volume for volume, _ in largest[:3]], rel=1e-5)
+    assert pieces[0][1] == pytest.approx(list(largest[0][1]), abs=1e-4)
+    fine = moved(5)
+    started = time.monotonic()
+    parts = cadkit._located_parts(fine)
+    assert len(parts) == 1 and parts[0]["mm3"] == pytest.approx(6.6, abs=0.2)
+    assert time.monotonic() - started < 8, "the slivers are measured one by one"
+    assert cadkit._largest_pieces(coarse - coarse, 2) == [] and cadkit._located_parts(coarse - coarse) == []
 
 
 TETRA = """
@@ -2220,6 +2373,79 @@ def test_a_body_killed_in_parallel_is_rendered_again_alone(tmp_path, monkeypatch
     assert error.startswith(cadkit.KILLED) and "out of memory, even rendering alone" in error and "DEER_FLOW_SANDBOX_MEMORY" in error
 
 
+def test_a_body_killed_with_one_job_says_it_was_memory_too(tmp_path, monkeypatch):
+    # One job is a design of one body, --jobs 1 and every render through OpenSCAD's Manifold backend.
+    calls = []
+    fake, _ = _one_body_reports(calls, kills={("b", 1)})
+    monkeypatch.setattr(cadkit, "_render_set", fake)
+    bodies = cadkit._render_bodies("openscad", ["--backend=manifold"], tmp_path / "m.scad", tmp_path, ["a", "b"], [], 600)["bodies"]
+    assert calls == [["a", "b"]] and bodies["a"] == {"file": "a.stl", "triangles": 12}
+    assert bodies["b"]["error"].startswith(cadkit.KILLED) and "lower $fn for a draft, or give the sandbox more memory" in bodies["b"]["error"]
+    # A CadQuery body has no $fn to lower.
+    report = cadkit._memory_named({"bodies": {"a": {"error": "python3 exited -9"}, "b": {"error": "python3 exited 1"}}})
+    assert report["bodies"]["a"]["error"].endswith("even rendering alone; give the sandbox more memory (DEER_FLOW_SANDBOX_MEMORY=4g)")
+    assert report["bodies"]["b"] == {"error": "python3 exited 1"}
+
+
+# ---------------------------------------------------------------- triangles that enclose nothing (docs/cad-parity-fixes.md, E8)
+
+
+def test_the_triangles_that_enclose_nothing_are_found_and_no_other(numpy_only):
+    import numpy as np
+
+    # A tetrahedron, and point 4 on its bottom edge from 0 to 1.
+    vertices = np.array([[0, 0, 0], [10, 0, 0], [0, 10, 0], [0, 0, 10], [5, 0, 0]], dtype=float)
+    solid = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
+    nothing = [[3, 3, 1], [0, 1, 4], [1, 0, 4]]  # two corners on one point; a flat triangle, and it again the other way round
+    assert cadkit._encloses_nothing(vertices, np.array(solid)).tolist() == [False] * 4
+    assert cadkit._encloses_nothing(vertices, np.array(solid + nothing)).tolist() == [False] * 4 + [True] * 3
+    # The same triangle with its corners in another order of the same turn is no mirror image, and a flat one alone joins two edges.
+    assert cadkit._encloses_nothing(vertices, np.array([*solid, [0, 1, 4], [4, 0, 1]])).tolist() == [False] * 6
+    # A mirrored pair that covers something is a wall of no thickness: the model's fault, so render has to see it.
+    assert cadkit._encloses_nothing(vertices, np.array([*solid, [1, 2, 4], [2, 1, 4]])).tolist() == [False] * 6
+
+
+def test_a_rendered_stl_is_written_again_only_when_it_loses_such_a_triangle(tmp_path):
+    # The flat pair is what OpenSCAD's Manifold backend leaves where two surfaces meet on one circle; 2021.01 writes none, so the file is made here.
+    trimesh = pytest.importorskip("trimesh")
+    solid = [((0, 0, 0), (0, 10, 0), (10, 0, 0)), ((0, 0, 0), (10, 0, 0), (0, 0, 10)), ((0, 0, 0), (0, 0, 10), (0, 10, 0)), ((10, 0, 0), (0, 10, 0), (0, 0, 10))]
+    pair = [((0, 0, 0), (10, 0, 0), (5, 0, 0)), ((10, 0, 0), (0, 0, 0), (5, 0, 0))]
+
+    def stl(name, triangles):
+        corners = ("".join(f"vertex {x} {y} {z}\n" for x, y, z in triangle) for triangle in triangles)
+        path = tmp_path / name
+        path.write_text("solid a\n" + "".join(f"facet normal 0 0 0\nouter loop\n{text}endloop\nendfacet\n" for text in corners) + "endsolid a\n")
+        return path
+
+    path = stl("paired.stl", solid + pair)
+    assert not trimesh.load(path, force="mesh").is_watertight
+    for mesh in (cadkit._rendered(path), trimesh.load(path, force="mesh")):
+        assert mesh.is_watertight and len(mesh.faces) == 4 and mesh.volume == pytest.approx(1000 / 6)
+    # A sound body keeps its file byte for byte. So does one that is nothing else, or the report would name an empty file.
+    for path in (stl("sound.stl", solid), stl("nothing.stl", pair)):
+        before = path.read_bytes()
+        cadkit._rendered(path)
+        assert path.read_bytes() == before, path.name
+
+
+#: Each of these has a sphere patch or a cone tip, where OpenCASCADE's mesh has triangles with two corners on one point.
+CQ_ROUND = """import cadquery as cq
+
+part = "all"
+layout = "assembled"
+BODIES = ["case", "knob", "tip"]
+
+
+def build(name):
+    if name == "case":
+        return cq.Workplane("XY").box(30, 20, 10).edges().fillet(2)
+    if name == "knob":
+        return cq.Workplane("XY").sphere(10).intersect(cq.Workplane("XY").box(40, 40, 16).translate((0, 0, 2))).translate((40, 0, 0))
+    if name == "tip":
+        return cq.Workplane(obj=cq.Solid.makeCone(6, 0, 15)).translate((70, 0, 0))
+"""
+
+
 @pytest.mark.parametrize(("text", "jobs"), [("200000 100000\n", 2), ("150000 100000", 2), ("800000 100000", 4), ("max 100000", 3), (None, 3), ("garbage", 3)])
 def test_the_cpu_budget_follows_the_cgroup_quota(tmp_path, monkeypatch, text, jobs):
     # The quota first: os.cpu_count() counts the host's CPUs, not the container's.
@@ -2251,6 +2477,25 @@ def test_a_render_past_its_timeout_says_how_to_keep_the_feature(tmp_path, numpy_
     assert "lower $fn for a draft only" in error and "simplify" not in error
 
 
+def test_a_body_that_openscad_drew_without_one_of_its_shapes_is_an_error(tmp_path, numpy_only):
+    """OpenSCAD prints an ERROR for a shape it cannot build, draws the rest and exits 0: the rest would pass every check."""
+    openscad = tmp_path / "openscad"
+    openscad.write_text("#!/bin/sh\necho 'ERROR: Children of rotate_extrude() may not lie across the Y axis' >&2\n: > \"$2\"\n")
+    openscad.chmod(0o755)
+    (tmp_path / "m.scad").write_text("cube(1);")
+    report = cadkit._render_set(str(openscad), [], tmp_path / "m.scad", tmp_path, ["a"], [], 30)
+    assert report["bodies"]["a"]["error"] == "ERROR: Children of rotate_extrude() may not lie across the Y axis; OpenSCAD left that shape out"
+    # As after every other failed render there is no file, so none is delivered or compared with.
+    assert not (tmp_path / "a.stl").exists()
+    # What the exit status and the file say still counts, and only a line that starts so is OpenSCAD's: a design may echo the word.
+    made = tmp_path / "b.stl"
+    made.write_bytes(b"solid")
+    assert cadkit._render_error(['ECHO: "ERROR: none"', "WARNING: x"], 0, made) == "" and made.exists()
+    assert cadkit._render_error([], 0, tmp_path / "none.stl") == "openscad exited 0"
+    assert cadkit._render_error([], -9, made) == cadkit.KILLED
+    assert cadkit._render_error(["Current top level object is empty."], 1, made) == "Current top level object is empty."
+
+
 @needs_cad
 def test_cycle_checks_a_version_end_to_end(tmp_path, capsys):
     pytest.importorskip("matplotlib")
@@ -2267,6 +2512,16 @@ def test_cycle_checks_a_version_end_to_end(tmp_path, capsys):
     for name in ("spec.json", "check.json", "stability.json", "views/shaded.png", "views/sections.png", "print/report.json", "print/print.json"):
         assert (design / "v1" / name).is_file(), name
     assert json.loads((design / "v1" / "check.json").read_text())["states"] == 3
+
+
+@needs_cad
+def test_a_hole_cut_in_2d_with_its_chamfer_cut_in_3d_is_a_closed_solid(tmp_path, capsys):
+    # Both circles have the same points up to rounding, which OpenSCAD's Manifold backend keeps apart and the STL does not.
+    # OpenSCAD 2021.01 has no such backend and always closed this body, so this one can fail only on a newer OpenSCAD.
+    source = "difference() {\n  linear_extrude(7) difference() { square([45, 38]); translate([17.5, 11.75]) circle(d = 5.3, $fn = 24); }\n"
+    source += "  translate([17.5, 11.75, -0.01]) cylinder(d1 = 6.1, d2 = 5.3, h = 0.41, $fn = 24);\n}\n"
+    _, code, out, err = render(capsys, tmp_path, source)
+    assert code == 0 and "NOT A CLOSED SOLID" not in out, out + err
 
 
 @needs_cad
@@ -2417,6 +2672,22 @@ def test_export_keeps_a_cadquery_design_s_exact_step_and_reads_it_back(tmp_path,
         assert {"model.py", "block.step", "cap.step"} <= set(archive.namelist()) and "model.scad" not in archive.namelist()
     steps = {v["file"]: v for v in json.loads((design / "v1" / "export.json").read_text())["verified"] if v["kind"] == "STEP"}
     assert steps["block.step"]["ok"] and steps["block.step"]["volume_off_pct"] < 0.1
+
+
+@needs_cq
+def test_a_rounded_cadquery_body_is_a_closed_solid_and_exports(tmp_path, capsys):
+    design, code, out, err = _cq_render(capsys, tmp_path, CQ_ROUND)
+    assert code == 0 and "not closed" not in out and "NOT A CLOSED SOLID" not in out, out + err
+    report = json.loads((design / "v1" / "report.json").read_text())
+    for name, info in report["bodies"].items():
+        assert info["watertight"] and info["shells"] == 1, name
+        # The file lost the triangles too: the STL is 84 bytes and 50 for each triangle the report counts.
+        assert (design / "v1" / info["file"]).stat().st_size == 84 + 50 * info["triangles"], name
+    # export measures each mesh against the exact STEP, within 1% of its volume.
+    code, out, err = run(capsys, "export", design, "--step", "--3mf")
+    assert code == 0, out + err
+    verified = json.loads((design / "v1" / "export.json").read_text())["verified"]
+    assert {v["file"] for v in verified if v["ok"]} == {v["file"] for v in verified} >= {"case.step", "knob.step", "tip.step"}
 
 
 @needs_cq

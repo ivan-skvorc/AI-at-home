@@ -15,13 +15,15 @@ from support.subagent_batches import batch_repository as batch_repository
 from support.subagent_batches import create_batch, finalize_item
 
 from app.gateway import context_usage
-from app.gateway.context_usage import _read_context_usage_breakdown
+from app.gateway.context_usage import _read_context_usage_breakdown, _read_request_fit
 from app.gateway.pricing import build_pricing_map, lookup_pricing, token_cost
 from app.gateway.routers import thread_runs
 from deerflow.agents.middlewares.context_usage_middleware import CONTEXT_USAGE_KEY
+from deerflow.agents.middlewares.context_window_guard_middleware import REQUEST_FIT_KEY, count_request_tokens
 from deerflow.config.spend_budget_config import SpendBudgetConfig
 from deerflow.runtime import aux_usage
 from deerflow.runtime.runs.store.memory import MemoryRunStore
+from deerflow.utils.context_budget import ContextBudget
 
 
 def _aggregate_result() -> dict:
@@ -473,9 +475,24 @@ def test_thread_token_usage_serializes_context_percentage(monkeypatch: pytest.Mo
     assert response.json()["context_usage"] == {
         "token_count": 350,
         "max_context_tokens": 1000,
+        "limit_tokens": None,
         "percentage": 35.0,
+        "request": None,
         "breakdown": None,
+        "compactions": [],
     }
+
+
+_REQUEST_PAYLOAD = {
+    "total_tokens": 420,
+    "limit_tokens": 900,
+    "percentage": 46.7,
+    "masked_results": 2,
+    "elided_results": 1,
+    "dropped_messages": 4,
+    "first_kept_message_id": "h3",
+    "model": "provider/model",
+}
 
 
 def test_thread_token_usage_serializes_context_breakdown(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -500,7 +517,7 @@ def test_thread_token_usage_serializes_context_breakdown(monkeypatch: pytest.Mon
     monkeypatch.setattr(
         thread_runs,
         "build_context_usage",
-        AsyncMock(return_value={"token_count": 350, "max_context_tokens": 1000, "percentage": 35.0, "breakdown": breakdown}),
+        AsyncMock(return_value={"token_count": 350, "max_context_tokens": 1000, "limit_tokens": 900, "percentage": 46.7, "breakdown": breakdown, "request": _REQUEST_PAYLOAD}),
     )
     app = _make_app(run_store)
 
@@ -509,23 +526,43 @@ def test_thread_token_usage_serializes_context_breakdown(monkeypatch: pytest.Mon
 
     assert response.status_code == 200
     assert response.json()["context_usage"]["breakdown"] == breakdown
+    assert response.json()["context_usage"]["request"] == _REQUEST_PAYLOAD
 
 
-def test_build_context_usage_payload_computes_percentage() -> None:
-    assert context_usage.build_context_usage_payload(token_count=350, max_context_tokens=1000) == {
-        "token_count": 350,
-        "max_context_tokens": 1000,
-        "percentage": 35.0,
+def test_build_context_usage_payload_estimates_against_the_room_for_one_request() -> None:
+    assert context_usage.build_context_usage_payload(token_count=360, budget=ContextBudget(context_window=1200, reserved_output=200)) == {
+        "token_count": 360,
+        "max_context_tokens": 1200,
+        "limit_tokens": 900,
+        "percentage": 40.0,
+        "request": None,
         "breakdown": None,
+        "compactions": [],
     }
 
 
+def test_build_context_usage_payload_prefers_the_guards_figures() -> None:
+    payload = context_usage.build_context_usage_payload(token_count=360, budget=ContextBudget(context_window=1000), request=_REQUEST_PAYLOAD)
+
+    assert payload["percentage"] == _REQUEST_PAYLOAD["percentage"] == 46.7
+
+
+def test_build_context_usage_payload_counts_an_older_answer_by_its_composition() -> None:
+    """A chat from before the guard kept its record: the pill read 2% and the ring 25%."""
+    payload = context_usage.build_context_usage_payload(token_count=90, budget=ContextBudget(context_window=1000), breakdown={"total_tokens": 450})
+
+    assert payload["percentage"] == 50.0
+
+
 def test_build_context_usage_payload_handles_unknown_capacity() -> None:
-    assert context_usage.build_context_usage_payload(token_count=350, max_context_tokens=None) == {
+    assert context_usage.build_context_usage_payload(token_count=350, budget=None) == {
         "token_count": 350,
         "max_context_tokens": None,
+        "limit_tokens": None,
         "percentage": None,
+        "request": None,
         "breakdown": None,
+        "compactions": [],
     }
 
 
@@ -548,14 +585,15 @@ async def test_resolve_thread_model_falls_back_to_first_configured_model() -> No
 @pytest.mark.asyncio
 async def test_build_context_usage_counts_materialized_messages(monkeypatch: pytest.MonkeyPatch) -> None:
     messages = [SimpleNamespace(content="hello")]
-    snapshot = SimpleNamespace(values={"messages": messages})
+    mark = {"before_message_id": "h2", "removed_messages": 4, "at": "2026-07-06T00:00:00+00:00"}
+    snapshot = SimpleNamespace(values={"messages": messages, "context_compactions": [mark, {"before_message_id": "h3"}, None]})
     accessor = SimpleNamespace(aget=AsyncMock(return_value=snapshot))
     monkeypatch.setattr(
         context_usage,
         "build_thread_checkpoint_state_accessor",
         AsyncMock(return_value=(accessor, {"configurable": {"thread_id": "thread-1"}})),
     )
-    model_config = SimpleNamespace(context_window=1000)
+    model_config = SimpleNamespace(num_ctx=1000, num_predict=200)
     app_config = SimpleNamespace(
         models=[SimpleNamespace(name="fallback-model")],
         get_model_config=lambda name: model_config if name == "thread-model" else None,
@@ -569,11 +607,16 @@ async def test_build_context_usage_counts_materialized_messages(monkeypatch: pyt
         run_store=_make_run_store(model_name="thread-model"),
     )
 
+    # Ollama's num_ctx counts, and the reply and the guard's margin come off it.
     assert result == {
         "token_count": 250,
         "max_context_tokens": 1000,
-        "percentage": 25.0,
+        "limit_tokens": 720,
+        "percentage": 34.7,
+        "request": None,
         "breakdown": None,
+        # A record another version wrote without all its parts is left out.
+        "compactions": [mark],
     }
 
 
@@ -626,6 +669,21 @@ async def test_build_context_usage_reads_the_last_stamped_snapshot(monkeypatch: 
     assert result["breakdown"]["remaining_tokens"] == 728
     assert result["breakdown"]["conversation_tokens"] == 2
     assert result["breakdown"]["model_name"] == "thread-model"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("other_model", "named"), [("other/model", "provider/model"), ("provider/model", None)], ids=["one entry", "two entries"])
+async def test_the_recorded_limit_names_no_model_that_two_entries_share(monkeypatch: pytest.MonkeyPatch, other_model: str, named: str | None) -> None:
+    """Two entries can serve one provider model with different windows. The ring
+    applied the limit of the one that answered to the other as well."""
+    accessor = SimpleNamespace(aget=AsyncMock(return_value=SimpleNamespace(values={"messages": [_fit_ai()]})))
+    monkeypatch.setattr(context_usage, "build_thread_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {})))
+    models = [SimpleNamespace(name="big", model="provider/model"), SimpleNamespace(name="small", model=other_model)]
+    monkeypatch.setattr(context_usage, "get_config", lambda: SimpleNamespace(models=models, get_model_config=lambda name: None))
+
+    result = await context_usage.build_context_usage(request=SimpleNamespace(), thread_id="thread-1", run_store=_make_run_store(model_name="big"))
+
+    assert result["request"] == {**_REQUEST_PAYLOAD, "model": named}
 
 
 @pytest.mark.asyncio
@@ -1027,6 +1085,46 @@ def _stamped_ai(*, tokens: int = 10, window: int = 100) -> AIMessage:
     )
 
 
+def _fit_ai(**changes) -> AIMessage:
+    stamp = {"total": 420, "limit": 900, "masked_results": 2, "elided_results": 1, "dropped_messages": 4, "first_kept_message_id": "h3", "model": "provider/model", **changes}
+    return AIMessage(content="answer", additional_kwargs={REQUEST_FIT_KEY: stamp})
+
+
+def test_read_request_fit_follows_the_same_rule_as_the_breakdown() -> None:
+    assert _read_request_fit([HumanMessage(content="q"), _fit_ai(total=1), HumanMessage(content="q2"), _fit_ai()]) == _REQUEST_PAYLOAD
+    assert _read_request_fit([_fit_ai(), HumanMessage(content="next")]) == _REQUEST_PAYLOAD
+    assert _read_request_fit([_fit_ai(), AIMessage(content="an answer without a record")]) is None
+    assert _read_request_fit([HumanMessage(content="q")]) is None
+
+
+def test_tool_results_after_the_last_answer_are_added_to_its_figures() -> None:
+    """``ask_clarification`` and a stopped run end on a tool result. Dropping the
+    record there made a chat at 45% read 0.2% until the next answer."""
+    question = ToolMessage(content="Which of the two did you mean? " * 20, name="ask_clarification", tool_call_id="call-1")
+    added = count_request_tokens([question])
+    assert added > 100
+
+    fit = _read_request_fit([_fit_ai(), question, HumanMessage(content="the first")])
+    assert fit == {**_REQUEST_PAYLOAD, "total_tokens": 420 + added, "percentage": round((420 + added) / 900 * 100, 1)}
+
+    breakdown = _read_context_usage_breakdown([HumanMessage(content="q"), _stamped_ai(tokens=10), question])
+    assert (breakdown["conversation_tokens"], breakdown["tool_result_tokens"], breakdown["total_tokens"]) == (10, added, 10 + added)
+
+
+def test_read_request_fit_reads_a_refusal_as_more_than_full() -> None:
+    assert _read_request_fit([_fit_ai(total=1800)])["percentage"] == 200.0
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"total": -1}, {"total": "420"}, {"limit": 0}, {"limit": None}, {"dropped_messages": True}, {"first_kept_message_id": 3}, {"model": ["x"]}],
+    ids=lambda changes: repr(changes),
+)
+def test_read_request_fit_skips_a_malformed_stamp(changes: dict) -> None:
+    """Checkpoints written by other versions or integrations are untrusted."""
+    assert _read_request_fit([_fit_ai(**changes)]) is None
+
+
 def test_read_breakdown_returns_the_newest_stamped_response() -> None:
     messages = [
         HumanMessage(content="q1"),
@@ -1053,6 +1151,7 @@ def test_read_breakdown_skips_a_snapshot_the_context_has_grown_past() -> None:
         HumanMessage(content="q"),
         _stamped_ai(),
         ToolMessage(content="result", tool_call_id="call-1"),
+        AIMessage(content="an answer without a snapshot"),
     ]
 
     assert _read_context_usage_breakdown(messages) is None

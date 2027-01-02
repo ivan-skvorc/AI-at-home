@@ -10,6 +10,12 @@
 #     environment:
 #       GITHUB_TOKEN: $GITHUB_TOKEN
 #
+# `make sandbox-enable MODE=external` writes that block. This one container serves
+# every conversation, so what the agent writes to /mnt/user-data stays in here and
+# reaches neither the artifact panel nor the Files tab. `make sandbox-enable`
+# without MODE= starts one container per conversation instead, with its files on
+# the host; that mode does not use this file.
+#
 # Lifecycle is yours, not DeerFlow's: `make dev` will auto-start this container
 # when it's not already reachable, but it never destroys it. Manage it directly
 # with:
@@ -52,8 +58,10 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
-    # AIO sandbox mounts belong here (the `mounts:` config key is ignored in
-    # external base_url mode). Uncomment and adjust to share host directories:
+    # Extra host directories to share belong here (the `mounts:` config key is
+    # ignored in external base_url mode). They do not bring back uploads and
+    # outputs: a conversation's /mnt/user-data is a host folder of its own, and one
+    # container serves every conversation. For those use `make sandbox-enable`.
     # volumes:
     #   - /path/on/host:/path/in/container
     #

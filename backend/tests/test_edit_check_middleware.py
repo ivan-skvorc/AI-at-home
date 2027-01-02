@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import yaml
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.prebuilt.tool_node import ToolCallRequest
@@ -350,6 +351,19 @@ class TestCheckAfterEditGate:
         ):
             assert edit_check_roots(off) == ()
             assert position(build_lead_runtime_middlewares(app_config=off), EditCheckMiddleware) is None
+
+        # Approval judges commands only when its policy covers bash; as shipped it asks about MCP servers.
+        shipped = yaml.safe_load((Path(__file__).resolve().parents[2] / "config.example.yaml").read_text(encoding="utf-8"))["hitl_approval"]
+        assert shipped["enabled"] is True
+        for policy, checks in (
+            (shipped, True),
+            ({**shipped, "tools": ["bash"]}, False),
+            ({**shipped, "deny_tools": ["bash"]}, False),
+            ({**shipped, "always_ask_tools": ["bash"]}, False),
+            ({**shipped, "review_unknown_tools": True}, False),
+            ({"enabled": True, "allow_tools": ["bash"]}, True),
+        ):
+            assert bool(edit_check_roots(config(hitl_approval=policy))) is checks, policy
 
     def test_check_root_accepts_plain_paths_of_checked_files_only(self):
         roots = (*USER_DATA_ROOTS, "/mnt/repo", "/mnt/repo/nested")

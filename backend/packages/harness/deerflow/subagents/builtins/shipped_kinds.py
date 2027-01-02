@@ -8,7 +8,8 @@ review mode) and a ``coder`` that owns one bounded change. ``coder`` and
 ``reader`` are the names roadmap item 66 chose.
 
 Each kind is ``model: inherit``, so an install that sets nothing runs every
-delegation on the model it used before. Read-only kinds drop the write tools
+delegation on the model it used before; a model per kind is set in the chat, in
+Settings or in config.yaml (FORK.md §3). Read-only kinds drop the write tools
 by allowlist rather than by instruction, because a prompt is a request and an
 allowlist is a fact. A kind yields its name to a ``custom_agents`` or managed
 definition an install already has (``registry.get_subagent_config``).

@@ -61,7 +61,7 @@ from deerflow.agents.middlewares.token_budget_middleware import TokenBudgetMiddl
 from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
 from deerflow.config.spend_budget_config import SpendBudgetConfig
 from deerflow.model_ids import normalize_reported_model_name
-from deerflow.pricing import ModelPricing, is_priced_model, lookup_pricing, token_cost
+from deerflow.pricing import ModelPricing, build_pricing_map, is_priced_model, lookup_pricing, token_cost
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +88,18 @@ def priced_delegate_refusal(context: Any, models: Any, model_name: str) -> str |
     if not spend_window_used_up(context) or not is_priced_model(models, model_name):
         return None
     return f"The spend cap is used up, and the model {model_name} costs money, so nothing was started. Use a subagent on a model without a price, such as a local one, or do this work yourself."
+
+
+def spend_cap_reached(runtime: Any, models: Any, config: SpendBudgetConfig) -> bool:
+    """Whether this run's own spend, on top of its window's, has used up a cap of *config*.
+
+    The middleware asks this after each call of the lead's model. Code that starts
+    paid work between two such calls asks here first, because other subagents may
+    have spent the rest since the last one. Call it on the run's loop, which owns
+    the journal; ``effective_spend_budget`` gives *config* and reads a file.
+    """
+    state = getattr(runtime, "state", None)
+    return SpendBudgetMiddleware.from_config(config, build_pricing_map(models)).reached(state if isinstance(state, dict) else {}, runtime)
 
 
 def _find_usage_journal(runtime: Runtime) -> Any | None:
@@ -272,34 +284,39 @@ class SpendBudgetMiddleware(AgentMiddleware[AgentState]):
         stopped = clone_ai_message_with_tool_calls(msg, [], content=TokenBudgetMiddleware._append_text(msg.content, stop_msg))
         return {"messages": [stopped]}
 
-    def _apply(self, state: AgentState, runtime: Runtime) -> dict | None:
+    def _closest_limit(self, state: AgentState, runtime: Runtime) -> tuple[float, str, float, float, str | None] | None:
+        """The window this run is closest to using up: fraction, period, limit, amount spent, currency.
+
+        ``None`` when nothing is capped or this run has spent nothing itself.
+        """
         if not self._config.enabled or not self._pricing:
             return None
+        baseline = _parse_baseline(runtime, self._config)
+        if not baseline.limits:
+            return None
+        spend = self._run_spend(state, runtime)
+        if spend <= 0:
+            return None
+        period, limit, prior = max(baseline.limits, key=lambda entry: (entry[2] + spend) / entry[1] if entry[1] > 0 else 0.0)
+        total = prior + spend
+        return (total / limit, period, limit, total, baseline.currency) if limit > 0 and total > 0 else None
+
+    def reached(self, state: AgentState, runtime: Runtime) -> bool:
+        """Whether the hard stop would end this run now."""
+        closest = self._closest_limit(state, runtime)
+        return closest is not None and closest[0] >= self._config.hard_stop_threshold
+
+    def _apply(self, state: AgentState, runtime: Runtime) -> dict | None:
         messages = state.get("messages", [])
         if not messages or not isinstance(messages[-1], AIMessage):
             return None
 
-        baseline = _parse_baseline(runtime, self._config)
-        if not baseline.limits:
+        closest = self._closest_limit(state, runtime)
+        if closest is None:
             return None
-
-        spend = self._run_spend(state, runtime)
-        if spend <= 0:
-            return None
+        highest, period, limit, total, currency = closest
         run_id = self._get_run_id(runtime)
-        unit = f" {baseline.currency}" if baseline.currency else ""
-
-        highest = 0.0
-        trigger: tuple[str, float, float] | None = None
-        for period, limit, prior in baseline.limits:
-            total = prior + spend
-            fraction = total / limit if limit > 0 else 0.0
-            if fraction > highest:
-                highest = fraction
-                trigger = (period, limit, total)
-        if trigger is None:
-            return None
-        period, limit, total = trigger
+        unit = f" {currency}" if currency else ""
 
         with self._lock:
             if highest >= self._config.hard_stop_threshold:

@@ -176,11 +176,11 @@ def test_provider_projection_is_metadata_not_an_sdk_argument():
 
     profile = ManagedModel(provider="openai", model="gpt-6.1-sol", api_key="secret")
     config = profile.runtime_config()
+    app = AppConfig.model_validate({"models": [config], "sandbox": {"use": "test"}})
     # Fork: the listing also carries a price (FORK.md §17), resolved from the
     # pricing map; an unpriced model gets none, which is all this test needs.
-    assert _model_response(config, {}).provider == "OpenAI"
+    assert _model_response(config, {}, config=app).provider == "OpenAI"
     assert "_managed_provider" not in config.model_dump()
-    app = AppConfig.model_validate({"models": [config], "sandbox": {"use": "test"}})
     client = create_chat_model(config.name, app_config=app, attach_tracing=False)
     assert "_managed_provider" not in client.model_kwargs
 
@@ -192,9 +192,10 @@ def test_model_response_projects_configured_context_window():
     unknown = ModelConfig(name="unknown", model="unknown", use="langchain_openai:ChatOpenAI")
     configured = ModelConfig(name="configured", model="configured", use="langchain_openai:ChatOpenAI", context_window=200_000)
 
-    # Fork: the response also carries the price, so it takes the pricing map.
-    assert _model_response(unknown, {}).context_window is None
-    assert _model_response(configured, {}).context_window == 200_000
+    # Fork: the response also carries the price and the room of one request, so it takes the pricing map and the config.
+    app = AppConfig.model_validate({"models": [unknown, configured], "sandbox": {"use": "test"}})
+    assert _model_response(unknown, {}, config=app).context_window is None
+    assert _model_response(configured, {}, config=app).context_window == 200_000
 
 
 @pytest.mark.asyncio

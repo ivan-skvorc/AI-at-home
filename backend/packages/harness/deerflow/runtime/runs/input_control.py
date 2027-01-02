@@ -126,6 +126,26 @@ class RunInputControl:
             return self.children[existing_key][0]
         return self._reserve_child(call_id)
 
+    def renew_child(self, call_id: str, dispatch_message_id: str | None = None) -> ChildInputGate | None:
+        """The gate for a second attempt of a call whose first one ended (fork, FORK.md §60).
+
+        ``None`` when the user's input reached the run while the first one worked:
+        the lead then has the newer requirement, and the task's own text does not.
+        The new gate keeps the result id, which a pending result may already carry.
+        """
+        key = (dispatch_message_id, call_id) if dispatch_message_id else self._find_child_key(call_id) or call_id
+        if key in self.pending_calls:
+            return None
+        previous = self.children.get(key)
+        if previous is not None:
+            # An open gate would be handed out again, and the end of the first
+            # execution, which can still be on its way, would close it mid-run.
+            previous[0].close()
+        gate = self._reserve_child(key)
+        if previous is not None:
+            gate.result_id = previous[0].result_id
+        return gate
+
     def bind_execution(self, call_id: str, execution_id: str, dispatch_message_id: str | None = None):
         if dispatch_message_id:
             key: ChildKey = (dispatch_message_id, call_id)
@@ -244,6 +264,7 @@ class RunInputControl:
         except Exception:
             message = self._failure(key, "failed", "The subagent result could not be collected")
         from deerflow.agents.middlewares.delegation_ledger import extract_delegations
+        from deerflow.agents.middlewares.tool_result_meta import APPROVAL_REFUSED_KEY, has_refused_approval
         from deerflow.subagents.status_contract import SUBAGENT_TOKEN_USAGE_KEY, normalize_token_usage
 
         self.finished_calls.add(key)
@@ -256,7 +277,13 @@ class RunInputControl:
                 content=json.dumps({"source": "subagent", "task_call_id": call_id, "result": message.content}, ensure_ascii=False),
                 name=SUBAGENT_RESULT_MESSAGE_NAME,
                 id=_receipt_message_id(self.inputs.run_id, dispatch_id, call_id),
-                additional_kwargs={"hide_from_ui": True, "untrusted_input": True, "origin_task_id": call_id, "run_id": self.inputs.run_id},
+                additional_kwargs={
+                    "hide_from_ui": True,
+                    "untrusted_input": True,
+                    "origin_task_id": call_id,
+                    "run_id": self.inputs.run_id,
+                    **({APPROVAL_REFUSED_KEY: True} if has_refused_approval([message]) else {}),
+                },
             )
         )
 

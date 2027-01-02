@@ -29,6 +29,7 @@ from deerflow.agents.interaction_policy import RunInteractionPolicy
 from deerflow.agents.middlewares.tool_result_meta import approval_notice
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.models import create_chat_model
+from deerflow.models.training_gate import without_waiting
 from deerflow.runtime.goal_progress import previous_goal_operations
 from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.tracing import inject_langfuse_metadata
@@ -545,7 +546,9 @@ async def evaluate_goal_completion(
 
     async def invoke_with_usage() -> Any:
         try:
-            response = await model.ainvoke(prompt_messages, config=invoke_config)
+            # Fork: the answer is finished, and this check would keep it "running" for hours without a word.
+            with without_waiting():
+                response = await model.ainvoke(prompt_messages, config=invoke_config)
         except BaseException as exc:
             if usage_callback is not None:
                 usage_callback([_goal_evaluator_usage_record(exc, source_id=source_id, model_name=model_name, model=model)])

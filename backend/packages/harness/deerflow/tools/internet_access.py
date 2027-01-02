@@ -66,6 +66,8 @@ OFFLINE_ALLOWED_TOOL_GROUPS: frozenset[str] = frozenset(
         "media",
         # Self-hosted knowledge base (RAGFlow); reads an operator-run index.
         "knowledge",
+        # The user's own past conversations, read from this server's database.
+        "conversation",
         LOCAL_EXTENSION_TOOL_GROUP,
     }
 )

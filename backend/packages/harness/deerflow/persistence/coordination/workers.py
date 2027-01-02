@@ -19,6 +19,7 @@ from deerflow.persistence.coordination.model import CoordinationGrantRow as Gran
 from deerflow.persistence.coordination.sql import CoordinationTaskRepository, TaskConflict, TaskNotFound, _ensure_parent_thread_not_deleting, _snapshot, _touch
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.thread_meta.base import PROJECT_FILTER_UNSET
+from deerflow.utils.messages import OUTSIDE_CONTENT_KEY
 from deerflow.utils.time import coerce_iso
 
 THREAD_PREFIX = "coord-worker-"
@@ -31,7 +32,22 @@ _RESUME_PENDING = "Worker interrupt resume is awaiting admission"
 WAITING_EXECUTIONS = ("waiting_for_input", WAITING_FOR_CLARIFICATION)
 TERMINAL_EXECUTIONS = frozenset({"success", "error", "stopped", "delivery_failed", "admission_failed", "superseded", "timeout", "interrupted"})
 WORKER_SHUTDOWN = "coordination_gateway_shutdown"
-INPUT_SOURCES = {"input": "task_api", "resume": "task_api", "chat": "worker_chat", "run-input": "run_input"}
+INPUT_SOURCES = {"input": "task_api", "followup": "task_api", "resume": "task_api", "chat": "worker_chat", "run-input": "run_input"}
+#: Request IDs of text the assistant wrote: a task it started or planned, a
+#: follow-up it sent, its answer to a worker's question.
+_ASSISTANT_WRITTEN = ("background:", "decision:", "followup:", "resume:background:")
+
+
+def _worker_message(content, request_id="", *, reported=False):
+    """Worker input. All of it has the user's role, so the mark tells memory what the user did not write.
+
+    That is what the assistant wrote, perhaps after it read a page, and with
+    *reported* another worker's result.
+    """
+    message = {"role": "user", "content": content}
+    if reported or request_id.startswith(_ASSISTANT_WRITTEN):
+        message["additional_kwargs"] = {OUTSIDE_CONTENT_KEY: True}
+    return message
 
 
 def is_interrupt_resume(execution) -> bool:
@@ -810,7 +826,7 @@ class CoordinationWorkerRepository(CoordinationTaskRepository):
         if execution is None or (execution.covered_seq < task.latest_input_seq and (execution.status in TERMINAL_EXECUTIONS or _inbox_clarification(execution))):
             previous = execution.covered_seq if execution else 0
             if execution is None:
-                messages = [{"role": "user", "content": task.objective}]
+                messages = [_worker_message(task.objective, task.request_id)]
             elif execution.run_id is None and execution.status in ("superseded", "admission_failed"):
                 # The watermark covers frozen inputs even when no Run received them.
                 messages = list(execution.frozen_input.get("messages", []))
@@ -823,7 +839,7 @@ class CoordinationWorkerRepository(CoordinationTaskRepository):
                 for dependency in task.depends_on:
                     result = results.get(dependency)
                     if result is not None and result.status == "success" and result.result_text:
-                        messages.append({"role": "user", "content": f"Result from prerequisite task {dependency} ({objectives[dependency][:160]}):\n{result.result_text[:4000]}"})
+                        messages.append(_worker_message(f"Result from prerequisite task {dependency} ({objectives[dependency][:160]}):\n{result.result_text[:4000]}", reported=True))
             previous = await self._append_queued_inputs(session, task_id, previous, messages)
             frozen_input = {"messages": messages}
             if task.coordinator:
@@ -846,7 +862,7 @@ class CoordinationWorkerRepository(CoordinationTaskRepository):
     async def _append_queued_inputs(session, task_id, covered_seq, messages):
         inputs = await session.scalars(select(CoordinationInputRow).filter_by(task_id=task_id).where(CoordinationInputRow.sequence > covered_seq).order_by(CoordinationInputRow.sequence).limit(8))
         for item in inputs:
-            messages.append({"role": "user", "content": item.content})
+            messages.append(_worker_message(item.content, item.request_id))
             covered_seq = item.sequence
         return covered_seq
 
@@ -883,9 +899,9 @@ class CoordinationWorkerRepository(CoordinationTaskRepository):
             return await self._append_input_locked(session, task, request_id, content)
 
     @staticmethod
-    def _response_payload(value, *, clarification):
+    def _response_payload(value, *, key, clarification):
         if clarification:
-            return {"messages": [{"role": "user", "content": value}]}
+            return {"messages": [_worker_message(value, key)]}
         return {"command": {"resume": value}}
 
     @staticmethod
@@ -903,7 +919,7 @@ class CoordinationWorkerRepository(CoordinationTaskRepository):
             if execution is None:
                 return None
             clarification = expected_execution_id is not None and "messages" in execution.frozen_input
-            payload = self._response_payload(value.strip() if clarification and isinstance(value, str) else value, clarification=clarification)
+            payload = self._response_payload(value.strip() if clarification and isinstance(value, str) else value, key=key, clarification=clarification)
             self._check_response(execution, payload, expected_execution_id, expected_interrupt_id)
             worker = await session.get(Assignment, (task_id, execution.epoch))
             return worker.to_dict(), execution.to_dict(), task.project_id
@@ -950,7 +966,7 @@ class CoordinationWorkerRepository(CoordinationTaskRepository):
                 task,
                 previous,
                 key=key,
-                payload=self._response_payload(value, clarification=clarification),
+                payload=self._response_payload(value, key=key, clarification=clarification),
                 required_status=WAITING_FOR_CLARIFICATION if clarification else "waiting_for_input",
                 expected_execution_id=expected_execution_id,
                 expected_interrupt_id=expected_interrupt_id,
@@ -999,7 +1015,7 @@ class CoordinationWorkerRepository(CoordinationTaskRepository):
             if previous is not None and previous.id != question_execution:
                 previous = None
             resumed = await session.scalar(select(Execution.id).filter_by(task_id=task_id, resume_key=key)) is not None
-            turn = await self._response_turn(session, task, previous, key=key, payload=self._response_payload(content, clarification=True), required_status=WAITING_FOR_CLARIFICATION)
+            turn = await self._response_turn(session, task, previous, key=key, payload=self._response_payload(content, key=key, clarification=True), required_status=WAITING_FOR_CLARIFICATION)
             if turn is not None:
                 return turn, None, resumed
             receipt = await self._append_input_locked(session, task, key, content, allow_reopen=allow_reopen, reopen_grant=reopen_grant)

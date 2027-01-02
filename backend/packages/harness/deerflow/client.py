@@ -37,7 +37,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Sys
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph.state import CompiledStateGraph
 
-from deerflow.agents.lead_agent.agent import _authorize_model_name, _resolve_model_name, build_middlewares
+from deerflow.agents.lead_agent.agent import _authorize_model_name, _insert_hitl_approval_middleware, _resolve_model_name, build_middlewares
 from deerflow.agents.lead_agent.prompt import apply_prompt_template, get_enabled_skills_for_config, has_bash_tool
 from deerflow.agents.middlewares.tool_declarations import layer_one_outcome, narrow_declared_tools, verify_declared_tool_view
 from deerflow.agents.thread_state import get_thread_state_schema, normalize_middleware_state_schemas
@@ -55,8 +55,10 @@ from deerflow.config.extensions_config import (
     set_raw_skill_enabled,
     validate_raw_extensions_config,
 )
+from deerflow.config.hitl_approval_config import HitlApprovalConfig
 from deerflow.config.paths import get_paths
 from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
+from deerflow.config.tool_approval_overrides import pin_hitl_approval
 from deerflow.mcp.lifecycle import LIFECYCLE_KEY, plan_mcp_lifecycle
 from deerflow.mcp.user_config import McpDiscoveryStatus
 from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
@@ -504,6 +506,9 @@ class DeerFlowClient:
                 principal.is_internal,
                 copy.deepcopy(principal.attributes),
             )
+        # Read once: the cached graph keeps the policy its key names.
+        approval_config = pin_hitl_approval(self._app_config)
+        approval_policy = getattr(approval_config, "hitl_approval", None)
         key = (
             cfg.get("model_name"),
             cfg.get("thinking_enabled"),
@@ -523,6 +528,7 @@ class DeerFlowClient:
             mcp_catalog_revision,
             authorization_identity,
             is_host_bash_allowed(self._app_config),
+            approval_policy.model_dump_json() if isinstance(approval_policy, HitlApprovalConfig) else None,
         )
 
         # Snapshot the key and graph together; another turn may replace the
@@ -690,6 +696,9 @@ class DeerFlowClient:
             app_config=self._app_config,
             authorization_provider=_authz_provider,
         )
+        # This client has no way to answer an approval card, so a call that needs
+        # one is refused with its reason, as it is for the client's subagents.
+        _insert_hitl_approval_middleware(middlewares, final_tools, approval_config, supports_resume=False, model_name=model_name)
         bound_middlewares = normalize_middleware_state_schemas(
             middlewares,
             self._checkpoint_channel_mode,

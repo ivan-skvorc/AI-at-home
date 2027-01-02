@@ -14,7 +14,7 @@ from deerflow.persistence.thread_meta.memory import MemoryThreadMetaStore
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
-from deerflow.runtime.runs.manager import EditReplayVisibility
+from deerflow.runtime.runs.manager import EditReplayVisibility, RunManager
 
 
 @pytest.fixture(params=["memory", "sqlite"])
@@ -137,10 +137,7 @@ def search_provider():
 
 
 def manager():
-    result = AsyncMock()
-    result.list_successful_regenerate_sources.return_value = set()
-    result.list_edit_replay_visibility.return_value = EditReplayVisibility()
-    return result
+    return RunManager()
 
 
 async def put(events, thread_id, message_id, body, *, run_id="r", extra=None):
@@ -334,3 +331,195 @@ async def test_route_filters_and_permission_boundary(monkeypatch, search_provide
         assert (await client.get("/api/threads/project/messages/around?message_id=m")).status_code == 403
         monkeypatch.setattr(auth_helpers, "_STUB_PERMISSIONS", [])
         assert (await client.post("/api/search", json={"query": "报告"})).status_code == 403
+
+
+@pytest.mark.anyio
+async def test_the_shipped_index_finds_old_text_for_its_owner_until_the_chat_is_deleted(tmp_path):
+    """The real package behind the real route, on SQLite stores as an install has them."""
+    from _router_auth_helpers import make_authed_test_app
+    from deerflow_extension_api import ExtensionRuntimeDeps
+    from deerflow_workspace_search.index import WorkspaceSearchIndex
+    from httpx import ASGITransport, AsyncClient
+
+    from app.gateway.auth.models import User
+    from app.gateway.routers import search
+    from deerflow.persistence.base import Base
+    from deerflow.runtime.events.store.db import DbRunEventStore
+    from deerflow.runtime.user_context import reset_current_user, set_current_user
+
+    alice, bob = User(email="alice@example.com"), User(email="bob@example.com")
+    signed_in = [alice]
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'deerflow.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    app = make_authed_test_app(user_factory=lambda: signed_in[0], bind_current_user=True)
+    app.include_router(search.router)
+    app.state.thread_store = ThreadMetaRepository(sessions)
+    app.state.run_event_store = DbRunEventStore(sessions)
+    app.state.run_manager = manager()
+    index = WorkspaceSearchIndex(wait_seconds=10)
+    await index.start(ExtensionRuntimeDeps(session_factory=sessions))
+    app.state.extensions = SimpleNamespace(workspace_search_providers=(("deerflow_workspace_search:install", index),))
+
+    async def found():
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post("/api/search", json={"query": "glass transition of petg"})
+        assert response.status_code == 200, response.text
+        assert not response.json()["indexing"]
+        return [(hit["thread_id"], hit["message_id"]) for hit in response.json()["items"]]
+
+    try:
+        await app.state.thread_store.create("old", user_id=str(alice.id), display_name="Filament")
+        token = set_current_user(alice)
+        try:
+            await put(app.state.run_event_store, "old", "answer", "The glass transition of PETG is about 80 C.")
+            for number in range(230):
+                await put(app.state.run_event_store, "old", f"later-{number}", f"Something else {number}")
+        finally:
+            reset_current_user(token)
+
+        assert await found() == [("old", "answer")]
+        signed_in[0] = bob
+        assert await found() == []
+        signed_in[0] = alice
+        await app.state.thread_store.delete("old", user_id=str(alice.id))
+        assert await found() == []
+        # The deleted chat's text has left the index as well, not only the answer.
+        async with engine.connect() as connection:
+            assert (await connection.exec_driver_sql("SELECT count(*) FROM extension_workspace_search_documents")).scalar() == 0
+    finally:
+        await index.stop()
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_titles_are_still_found_when_the_index_did_not_start():
+    """Its service failed (a full disk, say), so asking it would answer 503 for titles too."""
+    from _router_auth_helpers import make_authed_test_app
+    from httpx import ASGITransport, AsyncClient
+
+    from app.gateway.auth.models import User
+    from app.gateway.routers import search
+
+    user = User(email="titles@example.com")
+    app = make_authed_test_app(user_factory=lambda: user, bind_current_user=True)
+    app.include_router(search.router)
+    app.state.thread_store = MemoryThreadMetaStore(InMemoryStore())
+    app.state.run_event_store = MemoryRunEventStore()
+    app.state.run_manager = manager()
+    broken = SimpleNamespace(search=AsyncMock(side_effect=RuntimeError("no such table")))
+    app.state.extensions = SimpleNamespace(workspace_search_providers=(("search:install", broken),))
+    app.state.failed_extension_services = frozenset({"search:install"})
+    await app.state.thread_store.create("t", user_id=str(user.id), display_name="Filament notes")
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/api/search", json={"query": "filament"})
+
+    assert response.status_code == 200, response.text
+    assert [hit["type"] for hit in response.json()["items"]] == ["thread"]
+    assert response.json()["messages_available"] is False
+    broken.search.assert_not_awaited()
+
+
+@pytest.fixture
+async def stored_chats(tmp_path):
+    """Alice's corpus over SQLite stores, a way to add chats, and the statements that ran."""
+    from sqlalchemy import event
+
+    from app.gateway.search_corpus import GatewaySearchCorpus
+    from deerflow.persistence.base import Base
+    from deerflow.persistence.run import RunRepository
+    from deerflow.runtime.events.store.db import DbRunEventStore
+    from deerflow.runtime.user_context import reset_current_user, set_current_user
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'deerflow.db'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    threads, events, run_store = ThreadMetaRepository(sessions), DbRunEventStore(sessions), RunRepository(sessions)
+    statements = []
+    event.listen(engine.sync_engine, "before_cursor_execute", lambda conn, cursor, statement, *rest: statements.append(statement))
+
+    async def add(thread_id, body="text"):
+        if await threads.get(thread_id, user_id="alice") is None:
+            await threads.create(thread_id, user_id="alice", display_name=thread_id)
+        token = set_current_user(SimpleNamespace(id="alice"))
+        try:
+            await put(events, thread_id, body, body)
+        finally:
+            reset_current_user(token)
+
+    yield SimpleNamespace(
+        corpus=lambda: GatewaySearchCorpus(threads, events, RunManager(store=run_store), "alice"),
+        add=add,
+        threads=threads,
+        run_store=run_store,
+        sessions=sessions,
+        statements=statements,
+    )
+    await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_a_search_over_unchanged_chats_costs_the_same_reads_for_any_number_of_them(stored_chats):
+    """It was four queries for each chat on every search, 21 seconds for 5,000 chats."""
+    from deerflow_extension_api import ExtensionRuntimeDeps
+    from deerflow_workspace_search.index import WorkspaceSearchIndex
+
+    index = WorkspaceSearchIndex(wait_seconds=10)
+    await index.start(ExtensionRuntimeDeps(session_factory=stored_chats.sessions))
+
+    async def reads():
+        corpus = stored_chats.corpus()
+        for _ in range(2):  # the first search indexes the new chats
+            stored_chats.statements.clear()
+            page = await index.search(corpus, query="needle", threads=await corpus.threads(), limit=5)
+        assert [message.thread_id for message in page.items] == ["first"]
+        return len(stored_chats.statements)
+
+    try:
+        await stored_chats.add("first", "needle")
+        few = await reads()
+        for number in range(30):
+            await stored_chats.add(f"more-{number}")
+        assert await reads() == few
+    finally:
+        await index.stop()
+
+
+@pytest.mark.anyio
+async def test_revisions_read_together_are_those_read_one_by_one(stored_chats, monkeypatch):
+    from app.gateway import search_corpus
+
+    monkeypatch.setattr(search_corpus, "REVISION_BATCH", 2)
+    for number in range(5):
+        await stored_chats.add(f"chat-{number}", f"text {number}")
+    await stored_chats.threads.create("empty", user_id="alice")
+    await stored_chats.run_store.put("again", thread_id="chat-1", user_id="alice", status="success", metadata={"regenerate_from_run_id": "r"})
+    corpus = stored_chats.corpus()
+    listed = await corpus.threads()
+    # A provider may walk the listing in any order.
+    together = {thread.thread_id: await corpus.revision(thread) for thread in (*listed[3:], *listed[:3])}
+
+    alone = stored_chats.corpus()
+    assert together == {thread.thread_id: await alone.revision(thread) for thread in listed}
+    assert len(set(together.values())) == 6 and None not in together.values()
+
+
+@pytest.mark.anyio
+async def test_a_change_while_a_chat_is_indexed_shows_in_its_second_revision(stored_chats):
+    """A provider asks before and after it reads the text; only the first answer may be read ahead."""
+    for thread_id in ("grows", "replaced", "deleted", "quiet"):
+        await stored_chats.add(thread_id)
+    corpus = stored_chats.corpus()
+    listed = {thread.thread_id: thread for thread in await corpus.threads()}
+    before = {thread_id: await corpus.revision(thread) for thread_id, thread in listed.items()}
+
+    await stored_chats.add("grows", "more")
+    await stored_chats.run_store.put("again", thread_id="replaced", user_id="alice", status="success", metadata={"regenerate_from_run_id": "r"})
+    await stored_chats.threads.delete("deleted", user_id="alice")
+
+    after = {thread_id: await corpus.revision(thread) for thread_id, thread in listed.items()}
+    assert {thread_id for thread_id in listed if after[thread_id] != before[thread_id]} == {"grows", "replaced", "deleted"}
+    assert after["deleted"] is None

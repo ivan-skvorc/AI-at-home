@@ -589,6 +589,9 @@ class ThreadState(AgentState):
     task_notes: Annotated[dict | None, TaskNotesChannel(dict | None, merge_task_notes)]
     task_history: NotRequired[dict | None]
     summary_text: NotRequired[str | None]
+    # Fork: where summaries took messages' place, newest last, for the line the
+    # chat draws there. Server-owned; see ``with_compaction_mark``.
+    context_compactions: NotRequired[list[dict] | None]
     # Frozen durable-context view; replay applies the current PII policy.
     # A stable policy preserves the prompt prefix (#7320). Later changes ride
     # as appended hidden messages; see durable_context_middleware.

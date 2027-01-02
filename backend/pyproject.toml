@@ -83,6 +83,10 @@ extensions = [
     # no platform marker either; the OpenSCAD it shows runs in the per-thread
     # sandbox container, never here.
     "deerflow-extension-cad-design",
+    # Fork: conversation search ships installed. Upstream publishes this package
+    # on PyPI, so there is no source here to review at every pull: the exact
+    # version and the hash in uv.lock are what was read. Raise it on purpose.
+    "deerflow-extension-workspace-search==0.1.0",
 ]
 dev = [
     # Direct SDK use in Claude provider serialization tests.

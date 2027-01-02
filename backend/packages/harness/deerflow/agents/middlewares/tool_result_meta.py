@@ -8,6 +8,7 @@ Every tool result that passes through ToolErrorHandlingMiddleware gets a
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal, get_args
 
@@ -18,6 +19,10 @@ from deerflow.agents.middlewares.tool_transform_meta import append_tool_transfor
 from deerflow.utils.bash_exit import BASH_TOOL_NAMES, bash_exit_status
 
 APPROVED_ARGS_KEY = "deerflow_approval_edit"
+#: On the result of a call that the approval gate refused (rejected, unanswered,
+#: nobody there to ask), and on the result of a subagent that had one. Whatever
+#: would go on by itself stops at it: only the user can say yes now.
+APPROVAL_REFUSED_KEY = "deerflow_approval_refused"
 EDIT_DETAIL_BYTES = 1024
 TOOL_META_KEY = "deerflow_tool_meta"
 PROGRESS_GUARD_ERROR_TYPE = "blocked_by_progress_guard"
@@ -51,6 +56,15 @@ TOOL_RESULT_ERROR_TYPES = frozenset({"auth", "rate_limited", "transient", "capac
 
 class _ModelToolResultText(str):
     """Request-local encoding marker; copied or persisted text is never trusted."""
+
+
+def has_refused_approval(messages: Iterable[object]) -> bool:
+    """Whether the approval gate refused a call whose result is among *messages*.
+
+    Not only tool messages: the result of a subagent that the user wrote to while
+    it worked arrives later, as a hidden user message.
+    """
+    return any((getattr(message, "additional_kwargs", None) or {}).get(APPROVAL_REFUSED_KEY) is True for message in messages)
 
 
 def approval_notice(kwargs: dict, *, redact: bool = False) -> str | None:

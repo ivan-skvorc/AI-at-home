@@ -159,8 +159,29 @@ and the request is described in
 
 ## Measuring it
 
-`make drift-eval MODE=agent` runs the drift benchmark through the whole agent
-loop (see the README's *Measuring Mission Drift on a Large Document*). Comparing
-it with the monitor off and on, on the same model, is how the monitor is meant to
-be accepted; the eval's agent mode does not send the monitor's run-context key
-yet, and roadmap item 60 adds that option and the first measured runs.
+`make drift-eval MODE=agent` gives a model a long document and one question with
+a known answer, as a chat on your running install. `MONITOR=` lets the monitor
+watch it. Compare the same model with the monitor off and on, once for a local
+and once for a cloud model:
+
+```bash
+make drift-eval MODE=agent PRIMARY=<local model>
+make drift-eval MODE=agent PRIMARY=<local model> MONITOR=<monitor model>
+make drift-eval MODE=agent PRIMARY=<cloud model>
+make drift-eval MODE=agent PRIMARY=<cloud model> MONITOR=<monitor model>
+```
+
+`CADENCE=steps:3` is the default; `CADENCE=turns:1` checks the final answer only.
+The report says what the monitor did. When it stopped the final answer, it **caught**
+a drift or it was a **false stop**, decided by whether the answer has the fact. A
+run it stopped on the way there is **stopped early**: the fact cannot be there yet,
+so only the run without the monitor shows whether the model would have got there.
+When it let the run end, it **missed** a drift or stayed **quiet**. The report also prints the tokens
+spent beside the agent. They include summaries, so what the monitor costs is the
+difference between the two runs. These runs cost model calls, and nothing starts
+them by itself.
+
+`make agent-bench MODEL=... MONITOR=...` runs five everyday tasks with the monitor
+watching. Each has a right answer, so a stop there is a candidate for a false
+stop, and the report prints its reason. Neither comparison has been run on a real
+model yet (roadmap item 60), so the monitor's defaults are untested choices.

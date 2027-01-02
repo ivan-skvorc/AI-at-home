@@ -1,5 +1,6 @@
 """Owner-scoped HTTP decisions for live delegated calls and thread grants."""
 
+import asyncio
 import time
 
 from fastapi import HTTPException, Request
@@ -9,6 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.gateway.deps import get_current_user, get_run_manager, get_thread_store
 from deerflow.approvals.policy import canonical_json
 from deerflow.approvals.store import ApprovalConflict
+from deerflow.config import get_app_config
+from deerflow.config.tool_approval_overrides import effective_hitl_approval
+from deerflow.mcp.user_config import enabled_personal_servers
 from deerflow.utils.file_io import await_drained
 
 
@@ -44,12 +48,28 @@ async def _active(request, row, owner):
     return run is not None and run.thread_id == row["thread_id"] and run.status in ("running", "pending") and not run.ownership_lost and not run.abort_event.is_set()
 
 
+def _can_ask(owner: str) -> bool:
+    """Whether a subagent of this user can come to ask at all.
+
+    As shipped only calls to MCP servers ask, so an install without one never has a
+    live card. The chat then stops looking for it every second of a run.
+    """
+    config = get_app_config()
+    policy = effective_hitl_approval(config)
+    if not policy.enabled:
+        return False
+    if policy.review_unknown_tools or policy.tools or policy.always_ask_tools:
+        return True
+    return policy.review_mcp_tools and bool(config.extensions.get_enabled_mcp_servers() or enabled_personal_servers(owner))
+
+
 async def list_approvals(thread_id, request):
     scope = await _scope(request, thread_id)
     rows = await _store(request).list(scope=scope, status="pending")
     requests = [row["payload"] for row in rows if row["kind"] == "live" and await _active(request, row, scope[0])]
     grants = await _store(request).list(scope=scope, grants=True)
-    return {"requests": requests, "grants": [{"request_id": row["request_id"], "operation": row["payload"]} for row in grants]}
+    can_ask = await asyncio.to_thread(_can_ask, scope[0])
+    return {"requests": requests, "can_ask": can_ask, "grants": [{"request_id": row["request_id"], "operation": row["payload"]} for row in grants]}
 
 
 async def answer_approval(thread_id, run_id, request_id, body, request: Request):

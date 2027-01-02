@@ -5,9 +5,11 @@ import pytest
 import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from app.gateway.deps import get_config
 from app.gateway.routers import features
+from deerflow.config import companion_apps_config
 from deerflow.config.app_config import AppConfig
 
 
@@ -22,6 +24,8 @@ def isolated_worker_env(monkeypatch):
     """
     monkeypatch.delenv("GATEWAY_WORKERS", raising=False)
     monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
+    monkeypatch.delenv("DEER_FLOW_STOCKTON_URL", raising=False)
+    monkeypatch.delenv("DEER_FLOW_FRONTAL_ROBOTOMY_URL", raising=False)
 
 
 def _app_with_config(
@@ -114,6 +118,7 @@ def test_features_reports_agents_api_enabled() -> None:
         "scheduled_tasks": {"available": False, "running": False, "tool_enabled": False, "min_interval_seconds": 60, "group_notifications": False},
         "thread_activity": {"available": False},
         "deviation_monitor": {"enabled": True},
+        "companion_apps": {"stockton_url": None, "frontal_robotomy_url": None},
     }
 
 
@@ -143,6 +148,7 @@ def test_features_reports_agents_api_disabled() -> None:
         "scheduled_tasks": {"available": False, "running": False, "tool_enabled": False, "min_interval_seconds": 60, "group_notifications": False},
         "thread_activity": {"available": False},
         "deviation_monitor": {"enabled": True},
+        "companion_apps": {"stockton_url": None, "frontal_robotomy_url": None},
     }
 
 
@@ -328,3 +334,88 @@ def test_features_reports_thread_activity_only_with_sql_persistence(run_store, r
         response = client.get("/api/features")
     assert response.status_code == 200
     assert response.json()["thread_activity"] == {"available": available}
+
+
+STOCKTON_URL = "http://server.tailnet.example:8028"
+FRONTAL_ROBOTOMY_URL = "https://pc.tailnet.example/page?tab=runs"
+
+
+def _config_with_companion_apps(block: str) -> AppConfig:
+    return AppConfig.model_validate(yaml.safe_load(f"sandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n{block}\n"))
+
+
+def _companion_apps(config) -> dict:
+    app = _app_with_config(agents_api_enabled=False)
+    if config is not None:
+        app.dependency_overrides[get_config] = lambda: config
+    with TestClient(app) as client:
+        response = client.get("/api/features")
+    assert response.status_code == 200
+    return response.json()["companion_apps"]
+
+
+@pytest.mark.parametrize(
+    ("block", "stockton", "frontal_robotomy"),
+    [
+        ("", None, None),
+        ("companion_apps:\n  stockton_url: ''\n  frontal_robotomy_url:", None, None),
+        (f"companion_apps:\n  stockton_url: ' {STOCKTON_URL} '", STOCKTON_URL, None),
+        (f"companion_apps:\n  stockton_url: {STOCKTON_URL}\n  frontal_robotomy_url: {FRONTAL_ROBOTOMY_URL}", STOCKTON_URL, FRONTAL_ROBOTOMY_URL),
+    ],
+    ids=["no-block", "empty", "one", "both"],
+)
+def test_features_reports_the_companion_apps_that_have_an_address(block, stockton, frontal_robotomy) -> None:
+    assert _companion_apps(_config_with_companion_apps(block)) == {"stockton_url": stockton, "frontal_robotomy_url": frontal_robotomy}
+
+
+def test_features_reports_no_companion_app_for_a_config_without_the_section() -> None:
+    assert _companion_apps(None) == {"stockton_url": None, "frontal_robotomy_url": None}
+
+
+REFUSED_ADDRESSES = [
+    "ftp://server.example/",
+    "javascript:alert(1)",
+    "/workspace/chats",
+    "server.example:8028",
+    "http:server.example",
+    "http://",
+    "http://192.168.1.300:8028",
+    "http://<server>:8028",
+    "http://user:password@server.example/",
+    "http://server.example:port/",
+    "http://server.example/a b",
+    "http://server.example/" + "a" * 2048,
+]
+REFUSED_IDS = ["ftp", "javascript", "relative", "no-scheme", "no-slashes", "no-host", "bad-ip", "placeholder", "password", "bad-port", "space", "too-long"]
+
+
+@pytest.mark.parametrize("key", ["stockton_url", "frontal_robotomy_url"])
+@pytest.mark.parametrize("address", REFUSED_ADDRESSES, ids=REFUSED_IDS)
+def test_a_companion_app_address_that_is_not_http_is_refused_when_the_config_is_read(key, address) -> None:
+    with pytest.raises(ValidationError) as refused:
+        AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "companion_apps": {key: address}})
+    assert refused.value.errors()[0]["loc"] == ("companion_apps", key)
+
+
+def test_the_environment_sets_a_companion_app_address_and_wins_over_the_config(monkeypatch) -> None:
+    config = _config_with_companion_apps("companion_apps:\n  stockton_url: http://old.example")
+    monkeypatch.setenv("DEER_FLOW_STOCKTON_URL", STOCKTON_URL)
+    monkeypatch.setenv("DEER_FLOW_FRONTAL_ROBOTOMY_URL", FRONTAL_ROBOTOMY_URL)
+    assert _companion_apps(config) == {"stockton_url": STOCKTON_URL, "frontal_robotomy_url": FRONTAL_ROBOTOMY_URL}
+    # `NAME=` in .env is an unset variable, not an order to hide the button.
+    monkeypatch.setenv("DEER_FLOW_STOCKTON_URL", " ")
+    assert _companion_apps(config)["stockton_url"] == "http://old.example"
+
+
+@pytest.mark.parametrize("address", REFUSED_ADDRESSES, ids=REFUSED_IDS)
+def test_a_bad_companion_app_address_in_the_environment_hides_its_button_and_is_logged_once(monkeypatch, caplog, address) -> None:
+    monkeypatch.setattr(companion_apps_config, "_reported", set())
+    monkeypatch.setenv("DEER_FLOW_STOCKTON_URL", address)
+    config = _config_with_companion_apps(f"companion_apps:\n  stockton_url: http://old.example\n  frontal_robotomy_url: {FRONTAL_ROBOTOMY_URL}")
+    with caplog.at_level("WARNING", logger=companion_apps_config.__name__):
+        for _ in range(2):
+            assert _companion_apps(config) == {"stockton_url": None, "frontal_robotomy_url": FRONTAL_ROBOTOMY_URL}
+    messages = [record.getMessage() for record in caplog.records if record.name == companion_apps_config.__name__]
+    assert len(messages) == 1
+    assert "DEER_FLOW_STOCKTON_URL" in messages[0]
+    assert address not in messages[0]

@@ -154,6 +154,20 @@ export function scheduleCardResultOf(
   return parseScheduleToolResult(message.content);
 }
 
+/**
+ * `additional_kwargs` key on a reply of a local model that announced a step,
+ * made no call and was continued once by the harness (backend
+ * `AUTO_CONTINUED_KEY` in `announced_step_middleware.py`).
+ */
+export const AUTO_CONTINUED_KEY = "deerflow_auto_continued";
+
+export function isAutoContinued(message: Message): boolean {
+  return (
+    message.type === "ai" &&
+    message.additional_kwargs?.[AUTO_CONTINUED_KEY] === true
+  );
+}
+
 export function backgroundTaskReceiptOf(
   message: Message,
 ): BackgroundTaskReceipt | null {
@@ -405,7 +419,9 @@ export function getMessageGroups(
         // A provider that has already supplied reasoning with answer text is
         // completing an answer, not merely streaming a pre-tool narration.
         // Keep it out of the processing disclosure while the turn is active.
-        !hasReasoning(message);
+        !hasReasoning(message) &&
+        // Fork: this reply is complete, the run went on with a new message.
+        !isAutoContinued(message);
       const becomesAssistantBubble =
         hasAnswerContent &&
         !hasToolCalls(message) &&

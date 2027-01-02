@@ -27,7 +27,7 @@ import pytest
 
 from app.gateway import web_push
 from app.gateway.deps import _build_run_completion_hook
-from app.gateway.run_notifications import MIN_RUN_SECONDS, build_run_notification, notify_run_completed
+from app.gateway.run_notifications import MIN_RUN_SECONDS, build_approval_notification, build_run_notification, notify_run_completed
 from deerflow.config import user_ui_state
 from deerflow.runtime import RunManager, RunRecord, RunStatus, ThreadOperationKind
 from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY, ORIGIN_KINDS, make_origin
@@ -333,6 +333,26 @@ class TestRunNotification:
         record = finish_run(120)
         record.user_id = None
         assert notify_run_completed(record) == 0
+
+    def test_a_run_that_waits_for_an_approval_is_announced_at_once_and_without_arguments(self, finish_run):
+        def paused(*actions, **kwargs):
+            metadata = {**kwargs.pop("metadata", {}), "hitl_approval": {"kind": "hitl_approval", "actions": list(actions)}}
+            return build_approval_notification(finish_run(1, status=RunStatus.waiting_for_input, metadata=metadata, **kwargs))
+
+        call = {"tool_name": "create_repository", "args": {"name": "secret-plan"}, "source": {"mcp_server": "github"}}
+        assert paused(call) == {
+            "title": "Your approval is needed",
+            "body": "'create_repository' on the MCP server 'github' waits for your answer.",
+            "url": "/workspace/chats/t1",
+            "tag": "deerflow-run-t1",
+        }
+        assert paused({**call, "tool_name": "bash", "source": {}})["body"] == "'bash' waits for your answer."
+        assert paused(call, call)["body"] == "2 tool calls wait for your answer."
+        assert paused(call, cancel="interrupt") is None
+        for kind in sorted(ORIGIN_KINDS):
+            assert paused(call, metadata={DEERFLOW_ORIGIN_KEY: make_origin(kind)}) is None
+        # A question of the agent pauses nothing; only an approval carries this payload.
+        assert build_approval_notification(finish_run(1, status=RunStatus.waiting_for_input)) is None
 
     def test_the_completion_hook_delivers_without_holding_up_the_run(self, finish_run, monkeypatch):
         """The worker ends the run's stream only after the hook returns."""

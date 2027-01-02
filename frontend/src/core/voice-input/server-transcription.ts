@@ -27,6 +27,9 @@ const PREFERRED_MIME_TYPES = [
 export const VOICE_CONFIG_ENDPOINT = "/api/voice/config";
 export const VOICE_TRANSCRIBE_ENDPOINT = "/api/voice/transcribe";
 
+/** Where an answer's text goes: a speech service on the operator's own network, one elsewhere, or Grok. */
+export type ReadAloudProvider = "local" | "service" | "xai";
+
 export type VoiceServerConfig = {
   prefer_on_device: boolean;
   server_transcription: boolean;
@@ -34,8 +37,10 @@ export type VoiceServerConfig = {
   local_service: boolean;
   /** "xai" when the server tier is Grok on the connected Grok subscription. */
   transcription_provider: string | null;
-  /** Whether answers can be read aloud through Grok (POST /api/voice/speak). */
-  read_aloud: boolean;
+  /** Who reads answers aloud (POST /api/voice/speak); null means nobody. */
+  read_aloud_provider: ReadAloudProvider | null;
+  /** The host that gets the text when the provider is "service". */
+  read_aloud_host: string | null;
   read_aloud_max_chars: number;
 };
 
@@ -48,7 +53,8 @@ export const DEFAULT_VOICE_SERVER_CONFIG: VoiceServerConfig = {
   local_service: true,
   transcription_provider: null,
   // Fail closed here too: no answer means no read-aloud button.
-  read_aloud: false,
+  read_aloud_provider: null,
+  read_aloud_host: null,
   read_aloud_max_chars: 12000,
 };
 
@@ -118,6 +124,17 @@ export class VoiceTranscriptionError extends Error {
   }
 }
 
+// The button's label says where the text goes, so an answer that does not say it gets no button.
+function readAloudProvider(
+  body: Record<string, unknown>,
+): ReadAloudProvider | null {
+  const provider = body.read_aloud_provider;
+  return body.read_aloud === true &&
+    (provider === "local" || provider === "service" || provider === "xai")
+    ? provider
+    : null;
+}
+
 /**
  * Read the capability report, falling back to a closed default.
  *
@@ -150,7 +167,9 @@ export async function fetchVoiceServerConfig(
       transcription_provider:
         body.transcription_provider ??
         DEFAULT_VOICE_SERVER_CONFIG.transcription_provider,
-      read_aloud: body.read_aloud === true,
+      read_aloud_provider: readAloudProvider(body),
+      read_aloud_host:
+        typeof body.read_aloud_host === "string" ? body.read_aloud_host : null,
       read_aloud_max_chars:
         typeof body.read_aloud_max_chars === "number" &&
         body.read_aloud_max_chars > 0

@@ -1,5 +1,7 @@
 import type { TokenUsage } from "@/core/messages/usage";
+import type { Model } from "@/core/models/types";
 
+import type { ContextCompaction } from "./context-marks";
 import type {
   ThreadTokenUsageResponse,
   ThreadTokenUsageStepResponse,
@@ -312,17 +314,28 @@ export function threadTokenUsageToCostSummary(
  * Format a spend amount in its currency. Small amounts keep more precision so a
  * fraction-of-a-cent conversation cost is not rounded away to "$0.00".
  */
-export function formatCost(amount: number, currency: string): string {
+export function formatCost(
+  amount: number,
+  currency: string,
+  { whole = false }: { whole?: boolean } = {},
+): string {
   const abs = Math.abs(amount);
   // 0 -> 2 digits; sub-cent -> up to 4; sub-milli-cent -> up to 6.
-  const maximumFractionDigits =
-    abs === 0 ? 2 : abs < 0.01 ? (abs < 0.0001 ? 6 : 4) : 2;
+  const maximumFractionDigits = whole
+    ? 0
+    : abs === 0
+      ? 2
+      : abs < 0.01
+        ? abs < 0.0001
+          ? 6
+          : 4
+        : 2;
   try {
     return new Intl.NumberFormat(undefined, {
       style: "currency",
       currency,
       maximumFractionDigits,
-      minimumFractionDigits: 2,
+      minimumFractionDigits: whole ? 0 : 2,
     }).format(amount);
   } catch {
     // Unknown/invalid currency code: fall back to a plain "<CODE> <amount>".
@@ -330,10 +343,28 @@ export function formatCost(amount: number, currency: string): string {
   }
 }
 
+/** What the context guard recorded for the last model call. */
+export interface ContextRequest {
+  totalTokens: number;
+  limitTokens: number;
+  maskedResults: number;
+  elidedResults: number;
+  droppedMessages: number;
+  firstKeptMessageId: string | null;
+  model: string | null;
+}
+
 export interface ContextUsage {
+  /** Estimated tokens of the stored messages alone. */
   tokenCount: number;
-  maxContextTokens: number | null;
-  percentage: number | null;
+  /** Room for one request on the model of the thread's last run. */
+  limitTokens: number | null;
+  /** Total of the composition captured with the last answer, if there is one. */
+  composedTokens: number | null;
+  /** Null until the thread has an answer with the guard's figures. */
+  request: ContextRequest | null;
+  /** Where the chat was summarized, oldest first. */
+  compactions: ContextCompaction[];
 }
 
 export function selectContextUsage(
@@ -342,25 +373,87 @@ export function selectContextUsage(
   if (!usage?.context_usage) {
     return null;
   }
-  const { token_count, max_context_tokens, percentage } = usage.context_usage;
+  const { token_count, limit_tokens, request, breakdown, compactions } =
+    usage.context_usage;
   return {
     tokenCount: token_count ?? 0,
-    maxContextTokens: max_context_tokens ?? null,
-    percentage: percentage ?? null,
+    limitTokens: limit_tokens ?? null,
+    composedTokens: breakdown?.total_tokens ?? null,
+    request: request
+      ? {
+          totalTokens: request.total_tokens,
+          limitTokens: request.limit_tokens,
+          maskedResults: request.masked_results ?? 0,
+          elidedResults: request.elided_results ?? 0,
+          droppedMessages: request.dropped_messages ?? 0,
+          firstKeptMessageId: request.first_kept_message_id ?? null,
+          model: request.model ?? null,
+        }
+      : null,
+    compactions: compactions ?? [],
   };
+}
+
+/** How full one request is, the one figure every context display shows. */
+export interface ContextFill {
+  usedTokens: number;
+  /** Null when the model's window is unknown. */
+  limitTokens: number | null;
+  percentage: number | null;
+  /** Counted from the stored messages alone, without the prompt and tools. */
+  estimated: boolean;
+}
+
+/**
+ * The fill of the last request: what the guard sent, else the composition the
+ * backend captured, else the stored messages. Null when there is nothing yet.
+ *
+ * *model* is the one picked in the composer, which may not be the one that
+ * answered last. The guard's own limit wins for the model it was recorded for,
+ * because a client can know more about its window than the config does.
+ */
+export function contextFill(
+  usage: ContextUsage | null,
+  model?: Pick<Model, "model" | "prompt_limit">,
+): ContextFill | null {
+  const recorded = usage?.request?.totalTokens ?? usage?.composedTokens;
+  const usedTokens = recorded ?? usage?.tokenCount ?? 0;
+  if (recorded == null && usedTokens === 0) {
+    return null;
+  }
+  const limitTokens = contextLimit(usage, model);
+  return {
+    usedTokens,
+    limitTokens,
+    percentage:
+      limitTokens != null ? contextUsageShare(usedTokens, limitTokens) : null,
+    estimated: recorded == null,
+  };
+}
+
+/** Room for one request on *model*, or on the thread's own model without one. */
+export function contextLimit(
+  usage: ContextUsage | null,
+  model?: Pick<Model, "model" | "prompt_limit">,
+): number | null {
+  const request = usage?.request;
+  const limit =
+    request && (!model || model.model === request.model)
+      ? request.limitTokens
+      : model
+        ? model.prompt_limit
+        : usage?.limitTokens;
+  return limit != null && limit > 0 ? limit : null;
 }
 
 /**
  * Composition of the last model request, as captured by the backend.
  *
- * Counts are approximate tokens. ``contextWindow`` is the model's declared
- * capacity; when it is null the UI shows each category's share of what is
- * already used instead of its share of the window.
+ * Counts are approximate tokens. They include what the context guard then left
+ * out, so they can add up to more than `ContextRequest.totalTokens`.
  */
 export interface ContextUsageBreakdown {
   totalTokens: number;
-  percentage: number | null;
-  remainingTokens: number | null;
   systemPromptTokens: number;
   builtinToolsTokens: number;
   mcpToolsTokens: number;
@@ -371,7 +464,6 @@ export interface ContextUsageBreakdown {
   conversationTokens: number;
   toolResultTokens: number;
   modelName: string | null;
-  contextWindow: number | null;
   capturedAt: string | null;
 }
 
@@ -384,8 +476,6 @@ export function selectContextUsageBreakdown(
   }
   return {
     totalTokens: breakdown.total_tokens ?? 0,
-    percentage: breakdown.percentage ?? null,
-    remainingTokens: breakdown.remaining_tokens ?? null,
     systemPromptTokens: breakdown.system_prompt_tokens ?? 0,
     builtinToolsTokens: breakdown.builtin_tools_tokens ?? 0,
     mcpToolsTokens: breakdown.mcp_tools_tokens ?? 0,
@@ -396,7 +486,6 @@ export function selectContextUsageBreakdown(
     conversationTokens: breakdown.conversation_tokens ?? 0,
     toolResultTokens: breakdown.tool_result_tokens ?? 0,
     modelName: breakdown.model_name ?? null,
-    contextWindow: breakdown.context_window ?? null,
     capturedAt: breakdown.captured_at ?? null,
   };
 }
@@ -481,21 +570,6 @@ export function contextUsageCategories(
   ];
 }
 
-/**
- * Denominator for every displayed share.
- *
- * A declared window is the true capacity, so the categories add up to the
- * window-relative total and the leftover is the remaining space. Without one,
- * the only meaningful denominator is what the request already uses.
- */
-export function contextUsageDenominator(
-  breakdown: ContextUsageBreakdown,
-): number {
-  return breakdown.contextWindow && breakdown.contextWindow > 0
-    ? breakdown.contextWindow
-    : breakdown.totalTokens;
-}
-
 export function contextUsageShare(
   tokens: number,
   denominator: number,
@@ -509,38 +583,4 @@ export function contextUsageShare(
   // Round away binary-float noise (550 / 1000 * 100 is 55.00000000000001),
   // which would otherwise render as "55.0%" instead of "55%".
   return Math.round((tokens / denominator) * 100 * 10_000) / 10_000;
-}
-
-/**
- * Recompute the window-relative fields for a model other than the one that
- * produced the snapshot.
- *
- * The snapshot records the window of the model call it describes, but the
- * composer lets the user switch models before the next call. Passing the
- * selected model's window keeps the ring in sync until that call. ``undefined``
- * keeps the recorded window (for example while the model list is loading), and
- * ``null`` means the selected model declares no window.
- */
-export function withContextUsageWindow(
-  breakdown: ContextUsageBreakdown,
-  contextWindow: number | null | undefined,
-): ContextUsageBreakdown {
-  if (
-    contextWindow === undefined ||
-    contextWindow === breakdown.contextWindow
-  ) {
-    return breakdown;
-  }
-  const window =
-    contextWindow != null && contextWindow > 0 ? contextWindow : null;
-  return {
-    ...breakdown,
-    contextWindow: window,
-    // Keep the same precision as contextUsageShare so the formatter can still
-    // render a real but tiny share as "<0.1%" instead of "0%".
-    percentage:
-      window != null ? contextUsageShare(breakdown.totalTokens, window) : null,
-    remainingTokens:
-      window != null ? Math.max(window - breakdown.totalTokens, 0) : null,
-  };
 }

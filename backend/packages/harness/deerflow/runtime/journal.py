@@ -1121,6 +1121,16 @@ class RunJournal(BaseCallbackHandler):
             self._put(event_type=LLM_AI_RESPONSE_EVENT.event_type, category=LLM_AI_RESPONSE_EVENT.category, content=message.model_dump(), metadata={"caller": "lead_agent", "adjusted_by_input": True})
             self._record_message_summary(message, caller="lead_agent")
 
+    def record_auto_continued_response(self, message: AIMessage) -> None:
+        """Append a reply again with the stamp that the run was continued after it (fork).
+
+        ``on_llm_end`` wrote the reply before the middleware stamped it, and the
+        checkpoint copy goes with the next compaction. Readers take the newest
+        copy of a message and keep its first position. The text is the same and
+        was counted when it arrived, so the run summary does not change.
+        """
+        self._put(event_type=LLM_AI_RESPONSE_EVENT.event_type, category=LLM_AI_RESPONSE_EVENT.category, content=message.model_dump(), metadata={"caller": "lead_agent", "auto_continued": True})
+
     def record_unjournaled_human_input(self) -> bool:
         """Persist the run's user message when no model call ever wrote it.
 

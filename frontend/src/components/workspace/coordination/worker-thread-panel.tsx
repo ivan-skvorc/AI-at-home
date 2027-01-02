@@ -452,6 +452,7 @@ function WorkerConversation({
                 resizeScroll="instant"
                 activeRunId={stream.activeRunId}
                 activeRunStartedAt={stream.activeRunStartedAt}
+                localModelWait={stream.localModelWait}
                 hasMoreHistory={stream.hasMoreHistory}
                 loadMoreHistory={stream.loadMoreHistory}
                 isHistoryLoading={stream.isHistoryLoading}

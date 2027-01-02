@@ -33,7 +33,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -42,7 +42,8 @@ from langchain_core.outputs import ChatResult
 from langchain_core.runnables import RunnableBinding
 from langchain_openai.chat_models.base import BaseChatOpenAI
 
-from deerflow.models.foreign_content import without_foreign_blocks
+from deerflow.models.foreign_content import without_foreign_blocks, without_images
+from deerflow.models.training_gate import LocalCardTrainingError, TrainingWaitError
 from deerflow.pricing import build_pricing_map, model_price
 
 if TYPE_CHECKING:
@@ -144,6 +145,13 @@ def should_fall_back(error: BaseException) -> bool:
     if class_name in {"graphinterrupt", "nodeinterrupt"}:
         return False
 
+    # Raised only where the operator chose to hand a call over while the card trains.
+    if isinstance(error, LocalCardTrainingError):
+        return True
+    # Names the training, and a name can read like any of the phrases below.
+    if isinstance(error, TrainingWaitError):
+        return False
+
     text = str(error).lower()
     status = _status_code(error)
 
@@ -230,16 +238,90 @@ def without_priced_fallbacks(app_config: AppConfig) -> AppConfig:
     return result
 
 
-def _history_for(model: Any, messages: list[BaseMessage], params: dict[str, Any]) -> list[BaseMessage]:
-    """The history without the blocks that *model* cannot take back.
+# LangChain's note of a structured output's schema, for tracing. `BaseChatModel.generate` takes it out of the
+# parameters; `_generate` hands it to the vendor's client, which refuses an argument that it does not know.
+_TRACING_PARAMS = frozenset({"ls_structured_output_format", "structured_output_format"})
+# The tool list, and the settings that a vendor refuses without one.
+_TOOL_PARAMS = frozenset({"tools", "tool_choice", "parallel_tool_calls"})
 
-    The members can belong to different providers, and the agent's middleware
-    sees only the wrapper, not which member it calls.
+
+class MemberWindowError(ValueError):
+    """The request is longer than a local member's window.
+
+    Worded and numbered like a provider's own refusal, so everything that handles
+    one handles this: the chain moves on, and after the last member the turn ends
+    with the usual words.
     """
+
+    status_code = 400
+
+    def __init__(self, name: str, *, limit: int, total: int) -> None:
+        super().__init__(f"The conversation is too long for {name}. Its maximum context length is {limit} tokens here, and your messages resulted in {total} tokens.")
+
+
+def _fit_window(name: str, client: Any, messages: list[BaseMessage], params: dict[str, Any], *, last: bool) -> tuple[list[BaseMessage], dict[str, Any]]:
+    """The request as a local member's window takes it (FORK.md §14).
+
+    The context guard measures a request against the first member's window only.
+    Every other provider refuses a request that is too long for it by itself.
+    Ollama drops the start without a word: the instructions and the question.
+
+    So the tools get their short form where the window is small, as the guard
+    gives it to a local model of its own. What is still too long goes to the next
+    member, and for the *last* one the oldest messages are left out: the chain is
+    there to answer when the chosen model is down, also in a long chat.
+    """
+    if not getattr(client, "num_ctx", None):
+        return messages, params
+    from deerflow.agents.middlewares.context_window import trim_messages_to_budget
+    from deerflow.agents.middlewares.context_window_guard_middleware import count_request_tokens, tool_schemas_for_window
+    from deerflow.utils.context_budget import resolve_context_budget
+
+    budget = resolve_context_budget(client)
+    if budget is None:
+        return messages, params
+    if params.get("tools"):
+        params = {**params, "tools": tool_schemas_for_window(params["tools"], budget)}
+    total = count_request_tokens(messages, tools=params.get("tools"))
+    if total <= budget.request_limit:
+        return messages, params
+    room = budget.request_limit - count_request_tokens([], tools=params.get("tools"))
+    trimmed = trim_messages_to_budget(messages, target_tokens=room, token_counter=count_request_tokens) if last and room > 0 else None
+    if trimmed is None:
+        raise MemberWindowError(name, limit=budget.request_limit, total=total)
+    logger.warning("model %r: left out %d of %d messages to fit its window of %d tokens", name, len(messages) - len(trimmed), len(messages), budget.context_window)
+    return trimmed, params
+
+
+class _Member(NamedTuple):
+    name: str
+    model: Any
+    reads_images: bool
+    sends_tools: bool
+
+
+def _request_for(member: _Member, messages: list[BaseMessage], params: dict[str, Any]) -> tuple[Any, list[BaseMessage], dict[str, Any]]:
+    """The client behind *member*, and the history and the parameters to call it with.
+
+    ``bind_tools`` returns a binding that holds the tools beside the client, and
+    ``_generate`` called on the binding reaches the client without them. So the
+    parameters get the binding's own, under the ones of this call.
+
+    The history loses the blocks that the member cannot take back, and its
+    images when the member reads text only: the members can belong to different
+    providers, and the agent's middleware sees only the wrapper, not which
+    member it calls.
+    """
+    model = member.model
     if isinstance(model, RunnableBinding):
+        params = {**model.kwargs, **params}
         model = model.bound
+    left_out = _TRACING_PARAMS if member.sends_tools else _TRACING_PARAMS | _TOOL_PARAMS
+    params = {key: value for key, value in params.items() if key not in left_out}
+    if not member.reads_images:
+        messages = without_images(messages) or messages
     responses_api = isinstance(model, BaseChatOpenAI) and model._use_responses_api({**model._default_params, **params})
-    return without_foreign_blocks(messages, model, responses_api=responses_api) or messages
+    return model, without_foreign_blocks(messages, model, responses_api=responses_api) or messages, params
 
 
 class FallbackChatModel(BaseChatModel):
@@ -260,49 +342,71 @@ class FallbackChatModel(BaseChatModel):
     primary: Any
     fallbacks: list[Any] = []
     model_names: list[str] = []
+    # Whether each member reads images and calls tools, the primary first. A missing entry, like None, is unknown: the member gets them.
+    supports_vision: list[bool | None] = []
+    supports_tools: list[bool | None] = []
 
     @property
     def _llm_type(self) -> str:
         return f"deerflow-fallback[{'>'.join(self.model_names)}]"
 
-    def _members(self) -> list[tuple[str, Any]]:
-        names = self.model_names or []
-        members = [(names[0] if names else "primary", self.primary)]
-        for index, model in enumerate(self.fallbacks, start=1):
-            members.append((names[index] if index < len(names) else f"fallback-{index}", model))
+    def _members(self) -> list[_Member]:
+        """The chain in order.
+
+        A member without tools gets them while a later member has some: its
+        refusal is what moves the call there, and the flag can be wrong. With
+        none left to move to, the refusal would end the turn, so that member
+        answers in words.
+        """
+
+        def says_no(flags: list[bool | None], index: int) -> bool:
+            return index < len(flags) and flags[index] is False
+
+        models = [self.primary, *self.fallbacks]
+        last_with_tools = max((index for index in range(len(models)) if not says_no(self.supports_tools, index)), default=-1)
+        members = []
+        for index, model in enumerate(models):
+            name = self.model_names[index] if index < len(self.model_names) else (f"fallback-{index}" if index else "primary")
+            members.append(_Member(name, model, reads_images=not says_no(self.supports_vision, index), sends_tools=index <= last_with_tools))
         return members
 
     def _generate(self, messages: list[BaseMessage], stop: list[str] | None = None, run_manager: CallbackManagerForLLMRun | None = None, **kwargs: Any) -> ChatResult:
         last_error: BaseException | None = None
         members = self._members()
-        for index, (name, model) in enumerate(members):
+        for index, member in enumerate(members):
             try:
-                result = model._generate(_history_for(model, messages, kwargs), stop=stop, run_manager=run_manager, **kwargs)
+                client, history, params = _request_for(member, messages, kwargs)
+                if index:
+                    history, params = _fit_window(member.name, client, history, params, last=index == len(members) - 1)
+                result = client._generate(history, stop=stop, run_manager=run_manager, **params)
             except BaseException as exc:  # noqa: BLE001 - re-raised below unless recoverable
                 last_error = exc
                 if not should_fall_back(exc) or index == len(members) - 1:
                     raise
-                logger.warning("model %r failed (%s: %s); falling back to %r", name, type(exc).__name__, exc, members[index + 1][0])
+                logger.warning("model %r failed (%s: %s); falling back to %r", member.name, type(exc).__name__, exc, members[index + 1].name)
                 continue
             if index:
-                logger.warning("model %r served this call after %r failed", name, members[0][0])
+                logger.warning("model %r served this call after %r failed", member.name, members[0].name)
             return result
         raise last_error  # pragma: no cover - the loop always raises or returns
 
     async def _agenerate(self, messages: list[BaseMessage], stop: list[str] | None = None, run_manager: AsyncCallbackManagerForLLMRun | None = None, **kwargs: Any) -> ChatResult:
         last_error: BaseException | None = None
         members = self._members()
-        for index, (name, model) in enumerate(members):
+        for index, member in enumerate(members):
             try:
-                result = await model._agenerate(_history_for(model, messages, kwargs), stop=stop, run_manager=run_manager, **kwargs)
+                client, history, params = _request_for(member, messages, kwargs)
+                if index:
+                    history, params = _fit_window(member.name, client, history, params, last=index == len(members) - 1)
+                result = await client._agenerate(history, stop=stop, run_manager=run_manager, **params)
             except BaseException as exc:  # noqa: BLE001 - re-raised below unless recoverable
                 last_error = exc
                 if not should_fall_back(exc) or index == len(members) - 1:
                     raise
-                logger.warning("model %r failed (%s: %s); falling back to %r", name, type(exc).__name__, exc, members[index + 1][0])
+                logger.warning("model %r failed (%s: %s); falling back to %r", member.name, type(exc).__name__, exc, members[index + 1].name)
                 continue
             if index:
-                logger.warning("model %r served this call after %r failed", name, members[0][0])
+                logger.warning("model %r served this call after %r failed", member.name, members[0].name)
             return result
         raise last_error  # pragma: no cover
 
@@ -326,4 +430,12 @@ class FallbackChatModel(BaseChatModel):
             primary=_bind(self.primary),
             fallbacks=[_bind(model) for model in self.fallbacks],
             model_names=list(self.model_names),
+            supports_vision=list(self.supports_vision),
+            supports_tools=list(self.supports_tools),
         )
+
+
+def chosen_model(model: Any) -> Any:
+    """The model the person chose: the first member of a chain, or *model* itself."""
+    chain = model.bound if isinstance(model, RunnableBinding) else model
+    return chain.primary if isinstance(chain, FallbackChatModel) else model

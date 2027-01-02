@@ -11,6 +11,7 @@ from deerflow.config.deployment_config import (
     is_explicit_production_environment,
     multi_instance_declaration,
 )
+from deerflow.config.tool_approval_overrides import effective_hitl_approval
 
 COMPUTER_TOOL_GROUP = "computer"
 CONSENT_TOOL_SESSION_START = "computer_session_start"
@@ -32,7 +33,7 @@ def registration_blockers(config: object) -> tuple[ComputerBlocker, ...]:
         return (ComputerBlocker("DISABLED", "computer_use.enabled is false."),)
 
     blockers: list[ComputerBlocker] = []
-    hitl = getattr(config, "hitl_approval", None)
+    hitl = effective_hitl_approval(config)
     if getattr(hitl, "enabled", False) is not True:
         blockers.append(
             ComputerBlocker(

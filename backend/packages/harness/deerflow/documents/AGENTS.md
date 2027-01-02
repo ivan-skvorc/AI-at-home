@@ -43,16 +43,20 @@ Three failures, three modules:
   leaves `FAILED_PAGE_MARKER` in place so the gap is visible. The transcript is
   cached as `<name>.ocr.md`; an all-failed run is deliberately **not** cached,
   which would make the failure permanent.
+- **`selection.py`** — chooses the parts from the outline before the map stage
+  (FORK.md §25). One line per part with its headings, in pieces of at most one
+  map call, and a reply that is read for part numbers only. The tool asks
+  for it when `documents.choose_parts` is on and the call names no `start_part`;
+  `analyze_document_text` reads everything unless told otherwise, which is what
+  `drift_eval` measures.
 - **`analysis.py`** — map (one chunk per call, `NOTHING_RELEVANT` sentinel for
   the rest) then reduce. The reduce is **hierarchical**: notes that outgrow the
   window are merged in rounds, otherwise a long document just moves the overflow
   from the map stage to the reduce stage. `AnalysisResult.coverage_line()` states
   what was actually read — unread and unreadable parts are always said out loud.
   It reports **pages**, not just part counts, and a read stopped by `max_chunks`
-  hands back the `start_part` to resume from. That cap binds on exactly the
-  models this module exists for: a 300-page PDF is ~150 parts against an 8K
-  window, so the shipped cap of 60 reads the first 40% — and against a cloud
-  window the same document is ~21 parts and the cap never fires, which is why
+  hands back the `start_part` to resume from. That cap binds on the small
+  windows this module exists for and never fires on a cloud one, which is why
   the prefix was invisible. `notes_truncated` carries the same honesty to the
   reduce stage: notes dropped after the last merge round were read but are not
   in the answer.
@@ -83,6 +87,10 @@ Three failures, three modules:
   reader can check against the document, and with the `start_part` that
   continues the read. A cap that silently returns a prefix answers a different
   question than the one asked.
+- **A choice of parts is never silent, and an empty one widens.** The coverage
+  line names the parts that were skipped and how to read them all. When nothing
+  came from the chosen parts, the same call reads the rest. Whatever the model
+  replies that is not a plain list of parts means "read everything".
 - **The extent an agent is shown must be the extent it will pay for.** The
   size beside an upload is the file on disk; for a PDF that is the compressed
   document, understating a linear read by an order of magnitude. The uploads
@@ -114,8 +122,6 @@ measures that end to end against facts planted at known pages
 (`make drift-eval`); its `--no-follow-resumption` flag reproduces the silent
 prefix read this module used to return.
 
-Tests: `backend/tests/test_context_budget.py`,
-`test_context_aware_tool_output.py`, `test_document_extraction.py`,
-`test_document_chunking.py`, `test_document_ocr.py`,
-`test_document_analysis.py`, `test_analyze_document_tool.py`,
-`test_bench_drift_eval.py` (the drift harness itself), `test_document_formats.py`.
+Tests: `backend/tests/test_document_*.py`, `test_analyze_document_tool.py`,
+`test_context_budget.py`, `test_context_aware_tool_output.py` and
+`test_bench_drift_eval.py` (the drift harness itself).

@@ -1359,6 +1359,22 @@ class TestLlmCallbacks:
         assert messages[0]["content"]["content"] == "Complete answer"
 
     @pytest.mark.anyio
+    async def test_an_auto_continued_reply_is_written_again_with_its_stamp(self, journal_setup):
+        """The line under the reply outlives the checkpoint copy, and the run summary counts one message."""
+        j, store = journal_setup
+        reply = AIMessage(id="announced", content="Now let me run the tests:")
+
+        j.on_llm_end(LLMResult(generations=[[ChatGeneration(message=reply)]]), run_id=uuid4(), parent_run_id=None, tags=["lead_agent"])
+        j.record_auto_continued_response(reply.model_copy(update={"additional_kwargs": {"deerflow_auto_continued": True}}))
+        await j.flush()
+
+        first, again = [row["content"] for row in await store.list_messages("t1")]
+        assert (first["id"], again["id"]) == ("announced", "announced")
+        assert first["additional_kwargs"] == {} and again["additional_kwargs"] == {"deerflow_auto_continued": True}
+        summary = j.get_completion_data()
+        assert (summary["message_count"], summary["last_ai_message"]) == (1, "Now let me run the tests:")
+
+    @pytest.mark.anyio
     async def test_on_llm_end_with_tool_calls_produces_ai_tool_call(self, journal_setup):
         """LLM response with pending tool_calls emits llm.ai.response with tool_calls in content."""
         j, store = journal_setup

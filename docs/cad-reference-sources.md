@@ -91,9 +91,9 @@ no source confirmed.
 - Lettering: strokes at least two nozzle widths and cut strokes 0.5 mm (R,
   https://3dprintcalcs.pages.dev/design/text-emboss-calculator/,
   https://www.sovol3d.com/blogs/news/3d-printing-text-and-logos-how-to-emboss-engrave-and-print-clean-details);
-  Liberation Sans stroke widths measured in OpenSCAD 2021.01 (M).
+  Liberation Sans stroke widths measured in OpenSCAD 2026.12-RC2 (M).
 - Every OpenSCAD language fact, warning and exit code on `openscad.md`, and every CadQuery
-  fact on `cadquery.md`, was run on OpenSCAD 2021.01 and CadQuery 2.7.0 (M).
+  fact on `cadquery.md`, was run on OpenSCAD 2026.12-RC2 and CadQuery 2.7.0 (M).
 - The worked example's output in `example.md` is real cadkit output (M).
 
 ## Not confirmed by any source

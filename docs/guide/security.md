@@ -51,6 +51,15 @@ the disposable chat with the web sidebar's delete action and revoke the
 short-lived PAT if one was created. Restarting the service does not remove a
 persisted injected instruction.
 
+## Text From Web Pages, Posts and Tool Servers
+
+A page the agent reads can contain sentences meant to steer it. What limits the
+damage, and what does not, is listed in
+[SECURITY.md](../../SECURITY.md#text-the-agent-reads-from-outside-fork-feature).
+In short: a call to an MCP server waits for your yes, unless you set the chat to
+Auto, and such text does not enter memory. A command in the sandbox has the network
+and runs without asking, and a custom agent can rewrite its own instructions.
+
 ## Deployment Defaults
 
 The Docker stack publishes its entry port on `127.0.0.1` only, and local

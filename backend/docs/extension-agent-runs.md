@@ -101,6 +101,15 @@ capabilities or interpret the revision as cross-process recovery authority.
   `resume` and a queued `send_input` do not carry it. An older host drops
   the key with the other context keys it does not know, so declare
   `@extension(api="0.2.17")` when the run's verdict depends on it.
+- `start(..., context={USER_WRITTEN_INPUT_CONTEXT_KEY: True})` (API 0.2.23)
+  says that the input is what the user typed, for example on the extension's
+  own page. Without it the input of a plugin-scoped run counts as text somebody
+  else wrote: the user's memory learns neither from it nor from the answer to
+  it ([SECURITY.md](../../SECURITY.md#text-the-agent-reads-from-outside-fork-feature)).
+  Leave it out for text that a script, a tool or another agent produced, such as
+  a workflow step whose task holds an earlier step's output. Any value but
+  `True` counts as absent, and no HTTP client can set it. An older host drops
+  the key, so passing it needs no higher floor.
 - `start(..., recursion_limit=None)` (API 0.2.18) is the run's step budget,
   the LangGraph recursion limit the web chat sends as `config.recursion_limit`
   (1000, `THREAD_RUN_RECURSION_LIMIT` in `frontend/src/core/threads/hooks.ts`).

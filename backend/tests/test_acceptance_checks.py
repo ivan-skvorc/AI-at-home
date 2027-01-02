@@ -1383,6 +1383,30 @@ class TestTestsPassedLeaf:
         assert leaf["holds"] is False
         assert "persistent shell session" in leaf["detail"]
 
+    @pytest.mark.parametrize(
+        ("command", "overrides", "failure"),
+        [
+            ("make test", {"status": "error"}, "status=error"),
+            ("make test", {"output_tail": "2 failed, 1 passed"}, "failing test summary"),
+            ("cd repo && make test", {"status": "error", "output_tail": "2 failed, 1 passed"}, "failing test summary"),
+            ("make test 2>&1 | tail -20", {"output_tail": "2 failed, 1 passed"}, "failing test summary"),
+            ("make test", {"output_tail": "3 passed"}, None),
+            ("make test", {"output_tail": "no summary"}, None),
+            ("cd repo && make test", {"status": "error", "output_tail": "cd: repo: No such file or directory"}, None),
+        ],
+    )
+    def test_a_failed_run_that_proves_nothing_is_recorded_and_stays_unverified(self, command, overrides, failure):
+        """FORK.md §60: a second attempt may start from it, and the verdict the lead reads does not change."""
+        verdict = check_acceptance_criteria(["tests_passed:make test"], bash_executions=[_bash_execution(command, shell_persistent=True, **overrides)])
+
+        leaf = verdict["leaves"][0]
+        assert (leaf["checked"], leaf["holds"], verdict["all_hold"]) == (False, False, False)
+        assert (failure in leaf["recorded_failure"]) if failure else "recorded_failure" not in leaf
+
+    def test_a_later_pass_replaces_a_recorded_failure(self):
+        executions = [_bash_execution("make test", output_tail=tail, shell_persistent=True) for tail in ("2 failed", "3 passed")]
+        assert "recorded_failure" not in check_acceptance_criteria(["tests_passed:make test"], bash_executions=executions)["leaves"][0]
+
     def test_unknown_shell_provenance_fails_closed(self):
         """PR review (P1): a missing provenance stamp means the producing
         sandbox could not be identified — the evidence is not adjudicated

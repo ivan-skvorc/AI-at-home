@@ -82,18 +82,17 @@ original. A custom `image:` is never touched.
   `make docker-start`, whose sandboxes run on Docker.
 - **The cost is Docker and a large image.** The image is the pinned AIO sandbox
   (`ghcr.io/agent-infra/sandbox:1.11.0`, over 13 GB unpacked) plus OpenSCAD
-  2021.01 with the BOSL2 library, PrusaSlicer 2.4, the DejaVu and Liberation fonts, and trimesh,
-  manifold3d, shapely, rtree and CadQuery 2.7.0 in the image's own Python, and
+  2026.12-RC2 with the BOSL2 library, PrusaSlicer 2.4, the DejaVu and Liberation fonts, and trimesh,
+  manifold3d, shapely, rtree, embreex and CadQuery 2.7.0 in the image's own Python, and
   the SolidCraft 0.70.0 program (466 MB of it). A
   rebuild leaves the replaced image behind; `docker image prune` removes it.
   The image details are in
   [the CAD image](../../backend/docs/CONFIGURATION.md#the-shipped-example-the-cad-image).
 - **Each design's conversation gets its own container**, with the usual
   container-mode limits: 2 GiB of memory by default, an idle timeout, and the
-  shell's own network. Bodies render side by side, so two renders share those
-  2 GiB; a body the memory cap stops is rendered again alone. A STEP export of
-  a large body, or a model whose bodies run out of memory even alone, can need
-  more; set `DEER_FLOW_SANDBOX_MEMORY=4g` in the Gateway's environment.
+  shell's own network. Renders, checks and pictures fit in those 2 GiB, a plate of
+  900 holes included. A STEP export of a body of more than about 50,000 triangles
+  can need more; set `DEER_FLOW_SANDBOX_MEMORY=4g` in the Gateway's environment.
 - **Without container mode, the page says so.** When this DeerFlow does not run
   sandbox containers, the page shows a banner with the command above. A design
   run that has no shell is told to give you the same command and stop, so it
@@ -763,9 +762,9 @@ you install before a long training run.
   Check that `full` starts with `prompt` for your model's template before a
   long run; it does for the Qwen3 and Qwen3.5 templates.
 - **Sequence length.** Every line opens with DeerFlow's whole system prompt
-  and tool list, about 50 KB of text or roughly 12,000 tokens, before the
-  first user turn. The skill the model reads first adds about 10 KB, so even
-  a short run (the skill read and two renders) comes to about 16,000 tokens,
+  and tool list, about 40 KB of text or roughly 10,000 tokens (more in Ultra),
+  before the first user turn. The skill the model reads first adds about 10 KB, so
+  even a short run (the skill read and two renders) comes to about 14,000 tokens,
   and a long run to tens of thousands. The tools' defaults are far shorter:
   LLaMA-Factory's `cutoff_len` is 2048 and TRL's `SFTConfig.max_length` is
   1024. Neither stops with an error. LLaMA-Factory keeps each answer and cuts
@@ -903,6 +902,10 @@ OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
 
 ## Limits
 
+- **No picture or clip making.** A design conversation is not offered the local
+  image and video tools (ComfyUI). A part does not need them, and without them
+  each step is shorter for the model. Ask for a picture or a clip in an ordinary
+  chat.
 - **Attached images.** At most four a message, stored in the design
   conversation's uploads with the chat's own upload route and limits. A PNG,
   JPEG, WebP or GIF of at most 4 MiB and 2048 px on its long side is sent as
@@ -923,17 +926,31 @@ OpenSCAD, trimesh and manifold3d are installed, such as inside the CAD image:
   OpenSCAD body with `cadkit.py compare` (symmetric difference under 1% of the
   volume); round features differ by about 0.3% at `$fn = 48`, because
   OpenSCAD's circles are polygons.
-- **OpenSCAD 2021.01 is slow on curves.** The version in the image's Ubuntu
-  release renders booleans with CGAL, without the newer Manifold backend, so a
-  body with many curved cuts, `minkowski` or a large `hull` can take minutes. A
-  body gets 600 seconds per render, and bodies render side by side, as many at
-  once as the container's CPUs allow (2 by default). A render that runs out of
-  time says to render again with more time, not to drop the feature.
+- **OpenSCAD is a release candidate.** The image installs 2026.12-RC2, the
+  project's own AppImage, held to its SHA-256. Its Manifold backend draws most
+  bodies in under a second where 2021.01 took seconds to minutes; only a
+  `minkowski` of a body with round holes can still take minutes. A body gets 600
+  seconds per render, and a render that runs out of time says to render again
+  with more time, not to drop the feature.
+- **A design made before 2027 can come out different when it is rendered
+  again**, because OpenSCAD 2021.01 drew it. Parts that only touch may no longer
+  join (`2 separate shells`, or `NOT A CLOSED SOLID`); a row with a count of 0 is
+  now left out, where 2021.01 drew two of it; a `twist` gets finer steps, and a
+  line of letters comes out about 2% wider. A file the design loads with `use`
+  no longer keeps its own `$fn`, so its round parts can get coarser, and a value
+  without a name after named ones (`box(a = 10, 5)`) now goes to the next free
+  argument instead of the first. Some old files stop with an error: a list with
+  an empty place, a revolved outline that crosses the axis by a rounding error,
+  and BOSL2 loaded with `use`. Saved versions keep their files. `render`
+  prints what changed since the version before (`since v3`), letters that
+  shifted included, so if the exact shape of an old design matters, ask for a new
+  version of it before you ask for a change.
 - **2 GiB of memory by default** for the whole container, as above.
 - **Two font families.** `text()` can draw with DejaVu and Liberation only.
 - **One library: BOSL2.** The assistant draws gears, threads and rounded edges
   with BOSL2 v2.0.791, which the image installs; it includes nothing else
-  except files it wrote. Building the image fetches BOSL2 from github.com.
+  except files it wrote. Building the image fetches OpenSCAD and BOSL2
+  from github.com.
 - **CadQuery designs.** Pick CadQuery on New design and the assistant writes
   the design as `model.py` in CadQuery 2.7.0 instead of OpenSCAD, and runs
   the same checks on it; the Code tab shows `model.py`. Its edges can carry true fillets, and its STEP is

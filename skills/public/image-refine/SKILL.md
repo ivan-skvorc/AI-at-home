@@ -27,6 +27,10 @@ that ComfyUI is unreachable or has no checkpoint installed, say so and use the
 cloud `image-generation` skill instead — do not try to emulate this loop with
 it, and do not retry the local tool hoping for a different answer.
 
+In a design on the user's Designs page (the system message names it), the local
+tools are left out on purpose: tell the user to ask for the picture or clip in
+an ordinary chat, and do not use the cloud skill there instead.
+
 **`view_image` is required for the judging step.** It is only bound when the
 lead model reports vision support, so a text-only local model cannot run this
 skill: it would be guessing at what it produced. If `view_image` is missing,

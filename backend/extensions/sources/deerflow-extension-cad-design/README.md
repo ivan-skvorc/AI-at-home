@@ -236,6 +236,12 @@ each version's bodies in 3D, its view images, its checks and its files.
   with "No new version:" and why when a turn that should have made a version
   made none. It does not ask for `present_files`: the run names the design
   folder as shown by the page.
+- **A design run is not offered the host's local image and video tools**
+  (`MEDIA_TOOLS` in `constants.py`): a part needs none of them, their schemas
+  cost more on every call than the brief, and a call to one can push a local
+  model off the graphics card. The same middleware leaves them out on every call
+  of the run, whatever its model and with `variants.routing: off`. Web search,
+  web pages, product photos, data sheets and `view_image` stay.
 - **What a run is told follows its model** (`variants.py`). The host describes
   the model the agent was built for (`AgentBuildContext.model`, extension API
   0.2.22; an older host does not, and its runs get the brief alone). A local

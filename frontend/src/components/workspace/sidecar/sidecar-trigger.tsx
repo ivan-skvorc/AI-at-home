@@ -58,6 +58,8 @@ export function SidecarTrigger() {
         }}
       >
         <MessageSquareTextIcon />
+        {/* Shown in the header's More panel; see HeaderOverflow. */}
+        <span className="hidden">{label}</span>
       </Button>
     </Tooltip>
   );

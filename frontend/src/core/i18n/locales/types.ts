@@ -332,6 +332,8 @@ export interface Translations {
     regenerate: string;
     editMessage: string;
     readAloud: string;
+    readAloudLocal: string;
+    readAloudService: (host: string) => string;
     stopReadAloud: string;
     readAloudFailed: string;
     editAnswer: string;
@@ -342,6 +344,8 @@ export interface Translations {
     showArtifacts: string;
     browser: string;
     showBrowser: string;
+    moreActions: string;
+    moreActionsActive: string;
   };
 
   browserStream: {
@@ -447,6 +451,8 @@ export interface Translations {
   runDuration: {
     reasoning: string;
     working: string;
+    /** Fork: shown while a training holds the local models' graphics card. */
+    localModelWait: (holder: string, since: string | null) => string;
     completedIn: (duration: string) => string;
     description: string;
     lessThanSecond: string;
@@ -478,6 +484,10 @@ export interface Translations {
     description: string;
     createYourOwnSkill: string;
     createYourOwnSkillDescription: string;
+    companionApps: {
+      stockton: { name: string; title: string };
+      frontalRobotomy: { name: string; title: string };
+    };
   };
 
   // Clipboard
@@ -744,6 +754,8 @@ export interface Translations {
     modelContextSuffix: string;
     modelMetaTitle: string;
     modelVisionLabel: string;
+    modelWindowUnknown: string;
+    modelWindowUnknownTitle: string;
     reasoningEffortXhigh: string;
     reasoningEffortXhighDescription: string;
     reasoningEffortMax: string;
@@ -1307,6 +1319,48 @@ export interface Translations {
       completed: string;
       failed: string;
       cancelled: string;
+    };
+  };
+
+  /** The model per subagent kind (fork feature, FORK.md §3). */
+  subagentModels: {
+    button: string;
+    title: string;
+    description: string;
+    allKinds: string;
+    followLead: string;
+    followLeadHint: string;
+    byKind: string;
+    byKindHint: string;
+    byKindCount: (count: number) => string;
+    sameAsAllKinds: string;
+    kindDefault: (model: string) => string;
+    modelFor: (kind: string) => string;
+    reset: string;
+    done: string;
+    settingsLabel: string;
+    settingsNote: string;
+    settingsMissing: (model: string) => string;
+    /** The model that tries a task once more when one of its checks failed. */
+    secondLabel: string;
+    secondNever: string;
+    secondNeverHint: string;
+    secondModelFor: (kind: string) => string;
+    secondNote: string;
+    /** What chose a subagent's model, on its card. */
+    source: {
+      call: string;
+      /** Chosen in the chat: for the whole chat, or for one message. */
+      chosen: string;
+      kind: (kind: string) => string;
+      rule: (rule: string) => string;
+      routed: string;
+      /** The lead's model, because the one that was set left the catalog. */
+      missing: string;
+      /** The task ran again on this model, after a check failed on the other one. */
+      after: (model: string) => string;
+      /** The first result stands, because the other model did not finish. */
+      unfinished: (model: string) => string;
     };
   };
 
@@ -1956,6 +2010,7 @@ export interface Translations {
     streamServerError: (status: number) => string;
     outlineLabel: string;
     outlineAttachmentFallback: string;
+    autoContinued: string;
   };
 
   // Chats
@@ -2498,10 +2553,17 @@ export interface Translations {
     ringAriaLabel: (percentage: string) => string;
     ringAriaLabelNoWindow: (tokens: string) => string;
     ringAriaLabelEmpty: string;
-    usedOfWindow: (used: string, total: string) => string;
+    usedOfRoom: (used: string, room: string) => string;
+    roomNote: (room: string) => string;
+    estimateNote: string;
+    maskedNote: (count: number) => string;
+    elidedNote: (count: number) => string;
+    droppedNote: (count: number) => string;
+    summarizedLine: (count: number, intoAnswer: boolean) => string;
+    notSentLine: (count: number, intoAnswer: boolean) => string;
     usedOnly: (used: string) => string;
     remaining: (remaining: string) => string;
-    shareOfWindow: string;
+    shareOfRoom: string;
     shareOfUsed: string;
     empty: string;
     categories: {
@@ -2864,6 +2926,7 @@ export interface Translations {
       revisionConflict: string;
       keyOrCapabilities: string;
       invalidModel: string;
+      windowUnknown: { managed: string; config: string };
       gpuMemory: {
         title: string;
         description: string;
@@ -2876,6 +2939,58 @@ export interface Translations {
         usingConfig: (gib: number) => string;
         usingDetection: string;
         appliesNextLaunch: string;
+      };
+      specialists: {
+        title: string;
+        description: string;
+        inModelList: string;
+      };
+      ollama: {
+        title: string;
+        description: string;
+        unreachable: string;
+        nameLabel: string;
+        check: string;
+        download: string;
+        size: (name: string, size: string) => string;
+        sizeUnknown: (name: string, limit: string) => string;
+        fit: Record<"fits" | "tight" | "too_large", string>;
+        pulling: Record<
+          "starting" | "downloading" | "verifying" | "finishing",
+          (name: string) => string
+        >;
+        progress: (completed: string, total: string) => string;
+        keepsRunning: string;
+        cancel: string;
+        cancelled: (name: string) => string;
+        done: (name: string, window: string | null) => string;
+        doneNextLaunch: (name: string) => string;
+        notDownloaded: (name: string, problem: string) => string;
+        overLimit: (limit: string) => string;
+        registryNotAllowed: (host: string, allowed: string) => string;
+        problems: Record<
+          | "invalid_name"
+          | "specialist"
+          | "not_found"
+          | "over_limit"
+          | "busy"
+          | "unreachable"
+          | "not_installed"
+          | "managing_off"
+          | "daemon_error"
+          | "disk_full"
+          | "ollama_outdated"
+          | "stalled"
+          | "connection_lost",
+          string
+        >;
+        installed: string;
+        none: string;
+        delete: string;
+        deleteModel: (name: string) => string;
+        deleteTitle: (name: string) => string;
+        deleteDescription: (size: string | null) => string;
+        deleted: (name: string) => string;
       };
     };
     users: {
@@ -2909,8 +3024,35 @@ export interface Translations {
       systemPrompt: string;
       maintenance: string;
       runLimits: string;
+      toolApprovals: string;
       deviationMonitor: string;
       about: string;
+    };
+    /** Settings → Tool approvals (fork feature). */
+    toolApprovals: {
+      title: string;
+      description: string;
+      adminOnly: string;
+      loadError: string;
+      retry: string;
+      sourceYaml: string;
+      sourceSettings: string;
+      useYaml: string;
+      saved: string;
+      saveError: (message: string) => string;
+      askTitle: string;
+      askOn: string;
+      askOff: string;
+      otherToolsNever: string;
+      otherToolsAsk: string;
+      serversTitle: string;
+      serversDescription: string;
+      serversLoadError: string;
+      serversEmpty: string;
+      serverPersonal: string;
+      serverUnused: string;
+      serverLabel: (name: string) => string;
+      appliesNext: string;
     };
     /** Settings → Run limits (fork feature, FORK.md §46). */
     runLimits: {
@@ -2987,6 +3129,14 @@ export interface Translations {
         timeout: string;
         failed: string;
       };
+    };
+    conversationSearch: {
+      title: string;
+      description: string;
+      adminOnly: string;
+      loadError: string;
+      saved: string;
+      saveError: (message: string) => string;
     };
     memory: {
       title: string;

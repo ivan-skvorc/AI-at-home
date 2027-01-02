@@ -10,7 +10,10 @@ subagent that are both local.
 from __future__ import annotations
 
 import importlib.util
+import sys
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "sync-ollama-models.py"
@@ -298,6 +301,31 @@ class TestPreload:
 
         assert sync_ollama.preload_model("http://localhost:11434", "qwen3:8b", post=fake_post) is False
 
+    @pytest.mark.parametrize("named_in", ["env", "config"])
+    def test_a_launch_during_a_training_loads_nothing_onto_the_card(self, tmp_path, monkeypatch, capsys, named_in):
+        """FORK.md, *Local models wait for a training*: the preload would end a training that has run for hours."""
+        lock = tmp_path / "gpu.lock"
+        config = tmp_path / "config.yaml"
+        signal = f"  training_signal: {lock}\n" if named_in == "config" else ""
+        config.write_text(f"models:\n  - name: local\n    use: langchain_ollama:ChatOllama\n    model: qwen3:8b\nollama:\n  preload: true\n{signal}")
+        for name in ("DEER_FLOW_TRAINING_LOCK", "DEER_FLOW_TRAINING_SIGNAL"):
+            monkeypatch.delenv(name, raising=False)
+        if named_in == "env":
+            monkeypatch.setenv("DEER_FLOW_TRAINING_LOCK", str(lock))
+        loaded = []
+        monkeypatch.setattr(sync_ollama, "preload_model", lambda host, name, *args: loaded.append(name) or True)
+        monkeypatch.setattr(sys, "argv", ["sync-ollama-models.py", "--config", str(config), "--preload-only", "--runtime-settings", str(tmp_path / "none.json")])
+
+        lock.write_text("training qwen3.5-4b (process 4711, since 21:14)")
+        assert sync_ollama.main() == 0 and loaded == []
+        assert "not preloading: training qwen3.5-4b" in capsys.readouterr().err
+        for free in ("scoring fr-a (process 7, since 21:14)", ""):
+            lock.write_text(free)
+            sync_ollama.main()
+        lock.unlink()
+        sync_ollama.main()
+        assert loaded == ["qwen3:8b"] * 3
+
 
 # ---------------------------------------------------------------------------
 # doctor readiness check
@@ -398,3 +426,47 @@ class TestDoctorOllamaReadiness:
         config.write_text("models:\n  - name: qwen3:8b\n    use: langchain_ollama:ChatOllama\n", encoding="utf-8")
         results = doctor.check_ollama_readiness(config, probe=lambda host: None)
         assert all(r.status != "fail" for r in results)
+
+
+class TestDoctorLocalCard:
+    @pytest.fixture(autouse=True)
+    def _nothing_from_the_developer(self, monkeypatch):
+        for name in ("OLLAMA_HOST", "DEER_FLOW_TRAINING_LOCK", "DEER_FLOW_TRAINING_SIGNAL"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr("deerflow.config.ollama_config.get_saved_vram_gb", lambda: None)
+
+    @staticmethod
+    def _check(tmp_path, base_url=None, ollama="", **kwargs):
+        import doctor
+
+        config = tmp_path / "config.yaml"
+        address = f"    base_url: {base_url}\n" if base_url else ""
+        config.write_text(f"models:\n  - name: qwen3:8b\n    use: langchain_ollama:ChatOllama\n{address}{ollama}", encoding="utf-8")
+        results = doctor.check_local_card(config, **kwargs)
+        return [(result.label, result.status) for result in results], results
+
+    def test_the_memory_of_a_card_on_another_pc_has_to_be_set(self, tmp_path, monkeypatch):
+        statuses, results = self._check(tmp_path, "http://100.90.1.2:11434")
+        assert statuses == [("GPU memory of the Ollama PC", "warn")] and "100.90.1.2" in results[0].detail and "vram_gb" in results[0].fix
+        for address in (None, "http://localhost:11434", "http://host.docker.internal:11434"):
+            assert self._check(tmp_path, address)[0] == []
+        # 0 is an answer too: it switches the sizing off.
+        assert self._check(tmp_path, "http://pc:11434", "ollama:\n  vram_gb: 0\n")[0] == []
+        monkeypatch.setattr("deerflow.config.ollama_config.get_saved_vram_gb", lambda: 24.0)
+        assert self._check(tmp_path, "http://pc:11434")[0] == []
+
+    def test_the_training_signal_is_free_held_or_unreadable(self, tmp_path, monkeypatch):
+        lock = tmp_path / "gpu.lock"
+        named = f"ollama:\n  training_signal: {lock}\n"
+        assert self._check(tmp_path, ollama=named)[0] == [("training signal", "warn")]
+        lock.touch()
+        assert self._check(tmp_path, ollama=named)[0] == [("training signal", "ok")]
+        _, results = self._check(tmp_path, ollama=named, ask=lambda signal: "training qwen3.5-4b (process 7, since 21:14)")
+        assert results[0].status == "ok" and "training qwen3.5-4b" in results[0].detail
+        # The file on this machine, not the path it has inside the Gateway container.
+        monkeypatch.setenv("DEER_FLOW_TRAINING_SIGNAL", "/run/deerflow/training.lock")
+        assert self._check(tmp_path)[0] == [("training signal", "warn")]
+        monkeypatch.setenv("DEER_FLOW_TRAINING_LOCK", str(lock))
+        assert self._check(tmp_path)[0] == [("training signal", "ok")]
+        monkeypatch.setenv("DEER_FLOW_TRAINING_LOCK", "gpu.lock")
+        assert self._check(tmp_path)[0] == [("training signal", "warn")]

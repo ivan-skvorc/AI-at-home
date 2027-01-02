@@ -354,6 +354,72 @@ test.each([
   ).toEqual(["ask", "ask"]);
 });
 
+test.each([true, false])(
+  "a run keeps looking for a subagent's card only while one can appear (%s)",
+  async (canAsk) => {
+    const baseFetch = globalThis.fetch;
+    let asked = 0;
+    rs.stubGlobal("fetch", async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/tool-approvals")) {
+        asked += 1;
+        return Response.json({ requests: [], can_ask: canAsk, grants: [] });
+      }
+      if (url.endsWith("/api/features"))
+        return Response.json({
+          tool_approval: {
+            enabled: true,
+            default_mode: "ask",
+            allowed_modes: ["ask", "auto"],
+          },
+        });
+      return baseFetch(input as RequestInfo, init);
+    });
+    mocks.interrupt = undefined;
+    mocks.isLoading = true;
+    const { useThreadStream } = await import("@/core/threads/hooks");
+    const client = new QueryClient();
+    const rendered = renderHook(
+      () =>
+        useThreadStream({
+          context: DEFAULT_LOCAL_SETTINGS.context,
+          threadId: "thread-1",
+        }),
+      {
+        // One client for all renders: the run after this one is a later render.
+        wrapper: ({ children }: { children: ReactNode }) =>
+          createElement(
+            AuthQueryScopeContext.Provider,
+            { value: "user-1" },
+            wrapper({
+              children: createElement(
+                QueryClientProvider,
+                { client },
+                children,
+              ),
+            }),
+          ),
+      },
+    );
+    const wait = (ms: number) =>
+      act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    await waitFor(() => expect(asked).toBeGreaterThan(0));
+    await wait(200);
+    const atStart = asked;
+    await wait(2200);
+    expect(asked > atStart).toBe(canAsk);
+
+    // The next run asks again: a server may have been switched on in between.
+    mocks.isLoading = false;
+    rendered.rerender();
+    await wait(200);
+    const between = asked;
+    mocks.isLoading = true;
+    rendered.rerender();
+    await waitFor(() => expect(asked).toBeGreaterThan(between));
+  },
+);
+
 test("queued resume stays pending until accepted and guards duplicate submits", async () => {
   mocks.submit.mockImplementation(async () => undefined);
   const { useThreadStream } = await import("@/core/threads/hooks");

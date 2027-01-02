@@ -4,6 +4,7 @@ import { getBackendBaseURL } from "@/core/config";
 import type {
   CreateManagedSubagentRequest,
   Subagent,
+  SubagentModelsChange,
   UpdateManagedSubagentRequest,
 } from "./types";
 
@@ -58,6 +59,24 @@ export async function updateManagedSubagent(
   );
   if (!res.ok)
     throw new Error(await errorDetail(res, "Failed to update subagent"));
+  return res.json() as Promise<Subagent>;
+}
+
+/** Fork: set the models of a built-in kind. */
+export async function setSubagentModels(
+  name: string,
+  change: SubagentModelsChange,
+): Promise<Subagent> {
+  const res = await fetch(
+    `${getBackendBaseURL()}/api/subagents/${encodeURIComponent(name)}/model`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(change),
+    },
+  );
+  if (!res.ok)
+    throw new Error(await errorDetail(res, "Failed to set the subagent model"));
   return res.json() as Promise<Subagent>;
 }
 

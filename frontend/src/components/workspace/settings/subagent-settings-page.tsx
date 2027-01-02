@@ -31,18 +31,24 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { ModelSelect } from "@/components/workspace/model-select";
+import {
+  ModelSelect,
+  NoToolSupport,
+} from "@/components/workspace/model-select";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { lacksToolSupport } from "@/core/models/capabilities";
 import { useModels } from "@/core/models/hooks";
+import type { Model } from "@/core/models/types";
 import {
+  kindDefaultModel,
   useCreateManagedSubagent,
   useDeleteManagedSubagent,
+  useSetSubagentModels,
   useSubagents,
   useUpdateManagedSubagent,
 } from "@/core/subagents";
-import type { Subagent } from "@/core/subagents";
+import type { Subagent, SubagentModelsChange } from "@/core/subagents";
 
 import { SettingsSection } from "./settings-section";
 import {
@@ -144,6 +150,12 @@ export function SubagentSettingsPage() {
         <p className="text-muted-foreground text-sm">
           {t.settings.subagents.executionNote}
         </p>
+        <p className="text-muted-foreground text-sm">
+          {t.subagentModels.settingsNote}
+        </p>
+        <p className="text-muted-foreground text-sm">
+          {t.subagentModels.secondNote}
+        </p>
         <div className="flex items-center justify-between gap-4">
           {!isAdmin && (
             <p className="text-muted-foreground text-sm">
@@ -205,6 +217,16 @@ export function SubagentSettingsPage() {
                         .join("; ")}
                     </p>
                   )}
+                  {subagent.source === "builtin" && !subagent.conflict && (
+                    <BuiltinModels subagent={subagent} isAdmin={isAdmin} />
+                  )}
+                  {subagent.model_missing && !subagent.conflict && (
+                    <p className="text-muted-foreground text-xs">
+                      {t.subagentModels.settingsMissing(
+                        kindDefaultModel(subagent) ?? subagent.model,
+                      )}
+                    </p>
+                  )}
                 </ItemContent>
                 <ItemActions className="gap-1">
                   {isAdmin && subagent.editable && (
@@ -246,6 +268,92 @@ export function SubagentSettingsPage() {
         onOpenChange={(open) => !open && setEditing(null)}
       />
     </SettingsSection>
+  );
+}
+
+/** The row of a model picker that stands for no model. No model can have this name. */
+const NO_MODEL = "inherit";
+
+/**
+ * The models of a built-in kind, for every conversation that names none (fork
+ * feature, FORK.md §3, §60). config.yaml wins over the first one, so with a model
+ * set there that picker shows it and is off.
+ */
+function BuiltinModels({
+  subagent,
+  isAdmin,
+}: {
+  subagent: Subagent;
+  isAdmin: boolean;
+}) {
+  const { t } = useI18n();
+  const { models } = useModels();
+  const setModels = useSetSubagentModels();
+  const kind = subagent.display_name ?? subagent.name;
+  const model = kindDefaultModel(subagent);
+  const secondModel = subagent.escalate_to ?? undefined;
+
+  async function save(change: SubagentModelsChange) {
+    try {
+      await setModels.mutateAsync({ name: subagent.name, change });
+      toast.success(t.settings.subagents.saved);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  const shared = {
+    models,
+    demoteLast: lacksToolSupport,
+    annotate: (model: Model) => <NoToolSupport model={model} />,
+  };
+  const locked = !isAdmin || setModels.isPending;
+
+  return (
+    // `grid-cols-1` lets a long model name shrink, so it cannot widen the
+    // settings dialog on a phone.
+    <div className="mt-2 grid grid-cols-1 gap-1">
+      <div className="text-xs font-medium">
+        {t.subagentModels.settingsLabel}
+      </div>
+      <ModelSelect
+        {...shared}
+        value={model ?? NO_MODEL}
+        onChange={(next) =>
+          void save({ model: next === NO_MODEL ? null : next })
+        }
+        options={[
+          {
+            value: NO_MODEL,
+            label: t.subagentModels.followLead,
+            description: t.subagentModels.followLeadHint,
+          },
+        ]}
+        placeholder={model}
+        disabled={locked || "model" in subagent.config_overrides}
+        aria-label={t.subagentModels.modelFor(kind)}
+      />
+      <div className="mt-1 text-xs font-medium">
+        {t.subagentModels.secondLabel}
+      </div>
+      <ModelSelect
+        {...shared}
+        value={secondModel ?? NO_MODEL}
+        onChange={(next) =>
+          void save({ escalate_to: next === NO_MODEL ? null : next })
+        }
+        options={[
+          {
+            value: NO_MODEL,
+            label: t.subagentModels.secondNever,
+            description: t.subagentModels.secondNeverHint,
+          },
+        ]}
+        placeholder={secondModel}
+        disabled={locked}
+        aria-label={t.subagentModels.secondModelFor(kind)}
+      />
+    </div>
   );
 }
 
@@ -369,18 +477,8 @@ function SubagentEditor({
                   label: t.settings.subagents.inheritModel,
                 },
               ]}
-              // A subagent is delegated to through the `task` tool, so a model
-              // that cannot call tools is a poor pick — demoted, not hidden, in
-              // case the capability flag is wrong (same rule as the composer's
-              // subagent picker, FORK.md §3).
               demoteLast={lacksToolSupport}
-              annotate={(model) =>
-                lacksToolSupport(model) ? (
-                  <span className="text-muted-foreground ml-1 text-[10px]">
-                    {t.inputBox.noToolSupport}
-                  </span>
-                ) : null
-              }
+              annotate={(model) => <NoToolSupport model={model} />}
             />
           </Field>
           <Field label={t.settings.subagents.tools}>

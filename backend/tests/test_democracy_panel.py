@@ -253,12 +253,14 @@ def _no_sleep(*_args, **_kwargs):
     return _sleep()
 
 
-def _make_runtime(*, app_config=None, subagent_model_name=None) -> SimpleNamespace:
+def _make_runtime(*, app_config=None, subagent_model_name=None, subagent_models=None) -> SimpleNamespace:
     context = {"thread_id": "thread-1"}
     if app_config is not None:
         context["app_config"] = app_config
     if subagent_model_name is not None:
         context["subagent_model_name"] = subagent_model_name
+    if subagent_models is not None:
+        context["subagent_models"] = subagent_models
     return SimpleNamespace(
         state={"sandbox": {"sandbox_id": "local"}, "thread_data": {}},
         context=context,
@@ -363,12 +365,13 @@ class TestPerCallModel:
         # inherited one — a vision-only tool must follow the panelist.
         assert panel_task_tool["get_available_tools"].call_args.kwargs["model_name"] == "cheap-cloud"
 
-    def test_per_call_model_beats_the_per_thread_subagent_dropdown(self, panel_task_tool):
-        """The dropdown (FORK.md §3) is thread-wide; ``model=`` is this one
-        delegation. The more specific selection wins, or every panelist in a
-        thread with a dropdown selection would run on the dropdown's model.
+    @pytest.mark.parametrize("chats_choice", [{"subagent_model_name": "local-tools"}, {"subagent_models": {"general-purpose": "local-tools"}}], ids=["all-kinds", "this-kind"])
+    def test_per_call_model_beats_the_per_thread_subagent_choices(self, panel_task_tool, chats_choice):
+        """The chat's choices (FORK.md §3) are thread-wide; ``model=`` is this
+        one delegation. The more specific selection wins, or every panelist in a
+        thread with a selection would run on that one model.
         """
-        runtime = _make_runtime(app_config=_app_config(PANEL), subagent_model_name="local-tools")
+        runtime = _make_runtime(app_config=_app_config(PANEL), **chats_choice)
         _run_task_tool(
             runtime=runtime,
             description="panelist",

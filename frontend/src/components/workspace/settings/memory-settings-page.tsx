@@ -43,6 +43,7 @@ import type {
   UserMemory,
 } from "@/core/memory/types";
 import { useLocalSettings } from "@/core/settings";
+import { isStaticWebsiteOnly } from "@/core/static-mode";
 import {
   SafeStreamdown,
   toStreamdownComponents,
@@ -52,6 +53,7 @@ import { pathOfThread } from "@/core/threads/utils";
 import { formatTimeAgo } from "@/core/utils/datetime";
 import { truncateToCodePoints } from "@/core/utils/text";
 
+import { ConversationSearchSetting } from "./conversation-search-setting";
 import { SettingsSection } from "./settings-section";
 
 type MemoryViewFilter = "all" | "facts" | "summaries";
@@ -520,6 +522,7 @@ export function MemorySettingsPage() {
           </div>
         }
       >
+        {!isStaticWebsiteOnly() && <ConversationSearchSetting />}
         {!serverMemoryEnabled && (
           <p className="text-muted-foreground mb-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm dark:border-amber-800 dark:bg-amber-950/50">
             {t.settings.memory.serverDisabledHint}

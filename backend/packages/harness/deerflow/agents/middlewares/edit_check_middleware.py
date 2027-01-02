@@ -41,7 +41,9 @@ from deerflow.agents.middlewares._bounded_dict import BoundedDict
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
 from deerflow.agents.middlewares.tool_result_meta import _command_messages
 from deerflow.agents.middlewares.tool_transform_meta import append_tool_transform, tool_content_fingerprint
+from deerflow.approvals.policy import reviews_tool_name
 from deerflow.config.harness_guard_config import HarnessGuardConfig
+from deerflow.config.tool_approval_overrides import effective_hitl_approval
 from deerflow.folder_ledger.mounts import configured_mounts
 from deerflow.sandbox.edit_check import USER_DATA_ROOTS, EditCheck, check_root
 from deerflow.sandbox.lease import run_sync_lifecycle_operation
@@ -91,13 +93,16 @@ def edit_check_roots(app_config: Any) -> tuple[str, ...]:
     A checker runs the project's code (an ESLint configuration is a program), so
     this is a shell command in all but name. It needs a sandbox that offers
     ``bash``, and it stays off where a person or a policy judges each command:
-    this one is not a tool call they could see.
+    this one is not a tool call they could see. Tool approval judges commands only
+    when its policy covers ``bash``; as shipped it asks about MCP servers alone.
     """
     guard = getattr(app_config, "harness_guard", None)
     if getattr(guard, "enabled", None) is not True or getattr(guard, "check_after_edit", None) is not True or not is_host_bash_allowed(app_config):
         return ()
     guardrails = getattr(app_config, "guardrails", None)
-    if getattr(getattr(app_config, "hitl_approval", None), "enabled", False) or (getattr(guardrails, "enabled", False) and getattr(guardrails, "provider", None)):
+    approval = effective_hitl_approval(app_config)
+    bash_is_reviewed = getattr(approval, "enabled", False) is True and reviews_tool_name(approval, "bash") and "bash" not in approval.allow_tools
+    if bash_is_reviewed or (getattr(guardrails, "enabled", False) and getattr(guardrails, "provider", None)):
         return ()
     return (*USER_DATA_ROOTS, *(mount.container_path for mount in configured_mounts(app_config)))
 

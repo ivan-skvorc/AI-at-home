@@ -9,7 +9,7 @@ import logging
 import socket
 import sqlite3
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -1480,6 +1480,16 @@ class RunManager:
             hidden_attempt_run_ids=failed_attempts,
         )
 
+    @classmethod
+    def _edit_replay_records(cls, rows: list[dict[str, Any]]) -> list[RunRecord]:
+        records = []
+        for row in rows:
+            try:
+                records.append(cls._record_from_store(row))
+            except Exception:
+                logger.warning("Failed to map edit replay run row for %s", row.get("run_id"), exc_info=True)
+        return records
+
     async def list_edit_replay_visibility(
         self,
         thread_id: str,
@@ -1496,13 +1506,7 @@ class RunManager:
         records_by_id: dict[str, RunRecord] = {}
         if self._store is not None:
             rows = await self._store.list_edit_regenerate_runs(thread_id, user_id=resolved_user_id)
-            for row in rows:
-                try:
-                    record = self._record_from_store(row)
-                except Exception:
-                    logger.warning("Failed to map edit replay run row for %s", row.get("run_id"), exc_info=True)
-                    continue
-                records_by_id[record.run_id] = record
+            records_by_id = {record.run_id: record for record in self._edit_replay_records(rows)}
 
         async with self._thread_registry_lock(thread_id):
             memory_records = [record for record in self._thread_records_locked(thread_id) if not record.evicted and (resolved_user_id is None or record.user_id == resolved_user_id)]
@@ -1510,6 +1514,38 @@ class RunManager:
             records_by_id[record.run_id] = record
 
         return self._compute_edit_replay_visibility(list(records_by_id.values()))
+
+    async def list_replay_hidden_run_ids(
+        self,
+        thread_ids: Collection[str],
+        *,
+        user_id: str | None | _AutoSentinel = AUTO,
+    ) -> dict[str, set[str]]:
+        """Return the runs that replays hide in each of these threads; one without any is absent.
+
+        The union of :meth:`list_successful_regenerate_sources` and both sets of
+        :meth:`list_edit_replay_visibility`, with one store read for all threads.
+        A thread with runs in this process is read through those two, because
+        its records can have a newer status than the store.
+        """
+        resolved_user_id = resolve_user_id(user_id, method_name="RunManager.list_replay_hidden_run_ids")
+        hidden: dict[str, set[str]] = {}
+        # Before the store read: a run that leaves memory in between is in the store by then.
+        for thread_id in [thread_id for thread_id in thread_ids if self._runs_by_thread.get(thread_id)]:
+            visibility = await self.list_edit_replay_visibility(thread_id, user_id=resolved_user_id)
+            hidden[thread_id] = await self.list_successful_regenerate_sources(thread_id, user_id=resolved_user_id) | visibility.hidden_source_run_ids | visibility.hidden_attempt_run_ids
+
+        rows_by_thread: dict[str, list[dict[str, Any]]] = {}
+        stored = [thread_id for thread_id in thread_ids if thread_id not in hidden]
+        if self._store is not None and stored:
+            for row in await self._store.list_replay_runs(stored, user_id=resolved_user_id):
+                rows_by_thread.setdefault(row["thread_id"], []).append(row)
+        for thread_id, rows in rows_by_thread.items():
+            visibility = self._compute_edit_replay_visibility(self._edit_replay_records([row for row in rows if row["metadata"].get("replay_kind") == "edit"]))
+            sources = {row["metadata"]["regenerate_from_run_id"] for row in rows if row.get("operation_kind", "run") == "run" and row.get("status") == "success"}
+            # Run metadata can come from a client: a number here would break the sort of the ids.
+            hidden[thread_id] = {source for source in sources if isinstance(source, str)} | visibility.hidden_source_run_ids | visibility.hidden_attempt_run_ids
+        return {thread_id: run_ids for thread_id, run_ids in hidden.items() if run_ids}
 
     async def try_start(self, run_id: str) -> RunStartOutcome:
         """Transition an uncancelled pending run to running before building the agent."""

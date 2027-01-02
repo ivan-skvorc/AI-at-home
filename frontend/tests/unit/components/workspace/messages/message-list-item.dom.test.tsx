@@ -1,12 +1,15 @@
 import type { Message } from "@langchain/langgraph-sdk";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
   cleanup,
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
+import { toast } from "sonner";
 
 import {
   useWorkerPanel,
@@ -18,7 +21,11 @@ import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
 import * as messageUtils from "@/core/messages/utils";
-import { ReadAloudContext } from "@/core/voice-input/read-aloud-context";
+import {
+  ReadAloudConfigProvider,
+  ReadAloudContext,
+  type ReadAloudConfig,
+} from "@/core/voice-input/read-aloud-context";
 
 // The unit under test is the row's copy-data memo, not message rendering.
 // Stubbing the markdown pipeline also removes its first-render suspension:
@@ -239,33 +246,147 @@ describe("MessageListItem answer edits", () => {
 });
 
 describe("MessageListItem read-aloud", () => {
-  it("offers Grok read-aloud on a settled answer only while the workspace enables it", () => {
-    const message = makeMessage("ai");
-    const row = (available: boolean, isLoading = false) =>
-      withI18n(
-        <ReadAloudContext.Provider value={{ available, maxChars: 100 }}>
-          <MessageListItem
-            message={message}
-            threadId="thread-1"
-            showCopyButton={false}
-            isLoading={isLoading}
-          />
-        </ReadAloudContext.Provider>,
-      );
-    const view = render(row(false));
-    expect(
-      view.queryByRole("button", { name: enUS.common.readAloud }),
-    ).toBeNull();
-    view.rerender(row(true, true));
-    expect(
-      view.queryByRole("button", { name: enUS.common.readAloud }),
-    ).toBeNull();
-    view.rerender(row(true));
+  const row = (
+    provider: ReadAloudConfig["provider"],
+    { isLoading = false, host = null as string | null } = {},
+  ) =>
+    withI18n(
+      <ReadAloudContext.Provider
+        value={{ provider, host, maxChars: 100, refresh: () => undefined }}
+      >
+        <MessageListItem
+          message={makeMessage("ai")}
+          threadId="thread-1"
+          showCopyButton={false}
+          isLoading={isLoading}
+        />
+      </ReadAloudContext.Provider>,
+    );
+  const button = (name: string) => screen.queryByRole("button", { name });
+
+  it("offers read-aloud on a settled answer only while the workspace enables it", () => {
+    const view = render(row(null));
+    expect(screen.queryByRole("button", { name: /read aloud/i })).toBeNull();
+    view.rerender(row("xai", { isLoading: true }));
+    expect(screen.queryByRole("button", { name: /read aloud/i })).toBeNull();
+    view.rerender(row("xai"));
     // The label itself names xAI as the destination of the text.
-    expect(
-      view.getByRole("button", { name: enUS.common.readAloud }),
-    ).toBeTruthy();
+    expect(button(enUS.common.readAloud)).not.toBeNull();
     expect(enUS.common.readAloud).toContain("xAI");
+  });
+
+  it("names the operator's own server, or the host that gets the text", () => {
+    const view = render(row("local"));
+    expect(button(enUS.common.readAloudLocal)).not.toBeNull();
+    expect(enUS.common.readAloudLocal).not.toContain("xAI");
+    view.rerender(row("service", { host: "speech.example.com" }));
+    expect(
+      button("Read aloud (the text is sent to speech.example.com)"),
+    ).not.toBeNull();
+  });
+
+  it("shows why the speech service did not read", async () => {
+    const detail = "The speech service at http://kokoro:8880 did not answer.";
+    rs.stubGlobal("fetch", async () =>
+      Response.json({ detail }, { status: 502 }),
+    );
+    const error = rs.spyOn(toast, "error");
+    try {
+      render(row("local"));
+      fireEvent.click(button(enUS.common.readAloudLocal)!);
+      await waitFor(() =>
+        expect(error).toHaveBeenCalledExactlyOnceWith(
+          enUS.common.readAloudFailed,
+          { description: detail },
+        ),
+      );
+    } finally {
+      error.mockRestore();
+      rs.unstubAllGlobals();
+    }
+  });
+
+  it("says what it promised, and corrects its label when the Gateway refuses", async () => {
+    let reader = "local";
+    const sent: unknown[] = [];
+    rs.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.includes("/voice/config")) {
+        return Response.json({ read_aloud: true, read_aloud_provider: reader });
+      }
+      sent.push(JSON.parse(init.body as string));
+      reader = "xai";
+      return Response.json({ detail: "changed" }, { status: 409 });
+    });
+    const error = rs.spyOn(toast, "error");
+    try {
+      render(
+        withI18n(
+          <QueryClientProvider client={new QueryClient()}>
+            <ReadAloudConfigProvider>
+              <MessageListItem
+                message={makeMessage("ai")}
+                threadId="thread-1"
+                showCopyButton={false}
+              />
+            </ReadAloudConfigProvider>
+          </QueryClientProvider>,
+        ),
+      );
+      fireEvent.click(
+        await screen.findByRole("button", { name: enUS.common.readAloudLocal }),
+      );
+      await screen.findByRole("button", { name: enUS.common.readAloud });
+      expect(sent).toEqual([
+        { text: "copy me", provider: "local", host: null },
+      ]);
+      expect(error).toHaveBeenCalledTimes(1);
+    } finally {
+      error.mockRestore();
+      rs.unstubAllGlobals();
+    }
+  });
+});
+
+// Fork: the one automatic Continue of a local model (roadmap item 81).
+describe("MessageListItem automatic Continue", () => {
+  // Spelled out: the backend writes this key, and its tests pin it the same way.
+  const stamped = (type: "human" | "ai", value: unknown = true): Message =>
+    ({
+      ...makeMessage(type),
+      additional_kwargs: { deerflow_auto_continued: value },
+    }) as unknown as Message;
+  const row = (message: Message, t = enUS) =>
+    render(
+      <I18nContext.Provider
+        value={{
+          locale: t === zhCN ? "zh-CN" : "en-US",
+          setLocale: () => undefined,
+          t,
+        }}
+      >
+        <MessageListItem message={message} threadId="thread-1" />
+      </I18nContext.Provider>,
+    );
+
+  it("says under a stamped reply that it was continued", () => {
+    row(stamped("ai"));
+    expect(
+      screen.getByText(
+        "Stopped after announcing a step. Continued once automatically.",
+      ),
+    ).toBeTruthy();
+    cleanup();
+    row(stamped("ai"), zhCN);
+    expect(screen.getByText(zhCN.conversation.autoContinued)).toBeTruthy();
+  });
+
+  it.each([
+    ["no stamp", makeMessage("ai")],
+    ["another value", stamped("ai", "true")],
+    ["a user message", stamped("human")],
+  ])("says nothing with %s", (_case, message) => {
+    row(message);
+    expect(screen.queryByText(enUS.conversation.autoContinued)).toBeNull();
   });
 });
 

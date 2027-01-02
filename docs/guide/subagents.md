@@ -357,6 +357,12 @@ independently shaped summaries from other runners still contribute evidence.
 Pytest sibling summaries retain warning counts and the optional human-readable
 duration suffix printed for runs lasting at least a minute, such as `(0:01:05)`.
 
+A criterion that was checked and does not hold can start the task once more on another
+model. So can a matching test run that failed and is no proof, for example because the
+container sandbox runs all commands in one shell; its criterion stays `UNVERIFIED`. An admin names that model per built-in kind under **Settings → Subagents**; without
+one, which is the default, the result goes back to the lead with its failed check. See
+[subagent kinds](coding-agent.md#subagent-kinds) for when a second attempt is not made.
+
 `tests_passed` evidence pairs each command with its own result, even when a
 provider reuses a tool-call id in a later response. Each run stays a separate
 entry in execution order, so a later failing run is decisive and an earlier
@@ -618,7 +624,7 @@ Terminal cleanup releases the run journal and its message-sequence callback even
 
 The factory still does not load YAML or create SQL infrastructure: the caller supplies the config snapshot, repository, and lifecycle. Because it accepts a caller-owned `system_prompt`, direct integrations also own any model-visible wording about those limits; the default middleware enforces the runtime limits regardless. The factory does not mount the Gateway owner-scoped HTTP routes or Web UI, so direct applications must expose their own result API/UI if they need those surfaces. For ordinary delegation only, `SubagentRuntime(...)` needs no asynchronous startup.
 
-Administrators can add, edit, disable, and delete reusable worker definitions from **Settings → Subagents**. Built-in and `config.yaml` definitions remain visible there as read-only entries. The default Lead Agent can use every enabled runtime sub-agent; each page-created Custom Agent can instead allow all, none, or a selected set. That selection is enforced both in the model-visible directory and by the server-side `task` tool. Managed definitions are deployment-wide in this version and follow `agent_storage.backend`: atomic files for a local deployment or the shared application database for multiple instances.
+Administrators can add, edit, disable, and delete reusable worker definitions from **Settings → Subagents**. Built-in and `config.yaml` definitions remain visible there as read-only entries, except that an administrator can set the model of a built-in kind ([which model a kind runs on](coding-agent.md#subagent-kinds)). The default Lead Agent can use every enabled runtime sub-agent; each page-created Custom Agent can instead allow all, none, or a selected set. That selection is enforced both in the model-visible directory and by the server-side `task` tool. Managed definitions are deployment-wide in this version and follow `agent_storage.backend`: atomic files for a local deployment or the shared application database for multiple instances.
 
 When Gateway workers share file storage, concurrent managed-subagent creates for the same name preserve the winning definition and return one HTTP 201 and one HTTP 409. File-backed managed-subagent creation requires a filesystem supporting hard links; see [Agent Storage](../../backend/docs/CONFIGURATION.md#agent-storage).
 

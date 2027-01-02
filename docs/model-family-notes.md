@@ -7,6 +7,12 @@ note, the reasons for the families without one, and the settings that looked mor
 wording. It was collected on 2026-12-31 from vendor documentation, issue trackers and
 published tests. **No note has been measured on a design run yet**; `make cad-bench` does that.
 
+Drafts of the same notes for ordinary chats are in
+[`backend/scripts/benchmark/agent_bench/notes/`](../backend/scripts/benchmark/agent_bench/notes/),
+reworded for everyday work. **None is active**: no chat is told any of them. A note is added to
+the chat prompt only after it has won a comparison with `make agent-bench MODEL=... NOTE=...`
+([how that is decided](../backend/scripts/benchmark/agent_bench/README.md#prompt-notes)).
+
 "Vendor" means that the vendor's own page describes the behaviour and the remedy. "Weak" means
 one author, search results only, or a neighbouring version.
 
@@ -29,17 +35,25 @@ one author, search results only, or a neighbouring version.
 These are settings and harness behaviour, for every chat and not only for design runs. They are
 [roadmap item 81](../roadmap.md#81-each-model-family-runs-with-its-vendors-settings).
 
-- **One automatic "Continue".** When a reply announces a step and makes no call, sending
-  "Continue" once restarts Qwen and Gemma. It needs a guard: after a real final answer it
-  started work nobody asked for, 12 of 12 times. A look at the last sentence (it starts with
-  "Let me", "Now" or "I'll", is no question and does not address the user) caught 11 of 12
-  stops with no false hit on 8 final answers, in the same published test.
-- **Sampling.** `scripts/sync-ollama-models.py` writes temperature 0.7 for every Ollama model.
-  Google recommends 1.0 with `top_p` 0.95 and `top_k` 64 for Gemma 4, Meta the same for Muse
-  Glimmer 1.5, and NVIDIA 1.0 with 0.95 for Nemotron 3.5.
-- **Effort.** The sync writes `reasoning: true`, so a model runs at its own default. For Muse
-  Glimmer that is the highest level, and it shares the 8,192 output tokens with the answer.
-  Meta advises high for long tool loops and medium for general agent work.
+- **One automatic "Continue" (built 2027-01-01, not measured here).** When a reply announces a
+  step and makes no call, sending "Continue" once restarts Qwen and Gemma. It needs a guard:
+  after a real final answer it started work nobody asked for, 12 of 12 times. A look at the last
+  sentence (it starts with "Let me", "Now" or "I'll", is no question and does not address the
+  user) caught 11 of 12 stops with no false hit on 8 final answers, in the same published test:
+  one tester, one session, one Qwen3.8-27B. `AnnouncedStepMiddleware` does this for local models
+  (`harness_guard.continue_announced_step`), with a narrower rule: the announcement must also
+  name work, such as "run", "read" or "fix", nothing in the reply may ask or address the user, and
+  "I'll" counts only after a tool call. It reads English only.
+- **Sampling (built 2027-01-01, not measured).** `scripts/sync-ollama-models.py` wrote temperature
+  0.7 for every Ollama model. It now writes what the model states, else the vendor's values for
+  its family (`FAMILY_TUNING` in the script, a source on each row). Google recommends 1.0 with
+  `top_p` 0.95 and `top_k` 64 for Gemma 4, Meta the same for Muse Glimmer, and NVIDIA 1.0 with
+  0.95 for Nemotron 3.5.
+- **Effort (built 2027-01-01, not measured).** A local model with effort levels now runs at the
+  level of the chat's mode instead of at its own default. For Muse Glimmer that default is the
+  highest level, and it shares the 8,192 output tokens with the answer. Meta advises high for
+  long tool loops and medium for general agent work. Both are described in
+  [FORK.md §1](../FORK.md#1-auto-synced-ollama-models-in-configyaml).
 - **Room for the answer.** `max_tokens` is 8,192 on the two direct DeepSeek entries and
   `num_predict` 8,192 on every synced one. Thinking counts toward both, so a long file write can
   be cut off.

@@ -86,7 +86,7 @@ invoke_acp_agent(...)   # 外部 ACP Agent，见子 Agent 目录
 
 结果正文格式：`Task Succeeded. Result: ...`、`Task Succeeded (capped: <label>). Result: ...`、`Task failed.`、`Task failed (capped: <label>).`、`Task cancelled by user.`、`Task timed out.`、`Task polling timed out after N minutes. ...`，`failed`、`cancelled`、`timed_out` 可追加 `Error: <detail>`。
 
-工具结果元数据键：`subagent_status`、`subagent_stop_reason`、`subagent_error`、`subagent_result_brief`、`subagent_result_sha256`、`subagent_model_name`、`subagent_token_usage`、`subagent_tool_receipts`、`subagent_receipt_verdict`、`subagent_acceptance_verdict`。契约文件：`contracts/subagent_status_contract.json`（版本 2）。
+工具结果元数据键：`subagent_status`、`subagent_stop_reason`、`subagent_error`、`subagent_result_brief`、`subagent_result_sha256`、`subagent_model_name`、`subagent_model_choice`、`subagent_token_usage`、`subagent_tool_receipts`、`subagent_receipt_verdict`、`subagent_acceptance_verdict`。契约文件：`contracts/subagent_status_contract.json`（版本 2）。
 
 ## 事件
 
@@ -102,6 +102,7 @@ invoke_acp_agent(...)   # 外部 ACP Agent，见子 Agent 目录
 | 路由                                                            | 用途                                        |
 | --------------------------------------------------------------- | ------------------------------------------- |
 | `GET/POST /api/subagents`，`PUT/DELETE /api/subagents/{name}`   | 设置页管理的子 Agent 目录；`GET` 所有用户可用（系统提示仅管理员可见），写操作仅管理员 |
+| `PUT /api/subagents/{name}/model`                               | 内置类型的模型（`model`，`null` 表示跟随主智能体），以及检查未通过时再试一次的模型（`escalate_to`，`null` 表示从不）；仅管理员 |
 | `GET /api/threads/{thread_id}/runs/{run_id}/events`             | 运行事件，按 `event_types`、`task_id` 过滤  |
 | `GET /api/threads/{thread_id}/token-usage`                      | 线程 token 用量，含 `by_model`、`by_caller` |
 | `/api/threads/{thread_id}/subagent-batches/...`                 | 持久批处理，见[可观测性](/docs/harness/subagents/observability) |

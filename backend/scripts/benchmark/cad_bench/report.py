@@ -1,4 +1,4 @@
-"""What the bench prints at the end, and the row it adds to docs/cad-bench-log.md."""
+"""What the bench prints at the end, and the row for its log."""
 
 from __future__ import annotations
 
@@ -8,10 +8,12 @@ from typing import Any
 
 from .compare import Comparison, arm_totals, compare
 
-LOG = Path(__file__).resolve().parents[4] / "docs/cad-bench-log.md"
+#: The bench's own log, which git ignores, and the committed one a row can be pasted into.
+LOG = Path(__file__).resolve().parent / "results/log.md"
+COMMITTED_LOG = Path(__file__).resolve().parents[4] / "docs/cad-bench-log.md"
 
 
-def _table(rows: Sequence[Sequence[str]]) -> list[str]:
+def table(rows: Sequence[Sequence[str]]) -> list[str]:
     widths = [max(len(row[column]) for row in rows) for column in range(len(rows[0]))]
     return ["  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows]
 
@@ -22,7 +24,7 @@ def comparisons(results: dict[str, Any]) -> list[Comparison]:
     return [compare(results["runs"], arm, baseline) for arm in arms]
 
 
-def _kilo(tokens: float) -> str:
+def kilo(tokens: float) -> str:
     return f"{tokens / 1000:.0f}k"
 
 
@@ -42,17 +44,17 @@ def render(results: dict[str, Any]) -> str:
                 f"{total['passed']}/{total['checks']}",
                 f"{total['calls']:g}",
                 f"{total['tool_calls']:g}",
-                _kilo(total["tokens"]),
+                kilo(total["tokens"]),
                 f"{total['seconds'] / 60:.1f}",
             ]
         )
-    lines += [*_table([head, *body]), "(calls, tool calls, tokens and minutes are medians per run)"]
+    lines += [*table([head, *body]), "(calls, tool calls, tokens and minutes are medians per run)"]
 
     for comparison in comparisons(results):
         lines += ["", f"{comparison.arm} against {comparison.baseline}, pair by pair:"]
         verdicts = {1: f"{comparison.arm} better", -1: f"{comparison.baseline} better", 0: "tie"}
         if comparison.pairs:
-            lines += ["  " + line for line in _table([[pair["task"], f"round {pair['round']}", verdicts[pair["result"]], pair["reason"]] for pair in comparison.pairs])]
+            lines += ["  " + line for line in table([[pair["task"], f"round {pair['round']}", verdicts[pair["result"]], pair["reason"]] for pair in comparison.pairs])]
         lines.append(f"{comparison.wins} won, {comparison.losses} lost, {comparison.ties} tied; one-sided sign test p = {comparison.p:.3f}")
         if comparison.left_out:
             lines.append(f"{comparison.left_out} pairs left out: a run is missing or excluded")
@@ -85,7 +87,7 @@ def log_rows(results: dict[str, Any]) -> list[str]:
             f"{arm['hard_failures']} / {baseline['hard_failures']}",
             f"{arm['met']}/{arm['expected']} / {baseline['met']}/{baseline['expected']}",
             f"{arm['calls']:g} / {baseline['calls']:g}",
-            f"{_kilo(arm['tokens'])} / {_kilo(baseline['tokens'])}",
+            f"{kilo(arm['tokens'])} / {kilo(baseline['tokens'])}",
             commit,
             comparison.sentence(),
         ]
@@ -93,10 +95,31 @@ def log_rows(results: dict[str, Any]) -> list[str]:
     return rows
 
 
-def append_log(results: dict[str, Any], path: Path = LOG) -> list[str]:
-    """Add the result to the committed log; a row that is there already is not added twice."""
-    text = path.read_text(encoding="utf-8")
-    new = [row for row in log_rows(results) if row not in text]
+def append_rows(rows: Sequence[str], path: Path, committed: Path) -> list[str]:
+    """Add rows to a bench's own log; a row that is there already is not added twice.
+
+    The committed log is not written: on a server that updates itself with ``git
+    pull``, a changed file of the repository stops every update as soon as the
+    repository changes it too. Only the head of its table is taken over.
+    """
+    if path.exists():
+        text = path.read_text(encoding="utf-8")
+    else:
+        lines = committed.read_text(encoding="utf-8").partition("## Results")[2].splitlines()
+        text = "\n".join([line for line in lines if line.startswith("|")][:2])
+        path.parent.mkdir(parents=True, exist_ok=True)
+    new = [row for row in rows if row not in text]
     if new:
         path.write_text(text.rstrip("\n") + "\n" + "\n".join(new) + "\n", encoding="utf-8", newline="\n")
     return new
+
+
+def append_log(results: dict[str, Any], path: Path = LOG) -> list[str]:
+    return append_rows(log_rows(results), path, COMMITTED_LOG)
+
+
+def log_notice(rows: Sequence[str], path: Path, committed: str) -> str:
+    """What the command says about the rows it added."""
+    if not rows:
+        return f"{path} has this result already."
+    return "\n".join([f"Added to {path}, which git ignores. To keep it in the repository, paste into {committed} where you commit:", *rows])

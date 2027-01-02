@@ -34,17 +34,35 @@ THREAD_ARCHIVED_METADATA_KEY = "deerflow_archived"
 THREAD_FOLDER_METADATA_KEY = "deerflow_folder"
 
 # The conversation's own workflow selection (fork feature): the model that
-# answered it, the subagent model its Ultra runs delegate to, the mode, and the
-# reasoning effort. Recorded on the thread so the selection is a property of the
-# *conversation* rather than of one browser's ``localStorage`` — which is what
-# made an old chat open on whatever model happened to be selected last. Values
-# are display-level identifiers, so the store only ever validates their shape.
+# answered it, the subagent models its delegating runs use (one for all kinds,
+# and a table per kind), the mode, and the reasoning effort. Recorded on the
+# thread so the selection is a property of the *conversation* rather than of one
+# browser's ``localStorage`` — which is what made an old chat open on whatever
+# model happened to be selected last. Values are display-level identifiers, so
+# the store only ever validates their shape.
 # Keep in sync with ``frontend/src/core/threads/thread-workflow.ts``.
 THREAD_WORKFLOW_METADATA_KEY = "deerflow_workflow"
 THREAD_WORKFLOW_FIELDS: frozenset[str] = frozenset({"model_name", "subagent_model_name", "mode", "reasoning_effort"})
+# The one field that is a table: subagent kind to model name.
+SUBAGENT_MODELS_FIELD = "subagent_models"
 # Bounded because the API is untrusted input and this is echoed back on every
 # thread read; a model id is far shorter than this in every real roster.
 MAX_WORKFLOW_VALUE_CHARS = 200
+MAX_SUBAGENT_MODELS = 32
+MAX_SUBAGENT_KIND_CHARS = 100
+
+
+def is_valid_subagent_models(value: object) -> bool:
+    """Whether *value* is a bounded table of subagent kind to model name.
+
+    Checked where a client sends it: on the thread record here, and in the run
+    context by the Gateway. Neither end knows yet whether the names exist.
+    """
+    return (
+        isinstance(value, dict)
+        and len(value) <= MAX_SUBAGENT_MODELS
+        and all(isinstance(kind, str) and 0 < len(kind) <= MAX_SUBAGENT_KIND_CHARS and isinstance(model, str) and model.strip() != "" and len(model) <= MAX_WORKFLOW_VALUE_CHARS for kind, model in value.items())
+    )
 
 
 def is_valid_thread_workflow(value: object) -> bool:
@@ -57,6 +75,10 @@ def is_valid_thread_workflow(value: object) -> bool:
     if not isinstance(value, dict):
         return False
     for key, entry in value.items():
+        if key == SUBAGENT_MODELS_FIELD:
+            if not is_valid_subagent_models(entry):
+                return False
+            continue
         if key not in THREAD_WORKFLOW_FIELDS:
             return False
         if not isinstance(entry, str) or len(entry) > MAX_WORKFLOW_VALUE_CHARS:

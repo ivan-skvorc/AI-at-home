@@ -1272,6 +1272,38 @@ test("drops the local turn anchor after a stream replay gap", async () => {
   ]);
 });
 
+test("keeps what a local model waits for until the wait or the run ends", async () => {
+  const { rerender, result } = await renderSeededThread({
+    historyRows: seededHistoryRows,
+  });
+  const report = (event: unknown) =>
+    act(() => streamMockState.onCustomEvent?.(event));
+  streamMockState.isLoading = true;
+  rerender();
+
+  const waiting = {
+    type: "local_model_wait",
+    state: "waiting",
+    holder: "training qwen3.5-4b",
+    since: "21:14",
+    message: "Waiting: ...",
+  };
+  const shown = { holder: "training qwen3.5-4b", since: "21:14" };
+  report(waiting);
+  expect(result.current.localModelWait).toEqual(shown);
+  report({ type: "llm_retry" });
+  expect(result.current.localModelWait).toEqual(shown);
+  report({ type: "local_model_wait", state: "done" });
+  expect(result.current.localModelWait).toBeNull();
+
+  // Stop: the stream can end before the event that ends the wait arrives.
+  report({ ...waiting, since: null });
+  expect(result.current.localModelWait?.since).toBeNull();
+  streamMockState.isLoading = false;
+  rerender();
+  expect(result.current.localModelWait).toBeNull();
+});
+
 test("keeps the submitted turn anchored through stop and the final history refresh", async () => {
   rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let rows = seededHistoryRows();

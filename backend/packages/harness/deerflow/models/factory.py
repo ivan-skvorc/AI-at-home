@@ -10,6 +10,8 @@ from langchain_openai.chat_models.base import BaseChatOpenAI
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
 from deerflow.config.managed_model_providers import OPENAI_GPT6_MODELS, get_managed_model_provider
+from deerflow.config.ollama_config import resolve_training_signal
+from deerflow.models.local import runs_on_own_card
 from deerflow.models.openai_response import GuardedChatOpenAI
 from deerflow.models.reasoning import ReasoningContract, ReasoningPolicyError, resolve_reasoning_contract, resolve_reasoning_request
 from deerflow.reflection import resolve_class
@@ -35,6 +37,8 @@ _MODEL_METADATA_FIELDS: frozenset[str] = frozenset(
         "when_thinking_disabled",
         "thinking",
         "supports_vision",
+        # Fork feature: read by the picker, subagent routing and the fallback chain.
+        "supports_tools",
         # Runtime/UI metadata used to size the context indicator. Provider
         # clients do not accept this as a model-constructor argument.
         "context_window",
@@ -882,11 +886,19 @@ def create_chat_model(
         # The locked SDK only applies these sampling restrictions to GPT-5.
         for key in ("temperature", "top_p", "top_logprobs"):
             effective_model_settings.pop(key, None)
+    # Fork: a local model waits while FrontalRobotomy trains on its card. Without a signal nothing is attached.
+    training_signal = resolve_training_signal(config.ollama) if runs_on_own_card(model_config) else None
+    if training_signal is not None:
+        from deerflow.models.training_gate import TrainingGate, with_training_gate
+
+        model_class = with_training_gate(model_class)
     if model_config.request_admission is not None and model_config.request_admission.tokens_per_minute is not None:
         from deerflow.models.request_admission import with_token_admission
 
         model_class = with_token_admission(model_class)
     model_instance = model_class(**effective_model_settings)
+    if training_signal is not None:
+        model_instance._training_gate = TrainingGate(training_signal, config.ollama.while_training)
 
     if translate_context_window:
         # Applied *after* construction and merged into the provider's inferred
@@ -934,11 +946,16 @@ def _wrap_with_fallbacks(
         # through an unrelated global or profile fallback chain.
         return model_instance
     from deerflow.models.fallback import FallbackChatModel, resolve_fallback_chain, uses_upstream_fallbacks
+    from deerflow.models.training_gate import gate_of, let_hand_over
 
     model_configs = {entry.name: entry for entry in config.models}
     if uses_upstream_fallbacks(model_configs.get(name)):
         # The LLM error middleware switches this model (models/fallbacks.py).
         # Wrapping it here as well would give one call two fallback chains.
+        # Without that middleware (an automatic summary) a call then fails at once
+        # while the card trains: the chat it belongs to goes on at the other model.
+        if (gate := gate_of(model_instance)) is not None:
+            gate.has_successor = any(entry is not None and not runs_on_own_card(entry) for entry in map(model_configs.get, model_configs[name].fallbacks))
         return model_instance
     global_chain = list(config.model_fallback.chain) if config.model_fallback.enabled else []
     chain = resolve_fallback_chain(name, model_configs, global_chain=global_chain, known=set(model_configs))
@@ -964,6 +981,14 @@ def _wrap_with_fallbacks(
 
     if not members:
         return model_instance
+    let_hand_over([model_instance, *members])
 
     logger.info("model %r has a fallback chain: %s", name, " → ".join(resolved_names))
-    return FallbackChatModel(primary=model_instance, fallbacks=members, model_names=resolved_names)
+    return FallbackChatModel(
+        primary=model_instance,
+        fallbacks=members,
+        model_names=resolved_names,
+        supports_vision=[model_configs[member].supports_vision for member in resolved_names],
+        # Not a declared field: only an entry whose model has no tools says so.
+        supports_tools=[getattr(model_configs[member], "supports_tools", None) for member in resolved_names],
+    )

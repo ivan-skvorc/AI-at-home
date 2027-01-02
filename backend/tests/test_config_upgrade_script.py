@@ -508,7 +508,7 @@ class TestRetiredCadPluginRemoval:
     def test_the_real_example_and_migrations_no_longer_carry_the_module(self):
         example = yaml.safe_load((REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8"))
         assert example["config_version"] >= 79
-        assert [entry["name"] for entry in example["plugins"]] == ["workflows", "cad-preview", "cad-design"]
+        assert [entry["name"] for entry in example["plugins"]] == ["workflows", "cad-preview", "cad-design", "workspace-search"]
         assert not [entry for entry in example["plugins"] if entry["use"].startswith("deerflow_extension_cad:")]
         (design,) = [entry for entry in example["plugins"] if entry["name"] == "cad-design"]
         assert "max_source_bytes" not in design["config"]
@@ -2267,3 +2267,43 @@ class TestRaiseStockSubagentFanout:
         assert (data["subagent_runtime"]["max_running"], data["subagents"]["max_total_per_run"]) == (6, 18)
         assert config_upgrade.raise_stock_subagent_fanout(text) == (text, [])
         assert 83 in config_upgrade.MIGRATIONS and data["config_version"] >= 83
+
+
+class TestApprovalForMcpServers:
+    """Migration 88: the untouched approval block becomes the shipped one; any other keeps its meaning (FORK.md, roadmap item 36)."""
+
+    SHIPPED_V87 = {
+        **{"enabled": False, "tools": [], "default_mode": "ask", "allowed_modes": ["ask", "auto"], "review_unknown_tools": True},
+        **{"allow_tools": [], "deny_tools": [], "always_ask_tools": [], "reviewer_model": None, "reviewer_timeout_seconds": 30},
+        **{"reviewer_max_input_bytes": 65536, "max_payload_bytes": 524288, "child_approval_timeout_seconds": 300, "non_interactive": "deny", "max_actions": 32},
+    }
+
+    def _upgrade(self, tmp_path: Path, **sections) -> dict:
+        config = tmp_path / "config.yaml"
+        config.write_text(yaml.safe_dump({"config_version": 87, "log_level": "info", **sections}), encoding="utf-8")
+        assert config_upgrade.upgrade(config, REPO_ROOT / "config.example.yaml", REPO_ROOT) == 0
+        return yaml.safe_load(config.read_text(encoding="utf-8"))["hitl_approval"]
+
+    def test_an_untouched_or_absent_block_takes_the_shipped_values(self, tmp_path):
+        shipped = yaml.safe_load((REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8"))["hitl_approval"]
+        assert (shipped["enabled"], shipped["review_mcp_tools"], shipped["review_unknown_tools"], shipped["allow_mcp_servers"]) == (True, True, False, [])
+        assert self._upgrade(tmp_path, hitl_approval=self.SHIPPED_V87) == shipped
+        assert self._upgrade(tmp_path) == shipped
+
+    @pytest.mark.parametrize(
+        "block",
+        [
+            {"enabled": True},
+            {"enabled": True, "tools": ["bash"], "review_unknown_tools": False},
+            {"enabled": False, "non_interactive": "allow"},
+            {},
+            {**SHIPPED_V87, "enabled": True},
+            {**SHIPPED_V87, "max_actions": 8},
+            {**SHIPPED_V87, "deny_tools": ["bash"]},
+        ],
+    )
+    def test_an_edited_block_means_what_it_meant(self, tmp_path, block):
+        """The merge adds the keys a block leaves out with the example's values, which no longer equal the defaults."""
+        from deerflow.config.hitl_approval_config import HitlApprovalConfig
+
+        assert HitlApprovalConfig.model_validate(self._upgrade(tmp_path, hitl_approval=block)) == HitlApprovalConfig.model_validate(block)

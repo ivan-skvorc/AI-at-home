@@ -68,6 +68,7 @@ The terminal `ToolMessage` of a `task` carries these keys in `additional_kwargs`
 | `subagent_result_brief`       | Result brief for `completed`, up to 2,000 characters       |
 | `subagent_result_sha256`      | SHA-256 of the full result                                 |
 | `subagent_model_name`         | The model actually used                                    |
+| `subagent_model_choice`       | What named that model (this call, the chat, the kind's setting, a routing rule or a second attempt after a failed check, which also names the other model); absent when it followed the lead, unless a model was set and is no longer configured |
 | `subagent_token_usage`        | `input_tokens` / `output_tokens` / `total_tokens`          |
 | `subagent_tool_receipts`      | The subagent's receipt snapshot                            |
 | `subagent_receipt_verdict`    | Citation verification verdict                              |

@@ -36,6 +36,8 @@ describe("toSpeakableText", () => {
 });
 
 describe("speakText", () => {
+  const home = { provider: "local", host: null } as const;
+
   afterEach(() => {
     rs.unstubAllGlobals();
   });
@@ -47,7 +49,7 @@ describe("speakText", () => {
       calls.push(init);
       return new Response("mp3");
     });
-    await speakText("Hello");
+    await speakText("Hello", home);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.method).toBe("POST");
     const headers = new Headers(calls[0]?.headers);
@@ -55,23 +57,34 @@ describe("speakText", () => {
     expect(headers.get("Content-Type")).toBe("application/json");
   });
 
-  it("posts the text and fails loudly on a refusal", async () => {
+  it("posts the text with what the button named, and fails loudly on a refusal", async () => {
     const calls: [string, RequestInit][] = [];
     const audio = new Blob(["mp3"], { type: "audio/mpeg" });
     const ok = (async (url: string, init: RequestInit) => {
       calls.push([url, init]);
       return { ok: true, status: 200, blob: async () => audio };
     }) as unknown as typeof fetch;
-    expect(await speakText("Hello", { fetchImpl: ok })).toBe(audio);
+    const named = { provider: "service", host: "speech.example.com" } as const;
+    expect(await speakText("Hello", named, { fetchImpl: ok })).toBe(audio);
     expect(calls[0]?.[0]).toBe(VOICE_SPEAK_ENDPOINT);
-    expect(JSON.parse(calls[0]?.[1].body as string)).toEqual({ text: "Hello" });
+    expect(JSON.parse(calls[0]?.[1].body as string)).toEqual({
+      text: "Hello",
+      ...named,
+    });
 
-    const refused = (async () => ({
-      ok: false,
-      status: 503,
-    })) as unknown as typeof fetch;
-    await expect(speakText("Hello", { fetchImpl: refused })).rejects.toThrow(
-      "503",
+    const refused = (async () =>
+      new Response("<html>", { status: 503 })) as unknown as typeof fetch;
+    await expect(
+      speakText("Hello", home, { fetchImpl: refused }),
+    ).rejects.toThrow("503");
+  });
+
+  it("gives the Gateway's own reason when it has one", async () => {
+    const detail = "The speech service at http://kokoro:8880 did not answer.";
+    const down = (async () =>
+      Response.json({ detail }, { status: 502 })) as unknown as typeof fetch;
+    await expect(speakText("Hello", home, { fetchImpl: down })).rejects.toThrow(
+      detail,
     );
   });
 });

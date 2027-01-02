@@ -4,6 +4,7 @@ import { describe, expect, test } from "@rstest/core";
 import { getToolCalls } from "@/core/messages/tool-calls";
 import {
   areStreamMetadataSnapshotsEqual,
+  AUTO_CONTINUED_KEY,
   EXTENSION_ORIGIN_KEY,
   extensionOriginOf,
   extractContentFromMessage,
@@ -387,6 +388,50 @@ test("keeps unresolved streaming text in the processing group when tool calls ar
   expect(getMessageGroups(textOnlyMessages).map((group) => group.type)).toEqual(
     ["human", "assistant"],
   );
+});
+
+test("an automatically continued reply is its own bubble while the turn still runs", () => {
+  const messages = [
+    { id: "human-1", type: "human", content: "Fix the build" },
+    {
+      id: "ai-1",
+      type: "ai",
+      content: "Now let me run the tests:",
+      additional_kwargs: { [AUTO_CONTINUED_KEY]: true },
+    },
+    {
+      id: "continue-1",
+      type: "human",
+      name: "auto_continue",
+      content: "Continue.",
+      additional_kwargs: { hide_from_ui: true },
+    },
+    {
+      id: "ai-2",
+      type: "ai",
+      content: "",
+      tool_calls: [{ id: "call-1", name: "bash", args: { command: "make" } }],
+    },
+    { id: "ai-3", type: "ai", content: "The tests pass." },
+  ] as Message[];
+  const typesOf = (isCurrentTurnLoading: boolean) =>
+    getMessageGroups(messages, { isCurrentTurnLoading }).map(
+      (group) => `${group.type} ${group.id}`,
+    );
+
+  // The line under the reply shows at once, and the unstamped text after it
+  // still waits for a tool call in the steps.
+  expect(typesOf(true)).toEqual([
+    "human human-1",
+    "assistant ai-1",
+    "assistant:processing ai-2",
+  ]);
+  expect(typesOf(false)).toEqual([
+    "human human-1",
+    "assistant ai-1",
+    "assistant:processing ai-2",
+    "assistant ai-3",
+  ]);
 });
 
 test("keeps streaming reasoning and answer text out of the processing group", () => {

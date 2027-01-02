@@ -205,7 +205,8 @@ export function ModelDisplayName({
 /**
  * One model's row in the open picker: **provider, then name, then the price
  * pinned to the right edge**, with the model id, its weights, its context
- * window, and whether it reads images on a second line.
+ * window (or that nobody knows it), and whether it reads images on a second
+ * line.
  *
  * The row used to be a single flowing string — `Claude Sonnet 5 (Anthropic)
  * ($3/15)` — so the one number worth comparing across a couple of dozen models
@@ -278,6 +279,17 @@ export function ModelPickerRow({
           <span className="shrink-0 whitespace-pre" data-model-vision="">
             {meta ? " · " : ""}
             {t.inputBox.modelVisionLabel}
+          </span>
+        )}
+        {/* Muted like the rest: an entry can be without a window on purpose. */}
+        {parts.windowUnknown && (
+          <span
+            className="shrink-0 whitespace-pre"
+            title={t.inputBox.modelWindowUnknownTitle}
+            data-model-window-unknown=""
+          >
+            {meta || parts.vision ? " · " : ""}
+            {t.inputBox.modelWindowUnknown}
           </span>
         )}
       </span>

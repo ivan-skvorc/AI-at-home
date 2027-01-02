@@ -441,11 +441,18 @@ export interface ModelRowParts {
   contextWindow: string | null;
   /** The model takes image input. False when the flag is false or absent. */
   vision: boolean;
+  /** The Gateway says it knows no window. False when it does not say. */
+  windowUnknown: boolean;
 }
 
 export type RowModel = Pick<
   Model,
-  "display_name" | "price" | "size_bytes" | "context_window" | "supports_vision"
+  | "display_name"
+  | "price"
+  | "size_bytes"
+  | "context_window"
+  | "context_window_known"
+  | "supports_vision"
 >;
 
 /**
@@ -482,6 +489,7 @@ export function modelRowParts(model: RowModel): ModelRowParts {
     size: formatModelSize(model.size_bytes),
     contextWindow: formatContextWindow(model.context_window),
     vision: model.supports_vision === true,
+    windowUnknown: model.context_window_known === false,
   };
 }
 

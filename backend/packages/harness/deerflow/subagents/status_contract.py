@@ -19,6 +19,13 @@ consumers read the structured facts carried inside
   bounded completed-result metadata plus a digest of the full result.
 - ``subagent_model_name`` (optional): effective DeerFlow model identifier used
   by this delegated run.
+- ``subagent_model_choice`` (optional, fork): what chose that model, as
+  ``model_name``, ``source``, ``rule`` and ``reason`` (``subagents/routing.py``).
+  ``other_model`` joins them when a failed check gave the task a second attempt
+  (``subagents/escalation.py``).
+  Absent on the lead's model, unless a model was set and is gone. The live
+  ``task_started`` event carries the same object under ``routing``; the card
+  reads this copy after a reload.
 - ``subagent_token_usage`` (optional): final cumulative ``input_tokens`` /
   ``output_tokens`` / ``total_tokens`` snapshot when the provider reported it.
 - ``subagent_tool_receipts`` (optional): the child's harvested tool receipts
@@ -58,6 +65,7 @@ SUBAGENT_ERROR_KEY = "subagent_error"
 SUBAGENT_RESULT_BRIEF_KEY = "subagent_result_brief"
 SUBAGENT_RESULT_SHA256_KEY = "subagent_result_sha256"
 SUBAGENT_MODEL_NAME_KEY = "subagent_model_name"
+SUBAGENT_MODEL_CHOICE_KEY = "subagent_model_choice"
 SUBAGENT_TOKEN_USAGE_KEY = "subagent_token_usage"
 SUBAGENT_TOOL_RECEIPTS_KEY = "subagent_tool_receipts"
 SUBAGENT_RECEIPT_VERDICT_KEY = "subagent_receipt_verdict"
@@ -169,6 +177,7 @@ def make_subagent_additional_kwargs(
     approval_denied: bool = False,
     stop_reason: SubagentStopReasonValue | None = None,
     model_name: str | None = None,
+    model_choice: Mapping[str, object] | None = None,
     token_usage: Mapping[str, object] | None = None,
     tool_receipts: list[dict[str, Any]] | None = None,
     receipt_verdict: Mapping[str, object] | None = None,
@@ -205,6 +214,8 @@ def make_subagent_additional_kwargs(
         payload[SUBAGENT_STOP_REASON_KEY] = stop_reason
     if isinstance(model_name, str) and model_name.strip():
         payload[SUBAGENT_MODEL_NAME_KEY] = model_name.strip()
+    if model_choice is not None:
+        payload[SUBAGENT_MODEL_CHOICE_KEY] = dict(model_choice)
     normalized_usage = normalize_token_usage(token_usage)
     if normalized_usage is not None:
         payload[SUBAGENT_TOKEN_USAGE_KEY] = normalized_usage

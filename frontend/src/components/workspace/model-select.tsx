@@ -13,6 +13,7 @@ import {
   ModelSelectorTrigger,
 } from "@/components/ai-elements/model-selector";
 import { useI18n } from "@/core/i18n/hooks";
+import { lacksToolSupport } from "@/core/models/capabilities";
 import type { Model } from "@/core/models/types";
 import { useLocalSettings } from "@/core/settings";
 import { cn } from "@/lib/utils";
@@ -210,4 +211,19 @@ export function ModelSelect({
       </ModelSelectorContent>
     </ModelSelector>
   );
+}
+
+/**
+ * `annotate` for a subagent's model, beside `demoteLast={lacksToolSupport}`. A
+ * subagent works through tools, so a model that cannot call them is a poor
+ * pick: it is marked and last in the list, not hidden, in case the capability
+ * flag is wrong (FORK.md §3).
+ */
+export function NoToolSupport({ model }: { model: Model }) {
+  const { t } = useI18n();
+  return lacksToolSupport(model) ? (
+    <span className="text-muted-foreground shrink-0 text-[10px]">
+      {t.inputBox.noToolSupport}
+    </span>
+  ) : null;
 }

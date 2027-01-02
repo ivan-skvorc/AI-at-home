@@ -139,6 +139,32 @@ def _build_acp_mcp_servers() -> list[dict[str, Any]]:
     return mcp_servers
 
 
+def _preapproved_mcp_servers() -> frozenset[str] | None:
+    """The only MCP servers an ACP agent is given while calls to them wait for a person; ``None`` means all.
+
+    The agent calls a server itself, with the credentials it is handed here. No
+    card and no refusal could reach such a call, so it gets the servers that run
+    without asking and no others.
+    """
+    from langgraph.runtime import get_runtime
+
+    from deerflow.config.app_config import get_app_config
+    from deerflow.config.tool_approval_overrides import effective_hitl_approval
+
+    try:
+        context = getattr(get_runtime(), "context", None)
+    except (RuntimeError, KeyError):
+        context = None  # A graphless host; see _get_work_dir.
+    app_config = context.get("app_config") if isinstance(context, Mapping) else None
+    if app_config is None:
+        try:
+            app_config = get_app_config()
+        except FileNotFoundError:
+            return None  # A host without any config.yaml has no approval policy either.
+    policy = effective_hitl_approval(app_config)
+    return frozenset(policy.allow_mcp_servers) if policy.enabled and policy.review_mcp_tools else None
+
+
 def _build_permission_response(options: list[Any], *, auto_approve: bool) -> Any:
     """Build an ACP permission response.
 
@@ -369,6 +395,10 @@ def build_invoke_acp_agent_tool(agents: dict) -> BaseTool:
                 type(exc).__name__,
             )
             mcp_servers = []
+        withheld: list[str] = []
+        if mcp_servers and (preapproved := await asyncio.to_thread(_preapproved_mcp_servers)) is not None:
+            withheld = [server["name"] for server in mcp_servers if server["name"] not in preapproved]
+            mcp_servers = [server for server in mcp_servers if server["name"] in preapproved]
 
         async def _converse(conn) -> None:
             await conn.initialize(
@@ -413,9 +443,11 @@ def build_invoke_acp_agent_tool(agents: dict) -> BaseTool:
                     "without completing the ACP invocation. The agent subprocess has been terminated. If this agent handles "
                     f"long-running tasks, increase acp_agents.{agent}.timeout_seconds in config.yaml."
                 )
-            result = client.collected_text
-            logger.info("ACP agent '%s' returned %d characters", agent, len(result))
-            return result or "(no response)"
+            result = client.collected_text or "(no response)"
+            logger.info("ACP agent '%s' returned %d characters", agent, len(client.collected_text))
+            if withheld:
+                result += f"\n\n(The agent ran without these MCP servers, because calls to them wait for approval: {', '.join(withheld)}. An administrator can let a server run without asking under Settings > Tool approvals.)"
+            return result
         except Exception as e:
             logger.error("ACP agent '%s' invocation failed (%s)", agent, type(e).__name__)
             # Report the configured command, not the resolved path: remediation

@@ -56,6 +56,55 @@ describe("SubtaskCard", () => {
     expect(html).toContain("Subtask completed");
     expect(html).not.toContain("Running subtask");
   });
+
+  it.each([
+    [{ source: "call", reason: "named in this call" }, "this call"],
+    // Not "this chat": a choice for one message arrives as "thread" too.
+    [{ source: "thread_kind", reason: "for coder" }, "your choice"],
+    [{ source: "thread", reason: "for all" }, "your choice"],
+    [{ source: "kind", reason: "the model set" }, "set for coder"],
+    [{ source: "routing", rule: "cheap", reason: "matched" }, "via cheap"],
+    // Sent for the lead's model only when the one that was set is gone.
+    [{ source: "lead", reason: "gone" }, "set model missing"],
+    // Two attempts: the card names both models, whichever result it shows.
+    [
+      { source: "escalation", reason: "a check failed", otherModel: "qwen" },
+      "after qwen",
+    ],
+    [
+      {
+        source: "escalation_failed",
+        reason: "it was down",
+        otherModel: "sonnet",
+      },
+      "sonnet did not finish",
+    ],
+    // A Gateway that only knew routing sends no source.
+    [{ rule: "cheap", reason: "matched" }, "via cheap"],
+    [{ reason: "no rule matched" }, "routed"],
+  ] satisfies [Subtask["routing"], string][])(
+    "says what chose the model: %o",
+    (routing, label) => {
+      const html = renderCard({
+        fallbackTask: baseTask({
+          status: "completed",
+          subagent_type: "coder",
+          modelName: "opus",
+          routing,
+        }),
+      });
+      expect(html).toContain(`(${label})`);
+      expect(html).toContain(`title="opus — ${routing.reason}"`);
+    },
+  );
+
+  it("shows the model alone when the task followed the lead", () => {
+    const html = renderCard({
+      fallbackTask: baseTask({ status: "completed", modelName: "opus" }),
+    });
+    expect(html).toContain('title="opus"');
+    expect(html.replace(/<[^>]*>/g, " ")).not.toContain("(");
+  });
 });
 
 function renderCard({

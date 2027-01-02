@@ -39,7 +39,8 @@ async def test_latest_versions_cross_pages_and_single_thread_lookup(monkeypatch)
 
 
 @pytest.mark.anyio
-async def test_legacy_checkpoint_is_seeded_before_revision_completion(monkeypatch):
+@pytest.mark.parametrize("listed", [True, False], ids=["from-the-listing", "alone"])
+async def test_legacy_checkpoint_is_seeded_before_revision_completion(monkeypatch, listed):
     from langchain_core.messages import HumanMessage
     from langgraph.checkpoint.memory import InMemorySaver
     from langgraph.graph import END, START, MessagesState, StateGraph
@@ -58,7 +59,7 @@ async def test_legacy_checkpoint_is_seeded_before_revision_completion(monkeypatc
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(run_event_store=events, checkpointer=saver)))
     monkeypatch.setattr(services, "abuild_checkpoint_state_accessor", AsyncMock(return_value=(SimpleNamespace(aget=graph.aget_state), config)))
     corpus = GatewaySearchCorpus(threads, events, manager(), "alice", request=request)
-    thread = await corpus.thread("legacy")
+    thread = (await corpus.threads())[0] if listed else await corpus.thread("legacy")
     assert await corpus.revision(thread)
     assert [message.text for message in (await corpus.messages(thread, before_seq=None)).items] == ["legacy needle"]
     assert (await corpus.around("legacy", "old"))["target_seq"] > 0

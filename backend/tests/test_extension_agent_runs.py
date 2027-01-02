@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request
 from app.gateway.auth.models import User
 from app.gateway.authz import AuthContext
 from app.gateway.extension_agent_runs import GatewayAgentRunsHost
+from deerflow.utils.messages import OUTSIDE_CONTENT_KEY, own_messages_for_memory
 
 
 async def _expire_grant(workers, task_id):
@@ -3026,6 +3027,9 @@ async def test_coordinator_recovers_its_decision_and_runs_dependent_workers(work
     messages = (await client.get(finished_report["task"]["result_ref"])).raise_for_status().json()
     assert any(f"Result from prerequisite task {research['id']} (wait):" in str(message["content"]) and "answer:wait" in str(message["content"]) for message in messages["data"])
     assert all("reasoning" not in str(message["content"]) for message in messages["data"])
+    # The planner wrote the objective and another worker the result, so memory reads neither as the user's words.
+    worker_state = (await client.get(f"/api/threads/{finished_report['assignment']['thread_id']}/state")).raise_for_status().json()
+    assert [message["additional_kwargs"].get(OUTSIDE_CONTENT_KEY) for message in worker_state["values"]["messages"] if message["type"] == "human"] == [True, True]
     assert model.bind_tools.return_value.ainvoke.await_count == 2
     assert [tool.name for tool in model.bind_tools.call_args.args[0]] == ["submit_task_decision"]
 
@@ -5027,7 +5031,7 @@ async def test_worker_tool_wakes_parent_once_after_busy_turn_and_reopens(worker_
         latest = (await state.run_manager.list_by_thread(parent, user_id=owner))[0]
         assert latest.metadata["deerflow_origin"] == {"kind": "coordination_wakeup"}
         message = latest.kwargs["input"]["messages"][0]
-        assert message["additional_kwargs"] == {"hide_from_ui": True, "untrusted_input": True}
+        assert message["additional_kwargs"] == {"hide_from_ui": True, "untrusted_input": True, OUTSIDE_CONTENT_KEY: True}
         assert json.loads(message["content"].split("\n", 1)[1])["event"] == "completed"
         await runs.wait(thread_id=parent, run_id=latest.run_id, timeout=5)
         await service.recover_wakeups()
@@ -5053,6 +5057,11 @@ async def test_worker_tool_wakes_parent_once_after_busy_turn_and_reopens(worker_
         assert (await _wait_for_worker(client, task_id, "task", "status", "succeeded"))["execution"]["turn"] == 3
         checkpoint = await runs.get_state(thread_id=thread_id)
         assert [msg["content"] for msg in checkpoint["values"]["messages"] if msg["type"] == "human"] == ["Check the region", "Revise the report", "One more revision"]
+        from langchain_core.messages import messages_from_dict
+
+        # The assistant wrote the first two, perhaps after reading a page. Memory gets only what the user typed.
+        learned = own_messages_for_memory(messages_from_dict([{"type": msg["type"], "data": msg} for msg in checkpoint["values"]["messages"]]))
+        assert [message.content for message in learned if message.type == "human"] == ["One more revision"]
     finally:
         state.release_worker.set()
         set_coordination_task_runtime(None)
@@ -5110,7 +5119,7 @@ async def test_worker_wakeup_does_not_rejournal_the_parent_prompt(worker_gateway
 
     from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
-    _, _, state, _, owner = worker_gateway
+    _, runs, state, _, owner = worker_gateway
     parent, source_id, _ = completed_background_worker
     state.chat_model = FakeListChatModel(responses=["Report finished"])
     await state.coordination_workers.recover_wakeups()
@@ -5121,6 +5130,10 @@ async def test_worker_wakeup_does_not_rejournal_the_parent_prompt(worker_gateway
     assert [(row["event_type"], row["content"]["content"]) for row in rows] == [("llm.ai.response", "Report finished")]
     record = await state.run_store.get(update.run_id, user_id=owner)
     assert record["first_human_message"] is None and record["message_count"] == 1
+    # Memory withholds the reply that passes on what the worker reported.
+    asked, _, report, _ = (await runs.get_state(thread_id=parent))["values"]["messages"]
+    assert report["additional_kwargs"][OUTSIDE_CONTENT_KEY] is True
+    assert OUTSIDE_CONTENT_KEY not in asked["additional_kwargs"]
 
 
 @pytest.mark.asyncio
@@ -5591,6 +5604,7 @@ async def test_parent_tool_answers_only_the_displayed_clarification(worker_gatew
     assert final["execution"]["turn"] == 4
     messages = (await runs.get_state(thread_id=waiting["assignment"]["thread_id"]))["values"]["messages"]
     assert [msg["content"] for msg in messages if msg["type"] == "human"] == ["clarify twice", "First answer", "Yes", "Use a table"]
+    assert all(msg["additional_kwargs"][OUTSIDE_CONTENT_KEY] is True for msg in messages if msg["type"] == "human"), "the assistant wrote all of them"
 
 
 @pytest.mark.asyncio
@@ -6095,13 +6109,23 @@ async def test_background_worker_keeps_parent_context_and_wakes_only_latest_turn
             tools=[ToolConfig.model_validate({"name": "knowledge_search", "group": "knowledge", "use": GENERIC_KNOWLEDGE_TOOL, "provider": "fixture"})],
         )
     )
-    # Fork: the internet switch and the memory opt-out follow the work (FORK.md §27).
-    parent_context = {"model_name": "custom-model", "thinking_enabled": True, "is_plan_mode": False, "locale": "zh-CN", "internet_enabled": False, "memory_enabled": False}
+    # Fork: the internet switch and the memory opt-out (FORK.md §27) and the
+    # chat's subagent models (§3) follow the work.
+    parent_context = {
+        "model_name": "custom-model",
+        "thinking_enabled": True,
+        "is_plan_mode": False,
+        "locale": "zh-CN",
+        "internet_enabled": False,
+        "memory_enabled": False,
+        "subagent_model_name": "custom-model",
+        "subagent_models": {"coder": "custom-model"},
+    }
     observed = []
 
     async def capture(prompt, runtime):
         if runtime.context.get("_coordination_worker") is True:
-            observed.append({key: runtime.context[key] for key in parent_context})
+            observed.append({key: runtime.context.get(key) for key in parent_context})
             result = LLMResult(generations=[[ChatGeneration(message=AIMessage(content=f"answer:{prompt}"))]])
             runtime.context["__run_journal"].on_llm_end(result, run_id=uuid4())
 
@@ -6513,7 +6537,7 @@ async def test_a_used_up_spend_cap_follows_the_model_that_authorization_picks(ru
 @pytest.mark.asyncio
 async def test_an_open_spend_cap_leaves_the_fallback_chains_alone(runtime, spend_cap, priced_and_free_models):
     runs, state, _, _, _ = runtime
-    config = priced_and_free_models("local")
+    priced_and_free_models("local")
     seen = []
 
     async def observe(_messages, run_runtime):
@@ -6523,7 +6547,8 @@ async def test_an_open_spend_cap_leaves_the_fallback_chains_alone(runtime, spend
     thread = await runs.create_thread(thread_id="open-cap")
     run = await runs.start(thread_id=thread, input={"messages": [{"role": "user", "content": "hi"}]})
     assert (await runs.wait(thread_id=thread, run_id=run.run_id, timeout=5)).status == "success"
-    assert seen[0]["app_config"] is config
+    run_config = seen[0]["app_config"]
+    assert (run_config.model_fallback.chain, run_config.get_model_config("local").fallbacks) == (["premium"], ["premium"])
     assert seen[0]["__spend_budget"]["used_up"] is False
 
 

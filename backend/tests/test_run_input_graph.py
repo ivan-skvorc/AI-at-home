@@ -145,6 +145,51 @@ async def test_native_task_pending_and_final_results_share_an_id_per_invocation(
         await control.close()
 
 
+@pytest.mark.asyncio
+async def test_a_steer_reaches_the_second_attempt_of_a_task():
+    """Fork (FORK.md §60). The steer reaches the lead under the id of the call, and the running attempt through its own gate."""
+    store = MemoryRunStore()
+    await store.put("run", thread_id="thread", user_id="owner", status="running", owner_worker_id="worker")
+    inputs = RunInputs(store, "run", "owner", "worker")
+    control = RunInputControl(inputs, agent_runs=None, thread_id="thread", checkpointer=None)
+    started, release = asyncio.Event(), asyncio.Event()
+    gates = []
+
+    async def handler(request):
+        gates.append(control.child("call"))
+        control.bind_execution("call", "execution-1")
+        assert await gates[0].finish() is None
+        gates.append(control.renew_child("call"))
+        # The first execution unwinds after its result was read.
+        gates[0].close()
+        control.bind_execution("call", "execution-2")
+        started.set()
+        await release.wait()
+        return ToolMessage(content="Finished", name="task", tool_call_id="call")
+
+    try:
+        waiter = asyncio.create_task(control.wait_tool(SimpleNamespace(tool_call={"id": "call", "name": "task", "args": {}}), handler))
+        await asyncio.wait_for(started.wait(), 10)
+        first, second = gates
+        assert control.children["call"] == (second, "execution-2")
+        assert not second.closed
+        await inputs.submit("update", "Include 2025", "steer")
+        reply = await asyncio.wait_for(waiter, 5)
+        assert reply.id == first.result_id == second.result_id
+        assert not second.resume.is_set()
+
+        control.interrupted_children = set(control.children)
+        assert control.resume_children("Include 2025") == ["call"]
+        update = await second.boundary()
+        assert update["messages"][0].content == "Include 2025"
+        # The task's text is out of date now, so this call gets no further attempt.
+        assert control.renew_child("call") is None
+        assert not second.closed
+    finally:
+        release.set()
+        await control.close()
+
+
 async def _start_parallel_tasks(inputs, control, handlers):
     """Steer only once every native handler runs, so each waiter sees all gates."""
     started = asyncio.Event()
@@ -390,6 +435,23 @@ async def test_deferred_usage_survives_a_compacted_dispatch(usage, charged):
     else:
         assert [(message.id, message.usage_metadata["total_tokens"]) for message in rewritten] == [("latest", 2 + charged)]
     assert await control.deliver({"messages": [latest]}) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refused", [True, False])
+async def test_a_result_that_arrives_later_keeps_the_mark_of_a_refused_call(refused):
+    """FORK.md §67: nothing goes on by itself after a refusal, also when the user wrote while the subagent worked."""
+    from deerflow.agents.middlewares.tool_result_meta import APPROVAL_REFUSED_KEY, has_refused_approval
+
+    _, _, control = await _run_controller()
+    dispatch = AIMessage(content="", id="dispatch", tool_calls=[{"name": "task", "args": {}, "id": "call"}])
+
+    async def finished():
+        return ToolMessage(content="The call was rejected", tool_call_id="call", name="task", additional_kwargs={APPROVAL_REFUSED_KEY: True} if refused else {})
+
+    await control._observe(asyncio.create_task(finished()), "call", dispatch)
+    (receipt,) = control.receipts
+    assert has_refused_approval([receipt]) is refused
 
 
 def test_deferred_usage_with_no_ai_message_to_charge_is_reported(caplog):

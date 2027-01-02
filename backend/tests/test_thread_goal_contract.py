@@ -82,6 +82,8 @@ async def test_history_head_carries_exactly_the_contract_keys(monkeypatch):
         "goal_outcome": goal.build_goal_outcome(active, _MET, reply_message_id=None),
         # Fork: the deviation monitor's status bar survives a reload through the head too.
         "deviation_monitor": {"status": "on_track", "reason": "", "model": "judge-small", "checks": 1},
+        # Fork: where the chat was summarized, drawn as a line between the messages.
+        "context_compactions": [{"before_message_id": "h1", "removed_messages": 4, "at": "2026-07-06T00:00:00+00:00"}],
         "todos": [{"content": "write tests", "status": "pending"}],
         "artifacts": ["/mnt/user-data/outputs/report.md"],
     }

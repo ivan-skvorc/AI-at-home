@@ -1,18 +1,20 @@
 /**
- * Read an answer aloud through Grok on the connected Grok subscription.
+ * Read an answer aloud through the Gateway.
  *
- * Unlike dictation, this path has no local tier: the Gateway offers it only
- * while an administrator switched the Grok voice feature on (`read_aloud` in
- * the voice capability report), and the button says the text goes to xAI.
+ * The Gateway asks the operator's own speech service once one is set, and Grok
+ * only while none is. The voice capability report says which
+ * (`read_aloud_provider`), and the button names where the text goes.
  */
 
 import { useQuery } from "@tanstack/react-query";
 
+import { throwGatewayApiError } from "@/core/api/errors";
 import { fetch } from "@/core/api/fetcher";
 
 import {
   DEFAULT_VOICE_SERVER_CONFIG,
   fetchVoiceServerConfig,
+  type ReadAloudProvider,
   type VoiceServerConfig,
 } from "./server-transcription";
 
@@ -43,20 +45,33 @@ export function toSpeakableText(markdown: string, maxChars: number): string {
   return text.length > maxChars ? text.slice(0, maxChars).trim() : text;
 }
 
-/** Ask the Gateway to synthesize `text`; resolves to the audio to play. */
+/**
+ * Ask the Gateway to synthesize `text`; resolves to the audio to play.
+ *
+ * `named` is where the button said the text goes. The Gateway answers 409 and
+ * sends nothing when the setting has changed since this page read it.
+ */
 export async function speakText(
   text: string,
+  named: { provider: ReadAloudProvider; host: string | null },
   options: { fetchImpl?: typeof fetch; signal?: AbortSignal } = {},
 ): Promise<Blob> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const response = await fetchImpl(VOICE_SPEAK_ENDPOINT, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({
+      text,
+      provider: named.provider,
+      host: named.host,
+    }),
     signal: options.signal,
   });
   if (!response.ok) {
-    throw new Error(`Read-aloud failed (HTTP ${response.status})`);
+    await throwGatewayApiError(
+      response,
+      `Read-aloud failed (HTTP ${response.status})`,
+    );
   }
   return response.blob();
 }

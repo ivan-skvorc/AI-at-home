@@ -94,10 +94,13 @@ export async function fetchToolApprovals(
   );
   const body = (await response.json()) as {
     requests?: unknown;
+    can_ask?: boolean;
     grants?: unknown[];
   };
   return {
     requests: extractHitlApprovalRequests(body.requests),
+    /** False while nothing a subagent can call needs an approval. */
+    canAsk: body.can_ask !== false,
     grantCount: Array.isArray(body.grants) ? body.grants.length : 0,
   };
 }

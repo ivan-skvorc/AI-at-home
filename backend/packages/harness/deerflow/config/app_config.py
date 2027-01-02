@@ -20,6 +20,7 @@ from deerflow.config.authorization_config import AuthorizationConfig, load_autho
 from deerflow.config.blob_storage_config import BlobStorageConfig, load_blob_storage_config_from_dict
 from deerflow.config.channel_connections_config import ChannelConnectionsConfig
 from deerflow.config.checkpointer_config import CheckpointerConfig, inherit_sqlite_synchronous, load_checkpointer_config_from_dict
+from deerflow.config.companion_apps_config import CompanionAppsConfig
 from deerflow.config.computer_use_config import ComputerUseConfig
 from deerflow.config.config_lint import lint_unknown_config_keys
 from deerflow.config.database_config import DatabaseConfig
@@ -418,6 +419,7 @@ class AppConfig(BaseModel):
     read_before_write: ReadBeforeWriteConfig = Field(default_factory=ReadBeforeWriteConfig, description="Read-before-write file gate middleware configuration")
     harness_guard: HarnessGuardConfig = Field(default_factory=HarnessGuardConfig, description="HarnessGuard tool-loop interceptor middleware configuration")
     deviation_monitor: DeviationMonitorConfig = Field(default_factory=DeviationMonitorConfig, description="Deviation monitor: whether chats may turn it on, and the bounds of one check (fork feature)")
+    companion_apps: CompanionAppsConfig = Field(default_factory=CompanionAppsConfig, description="Addresses of the two companion apps offered on the welcome screen; an empty one has no button (fork feature)")
     projects: ProjectsConfig = Field(default_factory=ProjectsConfig, description="User projects configuration (instructions injection, shelf index, trash retention)")
     pii_redaction: PiiRedactionConfig = Field(default_factory=PiiRedactionConfig, description="PII redaction middleware configuration (issue #3190)")
     safety_finish_reason: SafetyFinishReasonConfig = Field(default_factory=SafetyFinishReasonConfig, description="Provider safety-filter finish_reason interception middleware configuration")
@@ -1155,10 +1157,18 @@ def get_app_config(*, use_runtime_override: bool = True) -> AppConfig:
                 config = _app_config
         else:
             config = _app_config
+    return _with_runtime_models(config)
+
+
+def _with_runtime_models(config: AppConfig) -> AppConfig:
+    """Put the models that Settings keeps outside ``config.yaml`` on top of it."""
     from deerflow.config.managed_models import merge_managed_models
+    from deerflow.config.pulled_ollama_models import merge_pulled_ollama_models
     from deerflow.models.subscriptions import merge_subscription_models
 
-    return merge_subscription_models(merge_managed_models(config))
+    # Downloaded Ollama models first: they are entries of config.yaml that the
+    # next launch writes, so a name in Settings must not take theirs.
+    return merge_subscription_models(merge_managed_models(merge_pulled_ollama_models(config)))
 
 
 def reload_app_config(config_path: str | None = None) -> AppConfig:
@@ -1182,8 +1192,6 @@ def reload_app_config(config_path: str | None = None) -> AppConfig:
         The newly loaded AppConfig instance.
     """
     global _app_config_source
-    from deerflow.config.managed_models import merge_managed_models
-    from deerflow.models.subscriptions import merge_subscription_models
 
     with _app_config_lock:
         if config_path is None:
@@ -1197,7 +1205,7 @@ def reload_app_config(config_path: str | None = None) -> AppConfig:
         # through ``get_app_config`` -> ``_load_and_cache_app_config`` and must not
         # pin the resolved path.
         _app_config_source = str(_app_config_path) if config_path else None
-    return merge_subscription_models(merge_managed_models(loaded))
+    return _with_runtime_models(loaded)
 
 
 def reset_app_config() -> None:

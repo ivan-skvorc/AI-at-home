@@ -1,4 +1,4 @@
-"""History written by another provider, in a form that the called model's adapter takes.
+"""History that the called model cannot read, in a form that it can: another provider's blocks, and images.
 
 A thread keeps each reply as its provider wrote it: Claude's thinking with its
 signature, the reasoning and function calls of OpenAI's Responses API, Gemini's
@@ -13,6 +13,9 @@ them, and a model gets its own replies back unchanged.
 A reply is foreign by the provider mark that LangChain writes on it. The target
 decides which marks are its own; an adapter that is not listed here gets the
 history as it is.
+
+:func:`without_images` puts a note where a model that reads text only would be
+sent an image, which its API rejects.
 """
 
 from __future__ import annotations
@@ -41,6 +44,10 @@ _OWN_SOURCES_BY_LLM_TYPE: dict[str, frozenset[str]] = {
 }
 
 _NO_TEXT = "[This reply had no text.]"
+
+# Image block types: standard, Chat Completions and Responses API.
+IMAGE_BLOCK_TYPES = frozenset({"image", "image_url", "input_image"})
+IMAGE_OMITTED_TEXT = "[Image omitted: the selected model does not support image inputs]"
 
 
 def _own_sources(model: Any, *, responses_api: bool) -> frozenset[str] | None:
@@ -119,5 +126,19 @@ def without_foreign_blocks(messages: Sequence[Any], model: Any, *, responses_api
                 message = _as_text(message)
             if isinstance(message.content, str) and isinstance(model, ChatAnthropic) and message.response_metadata.get("model_provider") != _ANTHROPIC:
                 message = _for_anthropic(message, answered)
+        updated.append(message)
+    return updated if any(new is not old for new, old in zip(updated, messages, strict=True)) else None
+
+
+def without_images(messages: Sequence[Any]) -> list[Any] | None:
+    """Put a note in place of each image in *messages*, or ``None`` when there are none. The input is never changed."""
+
+    def is_image(block: Any) -> bool:
+        return isinstance(block, Mapping) and block.get("type") in IMAGE_BLOCK_TYPES
+
+    updated: list[Any] = []
+    for message in messages:
+        if isinstance(message.content, list) and any(is_image(block) for block in message.content):
+            message = message.model_copy(update={"content": [{"type": "text", "text": IMAGE_OMITTED_TEXT} if is_image(block) else block for block in message.content]})
         updated.append(message)
     return updated if any(new is not old for new, old in zip(updated, messages, strict=True)) else None

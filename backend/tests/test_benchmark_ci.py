@@ -23,6 +23,8 @@ REQUIRED_PATHS = [
     "backend/tests/fixtures/cad_bench/**",
     "backend/extensions/sources/deerflow-extension-cad-design/**",
     "contracts/cad_bench_run_context.json",
+    # What the chat benches send when the deviation monitor watches a run.
+    "contracts/deviation_monitor_contract.json",
     "skills/public/cad-modeling/scripts/cadkit.py",
     "backend/pyproject.toml",
     "backend/uv.lock",

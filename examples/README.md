@@ -33,6 +33,10 @@ script, and Plus Ultracode is built on it. Upstream moved its copy to the
 independent repository below. This fork keeps and extends its own, so leave the
 published package out of a deployment that has the bundled one.
 
+[workspace-search](https://github.com/deer-flow/deerflow-extension-workspace-search#readme)
+ships installed too, as the published package: `backend/uv.lock` pins its version
+and hash, and there is no copy of it here.
+
 ## Published extensions
 
 Browse the [Marketplace](https://deer-flow.github.io/deer-flow-registry/) for the

@@ -14,6 +14,7 @@ from deerflow_extension_api import AgentBuildContext, AgentScope, HostPolicySnap
 from langchain.agents.middleware.types import ModelRequest
 from langchain_core.messages import SystemMessage
 
+from deerflow_extension_cad_design.constants import MEDIA_TOOLS
 from deerflow_extension_cad_design.middleware import Contributor, DesignMode
 from deerflow_extension_cad_design.notes import BRIEFS, CADQUERY_BRIEF, COMPACT_READING, DESIGN_BRIEF, DETAIL_NOTE, FAMILY_NOTES, LOOP_CARD, NO_CONTAINER, NO_TOOLS, SOLIDCRAFT_BRIEF
 from deerflow_extension_cad_design.store import Store
@@ -112,12 +113,40 @@ def test_no_flag_never_touches_the_store(tmp_path):
     assert not store.exists()
 
 
-async def test_a_design_run_gets_the_brief_and_keeps_its_tools(store):
+async def test_a_design_run_gets_the_brief_and_keeps_its_other_tools(store):
     middleware = DesignMode(store, container=True)
     for sent in (run(middleware, request(flagged())), await arun(middleware, request(flagged()))):
         assert sent.tools == [OTHER_TOOL, BASH]
         assert sent.system_message.content == "BASE\n\n" + DESIGN_BRIEF
         assert sent.system_message.id == "sys"
+
+
+#: The media tools between other tools, one of them a tool object as the host binds them, not a schema.
+VIEW_IMAGE = SimpleNamespace(name="view_image")
+WITH_MEDIA = (OTHER_TOOL, *(SimpleNamespace(name=name) for name in sorted(MEDIA_TOOLS - {"generate_image"})), BASH, {"type": "function", "function": {"name": "generate_image", "description": "", "parameters": {}}}, VIEW_IMAGE)
+
+
+@pytest.mark.parametrize("variants", [{}, {"routing": "off"}])
+@pytest.mark.parametrize("container", [True, False])
+def test_through_the_host_wrapper_a_design_run_is_not_offered_the_media_tools(store, container, variants):
+    """A part needs no picture or clip, and their five schemas cost more than the brief (item 69)."""
+    assert MEDIA_TOOLS == {"generate_image", "generate_video", "list_media_models", "refine_start", "refine_verdict"}
+    middleware, diagnostics = wrapped(store, container=container, model=LOCAL, **variants)
+    context = {**flagged(), "run_id": "run-1"}
+    # Each call of a run names the same tools, whatever the store holds by then: a change would
+    # make the provider read the whole conversation again.
+    for _ in range(2):
+        sent = run(middleware, request(context, tools=WITH_MEDIA))
+        assert sent.tools == [OTHER_TOOL, BASH, VIEW_IMAGE]
+        assert sent.system_message.content.startswith("BASE\n\n" + DESIGN_BRIEF)
+    assert not diagnostics
+
+
+@pytest.mark.parametrize("context", ORDINARY)
+def test_through_the_host_wrapper_any_other_run_keeps_the_media_tools(store, context):
+    middleware, diagnostics = wrapped(store)
+    assert run(middleware, request(context, tools=WITH_MEDIA)).tools == list(WITH_MEDIA)
+    assert not diagnostics
 
 
 def test_through_the_host_wrapper_the_brief_reaches_the_model(store):

@@ -4,6 +4,7 @@ import type { ReasoningEffortValue } from "@/core/models/reasoning";
 
 import type { Todo } from "../todos";
 
+import type { ContextCompaction } from "./context-marks";
 import type {
   DeviationMonitorRunContext,
   DeviationMonitorState,
@@ -93,6 +94,9 @@ export interface AgentThreadState extends Record<string, unknown> {
   // Fork: the deviation monitor's status channel, narrowed by
   // `readDeviationMonitorState` wherever it is read.
   deviation_monitor?: DeviationMonitorState | null;
+  // Fork: where the chat was summarized, narrowed by `readContextCompactions`
+  // wherever it is read.
+  context_compactions?: ContextCompaction[] | null;
 }
 
 export interface AgentClientContext {
@@ -108,6 +112,9 @@ export interface AgentThreadContext extends Record<string, unknown> {
   is_plan_mode: boolean;
   subagent_enabled: boolean;
   subagent_model_name?: string;
+  // Fork (FORK.md §3): this chat's model per subagent kind, which comes before
+  // `subagent_model_name`. Sent only on a run that can delegate.
+  subagent_models?: Record<string, string>;
   // Democracy panels (fork feature): the panelist models this thread dispatches
   // to. Present only on a Democracy run; a roster below quorum is no panel and
   // the backend degrades the turn to an ordinary Ultra one.
@@ -218,11 +225,26 @@ export interface ThreadContextUsageBreakdown {
   captured_at: string | null;
 }
 
+/** What the context guard recorded for the last model call (fork, item 38). */
+export interface ThreadContextRequest {
+  total_tokens: number;
+  limit_tokens: number;
+  percentage: number;
+  masked_results: number;
+  elided_results: number;
+  dropped_messages: number;
+  first_kept_message_id: string | null;
+  model: string | null;
+}
+
 export interface ThreadContextUsage {
   token_count: number;
   max_context_tokens: number | null;
+  limit_tokens?: number | null;
   percentage: number | null;
+  request?: ThreadContextRequest | null;
   breakdown?: ThreadContextUsageBreakdown | null;
+  compactions?: ContextCompaction[];
 }
 
 export interface ThreadTokenUsageResponse {

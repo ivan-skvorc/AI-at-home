@@ -18,6 +18,9 @@ Read them before you change this directory. The rules that break silently:
   sidecar, browser) in one `ResizablePanelGroup` and opens or closes them through
   the panel handle, not conditional rendering. Mirror a `0%` layout into state
   only from `onLayoutChanged`, after pointer release.
+- **Header actions.** An action of either chat page's header goes inside
+  `HeaderOverflow`, or a phone scrolls sideways. It stays mounted there, and an
+  icon-only one carries its label as a `hidden` span, which the phone's list shows.
 - **Democracy launch.** `deriveModeContext` in `core/threads/run-context.ts` is
   the single derivation of the run booleans and must send
   `max_total_subagents` for a panel. The launch handoff needs both the mount path

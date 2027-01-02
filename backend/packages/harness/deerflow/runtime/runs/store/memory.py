@@ -303,6 +303,10 @@ class MemoryRunStore(RunStore):
         results.sort(key=lambda r: r["created_at"])
         return results
 
+    async def list_replay_runs(self, thread_ids, *, user_id=None):
+        runs = [self._runs[run_id] for thread_id in thread_ids for run_id in self._runs_by_thread.get(thread_id) or () if run_id in self._runs]
+        return [run for run in runs if (user_id is None or run.get("user_id") == user_id) and isinstance(source := (run.get("metadata") or {}).get("regenerate_from_run_id"), str) and source]
+
     async def get_many_by_thread(self, thread_id, run_ids, *, user_id=None):
         thread_run_ids = self._runs_by_thread.get(thread_id) or ()
         return {run_id: run for run_id in thread_run_ids if run_id in run_ids and (run := self._runs.get(run_id)) is not None and run.get("operation_kind", "run") == "run" and (user_id is None or run.get("user_id") == user_id)}

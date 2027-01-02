@@ -6,11 +6,12 @@ import asyncio
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from app.gateway.deps import is_admin_user, require_admin_user
 from app.gateway.persistent_writes import run_drained_write
 from deerflow.config.app_config import get_app_config
+from deerflow.config.subagent_model_settings import get_subagent_model_setting, set_subagent_model_setting
 from deerflow.persistence.managed_subagents import (
     ManagedSubagentDefinition,
     ManagedSubagentExistsError,
@@ -35,6 +36,16 @@ class SubagentResponse(BaseModel):
     disallowed_tools: list[str] | None = None
     skills: list[str] | None = None
     model: str = "inherit"
+    # Fork: the model an admin set for a built-in kind in Settings. It applies
+    # unless config.yaml names one or an install's own agent took the name.
+    model_setting: str | None = None
+    # Fork: the model that tries a task once more when one of its checks failed
+    # (FORK.md §60). Only a built-in kind has one, and only Settings sets it.
+    escalate_to: str | None = None
+    # Fork: the model this kind names for itself left the catalog, so the kind
+    # follows the lead. A client cannot tell: its model list leaves out what the
+    # user may not choose, and such a model still applies here.
+    model_missing: bool = False
     thinking_enabled: bool | None = None
     reasoning_effort: str | None = None
     max_turns: int = 50
@@ -81,6 +92,25 @@ class ManagedSubagentUpdateRequest(BaseModel):
     enabled: bool | None = None
 
 
+class SubagentKindModelRequest(BaseModel):
+    """The models of one built-in kind. A field that is left out keeps its value, and ``null`` clears it.
+
+    Without ``model`` the kind follows the lead again. Without ``escalate_to`` a
+    task whose check failed is not tried once more.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+    escalate_to: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def _names_a_field(self) -> SubagentKindModelRequest:
+        if not self.model_fields_set:
+            raise ValueError("Set model or escalate_to")
+        return self
+
+
 def _validate_model(model: str, app_config) -> None:
     if model == "inherit":
         return
@@ -119,34 +149,36 @@ def _overrides_builtin(name: str, app_config: Any) -> bool:
     return name in BUILTIN_SUBAGENTS and name not in YIELDING_BUILTINS
 
 
+def _builtin_row(name: str, app_config: Any, managed: list[ManagedSubagentDefinition], *, include_system_prompt: bool) -> SubagentResponse:
+    definition = BUILTIN_SUBAGENTS[name]
+    setting = get_subagent_model_setting(name)
+    return SubagentResponse(
+        name=name,
+        description=definition.description,
+        system_prompt=definition.system_prompt if include_system_prompt else None,
+        tools=definition.tools,
+        disallowed_tools=definition.disallowed_tools,
+        skills=definition.skills,
+        model=definition.model,
+        model_setting=setting.model,
+        escalate_to=setting.escalate_to,
+        thinking_enabled=definition.thinking_enabled,
+        reasoning_effort=definition.reasoning_effort,
+        max_turns=definition.max_turns,
+        timeout_seconds=definition.timeout_seconds,
+        source="builtin",
+        # A yielding built-in is the excluded one when an install defines its name.
+        conflict=name in YIELDING_BUILTINS and (name in app_config.subagents.custom_agents or any(item.enabled and item.name == name for item in managed)),
+        config_overrides=_explicit_overrides(name, app_config),
+    )
+
+
 def _catalog(include_system_prompt: bool) -> SubagentsListResponse:
     app_config = get_app_config()
     config_names = set(app_config.subagents.custom_agents)
     store = get_managed_subagent_store(app_config)
     managed = store.list()
-    # A yielding built-in is the excluded one when an install defines its name.
-    shadowed = config_names | {definition.name for definition in managed if definition.enabled}
-    items: list[SubagentResponse] = []
-
-    for name, definition in BUILTIN_SUBAGENTS.items():
-        items.append(
-            SubagentResponse(
-                name=name,
-                description=definition.description,
-                system_prompt=definition.system_prompt if include_system_prompt else None,
-                tools=definition.tools,
-                disallowed_tools=definition.disallowed_tools,
-                skills=definition.skills,
-                model=definition.model,
-                thinking_enabled=definition.thinking_enabled,
-                reasoning_effort=definition.reasoning_effort,
-                max_turns=definition.max_turns,
-                timeout_seconds=definition.timeout_seconds,
-                source="builtin",
-                conflict=name in YIELDING_BUILTINS and name in shadowed,
-                config_overrides=_explicit_overrides(name, app_config),
-            )
-        )
+    items = [_builtin_row(name, app_config, managed, include_system_prompt=include_system_prompt) for name in BUILTIN_SUBAGENTS]
 
     for name, definition in app_config.subagents.custom_agents.items():
         items.append(
@@ -179,6 +211,9 @@ def _catalog(include_system_prompt: bool) -> SubagentsListResponse:
                 config_overrides=_explicit_overrides(definition.name, app_config),
             )
         )
+    for item in items:
+        own = item.config_overrides.get("model") or item.model_setting or item.model
+        item.model_missing = own != "inherit" and app_config.get_model_config(own) is None
     source_order = {"builtin": 0, "config": 1, "managed": 2}
     items.sort(key=lambda item: (item.name, source_order[item.source]))
     return SubagentsListResponse(subagents=items)
@@ -251,6 +286,36 @@ async def update_managed_subagent(name: str, request: Request, body: ManagedSuba
         conflict=conflict,
         config_overrides=_explicit_overrides(updated.name, app_config),
     )
+
+
+def _store_kind_models(name: str, changes: dict[str, str | None]) -> SubagentResponse:
+    """Check that *changes* can apply to built-in kind *name*, store them and return the kind's row."""
+    app_config = get_app_config()
+    managed = get_managed_subagent_store(app_config).list()
+    row = _builtin_row(name, app_config, managed, include_system_prompt=True)
+    if row.conflict:
+        raise HTTPException(status_code=409, detail=f"This installation defines its own subagent '{name}'. Set the model there.")
+    if "model" in changes and "model" in row.config_overrides:
+        raise HTTPException(status_code=409, detail=f"config.yaml sets the model of '{name}' under subagents.agents, and that value applies.")
+    for model in changes.values():
+        if model is not None and app_config.get_model_config(model) is None:
+            raise HTTPException(status_code=422, detail=f"Unknown model '{model}'. Use a configured model name, or null to clear the setting.")
+    stored = set_subagent_model_setting(name, changes)
+    return row.model_copy(update={"model_setting": stored.model, "escalate_to": stored.escalate_to})
+
+
+@router.put("/{name}/model", response_model=SubagentResponse, summary="Set the Models of a Built-in Subagent")
+async def set_subagent_kind_model(name: str, request: Request, body: SubagentKindModelRequest) -> SubagentResponse:
+    """Fork (FORK.md §3, §60): the model one built-in kind runs on in every conversation, and the one that tries again.
+
+    No ``pat_scope``: a token that may manage subagent definitions does not
+    decide which model the shipped kinds spend on.
+    """
+    await require_admin_user(request, detail=_ADMIN_REQUIRED_DETAIL)
+    name = _validate_path_name(name)
+    if name not in BUILTIN_SUBAGENTS:
+        raise HTTPException(status_code=404, detail=f"'{name}' is not a built-in subagent")
+    return await run_drained_write("Set subagent model", _store_kind_models, (HTTPException,), name, body.model_dump(exclude_unset=True))
 
 
 @router.delete("/{name}", status_code=204, summary="Delete Managed Subagent")

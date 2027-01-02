@@ -194,6 +194,48 @@ def raise_shipped_workflow_limits(user: dict) -> list[str]:
     return changes
 
 
+# The approval block as versions up to 87 shipped it: written out, switched off, and
+# reviewing every tool had it been on (FORK.md, "Calls to MCP servers ask first").
+_HITL_APPROVAL_V87 = {
+    "enabled": False,
+    "tools": [],
+    "default_mode": "ask",
+    "allowed_modes": ["ask", "auto"],
+    "review_unknown_tools": True,
+    "allow_tools": [],
+    "deny_tools": [],
+    "always_ask_tools": [],
+    "reviewer_model": None,
+    "reviewer_timeout_seconds": 30,
+    "reviewer_max_input_bytes": 65536,
+    "max_payload_bytes": 524288,
+    "child_approval_timeout_seconds": 300,
+    "non_interactive": "deny",
+    "max_actions": 32,
+}
+
+
+def switch_on_approval_for_mcp_servers(user: dict) -> list[str]:
+    """Turn the untouched v87 approval block into the shipped one: only MCP servers ask.
+
+    Any other block is the operator's and keeps its meaning. The key merge that
+    follows would fill what it leaves out from the new example, whose values no
+    longer equal the code's defaults: a block that says ``enabled: true`` alone
+    reviews every tool, and would stop doing so. Those defaults are written out first.
+    """
+    block = user.get("hitl_approval")
+    if not isinstance(block, dict):
+        return []  # No block: the key merge adds the shipped one.
+    if block == _HITL_APPROVAL_V87:
+        block.update(enabled=True, review_unknown_tools=False, review_mcp_tools=True, allow_mcp_servers=[])
+        return ["hitl_approval: calls to MCP servers wait for your approval (enabled: true, review_mcp_tools: true, review_unknown_tools: false)"]
+    defaults = {"enabled": False, "review_unknown_tools": True, "review_mcp_tools": False}
+    missing = [key for key in defaults if key not in block]
+    for key in missing:
+        block[key] = defaults[key]
+    return [f"hitl_approval.{key}: {str(defaults[key]).lower()} (written out to keep what this block does today)" for key in missing]
+
+
 # The CAD module (``cad_build``, package ``deerflow-extension-cad``) was retired
 # with migration 79 (FORK.md §51 and §58). Its record is matched by module and
 # package only: an operator may have given another plugin the name ``cad``.
@@ -1097,6 +1139,14 @@ MIGRATIONS = {
         # user's comments survive.
         "description": "Move the stock xAI entries to xAI's Responses API and give them their effort contract",
         "text_transform": move_stock_grok_to_the_responses_api,
+    },
+    88: {
+        # Approval shipped switched off. It now covers what acts outside this
+        # server, the calls to MCP servers; an edited block keeps its meaning.
+        # The message search joins the shipped extensions (roadmap item 52).
+        "description": "Ask before calls to MCP servers where the approval block is untouched; search past conversations",
+        "data_transform": switch_on_approval_for_mcp_servers,
+        "plugins_from_example": ("workspace-search",),
     },
     # Future migrations go here:
     # 60: {

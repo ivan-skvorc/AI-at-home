@@ -37,13 +37,21 @@ the tests.
   Facts planted at known pages of a generated PDF grade both the primary run
   and the judging model, so a judge that passes a run which missed its planted
   fact is a judge failure, not a clean result. `pipeline` mode calls
-  `analyze_document_text` offline; `agent` mode drives the Gateway over HTTP and
-  needs `make dev`. Do not add a second analysis implementation here. Protocol:
+  `analyze_document_text` offline; `agent` mode runs as a chat on the running
+  install with the agent bench's client. Do not add a second analysis
+  implementation here. Protocol:
   [drift_eval/README.md](drift_eval/README.md).
-- **The CAD bench (`cad_bench/`, fork) spends the owner's money or GPU**, so no
-  test, schedule or agent starts it; `--dry-run` starts nothing. It grades from
-  cadkit's files only, never with a model. Its run context is a copy of the
-  page's, held to it by `contracts/cad_bench_run_context.json`; change both
-  together. With a login it needs the owner's session token, because the Gateway
-  starts no design run for a personal access token on purpose. Protocol:
+- **The agent bench (`agent_bench/`, fork) and the CAD bench (`cad_bench/`, fork)
+  spend the owner's money or GPU**, so no test, schedule or agent starts one;
+  `--dry-run` starts nothing.
+- **The agent bench cleans up after itself, however it ends** short of `kill -9`.
+  Learning from the recall chat would rewrite the summary every chat shares, so its
+  agent's memory is cleared after the run has ended, and no signal breaks that off.
+  A new task needs one right answer a program can check. Protocol:
+  [agent_bench/README.md](agent_bench/README.md).
+- **The CAD bench grades from cadkit's files only**, never with a model. Its run
+  context is a copy of the page's, held to it by
+  `contracts/cad_bench_run_context.json`; change both together. With a login it
+  needs the owner's session token, because the Gateway starts no design run for a
+  personal access token on purpose. Protocol:
   [cad_bench/README.md](cad_bench/README.md).

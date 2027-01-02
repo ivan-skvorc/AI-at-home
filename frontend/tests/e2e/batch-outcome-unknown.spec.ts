@@ -130,6 +130,8 @@ for (const zh of [false, true]) {
     });
 
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+    // On a phone the header lists this action under More.
+    if (zh) await page.getByTestId("header-more").click();
     await page.getByTestId("subagent-batches-trigger").click();
     const card = page.getByTestId("subagent-batch-recovery");
     const followup = zh

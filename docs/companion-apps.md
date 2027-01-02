@@ -1,17 +1,20 @@
 # Companion apps — StocktonRich and FrontalRobotomy
 
-The design behind roadmap items 40–42 and 65–68. Read this before dispatching any of them.
+The design behind roadmap items 40, 42, 67 and 68, and behind 41 and 65, which are built.
+Read this before dispatching any of them.
 The items are the units of work; this file is the contract they share. On 2026-12-31 items
 40, 41 and 42 were cut to what is worth its upkeep: one theme across three repositories,
 newsdesk behind this fork's nginx, and one lock for every caller of the card are not planned.
 
-Nothing here is built yet. StocktonRich and FrontalRobotomy stay their own
+Built so far: the two buttons on the welcome screen (item 41, FORK.md §74), this fork's half
+of the training signal (item 42, FORK.md §70), and the rule that keeps tuned specialists out
+of the model list (FORK.md §1). StocktonRich and FrontalRobotomy stay their own
 repositories and their own processes. This fork does not absorb their code, and
 it does not train models. Item 67's level 3 asks FrontalRobotomy to queue a run,
 on an admin's yes or a preset inside the operator's ceiling, and the run stays
 there. Not training here is already a decision — see [roadmap.md](../roadmap.md),
 *Deliberately not on this roadmap*, "Fine-tuning or LoRA training on the host".
-Items 40–42 and 65–68 do not reverse it.
+None of these items reverses it.
 
 ## What is being united
 
@@ -46,7 +49,8 @@ Because the Ollama daemon is on another machine, this fork cannot see the card.
 `detect_dedicated_vram_gb` only measures a daemon on loopback (FORK.md, the
 context-sizing section). The 24 GiB budget has to be set — `ollama.vram_gb`, or
 Settings → Models → *Local GPU memory* — or every local window falls back to
-the flat clamp. Item 42's setup step is that setting, not a new detector.
+the flat clamp. Item 42's setup step is that setting, not a new detector; `make doctor`
+warns while it is missing.
 
 **vast.ai** is a third place, and only for a training step that does not fit
 the 3090. FrontalRobotomy [roadmap item 13](https://github.com/ivan-skvorc/FrontalRobotomy/blob/main/ROADMAP.md)
@@ -92,8 +96,12 @@ not a third client.
 ## Item 40 — one model plane
 
 The satellites name a model. This fork performs the call. They never see a key
-or a subscription token. newsdesk is the caller item 40 is built for; FrontalRobotomy follows
-when its orchestrator exists.
+or a subscription token. newsdesk was the caller item 40 was planned for; FrontalRobotomy
+follows when its orchestrator exists.
+
+**Checked 2027-01-01: not built, because nothing would call it.** newsdesk has a complete
+client of its own now and its plan keeps it off this Gateway's network. roadmap.md, item 40,
+says what would have to change. The rest of this section is the contract for that day.
 
 **The transports that already exist, and that the call must keep choosing
 from the model entry rather than from the caller:**
@@ -139,42 +147,27 @@ addresses stay pinned inside this fork exactly as they are pinned now.
 keys. That is a second copy with a shorter path, and it throws away the "pinned
 address" guarantee the moment a satellite parses `base_url` and calls it.
 
-## Item 41 — the welcome screen
+## The welcome screen (item 41, built)
 
-The splash is the empty chat: `Welcome` in
-`frontend/src/components/workspace/welcome.tsx`, rendered from
-`frontend/src/components/workspace/chats/chat-instance.tsx` while
-`isWelcomeMode` is set. Opening the app lands on `/workspace/chats/new`, which
-is that screen. Two buttons under the greeting: **Stockton** and **Frontal
-Robotomy**. Absent when their URLs are not configured, so an upstream-shaped
-install shows nothing.
+Under the greeting of an empty chat there are two buttons, **Stockton** and **Frontal Robotomy**. Each opens its app in a new tab and is there only when its address is set. How it works and why is in FORK.md §74; the settings are in [CONFIGURATION.md](../backend/docs/CONFIGURATION.md#companion-apps-on-the-welcome-screen).
 
-Not the marketing page at `frontend/src/app/page.tsx`. That page is forced dark
-(`ThemeProvider` sets `forcedTheme` when `pathname === "/"`) and it is upstream's
-landing, with the galaxy hero. A personal launcher there is a merge conflict
-every sync, and it cannot follow the light theme because the theme is forced.
+What the other two repositories keep to:
 
-On a phone (roadmap item 18's 390px), the buttons sit with the greeting, wrap,
-and do not cover the input. They open in a new tab. Replacing the chat with a
-training page is not a launcher.
+- **The address is the app's own tailnet address**, as the browser reaches it. newsdesk has one through Tailscale Serve (port 8028 on the home server). FrontalRobotomy's page listens on loopback only and refuses other host names, so its button stays hidden until FrontalRobotomy's own roadmap item 26 gives it one. Do not publish `8742`.
+- **Each app keeps its own sign-in.** newsdesk keeps its `Tailscale-User-Login` check, and FrontalRobotomy's page its own credential, because that page can start a training run. Neither is proxied: this fork's nginx has no login of its own, so a proxied training page would be guarded by nothing.
+- **Each app keeps its own look.** insider stays where newsdesk links it.
+- **The landing page `/` has no buttons.** It is upstream's, and forced dark.
 
-Each button opens the app's own tailnet address. newsdesk keeps its `Tailscale-User-Login`
-check, and FrontalRobotomy's page keeps its own credential, because that page can start a
-training run. Neither is proxied: this fork's nginx has no login of its own, so a proxied
-training page would be guarded by nothing. Do not publish `8742`. insider stays where newsdesk
-links it.
-
-The addresses are operator config in `config.yaml`, not in the API-writable
-`extensions_config.json`. Empty means the button is absent. Each app keeps its own look.
-
-## Specialists — items 65–68
+## Specialists — items 67 and 68
 
 A specialist is a small model FrontalRobotomy tuned to write one language or library in
 blocks. It is not a model for this fork's list: it answers one exact prompt with a block
 program and calls no tools. Four things follow.
 
 - **A name.** Every model FrontalRobotomy puts into Ollama starts with `fr-`. This fork's
-  sync keeps those out of every picker (item 65).
+  launch sync writes no model entry for a name that starts with `fr-`, or with `flowlang-`
+  as the tunes made before that rule do, so no picker offers it. Settings → Models lists the
+  installed ones (FORK.md §1).
 - **A runtime.** FrontalRobotomy's runtime is a small process beside this fork that holds
   the harness, the roster of specialists and their scores, the levels, and the calls that
   write a segment, check a segment and list the specialists. This fork never imports the
@@ -199,7 +192,7 @@ Three locks exist and none of them sees the others.
 | --- | --- | --- |
 | newsdesk and insider `ollama.gpu_lock_file` (a flock on `/shared/gpu.lock` inside the server containers) | The home server's disk | newsdesk and insider using the PC at the same moment |
 | This fork's GPU arbiter (`community/comfyui/arbiter.py`) and the local-model residency gate (`deerflow/subagents/local_residency.py`) | In the Gateway process | ComfyUI and a local subagent sharing a card **this process can see** |
-| `frontalrobotomy/gpu.py` | Inside that one process | Two of its own jobs. Training also unloads Ollama on the PC before it starts |
+| `frontalrobotomy/gpu.py` | Inside that one process | Two of its own jobs. Training also unloads Ollama on the PC before it starts. This fork reads it (item 42) |
 
 A training run is Unsloth in Docker **on the PC**, for hours. The server-side
 flock is not on that machine, so it does not stop the run, and the run does
@@ -207,10 +200,19 @@ not stop a chat. Both then sit on the 3090. That is the failure item 42
 closes.
 
 Ollama queues ordinary chat requests itself, so the callers of the card do not need a lock
-between them. Training needs a signal. FrontalRobotomy says "training is running" from the PC,
-where the card is; this fork reads that before a call to a local model, tells the reader that
-it is waiting, or uses the configured fallback. It never stops a training run and never
-unloads Ollama to get ahead of one.
+between them. Training needs a signal, and FrontalRobotomy already has one: it holds
+`<home>/gpu.lock` for the whole training and writes `training <name>` into it, also when its
+page on the home server trains on the PC over SSH. This fork reads that file before each call
+to a local model, tells the reader what it waits for, or uses the configured fallback when the
+operator chose that. It never stops a training and never unloads Ollama to get ahead of one.
+Built 2027-01-01, off until `DEER_FLOW_TRAINING_LOCK` names the file
+([guide](guide/training-signal.md)).
+
+Two things are still FrontalRobotomy's to settle. A page on the PC itself cannot be asked from
+the home server until it has an address of its own (its item 26); the setting here already takes
+an address that answers `{"holder": ...}`. And the lock belongs to the page: when the page stops
+during a training over SSH, the lock is free while the training goes on. Its item 27 moves the
+lock to the PC.
 
 `OLLAMA_NUM_PARALLEL` stays 1.
 

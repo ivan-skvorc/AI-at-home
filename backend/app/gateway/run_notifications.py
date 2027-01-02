@@ -1,4 +1,4 @@
-"""Push a notification when a run finishes (fork feature).
+"""Push a notification when a run finishes or waits for an approval (fork feature).
 
 The fork's use case is "start a run from my phone over Tailscale, pocket it, get
 pinged when it's done". That needs the notification to arrive with the browser
@@ -11,7 +11,9 @@ Two judgement calls live here rather than in the transport layer:
 is noise, and noise is how a user turns notifications off for good. Only runs
 past :data:`MIN_RUN_SECONDS` are announced — by then the user has almost
 certainly switched away, which is exactly when a push is useful. It must also be
-a run the user started and did not stop: see :func:`_is_the_users_own_run`.
+a run the user started and did not stop: see :func:`_is_the_users_own_run`. A run
+that stopped for an approval is announced however short it was: it does nothing
+more until the user answers.
 
 **Never fail a run.** This hook runs on the completion path; a push service
 outage, a missing dependency, or a malformed subscription must leave the run
@@ -21,10 +23,12 @@ exactly as successful as it was.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
+from deerflow.mcp.user_config import mcp_server_label
 from deerflow.runtime import RunRecord, RunStatus, ThreadOperationKind
 from deerflow.runtime.run_origin import origin_kind_of
 
@@ -106,10 +110,44 @@ def build_run_notification(record: RunRecord, *, min_seconds: float = MIN_RUN_SE
     }
 
 
+def build_approval_notification(record: RunRecord) -> dict[str, Any] | None:
+    """The payload for a run that waits for an approval, or ``None`` when there is none to give.
+
+    Names the tool and its server only. The arguments can hold private text, and a
+    notification is shown on a locked screen.
+    """
+    approval = record.metadata.get("hitl_approval")
+    actions = approval.get("actions") if isinstance(approval, Mapping) else None
+    if not actions or not _is_the_users_own_run(record):
+        return None
+    if len(actions) > 1:
+        body = f"{len(actions)} tool calls wait for your answer."
+    else:
+        server = (actions[0].get("source") or {}).get("mcp_server")
+        target = f" on the MCP server '{mcp_server_label(record.user_id, server)}'" if server else ""
+        body = f"'{actions[0]['tool_name']}'{target} waits for your answer."
+    return {
+        "title": "Your approval is needed",
+        "body": body[:MAX_BODY_CHARS],
+        "url": _conversation_url(record),
+        # The same tag as the finished run: the answer's outcome replaces the question.
+        "tag": f"deerflow-run-{record.thread_id}",
+    }
+
+
 def notify_run_completed(record: RunRecord) -> int:
     """Deliver the finished-run notification. Never raises."""
+    return _deliver(record, build_run_notification)
+
+
+def notify_run_paused(record: RunRecord) -> int:
+    """Deliver the notification of a run that waits for an approval. Never raises."""
+    return _deliver(record, build_approval_notification)
+
+
+def _deliver(record: RunRecord, build: Callable[[RunRecord], dict[str, Any] | None]) -> int:
     try:
-        payload = build_run_notification(record)
+        payload = build(record)
         if payload is None:
             return 0
         if not record.user_id:

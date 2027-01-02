@@ -198,8 +198,13 @@ export function ThreadWorkersTrigger() {
       onClick={open ? close : () => openTask(defaultTask.task.id)}
     >
       <Bot />
+      {/* Shown in the header's More panel; see HeaderOverflow. */}
+      <span className="hidden">{t.coordinationTasks.relations}</span>
       {active.length > 0 && (
-        <span className="text-muted-foreground text-xs tabular-nums">
+        <span
+          data-header-active
+          className="text-muted-foreground text-xs tabular-nums"
+        >
           {active.length}
         </span>
       )}

@@ -38,6 +38,13 @@ class HarnessGuardConfig(BaseModel):
         le=60,
         description="Time box of one checker after an edit; a TypeScript file has two, ESLint and tsc. A checker that runs out of time in a project is skipped there for the rest of the run",
     )
+    continue_announced_step: bool = Field(
+        default=False,
+        description=(
+            'Send "Continue." once per user message when a local model (the Ollama client, with tools) ends its reply by announcing its next step in English ("Now let me run the tests:") without making the call. '
+            "The chat shows a line under that reply. Hosted models are never continued."
+        ),
+    )
     targeted_hints_enabled: bool = Field(
         default=True,
         description="Whether to analyze tool error outputs and append actionable targeted hints",

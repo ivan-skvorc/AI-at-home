@@ -244,3 +244,115 @@ test("live child approval edits arguments, answers the owning run and revokes gr
   await page.getByRole("menuitem", { name: "Revoke chat approvals" }).click();
   await expect.poll(() => revoked).toBe(true);
 });
+
+test("an administrator lets one MCP server run without asking and switches approval off", async ({
+  page,
+}, testInfo) => {
+  mockLangGraphAPI(page);
+  const overrides: {
+    enabled: boolean | null;
+    allow_mcp_servers: string[] | null;
+  } = { enabled: null, allow_mcp_servers: null };
+  await page.route("**/api/features", (route) =>
+    route.fulfill({
+      json: {
+        tool_approval: {
+          enabled: overrides.enabled ?? true,
+          default_mode: "ask",
+          allowed_modes: ["ask", "auto"],
+        },
+      },
+    }),
+  );
+  await page.route("**/api/mcp/config", (route) =>
+    route.fulfill({
+      json: {
+        mcp_servers: {
+          github: { enabled: true, description: "", type: "http" },
+          files: { enabled: false, description: "", type: "stdio" },
+        },
+      },
+    }),
+  );
+  await page.route("**/api/settings/tool-approvals", (route) => {
+    if (route.request().method() === "PUT") {
+      Object.assign(overrides, route.request().postDataJSON());
+    }
+    const config = { enabled: true, allow_mcp_servers: [] };
+    return route.fulfill({
+      json: {
+        overrides,
+        effective: {
+          enabled: overrides.enabled ?? config.enabled,
+          allow_mcp_servers:
+            overrides.allow_mcp_servers ?? config.allow_mcp_servers,
+          reviews_other_tools: false,
+        },
+        config,
+        personal_servers: [
+          { id: "personal_0123456789abcdef0123456789abcdef", name: "notes" },
+        ],
+      },
+    });
+  });
+
+  await page.goto("/workspace/chats/new?settings=toolApprovals");
+  const dialog = page.getByRole("dialog");
+  const github = dialog.getByRole("switch", {
+    name: "Run github without asking",
+  });
+  await expect(github).not.toBeChecked();
+  await expect(dialog.getByText("files", { exact: true })).toHaveCount(0);
+  await github.click();
+  await expect(github).toBeChecked();
+  expect(overrides.allow_mcp_servers).toEqual(["github"]);
+  await testInfo.attach("Tool approvals in Settings", {
+    body: await page.screenshot({ animations: "disabled" }),
+    contentType: "image/png",
+  });
+
+  await dialog
+    .getByRole("switch", { name: "Ask before tools act outside this server" })
+    .click();
+  await expect(github).toHaveCount(0);
+  expect(overrides).toEqual({
+    enabled: false,
+    allow_mcp_servers: ["github"],
+  });
+  // The composer follows without a reload.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Tool permissions", exact: true }),
+  ).toHaveCount(0);
+});
+
+test("the permission button, now on by default, fits a phone's composer", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openChatWithStoredFullMode(page, {
+    enabled: true,
+    allowed_modes: ["ask", "auto"],
+  });
+  const permissions = page.getByRole("button", {
+    name: "Tool permissions",
+    exact: true,
+  });
+  await expect(permissions).toBeVisible();
+  for (const control of [
+    permissions,
+    page.getByRole("button", { name: "Send", exact: true }),
+  ]) {
+    const box = (await control.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+  }
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(390);
+  await testInfo.attach("Composer on a phone", {
+    body: await page.screenshot({ animations: "disabled" }),
+    contentType: "image/png",
+  });
+});

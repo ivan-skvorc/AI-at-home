@@ -51,6 +51,9 @@ from .traces import Traces
 
 ACTIVE = frozenset({"pending", "running"})
 STREAM_MODE = ["values", "messages-tuple"]
+#: The host's key of this name (API 0.2.23), spelled here because an older host has no
+#: such name to import. It drops the key, so this does not raise the package's floor.
+USER_WRITTEN_INPUT_CONTEXT_KEY = "deerflow_user_written_input"
 #: A design run's step budget: the chat's, ``THREAD_RUN_RECURSION_LIMIT`` in the
 #: host's frontend/src/core/threads/hooks.ts, so a mode gets as many steps here as
 #: in the chat (backend/tests/test_bundled_cad_design_extension.py ties the two).
@@ -219,6 +222,9 @@ def design_run_context(raw: Any, design_id: str, *, detail: bool = False) -> dic
     ``is_plan_mode`` is set to False rather than dropped, so no value the
     thread kept from an earlier run turns it back on; ``mode`` stays, so the
     composer still shows the mode the user picked.
+
+    The run also says that the user typed its message
+    (``USER_WRITTEN_INPUT_CONTEXT_KEY``), so the user's memory learns from it.
     """
     if raw is None:
         raw = {}
@@ -234,6 +240,7 @@ def design_run_context(raw: Any, design_id: str, *, detail: bool = False) -> dic
     context[PLUGIN_OPTIONS_CONTEXT_KEY] = options
     context[SURFACE_PRESENTED_PATHS_CONTEXT_KEY] = [FOLDER]
     context["is_plan_mode"] = False
+    context[USER_WRITTEN_INPUT_CONTEXT_KEY] = True
     return context
 
 

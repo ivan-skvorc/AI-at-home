@@ -439,6 +439,13 @@ class TestHomeApiBlocks:
             for entry in bundle:
                 assert active.get(entry["name"]) == entry, f"{slug}/{entry['name']} drifted between config.example.yaml and providers.py"
 
+    def test_a_model_its_vendor_documents_with_image_input_says_so(self):
+        """DeepSeek's vision guide covers `deepseek-flash` alone and its pricing page says "Not supported" for V4 Pro;
+        Alibaba's vision page covers qwen3.7-plus. The flag offers view_image, so a wrong one blinds a model or fails its run."""
+        seen = {m["name"]: m["supports_vision"] for slug in ("deepseek", "qwen") for m in yaml.safe_load(sync_api.sync(self.text, {slug}))["models"]}
+        assert seen == {"deepseek-v4-pro": False, "deepseek-v4.1-flash": True, "qwen-4-max": True, "qwen-3.7-plus": True}
+        assert seen == {entry["name"]: entry["supports_vision"] for slug in ("deepseek", "qwen") for entry in self.bundles[slug][1]}
+
     def test_home_entries_use_the_labs_own_key(self):
         for slug, (env_var, _bundle) in self.bundles.items():
             out = sync_api.sync(self.text, {slug})

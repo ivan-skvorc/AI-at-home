@@ -90,6 +90,14 @@ Current MVP limits:
 
 Enable background polling with `config.yaml -> scheduler.enabled`. Manual trigger uses the same scheduled-task resource and execution path.
 
+**Start a task from a script.** A script on the server can start a task when something has happened, for example when a file arrived or a training run finished:
+
+```bash
+curl -X POST http://127.0.0.1:2026/api/scheduled-tasks/<task-id>/trigger
+```
+
+`GET /api/scheduled-tasks` lists the ids. With login on, add `-H "Authorization: Bearer <token>"` with a [personal access token](api-and-client.md) that has `schedules:write`, `threads:write` and `runs:create`; the list needs `schedules:read` and `threads:read`. While a run of the task is active the call starts no second one: it answers `409` with `task_running`, or `existing: true` when that run still waits to start. A paused task can be started this way and stays paused, so a paused task runs only when it is called. An existing task also starts while `scheduler.enabled` is `false`, because that setting controls the clock only. A run started this way sends no notice to a messaging app; its result is in the task's history.
+
 In the task form, switching an hourly, daily, weekly, or monthly schedule to **Custom cron** starts from its current timing, including selected weekdays or day of the month. Switching back to Custom cron after preset edits uses those edits rather than an older expression.
 
 Presets cover minute 0-59, hour 0-23 and day of month 1-31. An expression outside those ranges stays Custom and keeps its original text. Creating or duplicating a task with an invalid expression, or updating its schedule configuration while the expression is invalid, returns `422` from the Gateway. Editing only other fields, such as the title, leaves the schedule configuration out of the update request and does not revalidate the unchanged expression.
@@ -221,7 +229,7 @@ originating chat.
 
 To start a trial, use the task card's **Run once now** button or the corresponding action on `/workspace/scheduled-tasks`. A request in chat can bring up the card, but its wording alone does not dispatch a run. The action uses the existing authenticated, owner-checked endpoint; an already waiting run is not duplicated. A trial does not count toward `max_runs`.
 
-Automatic runs and manual trials both use the unattended tool policy. Native subagents inherit its clarification restriction and unattended guidance, including when a durable batch resumes after a restart. Set `subagent_enabled: true` through the [Scheduled Tasks API](../../backend/docs/API.md#scheduled-tasks) to allow delegation on a schedule. With durable batches also enabled, the run can submit batch work and inspect results. Automatic batch follow-ups require an originating interactive session with follow-up authority.
+Automatic runs and manual trials both use the unattended tool policy. Nobody is there to approve a call to an MCP server, so such a call is refused and the run goes on without it; an administrator can let a server run without asking under **Settings > Tool approvals**. Native subagents inherit its clarification restriction and unattended guidance, including when a durable batch resumes after a restart. Set `subagent_enabled: true` through the [Scheduled Tasks API](../../backend/docs/API.md#scheduled-tasks) to allow delegation on a schedule. With durable batches also enabled, the run can submit batch work and inspect results. Automatic batch follow-ups require an originating interactive session with follow-up authority.
 
 A goal occurrence can use up to nine agent turns, with an evaluator request after
 each. Evaluator requests and provider-reported tokens are included in run usage;

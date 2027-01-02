@@ -54,6 +54,7 @@ rs.mock("@/core/api/fetcher", () => ({
       context_usage: {
         token_count: total,
         max_context_tokens: 1000,
+        limit_tokens: 1000,
         percentage: total / 10,
       },
     });

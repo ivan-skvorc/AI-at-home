@@ -60,6 +60,27 @@ def is_local_sandbox_use(use: object) -> bool:
     return bool(separator) and is_local_namespace_module(module_path)
 
 
+def external_mode_loses_files(sandbox: object) -> bool:
+    """Whether files the agent writes stay inside one shared, externally managed container.
+
+    External mode is the AIO provider with ``base_url`` and without
+    ``provisioner_url``, which wins over it. That one container serves every
+    conversation and mounts no conversation's folders, so what the agent writes
+    to /mnt/user-data reaches neither the artifact panel nor the Files tab. An
+    operator who sets ``thread_data_mounts: true`` says the storage is shared.
+
+    ``scripts/doctor.py`` repeats this rule on the raw YAML; ``test_doctor.py``
+    runs one table through both.
+    """
+    from deerflow.sandbox.catalog import resolve_sandbox_descriptor
+
+    use = getattr(sandbox, "use", None)
+    descriptor = resolve_sandbox_descriptor(use) if isinstance(use, str) else None
+    if descriptor is None or descriptor.id != "aio":
+        return False
+    return bool(getattr(sandbox, "base_url", None)) and not getattr(sandbox, "provisioner_url", None) and getattr(sandbox, "thread_data_mounts", None) is not True
+
+
 def normalize_container_path(value: str) -> str:
     """Strip trailing slashes from a container mount/virtual path.
 
@@ -484,7 +505,8 @@ class SandboxConfig(BaseModel):
             "Connect to a single externally-managed AIO sandbox container (e.g. started with `make sandbox-up`, "
             "see docker/docker-compose.sandbox.yml) instead of auto-spawning containers. Example: http://localhost:8091. "
             "In this mode DeerFlow never creates or destroys the container, `mounts` are ignored (add volumes to the "
-            "compose file instead), and `environment` entries must come from the container itself. "
+            "compose file instead), `environment` entries must come from the container itself, and files the agent "
+            "writes to /mnt/user-data stay inside it, because it serves every conversation. "
             "Ignored when provisioner_url is set."
         ),
     )

@@ -11,6 +11,7 @@ import {
   formatRunStartTime,
   type RunStartSource,
 } from "@/core/messages/run-duration";
+import { type LocalModelWait } from "@/core/threads/local-model-wait";
 
 /**
  * The live "Working… (12m 4s)" line. The elapsed time explains itself on hover
@@ -21,9 +22,11 @@ import {
 export function RunActivity({
   startTime,
   startSource = "local",
+  localModelWait = null,
 }: {
   startTime: number | null;
   startSource?: RunStartSource;
+  localModelWait?: LocalModelWait | null;
 }) {
   const { t, locale } = useI18n();
   const descriptionId = useId();
@@ -52,32 +55,42 @@ export function RunActivity({
       : t.runDuration.localStart;
 
   return (
-    <div
-      className="text-muted-foreground flex items-center gap-2 text-sm"
-      data-testid="run-activity"
-    >
-      <Clock3Icon className="size-4" />
-      <Shimmer duration={1}>{t.runDuration.working}</Shimmer>
-      {formatted && (
-        <Tooltip content={description} contentClassName="max-w-72">
-          <span
-            role="timer"
-            tabIndex={0}
-            // role=timer takes its name only from the author, so the value
-            // has to be in it; the role is aria-live=off, so it is not re-read.
-            aria-label={`${t.runDuration.elapsed}: ${formatted}`}
-            aria-describedby={descriptionId}
-            className="cursor-help rounded-sm underline decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2"
-          >
-            ({formatted})
-          </span>
-        </Tooltip>
+    <>
+      <div
+        className="text-muted-foreground flex items-center gap-2 text-sm"
+        data-testid="run-activity"
+      >
+        <Clock3Icon className="size-4" />
+        <Shimmer duration={1}>{t.runDuration.working}</Shimmer>
+        {formatted && (
+          <Tooltip content={description} contentClassName="max-w-72">
+            <span
+              role="timer"
+              tabIndex={0}
+              // role=timer takes its name only from the author, so the value
+              // has to be in it; the role is aria-live=off, so it is not re-read.
+              aria-label={`${t.runDuration.elapsed}: ${formatted}`}
+              aria-describedby={descriptionId}
+              className="cursor-help rounded-sm underline decoration-dotted underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2"
+            >
+              ({formatted})
+            </span>
+          </Tooltip>
+        )}
+        {/* Hidden: referenced by aria-describedby, kept out of the reading order. */}
+        <span id={descriptionId} hidden>
+          {description}
+        </span>
+      </div>
+      {localModelWait && (
+        <p role="status" className="text-muted-foreground mt-1 pl-6 text-sm">
+          {t.runDuration.localModelWait(
+            localModelWait.holder,
+            localModelWait.since,
+          )}
+        </p>
       )}
-      {/* Hidden: referenced by aria-describedby, kept out of the reading order. */}
-      <span id={descriptionId} hidden>
-        {description}
-      </span>
-    </div>
+    </>
   );
 }
 

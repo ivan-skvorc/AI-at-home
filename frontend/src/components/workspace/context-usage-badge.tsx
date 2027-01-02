@@ -3,10 +3,14 @@
 import { GaugeIcon } from "lucide-react";
 
 import { useI18n } from "@/core/i18n/hooks";
-import type { ContextUsage } from "@/core/threads/token-usage";
+import { contextFill, type ContextUsage } from "@/core/threads/token-usage";
 import { cn } from "@/lib/utils";
 
-import { formatContextUsagePercentage } from "./context-usage-format";
+import {
+  contextUsageNotes,
+  formatContextUsagePercentage,
+  formatContextUsageTokens,
+} from "./context-usage-format";
 
 interface ContextUsageBadgeProps {
   contextUsage: ContextUsage | null;
@@ -19,7 +23,8 @@ export function ContextUsageBadge({
 }: ContextUsageBadgeProps) {
   const { t } = useI18n();
 
-  const formatted = formatContextUsagePercentage(contextUsage?.percentage);
+  const fill = contextFill(contextUsage);
+  const formatted = formatContextUsagePercentage(fill?.percentage);
   if (formatted == null) {
     return (
       <div
@@ -37,10 +42,21 @@ export function ContextUsageBadge({
     );
   }
 
+  const details =
+    fill?.limitTokens != null
+      ? [
+          t.contextUsage.usedOfRoom(
+            formatContextUsageTokens(fill.usedTokens),
+            formatContextUsageTokens(fill.limitTokens),
+          ),
+          ...contextUsageNotes(fill, contextUsage?.request ?? null, t),
+        ].join("\n")
+      : undefined;
   return (
     <div
       role="status"
       aria-label={t.contextUsage.badgeAriaLabel(formatted)}
+      title={details}
       className={cn(
         "text-muted-foreground bg-background/70 flex h-auto items-center gap-1.5 rounded-full border px-2 py-1 text-xs font-normal",
         className,

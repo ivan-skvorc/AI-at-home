@@ -213,12 +213,12 @@ External: none
 Tests: backend/tests/test_projects_router.py, backend/tests/test_project_document_search.py, frontend/tests/unit/app/projects-page.dom.test.tsx, frontend/tests/unit/core/projects/documents-api.test.ts, frontend/tests/e2e/project-documents.spec.ts, backend/tests/test_project_memory.py
 
 ### Search conversations
-What: search conversation titles from the Search panel (Cmd/Ctrl+K); with the separate deerflow-extension-workspace-search installed it also searches message text and jumps to the message in context.
-Entry points: command palette, POST /api/search, GET /api/threads/{thread_id}/messages/around
-Files: backend/app/gateway/routers/search.py, backend/app/gateway/search_corpus.py, frontend/src/components/workspace/command-palette.tsx, frontend/src/components/workspace/search-message-window.tsx, frontend/src/core/search/**, frontend/src/core/threads/thread-search-query.ts
-Data: threads_meta (titles); run_events is the corpus the extension indexes
+What: search conversation titles from the Search panel (Cmd/Ctrl+K); it also searches message text, with the shipped deerflow-extension-workspace-search, and jumps to the message in context. The agent has the same search as a tool in a browser chat on a large window.
+Entry points: command palette, POST /api/search, GET /api/threads/{thread_id}/messages/around, agent tool search_conversations, Settings: Memory (the agent's search on or off), GET/PUT /api/settings/conversation-search, make extension-disable NAME=workspace-search
+Files: backend/app/gateway/routers/search.py, backend/app/gateway/search_corpus.py, frontend/src/components/workspace/command-palette.tsx, frontend/src/components/workspace/search-message-window.tsx, frontend/src/core/search/**, frontend/src/core/threads/thread-search-query.ts, backend/app/gateway/conversation_search.py, backend/packages/harness/deerflow/tools/conversation_search.py, frontend/src/components/workspace/settings/conversation-search-setting.tsx, frontend/src/core/settings/conversation-search.ts
+Data: threads_meta (titles); run_events is the corpus the extension indexes; extension_workspace_search_* tables (the index), plugins: workspace-search in config.yaml, assistant_conversation_search in runtime_settings.json
 External: none
-Tests: backend/tests/test_workspace_search.py, frontend/tests/unit/core/search/api.test.ts, frontend/tests/unit/core/threads/thread-search-query.test.ts, frontend/tests/e2e/workspace-search.spec.ts
+Tests: backend/tests/test_workspace_search.py, frontend/tests/unit/core/search/api.test.ts, frontend/tests/unit/core/threads/thread-search-query.test.ts, frontend/tests/e2e/workspace-search.spec.ts, backend/tests/test_conversation_search_tool.py, backend/tests/test_bundled_workspace_search_extension.py, backend/tests/test_setup_agent_http_e2e_real_server.py, backend/tests/test_history_batch_queries.py, backend/tests/test_threads_router.py, backend/tests/test_gateway_services.py, frontend/tests/unit/components/workspace/settings/memory-settings-page.dom.test.tsx
 
 ### Share and export a conversation
 What: publish a read-only snapshot link of a conversation, open it at /share, fork it, or export the conversation as a file.
@@ -261,7 +261,7 @@ External: IM channels for notifications
 Tests: backend/tests/test_scheduled_task_events.py, frontend/tests/unit/app/scheduled-tasks-page.dom.test.tsx, frontend/tests/unit/core/scheduled-tasks/cron.test.ts, frontend/tests/e2e/scheduled-tasks.spec.ts, backend/tests/test_scheduled_task_dispatch_race.py, backend/tests/test_scheduled_task_queue.py, backend/tests/test_scheduled_task_repository.py, backend/tests/test_numeric_config_guards.py, frontend/tests/unit/core/scheduled-tasks/sidebar-status.test.ts
 
 ### Installable PWA and push notifications
-What: add the app to your home screen and get a Web Push notification when a long run finishes with the browser closed.
+What: add the app to your home screen and get a Web Push notification when a long run finishes, or waits for an approval, with the browser closed.
 Entry points: Settings: Notifications, /api/push, frontend/public/manifest.webmanifest
 Files: frontend/public/sw.js, frontend/public/manifest.webmanifest, frontend/public/icons/**, frontend/src/core/notification/**, frontend/src/components/workspace/settings/notification-settings-page.tsx, backend/app/gateway/routers/push.py, backend/app/gateway/web_push.py, backend/app/gateway/run_notifications.py
 Data: push subscriptions and VAPID keys in per-user UI state

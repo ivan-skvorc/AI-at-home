@@ -429,6 +429,51 @@ class TestListMessagesByRun:
                 await close_engine()
 
 
+# -- latest_message_seqs --
+
+
+class TestLatestMessageSeqs:
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("backend", ["memory", "jsonl", "db"])
+    async def test_matches_the_newest_listed_message_of_each_thread(self, tmp_path, backend):
+        from deerflow.persistence.engine import close_engine, get_session_factory, init_engine
+        from deerflow.runtime.events.store.db import DbRunEventStore
+        from deerflow.runtime.events.store.jsonl import JsonlRunEventStore
+        from deerflow.runtime.user_context import reset_current_user, set_current_user
+
+        if backend == "db":
+            await init_engine("sqlite", url=f"sqlite+aiosqlite:///{tmp_path / 'test.db'}", sqlite_dir=str(tmp_path))
+            s = DbRunEventStore(get_session_factory())
+        else:
+            s = JsonlRunEventStore(base_dir=tmp_path / "jsonl") if backend == "jsonl" else MemoryRunEventStore()
+        try:
+            for owner, thread_id, category in [
+                ("alice", "long", "message"),
+                ("alice", "long", "message"),
+                ("bob", "long", "message"),
+                ("alice", "long", "trace"),
+                ("alice", "short", "message"),
+                ("alice", "only-trace", "trace"),
+            ]:
+                token = set_current_user(type("Owner", (), {"id": owner})())
+                try:
+                    await s.put(thread_id=thread_id, run_id="r1", event_type="ai_message", category=category)
+                finally:
+                    reset_current_user(token)
+            threads = ["long", "short", "only-trace", "unknown"]
+
+            for user_id in ("alice", "bob", None):
+                listed = {thread_id: rows[-1]["seq"] for thread_id in threads if (rows := await s.list_messages(thread_id, limit=1, user_id=user_id))}
+                assert await s.latest_message_seqs(threads, user_id=user_id) == listed
+            # Only the SQL store isolates by user, as for ``list_messages``.
+            assert listed == {"long": 3, "short": 1}
+            assert (await s.latest_message_seqs(threads, user_id="alice"))["long"] == (2 if backend == "db" else 3)
+            assert await s.latest_message_seqs([], user_id=None) == {}
+        finally:
+            if backend == "db":
+                await close_engine()
+
+
 # -- count_messages --
 
 

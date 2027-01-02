@@ -64,6 +64,17 @@ export interface Model {
    */
   context_window?: number | null;
   /**
+   * Tokens one whole request may fill on this model (fork feature): the window
+   * minus the reply, with 10% held back. What the context displays divide by.
+   */
+  prompt_limit?: number | null;
+  /**
+   * Whether the Gateway knows a window to hold a request to (fork feature). It
+   * can know one that `context_window` does not show, from LangChain's profile
+   * of the model. Absent from an older Gateway, which reads as no mark.
+   */
+  context_window_known?: boolean | null;
+  /**
    * On-disk size of a local model's weights in bytes (fork feature), written by
    * `scripts/sync-ollama-models.py` from Ollama's `/api/tags`. Null for hosted
    * models, where the number is neither known nor meaningful.

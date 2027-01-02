@@ -22,6 +22,7 @@ import { DeviationMonitorStatus } from "@/components/workspace/deviation-monitor
 import { useDeviationMonitorNewChatDefault } from "@/components/workspace/deviation-monitor/use-new-chat-default";
 import { ExportTrigger } from "@/components/workspace/export-trigger";
 import { GoalStatus } from "@/components/workspace/goal-status";
+import { HeaderOverflow } from "@/components/workspace/header-overflow";
 import {
   InputBox,
   type InputBoxSubmitOptions,
@@ -486,6 +487,7 @@ function ChatInstanceContent({
     canSendInput,
     activeRunId,
     activeRunStartedAt,
+    localModelWait,
     latestRunStartedAt,
     regenerateMessage,
     isUploading,
@@ -1136,6 +1138,8 @@ function ChatInstanceContent({
                 // A named container: header labels (Files) follow the chat
                 // column's width, which an open side panel narrows.
                 "@container/chat-header absolute top-0 right-0 left-0 flex h-12 shrink-0 items-center gap-2 px-2 sm:px-4",
+                // The open More list reaches down to the composer on a low screen.
+                "has-[[data-header-more-open]]:z-40",
                 isWelcomeMode
                   ? "bg-background/0 z-40 backdrop-blur-none"
                   : "bg-background/80 z-30 shadow-xs backdrop-blur",
@@ -1174,27 +1178,6 @@ function ChatInstanceContent({
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadAutoRename
-                      threadId={threadId}
-                      disabled={thread.isLoading}
-                    />
-                  )}
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadBackgroundTasks threadId={threadId} />
-                  )}
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadSubagentBatches threadId={threadId} />
-                  )}
-                {!isNewThread && !isMock && (
-                  <ThreadScheduledTasksButton threadId={threadId} />
-                )}
                 {tokenUsageEnabled ? (
                   <TokenUsageIndicator
                     threadId={isNewThread || isMock ? undefined : threadId}
@@ -1213,15 +1196,43 @@ function ChatInstanceContent({
                 ) : (
                   <ContextUsageBadge contextUsage={contextUsage} />
                 )}
-                {/* Ahead of the icon-only triggers: the row cannot shrink, so
+                <HeaderOverflow
+                  leading={
+                    <>
+                      {!isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                          <ThreadAutoRename
+                            threadId={threadId}
+                            disabled={thread.isLoading}
+                          />
+                        )}
+                      {!isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                          <ThreadBackgroundTasks threadId={threadId} />
+                        )}
+                      {!isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                          <ThreadSubagentBatches threadId={threadId} />
+                        )}
+                      {!isNewThread && !isMock && (
+                        <ThreadScheduledTasksButton threadId={threadId} />
+                      )}
+                    </>
+                  }
+                >
+                  {/* Ahead of the icon-only triggers: the row cannot shrink, so
                 the last controls are the ones clipped. The Files panel also
                 holds the Artifacts tab. */}
-                {threadFilesEnabled && <ThreadFilesTrigger />}
-                <ThreadWorkersTrigger />
-                <SidecarTrigger />
-                {browserEnabled && <BrowserTrigger />}
-                <ExportTrigger threadId={threadId} />
-                <ThreadExtensionActions threadId={threadId} />
+                  {threadFilesEnabled && <ThreadFilesTrigger />}
+                  <ThreadWorkersTrigger />
+                  <SidecarTrigger />
+                  {browserEnabled && <BrowserTrigger />}
+                  <ExportTrigger threadId={threadId} />
+                  <ThreadExtensionActions threadId={threadId} />
+                </HeaderOverflow>
                 <ArtifactTrigger />
               </div>
             </header>
@@ -1230,6 +1241,7 @@ function ChatInstanceContent({
                 <MessageList
                   activeRunId={activeRunId}
                   activeRunStartedAt={activeRunStartedAt}
+                  localModelWait={localModelWait}
                   archiveDownloadsEnabled={
                     isNewThread || isMock || threadMetadata.data != null
                   }
@@ -1238,6 +1250,7 @@ function ChatInstanceContent({
                   threadId={threadId}
                   thread={thread}
                   scheduledTaskEvents={scheduledTaskEvents.data}
+                  contextUsage={contextUsage}
                   enableConversationOutline
                   enableConversationQuotes={!isManagedWorkerThread}
                   paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
@@ -1300,6 +1313,12 @@ function ChatInstanceContent({
                     "relative w-full",
                     isWelcomeMode &&
                       "-translate-y-[calc(50vh-48px)] sm:-translate-y-[calc(50vh-96px)]",
+                    // In a low window, half the screen up leaves no room for the
+                    // greeting with its app buttons. Stay 152px below the top:
+                    // the header (48), the greeting (88), the input's lift (16).
+                    // vh, because the workspace is 100vh high.
+                    isWelcomeMode &&
+                      "has-[[data-companion-apps]]:-translate-y-[clamp(0px,100vh-100%-152px,50vh-48px)] sm:has-[[data-companion-apps]]:-translate-y-[clamp(0px,100vh-100%-152px,50vh-96px)]",
                     isWelcomeMode
                       ? "max-w-(--container-width-sm)"
                       : "max-w-(--container-width-md)",
@@ -1506,6 +1525,7 @@ function ChatInstanceContent({
                             workerAuthorizationRequired ||
                             workerTask?.waiting_for_input
                           }
+                          contextUsage={contextUsage}
                           contextUsageBreakdown={contextUsageBreakdown}
                           contextUsageEnabled={tokenUsageEnabled}
                           onContextUsageOpen={() => {
@@ -1588,10 +1608,12 @@ function ProjectAffiliationBadge({ projectId }: { projectId: string }) {
   return (
     <Link
       href={`/workspace/projects/${encodeURIComponent(project.id)}`}
-      className="text-muted-foreground hover:text-foreground inline-flex max-w-40 shrink-0 items-center gap-1 truncate rounded-full border px-2 py-0.5 text-xs font-normal transition-colors"
+      aria-label={project.name}
+      className="text-muted-foreground hover:text-foreground inline-flex max-w-40 shrink-0 items-center gap-1 truncate rounded-full border px-2 py-0.5 text-xs font-normal transition-colors max-[22rem]:hidden"
     >
       <Folder className="size-3 shrink-0" />
-      <span className="truncate">{project.name}</span>
+      {/* On a phone the chat's own title needs the width. */}
+      <span className="phone:hidden truncate">{project.name}</span>
     </Link>
   );
 }

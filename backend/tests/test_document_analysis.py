@@ -343,3 +343,83 @@ class TestReduceTruncationIsReported:
     def test_a_reduce_that_fits_reports_nothing(self):
         result = AnalysisResult(answer="x", chunks_total=4, chunks_read=4, chunks_relevant=4)
         assert "not in this answer" not in result.coverage_line()
+
+
+class TestPartsChosenFromTheOutline:
+    """A read that skips parts says which ones, and a choice that finds nothing widens.
+
+    How the parts are chosen is in ``test_document_selection.py``. Here the
+    choice is given, and the parts of the document are its sections.
+    """
+
+    TEXT = "\n\n".join(f"## Section {n}\n\n{page_anchor(n)}\n" + ("word " * 180).strip() for n in range(1, 21))
+
+    async def _ask(self, choice: str, *, holds: int | None = None, **options):
+        """Ask with *choice* as the reply to the outline; only section *holds* has the answer."""
+        replies = {"BEGIN OUTLINE": f"PARTS: {choice}", "BEGIN NOTES": "the answer"}
+        if holds is not None:
+            replies[f"## Section {holds}\n"] = "a note"
+        model = _Model(reply=NOTHING_RELEVANT, replies=replies)
+        result = await analyze_document_text(self.TEXT, "q", model, **{"chunk_chars": 1_000, "choose_parts": True, **options})
+        assert result.chunks_total == 20
+        return result, [note.chunk.index for note in result.notes]
+
+    @pytest.mark.anyio
+    async def test_the_coverage_line_names_the_parts_read_and_the_parts_skipped(self):
+        result, read = await self._ask("3, 7-9", holds=8)
+        assert read == [3, 7, 8, 9]
+        assert result.answer == "the answer"
+        assert result.coverage_line() == (
+            "read 4 of 20 parts, chosen from the outline: parts 3, 7-9 (pages 3, 7-9 of 20); 1 contributed; not read: parts 1-2, 4-6, 10-20; if the answer is incomplete, call this tool again with start_part=1 to read every part"
+        )
+
+    @pytest.mark.anyio
+    async def test_a_choice_that_found_nothing_reads_the_rest(self):
+        result, read = await self._ask("3, 7-9", holds=15)
+        assert read == list(range(1, 21))
+        assert result.answer == "the answer"
+        assert result.coverage_line() == ("read 20 of 20 parts: parts 1-20 (pages 1-20 of 20); nothing came from the parts chosen from the outline, so the rest was read too; 1 contributed")
+
+    @pytest.mark.anyio
+    async def test_the_part_limit_covers_the_choice_and_the_rest_together(self):
+        result, read = await self._ask("3, 7-9", holds=2, max_chunks=6)
+        assert read == [1, 2, 3, 7, 8, 9]
+        assert (result.truncated, result.next_part, result.parts_unread) == (True, 4, 14)
+        assert "so others were read too" in result.coverage_line()
+        assert "start_part=4 to continue" in result.coverage_line()
+
+    @pytest.mark.anyio
+    async def test_a_choice_past_the_part_limit_names_the_part_to_go_on_with(self):
+        result, read = await self._ask("3, 7-9", holds=3, max_chunks=2)
+        assert read == [3, 7]
+        assert (result.truncated, result.next_part) == (True, 8)
+        line = result.coverage_line()
+        assert "start_part=8 to continue" in line and "start_part=1 to read every part" in line
+
+    @pytest.mark.anyio
+    async def test_a_choice_that_was_cut_goes_on_before_it_widens(self):
+        """Nothing found yet, and the next chosen part is the best place to look."""
+        result, read = await self._ask("3, 7-9", holds=8, max_chunks=2)
+        assert read == [3, 7]
+        assert (result.widened, result.next_part) == (False, 8)
+
+    @pytest.mark.anyio
+    async def test_a_scattered_choice_does_not_fill_the_line(self):
+        text = "\n\n".join(f"## Section {n}\n\n" + ("word " * 180).strip() for n in range(1, 101))
+        model = _Model(replies={"BEGIN OUTLINE": "PARTS: " + ", ".join(map(str, range(1, 100, 2)))})
+        result = await analyze_document_text(text, "q", model, chunk_chars=1_000, choose_parts=True)
+        assert result.chunks_read == 50
+        assert result.coverage_line().count("and 38 more ranges") == 2
+
+    @pytest.mark.anyio
+    async def test_a_resumed_read_does_not_choose(self):
+        result, read = await self._ask("3, 7-9", start_part=12)
+        assert read == list(range(12, 21))
+        assert result.chosen is None
+
+    @pytest.mark.anyio
+    async def test_without_the_switch_every_part_is_read(self):
+        """The drift harness and every other direct caller."""
+        result, read = await self._ask("3, 7-9", choose_parts=False)
+        assert read == list(range(1, 21))
+        assert result.coverage_line() == "read 20 of 20 parts; pages 1-20 of 20"

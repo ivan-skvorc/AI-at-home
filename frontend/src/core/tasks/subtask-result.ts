@@ -2,7 +2,7 @@ import type { Message } from "@langchain/langgraph-sdk";
 
 import { normalizeTokenUsage } from "../messages/usage";
 
-import type { Subtask } from "./types";
+import type { Subtask, SubtaskModelChoice, SubtaskModelSource } from "./types";
 
 export type SubtaskStatus = Subtask["status"];
 
@@ -11,6 +11,7 @@ export interface SubtaskResultUpdate {
   result?: string;
   error?: string;
   modelName?: string;
+  routing?: SubtaskModelChoice;
   usage?: Subtask["usage"];
   /**
    * Why a guardrail cap ended the run early (``token_capped`` / ``turn_capped``
@@ -31,7 +32,8 @@ export interface SubtaskResultUpdate {
  * ``backend/packages/harness/deerflow/subagents/status_contract.py``
  * (``SUBAGENT_STATUS_KEY`` / ``SUBAGENT_ERROR_KEY`` /
  * ``SUBAGENT_RESULT_BRIEF_KEY`` / ``SUBAGENT_RESULT_SHA256_KEY`` /
- * ``SUBAGENT_MODEL_NAME_KEY`` / ``SUBAGENT_TOKEN_USAGE_KEY``). The
+ * ``SUBAGENT_MODEL_NAME_KEY`` / ``SUBAGENT_MODEL_CHOICE_KEY`` /
+ * ``SUBAGENT_TOKEN_USAGE_KEY``). The
  * result metadata fields are optional and bounded: ``subagent_result_brief``
  * carries a trimmed summary for completed tasks and
  * ``subagent_result_sha256`` carries the full-result digest. The
@@ -44,6 +46,7 @@ export const SUBAGENT_ERROR_KEY = "subagent_error";
 export const SUBAGENT_RESULT_BRIEF_KEY = "subagent_result_brief";
 export const SUBAGENT_RESULT_SHA256_KEY = "subagent_result_sha256";
 export const SUBAGENT_MODEL_NAME_KEY = "subagent_model_name";
+export const SUBAGENT_MODEL_CHOICE_KEY = "subagent_model_choice";
 export const SUBAGENT_TOKEN_USAGE_KEY = "subagent_token_usage";
 /**
  * Why a guardrail cap ended a subagent run early (#3875 Phase 2). Mirrors the
@@ -66,6 +69,7 @@ const STRUCTURED_SUBAGENT_KEYS = [
   SUBAGENT_RESULT_BRIEF_KEY,
   SUBAGENT_RESULT_SHA256_KEY,
   SUBAGENT_MODEL_NAME_KEY,
+  SUBAGENT_MODEL_CHOICE_KEY,
   SUBAGENT_TOKEN_USAGE_KEY,
 ];
 
@@ -145,6 +149,12 @@ export function parseSubtaskResult(
   const modelName = readStructuredModelName(additionalKwargs);
   if (modelName) {
     update.modelName = modelName;
+  }
+  const routing = readModelChoice(
+    additionalKwargs?.[SUBAGENT_MODEL_CHOICE_KEY],
+  );
+  if (routing) {
+    update.routing = routing;
   }
   const usage = readStructuredTokenUsage(additionalKwargs);
   if (usage) {
@@ -272,6 +282,53 @@ function readStructuredModelName(
 ): string | undefined {
   const value = additionalKwargs?.[SUBAGENT_MODEL_NAME_KEY];
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+const MODEL_SOURCES: readonly string[] = [
+  "call",
+  "thread_kind",
+  "thread",
+  "kind",
+  "routing",
+  "lead",
+  "escalation",
+  "escalation_failed",
+] satisfies SubtaskModelSource[];
+
+/**
+ * Read what chose a subagent's model, from the `task_started` event or from the
+ * stored result.
+ *
+ * It is additive metadata: an older backend omits it, and a malformed value, or
+ * a source this build does not know, must leave the card showing the model
+ * alone rather than break the update or name the wrong source.
+ */
+export function readModelChoice(
+  value: unknown,
+): SubtaskModelChoice | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const {
+    source,
+    rule,
+    reason,
+    other_model: otherModel,
+  } = value as Record<string, unknown>;
+  if (typeof reason !== "string" || !reason.trim()) {
+    return undefined;
+  }
+  if (source != null && !MODEL_SOURCES.includes(source as string)) {
+    return undefined;
+  }
+  return {
+    ...(source != null ? { source: source as SubtaskModelSource } : {}),
+    ...(typeof rule === "string" && rule.trim() ? { rule: rule.trim() } : {}),
+    reason: reason.trim(),
+    ...(typeof otherModel === "string" && otherModel.trim()
+      ? { otherModel: otherModel.trim() }
+      : {}),
+  };
 }
 
 function readStructuredTokenUsage(

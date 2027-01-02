@@ -1,4 +1,4 @@
-"""Local speech-to-text configuration — fork feature.
+"""Voice configuration: dictation, and answers read aloud — fork feature.
 
 The composer's microphone button used to be the one place this fork's privacy
 claim quietly failed. It wraps the browser ``SpeechRecognition`` API, whose
@@ -24,6 +24,11 @@ browser with neither tier available reports that voice input is unavailable
 rather than silently reaching for the vendor's cloud. That is the whole point
 of the feature, so the default is false and turning it on is a choice the
 operator makes in writing.
+
+``tts`` is the other direction: an answer read aloud by a speech service on this
+machine. It is off while its address is empty. Once an address is set, that
+service is the only one asked: a failure is shown, and Grok's read-aloud, which
+sends the text to xAI, never takes its place.
 """
 
 from __future__ import annotations
@@ -53,10 +58,22 @@ class SpeechToTextConfig(BaseModel):
     max_audio_bytes: int = Field(default=DEFAULT_MAX_AUDIO_BYTES, gt=0, description="Largest upload the transcribe endpoint accepts, in bytes. Rejected before any byte reaches the STT service.")
 
 
+class TextToSpeechConfig(BaseModel):
+    """How the Gateway reaches a speech service that reads answers aloud."""
+
+    base_url: str = Field(
+        default="", description="Address of a service that speaks the OpenAI /v1/audio/speech shape (Kokoro-FastAPI, speaches), with or without /v1. Empty turns this off. DEER_FLOW_TTS_BASE_URL overrides it and switches read-aloud on."
+    )
+    model: str = Field(default="kokoro", description="Model name passed through to the service. DEER_FLOW_TTS_MODEL overrides it.")
+    voice: str = Field(default="af_heart", description="Voice name passed through to the service. DEER_FLOW_TTS_VOICE overrides it.")
+    request_timeout: float = Field(default=300.0, gt=0, description="Wall-clock cap (seconds) for one answer. A processor without a graphics card needs minutes for a long one.")
+
+
 class VoiceConfig(BaseModel):
-    """Voice input: which tiers are permitted, and how to reach the local one."""
+    """Voice: which dictation tiers are permitted, and how to reach the local services."""
 
     stt: SpeechToTextConfig = Field(default_factory=SpeechToTextConfig, description="Server-side transcription on this machine — the fallback used when the browser cannot recognize speech on-device.")
+    tts: TextToSpeechConfig = Field(default_factory=TextToSpeechConfig, description="Read-aloud by a speech service on this machine or its private network.")
     prefer_on_device: bool = Field(
         default=True,
         description="Ask the browser to recognize speech on-device when it can. Setting this false skips straight to server-side transcription, which is occasionally useful when the local STT model is better than the browser's.",

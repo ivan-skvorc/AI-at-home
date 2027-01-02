@@ -2,7 +2,7 @@
 
 A model with a 32K window reads the page on demand and copies its template, so the template must keep cadkit's
 bodies convention, its assert() and echo() must name the sizes it defines, and the language card, the parse command
-and the lettering rules must say what OpenSCAD 2021.01 does. These tests read the page as text, run offline with the
+and the lettering rules must say what the image's OpenSCAD does. These tests read the page as text, run offline with the
 standard library and pytest, and import nothing from cadkit (test_cad_modeling.py ties the convention to cadkit).
 """
 
@@ -61,7 +61,7 @@ def test_the_template_asserts_a_relation_and_echoes_a_size_it_defines():
     assert len(names) >= 2 and names <= assigned, condition
     echoed = re.search(r"^echo\((\w+) = (\w+)\);", block, flags=re.MULTILINE).groups()
     assert echoed[0] == echoed[1] and echoed[0] in assigned
-    # The page quotes the line OpenSCAD 2021.01 prints for that very assert.
+    # The page quotes the line OpenSCAD prints for that very assert.
     assert f"ERROR: Assertion '({condition})' failed: \"{message}\"" in FLAT
 
 
@@ -115,6 +115,8 @@ def test_the_parse_step_gives_a_command_that_reads_the_lines_not_the_exit_code()
     command = "openscad -o /tmp/parse.csg /mnt/user-data/workspace/<design>/model.scad 2>&1 | grep -E '^(ERROR|WARNING|DEPRECATED)' || echo clean"
     assert command in section
     assert "exit 0" in section and "read the lines, not the exit code" in section
+    # An STL render that left a shape out exits 0 as well; only cadkit turns its ERROR line into a failure.
+    assert "only in the render, where `openscad` exits 0 too: read its lines" in " ".join(section.split())
     assert "-D 'layout=\"print\"'" in section
     # render runs the parse pass itself since roadmap item 78, so SKILL.md no longer sends the model here first.
     assert "`render` runs it first and stops on an error" in " ".join(section.split())
@@ -154,9 +156,9 @@ def test_a_users_size_carries_its_range_and_an_assert_that_holds_it():
         held = [a for a in asserts if f"{name} >= {least}" in a and f"{name} <= {most}" in a]
         assert held, f"no assert holds {name} in [{least}, {most}]"
         if step == "1" and float(least) >= 1:
-            # A count: n = 0 runs [0 : -1] as -1 and 0, n = 2.5 an off-centre row.
+            # A count: n = 0 draws nothing at all, n = 2.5 an off-centre row.
             assert f"{name} == floor({name})" in held[0], name
-    assert "`[for (i = [0 : n - 1])]` gives -1 and 0 and a `DEPRECATED` line; `n = 2.5` gives a row off centre" in FLAT
+    assert "With `n = 0`, `[0 : n - 1]` is empty, so the feature is gone and nothing warns; `n = 2.5` gives a row off centre" in FLAT
     assert "A body named `ref_<name>` stands for a real object the part must fit" in FLAT
 
 

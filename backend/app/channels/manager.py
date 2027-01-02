@@ -644,11 +644,13 @@ def _is_admitted_run_conflict(exc: BaseException | None) -> bool:
 # The Gateway names a run that stopped at its step limit after LangGraph's
 # GraphRecursionError, in its stream error frame and its /wait error. The
 # message says the run stopped and lists the outputs it never presented.
-_STEP_LIMIT_ERROR_NAME = "GraphRecursionError"
+# Fork: a /wait error is named the second way when a training holds the card of
+# the local model. Every other error may hold a provider's details and is not shown.
+_SHOWN_ERROR_NAMES = frozenset({"GraphRecursionError", "LocalCardTrainingError"})
 
 
-def _step_limit_text(error: Any) -> str | None:
-    """The message of a step-limit stream error frame or ``/wait`` error, else ``None``.
+def _shown_error_text(error: Any) -> str | None:
+    """The message of a stream error frame or ``/wait`` error that is written for the user, else ``None``.
 
     The SDK raises a ``/wait`` error envelope as ``Exception("<name>: <message>")``.
     """
@@ -658,7 +660,7 @@ def _step_limit_text(error: Any) -> str | None:
         name, message = error.get("name"), error.get("message")
     else:
         return None
-    if name != _STEP_LIMIT_ERROR_NAME or not isinstance(message, str) or not message.strip():
+    if name not in _SHOWN_ERROR_NAMES or not isinstance(message, str) or not message.strip():
         return None
     return message.strip()
 
@@ -3594,11 +3596,11 @@ class ChannelManager:
                 # handled here rather than re-raised, so release explicitly.
                 await self._send_error_then_release_dedupe(msg, THREAD_BUSY_MESSAGE)
                 return
-            if step_limit_text := _step_limit_text(exc):
+            if shown_error := _shown_error_text(exc):
                 _note_run_confirmed()
-                logger.warning("[Manager] run stopped at its step limit: thread_id=%s", thread_id)
+                logger.warning("[Manager] run stopped: thread_id=%s (%s)", thread_id, str(exc).partition(":")[0])
                 # The run ended, as after a terminal error frame: release the key.
-                await self._send_error_then_release_dedupe(msg, step_limit_text)
+                await self._send_error_then_release_dedupe(msg, shown_error)
                 return
             if recovery := await self._stale_pin_recovery(msg, exc, expected_pin=expected_pin, thread_id=thread_id):
                 await self._send_error_then_release_dedupe(msg, recovery.text)
@@ -3749,7 +3751,7 @@ class ChannelManager:
                     # The v1 SDK yields backend errors as frames, not exceptions.
                     # Keep draining the stream and use the existing failure path.
                     stream_error = _RunFailedFrame("Agent run failed.")
-                    step_limit_text = _step_limit_text(error_data)
+                    step_limit_text = _shown_error_text(error_data)
                 elif event == "gap":
                     # A reused run whose events are no longer replayable.
                     replay_gap = True

@@ -89,7 +89,10 @@ export function ThreadSubagentBatches({ threadId }: { threadId: string }) {
           <Layers3Icon />
           <span className="hidden xl:inline">{t.subagentBatches.label}</span>
           {activeCount > 0 && (
-            <span className="bg-primary text-primary-foreground grid size-4 place-items-center rounded-full text-[10px] font-semibold">
+            <span
+              data-header-active
+              className="bg-primary text-primary-foreground grid size-4 place-items-center rounded-full text-[10px] font-semibold"
+            >
               {activeCount > 9 ? "9+" : activeCount}
             </span>
           )}

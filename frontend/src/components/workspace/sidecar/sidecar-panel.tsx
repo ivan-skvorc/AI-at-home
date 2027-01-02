@@ -203,6 +203,7 @@ export function SidecarPanel({ className }: { className?: string }) {
     submitHitlApproval,
     waitingForInputRunIds,
     activeRunStartedAt,
+    localModelWait,
   } = useThreadStream({
     threadId: sidecar.sidecarThreadId ?? undefined,
     displayThreadId: sidecar.sidecarThreadId ?? undefined,
@@ -664,6 +665,7 @@ export function SidecarPanel({ className }: { className?: string }) {
             threadId={sidecar.sidecarThreadId}
             thread={thread}
             activeRunStartedAt={activeRunStartedAt}
+            localModelWait={localModelWait}
             paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM / 2}
             hasMoreHistory={hasMoreHistory}
             historyLoadFailed={historyLoadFailed}

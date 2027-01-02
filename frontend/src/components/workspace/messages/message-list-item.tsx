@@ -62,6 +62,7 @@ import {
   extractReasoningContentFromMessage,
   getMessageCopyData,
   getMessageEditText,
+  isAutoContinued,
   parseUploadedFiles,
   stripUploadedFilesTag,
   type FileInMessage,
@@ -308,10 +309,10 @@ export function MessageListItem({
   const editLockedId = useId();
   const isHuman = message.type === "human";
   const isRowEditable = canEdit && Boolean(onEditAndRegenerate);
-  // Fork (FORK.md §43): settled answers can be read aloud through Grok while
-  // an administrator has the Grok voice feature switched on.
+  // Fork (FORK.md §24, §43): settled answers can be read aloud while the
+  // operator has a speech service set up or the Grok voice feature switched on.
   const readAloud = useReadAloudConfig();
-  const showReadAloud = !isHuman && !isLoading && readAloud.available;
+  const showReadAloud = !isHuman && !isLoading && readAloud.provider !== null;
   const copyData = useMemo(
     () =>
       !isLoading && (showCopyButton || showReadAloud)
@@ -486,10 +487,7 @@ export function MessageListItem({
               <div className="pointer-events-auto flex gap-1 opacity-0 transition-opacity delay-200 duration-300 group-hover/conversation-message:opacity-100 focus-within:opacity-100">
                 {showCopyButton && <CopyButton clipboardData={copyData} />}
                 {showReadAloud && copyData.trim() && (
-                  <ReadAloudButton
-                    text={copyData}
-                    maxChars={readAloud.maxChars}
-                  />
+                  <ReadAloudButton text={copyData} />
                 )}
                 {showEditButton && (
                   <Tooltip content={editLabel}>
@@ -927,6 +925,12 @@ function MessageContent_({
           components={components}
         />
       </MessageArtifactPathsContext.Provider>
+      {/* Fork: the run sent this local model one "Continue." (roadmap item 81). */}
+      {isAutoContinued(message) && (
+        <p className="text-muted-foreground text-xs">
+          {t.conversation.autoContinued}
+        </p>
+      )}
       <CitationSourcesPanel sources={citationSources} />
       <KnowledgeSourcesPanel content={contentToDisplay} />
       {message.type === "ai" && showWorkspaceChanges && (

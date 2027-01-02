@@ -143,7 +143,7 @@ async def submit_run_input(
     try:
         from deerflow_extension_api import PLUGIN_OPTIONS_CONTEXT_KEY
 
-        from app.gateway.services import _CONTEXT_CONFIGURABLE_KEYS, sanitize_plugin_options
+        from app.gateway.services import _CONTEXT_CONFIGURABLE_KEYS, model_selection_context, sanitize_plugin_options
         from deerflow.runtime.run_origin import admit_origin
 
         context = {key: value for key, value in body.context.items() if key in _CONTEXT_CONFIGURABLE_KEYS and key not in ("agent_name", "is_bootstrap")}
@@ -159,6 +159,10 @@ async def submit_run_input(
             if plugin_options is None:
                 raise HTTPException(400, "plugin_options must be an object of at most 8 plugin namespaces and 4 KiB.")
             context[PLUGIN_OPTIONS_CONTEXT_KEY] = plugin_options
+        # Fork: the chat's subagent models (FORK.md §3) are the same kind of
+        # choice, and the queued run delegated to other models without them.
+        if body.mode == "queue":
+            context |= model_selection_context({key: value for key, value in body.context.items() if value is not None})
         source = "extension" if admit_origin(getattr(request.state, "run_origin", None)) is not None else "user"
         item = await RunInputs(store, run_id, user_id).submit(body.request_id, body.text, body.mode, context=context, source=source, attachment_stage=stage)
     except InputConflict as exc:

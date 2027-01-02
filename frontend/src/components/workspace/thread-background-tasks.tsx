@@ -66,7 +66,10 @@ export function ThreadBackgroundTasks({ threadId }: { threadId: string }) {
           <ListChecksIcon />
           <span className="hidden lg:inline">{t.backgroundTasks.label}</span>
           {activeTasks.length > 0 && (
-            <span className="bg-primary text-primary-foreground grid size-4 place-items-center rounded-full text-[10px] font-semibold">
+            <span
+              data-header-active
+              className="bg-primary text-primary-foreground grid size-4 place-items-center rounded-full text-[10px] font-semibold"
+            >
               {activeTasks.length > 9 ? "9+" : activeTasks.length}
             </span>
           )}

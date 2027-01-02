@@ -5,18 +5,21 @@
 # views, print --slice, export --step --3mf, testpiece, guide, export --zip,
 # study, compare, cycle, which runs render to print in one command, the
 # geometry checks fit, stop, bores, belt and diff, and the generated parts
-# hardware, coupon and robust, fea, a load on print and render's parse
-# refusal) on a small two-body model, export on bodies made of several shells, and the
-# skill's worked example (references/example.md and its rounded tray, with the
+# hardware, coupon and robust, fea, a load on print, render's parse refusal,
+# the defect it makes of a misspelt argument, the error it makes of a shape
+# OpenSCAD left out, the closed solid it makes of a chamfered hole, and print on a
+# threaded bolt within the memory limit) on a small two-body model, export on
+# bodies made of several shells, and the skill's worked example
+# (references/example.md and its rounded tray, with the
 # CadQuery lid of references/cadquery.md), the BOSL2 gear pair of
 # references/bosl2.md, cadquery.md's CadQuery design and solidcraft.md's
 # SolidCraft design, through cycle and export, as the pages write them, inside the
 # image, the way the agent runs it in a per-thread container: the repo's
 # skills mounted read-only at /mnt/skills, a scratch directory at
 # /mnt/user-data, the shell as uid 1000 without capabilities, and the default
-# sandbox memory and CPU caps (two CPUs, so render takes two bodies at a time
-# from the cgroup quota). It fails on any exit status the step does not expect,
-# and on a missing output file.
+# sandbox memory and CPU caps (two CPUs: render takes two CadQuery bodies at a
+# time from the cgroup quota, and OpenSCAD's one by one). It fails on any exit
+# status the step does not expect, and on a missing output file.
 #
 # Usage: docker/sandbox-cad/smoke.sh [IMAGE] [REPO_ROOT]
 #   IMAGE      default deerflow-sandbox-cad:local (make sandbox-cad-image)
@@ -116,6 +119,18 @@ BODIES = ["pair", "captive"];
 if (part == "pair" || part == "all") { cube(5); translate([10, 0, 0]) cube(5); }
 if (part == "captive" || part == "all") translate([20, 0, 0]) { difference() { cube(12); translate([2, 2, 2]) cube(8); } translate([4, 4, 4]) cube(4); }
 SCAD
+# A CadQuery body with every edge filleted: where three fillets meet, its mesh has triangles with two corners on one point.
+cat > "$work/workspace/rounded.py" <<'PY'
+import cadquery as cq
+
+part = "all"
+layout = "assembled"
+BODIES = ["case"]
+
+
+def build(name):
+    return cq.Workplane("XY").box(30, 20, 10).edges().fillet(2)
+PY
 # A model whose assert fails: render's parse pass refuses it before a version folder exists (roadmap item 78).
 cat > "$work/workspace/broken.scad" <<'SCAD'
 part = "all";
@@ -123,6 +138,40 @@ BODIES = ["block"];
 slip = -0.2;
 assert(slip > 0, "the lip needs a gap to the opening");
 cube(10);
+SCAD
+# A misspelt argument, which OpenSCAD ignores with a warning and exit 0: render calls it a defect.
+cat > "$work/workspace/typo.scad" <<'SCAD'
+part = "all";
+BODIES = ["peg"];
+cylinder(diameter = 5, h = 8);
+SCAD
+# A profile that crosses the axis beside a shape that does not: OpenSCAD leaves the revolve out and exits 0, and render
+# calls the body an error.
+cat > "$work/workspace/lost.scad" <<'SCAD'
+part = "all";
+BODIES = ["knob"];
+cube([30, 30, 3]);
+translate([15, 15, 3]) rotate_extrude($fn = 48) translate([-1, 0]) square([6, 10]);
+SCAD
+# A hole cut in 2D and its chamfer cut in 3D: OpenSCAD's STL has triangles that enclose nothing where they meet, and
+# is no closed solid until render takes them out.
+cat > "$work/workspace/chamfer.scad" <<'SCAD'
+part = "all";
+BODIES = ["plate"];
+difference() {
+  linear_extrude(7) difference() { square([45, 38]); translate([17.5, 11.75]) circle(d = 5.3, $fn = 24); }
+  translate([17.5, 11.75, -0.01]) cylinder(d1 = 6.1, d2 = 5.3, h = 0.41, $fn = 24);
+}
+SCAD
+# A threaded bolt: print's wall check must fit the memory limit, which it does only while trimesh casts its rays with
+# embreex. Its thread is an overhang and its crests are thin, so print exits 1, and 137 when the kernel stops it.
+cat > "$work/workspace/bolt.scad" <<'SCAD'
+include <BOSL2/std.scad>
+include <BOSL2/threading.scad>
+part = "all";
+BODIES = ["bolt"];
+cylinder(d = 15, h = 5.3, $fn = 6);
+up(5) threaded_rod(d = 8, l = 60, pitch = 1.25, anchor = BOT, $fn = 64);
 SCAD
 cat > "$work/workspace/steps.md" <<'STEPS'
 1. Lay the plate flat.
@@ -170,8 +219,15 @@ run_step 0 "compare an STL with its STEP" compare "$design/v1/pin.stl" "$design/
 run_step 1 "compare two different bodies" compare "$design/v1/pin.stl" "$design/v1/plate.step"
 run_step 2 "render a missing file" render missing.scad --design "$design"
 run_step 2 "render a model whose assert fails" render broken.scad --design "$design"
+run_step 1 "render a misspelt argument" render typo.scad --design /mnt/user-data/outputs/typo
+run_step 2 "render a body that lost a shape" render lost.scad --design /mnt/user-data/outputs/lost
+run_step 0 "render a hole chamfered in 3D" render chamfer.scad --design /mnt/user-data/outputs/chamfer
+run_step 0 "render a bolt" render bolt.scad --design /mnt/user-data/outputs/bolt
+run_step 1 "print a bolt within the memory limit" print /mnt/user-data/outputs/bolt
 run_step 0 "render bodies in pieces" render pieces.scad --design /mnt/user-data/outputs/pieces
 run_step 0 "export bodies in pieces" export /mnt/user-data/outputs/pieces --step --3mf --zip
+run_step 0 "render a body rounded on every edge" render rounded.py --design /mnt/user-data/outputs/rounded
+run_step 0 "export the rounded body" export /mnt/user-data/outputs/rounded --step --3mf
 # One command for render, spec, check --stability, views and print, with poses.json beside the model.
 run_step 0 "cycle" cycle model.scad --design /mnt/user-data/outputs/cycle
 # The checks that need more geometry (roadmap item 76): the pin's play in its hole, the stop of its lift, the
@@ -275,6 +331,7 @@ for file in model.scad plate.stl pin.stl assembly.glb report.json check.json \
   ../studies/robust/robust.json ../studies/robust/plate_t_4/plate.stl \
   ../../coupon/v1/coupon.stl ../../coupon/v1/print/print.json fea/plate/fea.json fea/plate/fea.png fea/plate/fea.inp \
   ../../pieces/v1/pair.step ../../pieces/v1/captive.step ../../pieces/v1/pieces-v1.zip \
+  ../../rounded/v1/case.step ../../rounded/v1/bodies.3mf \
   ../../cycle/v1/check.json ../../cycle/v1/stability.json ../../cycle/v1/views/shaded.png ../../cycle/v1/print/print.json \
   ../../box/v1/lid.stl ../../box/v1/print/lid.stl ../../box/v1/check.json ../../box/v1/lid-cq.compare.json ../../box/v2/report.json \
   ../../tray/v1/tray.stl ../../gears/v1/pinion.stl ../../gears/v1/wheel.stl ../../gears/v1/check.json \

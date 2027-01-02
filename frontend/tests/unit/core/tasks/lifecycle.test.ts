@@ -67,6 +67,7 @@ describe("taskEventToSubtaskUpdate", () => {
           model_name: "local-tools",
           routing: {
             model_name: "local-tools",
+            source: "routing",
             rule: "tool-free-extraction",
             reason: "rule 'tool-free-extraction' matched",
           },
@@ -75,8 +76,34 @@ describe("taskEventToSubtaskUpdate", () => {
         id: liveSubtaskKey("call-1"),
         modelName: "local-tools",
         routing: {
+          source: "routing",
           rule: "tool-free-extraction",
           reason: "rule 'tool-free-extraction' matched",
+        },
+      });
+    });
+
+    it("moves a running card to the second model when a check failed", () => {
+      expect(
+        taskEventToSubtaskUpdate({
+          type: "task_started",
+          task_id: "call-1",
+          model_name: "premium",
+          routing: {
+            model_name: "premium",
+            source: "escalation",
+            rule: null,
+            reason: "qwen did not pass tests_passed:make test",
+            other_model: "qwen",
+          },
+        }),
+      ).toEqual({
+        id: liveSubtaskKey("call-1"),
+        modelName: "premium",
+        routing: {
+          source: "escalation",
+          reason: "qwen did not pass tests_passed:make test",
+          otherModel: "qwen",
         },
       });
     });
@@ -107,7 +134,15 @@ describe("taskEventToSubtaskUpdate", () => {
     });
 
     it("drops a malformed decision without losing the model name", () => {
-      for (const routing of [null, "routed", 42, {}, { rule: "x" }]) {
+      for (const routing of [
+        null,
+        "routed",
+        42,
+        {},
+        { rule: "x" },
+        // A source this build does not know must not be shown as another one.
+        { source: "later", reason: "something new" },
+      ]) {
         expect(
           taskEventToSubtaskUpdate({
             type: "task_started",

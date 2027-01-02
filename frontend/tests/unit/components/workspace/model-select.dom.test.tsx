@@ -47,6 +47,9 @@ rs.mock("@/core/i18n/hooks", () => ({
         modelMetaTitle:
           "Model id · weights on disk · context window · image input",
         modelVisionLabel: "reads images",
+        modelWindowUnknown: "window unknown",
+        modelWindowUnknownTitle:
+          "Requests that are too long are not held back.",
       },
     },
     changeLocale: rs.fn(),
@@ -88,6 +91,7 @@ const MODELS: Model[] = [
     name: "alpha",
     display_name: "Alpha ($1/4) (OpenRouter)",
     price: { currency: "USD", input: 1, output: 4 },
+    context_window_known: false,
   }),
   model({
     name: "mid",
@@ -96,6 +100,7 @@ const MODELS: Model[] = [
     // sized for it — the two figures a cloud model has no answer for.
     size_bytes: 5.2 * 1024 ** 3,
     context_window: 32768,
+    context_window_known: true,
   }),
 ];
 
@@ -270,4 +275,20 @@ test("the image mark sits outside the truncating id, so a long id cannot hide it
   expect(mark?.textContent).toBe(" · reads images");
   expect(mark?.className).toContain("shrink-0");
   expect(mark?.closest(".truncate")).toBeNull();
+});
+
+test("a model whose window nobody knows says so, in plain muted text", () => {
+  open();
+  const mark = row("alpha").querySelector("[data-model-window-unknown]");
+  expect(mark?.textContent).toBe(" · window unknown");
+  expect(mark?.getAttribute("title")).toBe(
+    "Requests that are too long are not held back.",
+  );
+  // Like the image mark it survives a long id, and it is no warning colour: an
+  // entry can be without a window on purpose.
+  expect(mark?.className).toContain("shrink-0");
+  expect(mark?.className).not.toMatch(/red|amber|destructive/);
+  // A known window, and a Gateway that does not say, show nothing.
+  expect(row("mid").textContent).not.toContain("window unknown");
+  expect(row("zeta").textContent).not.toContain("window unknown");
 });

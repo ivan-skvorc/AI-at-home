@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import os
+import re
 import stat
 import tempfile
 import threading
@@ -88,6 +89,8 @@ _JSON_KWARGS_ERROR = "middleware kwargs values must be JSON types (object, array
 _non_atomic_fallback_targets: set[Path] = set()
 _non_atomic_fallback_targets_lock = threading.Lock()
 
+# The one form a token takes inside a longer text: an Authorization header's value.
+_BEARER_PLACEHOLDER = re.compile(r"Bearer \$([A-Za-z_][A-Za-z0-9_]*)")
 
 # Spellings of the Streamable HTTP transport that DeerFlow accepts, as used by
 # MCP server READMEs and other clients. They are mapped to ``http``, the only
@@ -782,7 +785,9 @@ class ExtensionsConfig(BaseModel):
 
         Environment variables are resolved through ``deerflow.env.config_env_value``
         (the process environment; the GitHub token names alias each other and
-        are optional). Example: $OPENAI_API_KEY
+        are optional). Example: $OPENAI_API_KEY. The value of an authorization
+        header may also be written as "Bearer $NAME"; no other text around a name
+        is resolved.
 
         Args:
             config: The config to resolve environment variables in.
@@ -791,6 +796,9 @@ class ExtensionsConfig(BaseModel):
             The config with environment variables resolved.
         """
         if isinstance(config, str):
+            if bearer := _BEARER_PLACEHOLDER.fullmatch(config):
+                token = config_env_value(bearer[1])
+                return f"Bearer {token}" if token else ""
             if not config.startswith("$"):
                 return config
             env_value = config_env_value(config[1:])

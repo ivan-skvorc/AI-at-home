@@ -4,10 +4,12 @@ import {
   createManagedSubagent,
   deleteManagedSubagent,
   listSubagents,
+  setSubagentModels,
   updateManagedSubagent,
 } from "./api";
 import type {
   CreateManagedSubagentRequest,
+  SubagentModelsChange,
   UpdateManagedSubagentRequest,
 } from "./types";
 
@@ -45,6 +47,21 @@ export function useUpdateManagedSubagent() {
       name: string;
       request: UpdateManagedSubagentRequest;
     }) => updateManagedSubagent(name, request),
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: SUBAGENTS_QUERY_KEY }),
+  });
+}
+
+export function useSetSubagentModels() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      name,
+      change,
+    }: {
+      name: string;
+      change: SubagentModelsChange;
+    }) => setSubagentModels(name, change),
     onSuccess: () =>
       client.invalidateQueries({ queryKey: SUBAGENTS_QUERY_KEY }),
   });

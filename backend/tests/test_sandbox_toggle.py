@@ -2,7 +2,8 @@
 
 Rewrites ONLY the top-level sandbox: section, preserving the rest of the file
 and the environment: block, idempotent, backing up first, and hard-aborting on
-duplicate sandbox: keys. Container mode writes the CAD image by default (the
+duplicate sandbox: keys. Container mode is the mode without --mode, in the
+script and in the Makefile. It writes the CAD image by default (the
 stock tag where Apple Container runs the sandboxes: macOS with its CLI and an
 open sandbox.network.mode); IMAGE=stock and IMAGE=cad pick one, and on a
 section already in container mode only the image: line changes. The file it
@@ -12,6 +13,8 @@ edits is the one the Gateway loads.
 from __future__ import annotations
 
 import importlib.util
+import inspect
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -86,10 +89,63 @@ def _write(tmp_path: Path, content: str) -> Path:
     return p
 
 
-class TestEnable:
+class TestTheDefaultMode:
+    """`make sandbox-enable` without MODE= picks the mode that keeps the agent's files."""
+
+    def test_the_makefile_and_the_script_agree_on_container_mode(self):
+        makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+        [written] = re.findall(r"^SANDBOX_MODE \?= \$\(or \$\(MODE\),(\w+)\)$", makefile, flags=re.MULTILINE)
+        assert written == "container"
+        assert inspect.signature(toggle.toggle).parameters["mode"].default == written
+
+    def test_a_bare_enable_writes_no_base_url(self, tmp_path, monkeypatch):
+        config = _write(tmp_path, LOCAL_CONFIG)
+        monkeypatch.setattr(toggle, "resolve_config_path", lambda: config)
+        assert toggle.main(["sandbox_toggle.py", "enable"]) == 0
+        block = yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]
+        assert block["use"] == "deerflow.community.aio_sandbox:AioSandboxProvider"
+        assert "base_url" not in block
+
+    def test_a_bare_enable_switches_an_external_config_and_says_how_to_go_back(self, tmp_path, monkeypatch, capsys):
+        config = _write(tmp_path, AIO_CONFIG_WITH_ENV)
+        monkeypatch.setattr(toggle, "resolve_config_path", lambda: config)
+        assert toggle.main(["sandbox_toggle.py", "enable"]) == 0
+        block = yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]
+        assert "base_url" not in block
+        assert block["environment"] == {"GITHUB_TOKEN": "$GITHUB_TOKEN", "CUSTOM_VAR": "hello"}
+        assert (tmp_path / "config.yaml.bak").read_text(encoding="utf-8") == AIO_CONFIG_WITH_ENV
+        out = capsys.readouterr().out
+        assert "http://localhost:8091" in out and "make sandbox-enable MODE=external" in out
+
+    @pytest.mark.parametrize("use", ["aio", "deerflow.community.aio_sandbox:AioSandboxProvider"])
+    @pytest.mark.parametrize(
+        ("base_url", "way_back"),
+        [("http://localhost:8091", "make sandbox-enable MODE=external"), ('"http://localhost:8091"', "make sandbox-enable MODE=external"), ("http://nas.local:9000", "config.yaml.bak")],
+    )
+    def test_the_way_back_leads_to_the_address_that_was_set(self, tmp_path, capsys, use, base_url, way_back):
+        """MODE=external writes localhost:8091 whatever stood there before."""
+        config = _write(tmp_path, f"sandbox:\n  use: {use}\n  base_url: {base_url}\ntools: []\n")
+        assert toggle.toggle("enable", config) == 0
+        assert "base_url" not in yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]
+        [line] = [line for line in capsys.readouterr().out.splitlines() if "replaces external mode" in line]
+        assert base_url.strip('"') in line and way_back in line
+        assert ("MODE=external" in line) == (way_back != "config.yaml.bak")
+
+    def test_the_short_provider_name_is_the_same_provider(self, tmp_path):
+        config = _write(tmp_path, "sandbox:\n  use: aio\n  image: mine:1\n  network:\n    mode: isolated\ntools: []\n")
+        assert toggle.toggle("enable", config, image="stock") == 0
+        assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"] == {"use": "aio", "image": STOCK, "network": {"mode": "isolated"}}
+
+    def test_a_switch_from_the_local_sandbox_names_no_external_mode(self, tmp_path, capsys):
+        config = _write(tmp_path, LOCAL_CONFIG)
+        assert toggle.toggle("enable", config) == 0
+        assert "MODE=external" not in capsys.readouterr().out
+
+
+class TestEnableExternalMode:
     def test_enable_writes_external_mode_and_backs_up(self, tmp_path, capsys):
         config = _write(tmp_path, LOCAL_CONFIG)
-        rc = toggle.toggle("enable", config)
+        rc = toggle.toggle("enable", config, mode="external")
         assert rc == 0
         text = config.read_text(encoding="utf-8")
         assert "use: deerflow.community.aio_sandbox:AioSandboxProvider" in text
@@ -108,15 +164,16 @@ class TestEnable:
             tmp_path,
             "sandbox:\n  use: deerflow.sandbox.local:LocalSandboxProvider\n  environment:\n    GITHUB_TOKEN: $GITHUB_TOKEN\n    CUSTOM_VAR: hello\ntools: []\n",
         )
-        toggle.toggle("enable", config)
+        toggle.toggle("enable", config, mode="external")
         text = config.read_text(encoding="utf-8")
         assert "CUSTOM_VAR: hello" in text
+        assert "base_url: http://localhost:8091" in text
         assert "use: deerflow.community.aio_sandbox:AioSandboxProvider" in text
 
     def test_enable_idempotent_no_rewrite(self, tmp_path, capsys):
         config = _write(tmp_path, AIO_CONFIG_WITH_ENV)
         before = config.read_text(encoding="utf-8")
-        rc = toggle.toggle("enable", config)
+        rc = toggle.toggle("enable", config, mode="external")
         assert rc == 0
         assert "already set to AIO" in capsys.readouterr().out
         assert config.read_text(encoding="utf-8") == before
@@ -313,18 +370,18 @@ class TestImageOption:
         lines = config.read_text(encoding="utf-8").splitlines()
         assert lines[1:4] == ["    use: deerflow.community.aio_sandbox:AioSandboxProvider", "    image: deerflow-sandbox-cad:local", "    idle_timeout: 600"]
 
-    def test_main_passes_the_image_in_either_order(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("argv", [["--image", "stock", "--mode", "container"], ["--mode", "container", "--image", "stock"], ["--image", "stock"]], ids=["image-first", "mode-first", "default-mode"])
+    def test_main_passes_the_image_in_either_order_and_without_a_mode(self, tmp_path, monkeypatch, argv):
         config = _write(tmp_path, LOCAL_CONFIG)
         monkeypatch.setattr(toggle, "resolve_config_path", lambda: config)
-        rc = toggle.main(["sandbox_toggle.py", "enable", "--image", "cad", "--mode", "container"])
+        rc = toggle.main(["sandbox_toggle.py", "enable", *argv])
         assert rc == 0
-        assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]["image"] == "deerflow-sandbox-cad:local"
+        assert yaml.safe_load(config.read_text(encoding="utf-8"))["sandbox"]["image"] == STOCK
 
-    @pytest.mark.parametrize("argv", [["enable", "--image", "cad"], ["enable", "--mode", "external", "--image", "cad"]], ids=["default-mode", "external"])
-    def test_main_refuses_an_image_outside_container_mode(self, tmp_path, monkeypatch, capsys, argv):
+    def test_main_refuses_an_image_outside_container_mode(self, tmp_path, monkeypatch, capsys):
         config = _write(tmp_path, AIO_CONFIG_WITH_ENV)
         monkeypatch.setattr(toggle, "resolve_config_path", lambda: config)
-        rc = toggle.main(["sandbox_toggle.py", *argv])
+        rc = toggle.main(["sandbox_toggle.py", "enable", "--mode", "external", "--image", "cad"])
         assert rc == 2
         assert "needs --mode container" in capsys.readouterr().err
         assert config.read_text(encoding="utf-8") == AIO_CONFIG_WITH_ENV

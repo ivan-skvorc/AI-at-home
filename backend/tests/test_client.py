@@ -3155,6 +3155,7 @@ class TestEnsureAgent:
             None,
             None,
             False,
+            None,
         )
 
         client._agent_cache = _CachedAgent(key, mock_agent, None)

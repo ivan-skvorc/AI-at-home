@@ -337,7 +337,8 @@ to persisted events. The worker batches them through `put_batch()`:
 | `subagent.end` | terminal `task_*` | `task_id`, `status`; optional model, usage, result/error, and truncation fields |
 
 Terminal subagent status is one of `completed`, `failed`, `cancelled`, or
-`timed_out`.
+`timed_out`. A task that got a second attempt on another model (FORK.md §60) has two
+`subagent.start` rows and one `subagent.end` row; its steps go on counting.
 
 The live `task_*` chunks carry `dispatch_message_id` when the issuing assistant
 message has an ID. Its value is copied to the persisted event's content and

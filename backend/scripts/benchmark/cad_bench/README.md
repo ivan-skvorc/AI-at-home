@@ -32,7 +32,7 @@ make cad-bench LIST=1                          # the tasks
 | `TIMEOUT` | Minutes after which a run is cancelled and counts as a hard failure | 60 |
 | `BASE_URL` | The running install | `http://localhost:2026` |
 | `RESUME` | Go on with this results file; its own settings apply. With `DRY_RUN=1` it shows what is left | |
-| `LOG=1` | Add the result to [docs/cad-bench-log.md](../../../../docs/cad-bench-log.md) | off |
+| `LOG=1` | Add the result to `results/log.md` and print the row, see [The log](#the-log) | off |
 | `DELETE=1` | Delete the designs this bench created when it is finished, and no others | off |
 
 | Arm | What it forces |
@@ -132,6 +132,14 @@ What it cannot show: ten tasks are not your parts; a hole in the wrong place pas
 count and the volume are right, because cadkit's files do not hold positions; strength, looks
 and the answer's text are not graded; and a changed task, skill or model weight makes older
 results a different experiment. The results file and the log row hold the commit for that.
+
+## The log
+
+`LOG=1` writes the row into `results/log.md`, which git ignores, and prints it. The committed
+[docs/cad-bench-log.md](../../../../docs/cad-bench-log.md) explains the columns, and a row gets there
+by hand: paste it on the machine you commit from. The bench does not write that file, because
+on a server that updates itself with `git pull` a changed file of the repository stops every
+update as soon as the repository changes it too.
 
 ## Tasks
 

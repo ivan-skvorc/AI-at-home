@@ -36,6 +36,7 @@ from deerflow.config.app_config import AppConfig
 from deerflow.models.factory import output_cap_of
 from deerflow.models.request_admission import AdmissionError, RequestAdmission
 from deerflow.models.response_errors import EmptyModelResponseError
+from deerflow.models.training_gate import LocalCardTrainingError, TrainingWaitError, let_hand_over
 from deerflow.utils.custom_events import aemit_custom_event, emit_custom_event
 from deerflow.utils.retry_after import bounded_retry_after_ms, parse_retry_after_date_ms
 
@@ -717,6 +718,12 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
     def _classify_error(self, exc: BaseException) -> tuple[bool, str]:
         if isinstance(exc, AdmissionError):
             return False, "admission"
+        # Fork: not a failure of the model, so no retry and nothing for its breaker; only the chain moves on.
+        if isinstance(exc, LocalCardTrainingError):
+            return False, "training"
+        # By its class: it names the training, and a name can read like an overloaded provider.
+        if isinstance(exc, TrainingWaitError):
+            return False, "training_wait"
         if isinstance(exc, EmptyModelResponseError):
             return True, "empty_response"
         status = _extract_status_code(exc)
@@ -917,6 +924,10 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
             return "The configured LLM provider rejected the request because authentication or access is invalid. Please check the provider credentials and try again."
         if reason == "burst_rate":
             return "The configured LLM provider is temporarily throttling requests because the request rate increased too quickly (burst-rate limit). Please wait a moment and try again."
+        if reason == "training":
+            return f"{exc} No fallback model could take over. Please try again when the training is done."
+        if reason == "training_wait":
+            return str(exc)
         if reason == "empty_response":
             return "The configured LLM provider returned an empty response after one automatic retry. Please continue the conversation or use a different model."
         if reason in {"busy", "transient"}:
@@ -1014,13 +1025,13 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
 
     @staticmethod
     def _can_fallback(reason: str) -> bool:
-        """Only provider-availability failures may switch models.
+        """Only provider-availability failures may switch models, and a training on the local card.
 
         Context overflow, auth, quota and generic (often request-shape) errors
         are deterministic for the payload or the deployment, not proof that the
         provider is down; retrying another model would hide the real problem.
         """
-        return reason in {"transient", "burst_rate", "empty_response"}
+        return reason in {"transient", "burst_rate", "empty_response", "training"}
 
     def _fallback_state(self, request: ModelRequest) -> _ModelFallbackState:
         """Return this run's fallback progress, creating it in the run context.
@@ -1254,6 +1265,7 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
 
         entry_request = request
         state = self._fallback_state(entry_request)
+        let_hand_over([getattr(entry_request, "model", None), *(getattr(fallback, "model", None) for fallback in self.fallback_models)])
         request = self._bind_active_fallback(entry_request, state)
         circuit_key = self._circuit_key(state)
         admission = _CircuitAdmission()
@@ -1386,6 +1398,7 @@ class LLMErrorHandlingMiddleware(AgentMiddleware[AgentState]):
 
         entry_request = request
         state = self._fallback_state(entry_request)
+        let_hand_over([getattr(entry_request, "model", None), *(getattr(fallback, "model", None) for fallback in self.fallback_models)])
         request = self._bind_active_fallback(entry_request, state)
         circuit_key = self._circuit_key(state)
         admission = _CircuitAdmission()

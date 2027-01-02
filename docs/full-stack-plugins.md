@@ -15,15 +15,15 @@ demonstrates capability-aware ingestion and status views using existing APIs.
 A deployment-installed Python extension can register a `PluginContribution` with
 optional browser code, authenticated backend actions and model tools. This extends
 the existing `install(registry, config)` workflow. MCP and Skills keep their existing
-APIs and lifecycles. Public contracts live in `deerflow_extension_api` (0.2.22 in
+APIs and lifecycles. Public contracts live in `deerflow_extension_api` (0.2.23 in
 this fork).
 
 The API numbers 0.2.13 to 0.2.20 below are this fork's and differ from upstream's:
 upstream used 0.2.13 to 0.2.16 for task-stop details, run-event stores, optional
 capability lookup and document converters. All four arrive here together in 0.2.21,
 so an extension written for upstream's 0.2.16 loads on this host, and one that needs
-both sets declares `@extension(api="0.2.21")`. 0.2.22 is this fork's again
-(`AgentBuildContext.model`).
+both sets declares `@extension(api="0.2.21")`. 0.2.22 (`AgentBuildContext.model`)
+and 0.2.23 (`USER_WRITTEN_INPUT_CONTEXT_KEY`) are this fork's again.
 
 Backend actions and model tools may use the optional host-bound
 `context.agent_runs` capability to create, continue, inspect, resume, and cancel

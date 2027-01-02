@@ -18,6 +18,7 @@ from deerflow.config.model_config import ModelConfig
 from deerflow.models.reasoning import reasoning_capabilities_payload, resolve_reasoning_contract
 from deerflow.models.selection import ModelScope, resolve_model_control
 from deerflow.pricing import build_pricing_map, model_price
+from deerflow.utils.context_budget import resolve_context_budget, window_is_known
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +93,11 @@ class ModelResponse(BaseModel):
     supports_reasoning_effort: bool = Field(default=False, description="Whether model supports reasoning effort (deprecated: derived from `reasoning`)")
     provider: str | None = Field(default=None, description="Managed provider display label; no endpoint or credentials")
     context_window: int | None = Field(default=None, description="Configured context window in tokens; null when unknown")
+    prompt_limit: int | None = Field(default=None, description="Fork feature. Tokens one whole request may fill on this model: the window minus the reply, with 10% held back; null when the window is unknown")
+    context_window_known: bool | None = Field(
+        default=None,
+        description="Fork feature. Whether overflow protection has a window for this model: from its entry, an entry of the same model or the provider's profile, so `context_window` can be null while this is true",
+    )
     reasoning: ReasoningCapabilitiesResponse = Field(..., description="Normalized reasoning capability contract")
     supports_tools: bool | None = Field(default=None, description="Whether model supports tool calling (None if unknown)")
     supports_vision: bool = Field(default=False, description="Fork feature. Whether the model takes image input; view_image is offered only then")
@@ -122,7 +128,10 @@ def _price_response(pricing: dict, model: Any) -> ModelPriceResponse | None:
     )
 
 
-def _model_response(model: ModelConfig, pricing: dict) -> ModelResponse:
+def _model_response(model: ModelConfig, pricing: dict, *, config: AppConfig, window_known: bool | None = None) -> ModelResponse:
+    # With the config, as the guard and ``window_is_known`` ask: an entry without
+    # a window takes the one another entry of the same model names.
+    budget = resolve_context_budget(model, config)
     return ModelResponse(
         name=model.name,
         model=model.model,
@@ -130,6 +139,9 @@ def _model_response(model: ModelConfig, pricing: dict) -> ModelResponse:
         description=model.description,
         provider=model._managed_provider,
         context_window=getattr(model, "context_window", None),
+        # Fork feature: what the context ring divides by when this model is picked.
+        prompt_limit=budget.request_limit if budget is not None else None,
+        context_window_known=window_known,
         supports_thinking=model.supports_thinking,
         supports_reasoning_effort=model.supports_reasoning_effort,
         reasoning=ReasoningCapabilitiesResponse(**reasoning_capabilities_payload(resolve_reasoning_contract(model))),
@@ -279,7 +291,9 @@ async def list_models(
     # one-currency rule is a property of the deployment, so an authorization
     # filter must not change whether cost reporting is enabled.
     pricing = build_pricing_map(config.models, logger=logger)
-    models = [_model_response(model, pricing) for model in visible_models]
+    # Off the loop: the first look at a provider's profiles imports its module.
+    known = await asyncio.to_thread(lambda: [window_is_known(model, config) for model in visible_models])
+    models = [_model_response(model, pricing, config=config, window_known=window_known) for model, window_known in zip(visible_models, known, strict=True)]
     return ModelsListResponse(
         models=models,
         token_usage=TokenUsageResponse(enabled=config.token_usage.enabled),
@@ -331,4 +345,5 @@ async def get_model(
     if user is not None:
         await asyncio.to_thread(authorize_model_use, user, model_name, is_internal=_is_internal_caller(request, user), app_config=config)
 
-    return _model_response(model, build_pricing_map(config.models, logger=logger))
+    window_known = await asyncio.to_thread(window_is_known, model, config)
+    return _model_response(model, build_pricing_map(config.models, logger=logger), config=config, window_known=window_known)

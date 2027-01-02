@@ -510,7 +510,8 @@ class TestTurnScope:
         assert _channel(updates[-1])["status"] == "stopped" and second.context["stop_reason"] == STOP_REASON
         assert "jump_to" not in updates[-1]
 
-    def test_a_response_sent_back_by_an_inner_middleware_is_a_step(self) -> None:
+    @pytest.mark.parametrize("stored", [[], [HumanMessage(content="Continue.", name="auto_continue", id="h1", additional_kwargs={"hide_from_ui": True})]], ids=["reminder", "automatic-continue"])
+    def test_a_response_sent_back_by_an_inner_middleware_is_a_step(self, stored: list[HumanMessage]) -> None:
         judge = FakeJudge()
         mw = _middleware(judge)
         runtime = _runtime(deviation_monitor=_options("steps", 3))
@@ -520,7 +521,8 @@ class TestTurnScope:
         state["messages"].append(ToolMessage(content="p1", tool_call_id="c1", name="read_file"))
         # The to-do reminder jumps back to the model: this middleware's after_model never sees it.
         _run(mw.abefore_model(state, runtime))
-        state["messages"].append(AIMessage(content="Done.", id="a2"))
+        # The automatic Continue of a local model stays in the thread after the response, a reminder does not.
+        state["messages"] += [AIMessage(content="Done.", id="a2"), *stored]
         update = _run(_drive_step(mw, state, runtime, AIMessage(content="EMEA Q3 revenue was 4.2M.", id="a3")))
         assert len(judge.prompts) == 1 and _channel(update)["last_checked_step"] == 3
 

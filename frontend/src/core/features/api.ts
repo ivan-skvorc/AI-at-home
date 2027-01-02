@@ -48,6 +48,12 @@ export interface FeaturesResponse {
   deviation_monitor?: {
     enabled?: boolean;
   };
+  // Fork: where the welcome screen's two buttons lead (config.yaml ->
+  // companion_apps, or .env). Null or absent means no button.
+  companion_apps?: {
+    stockton_url?: string | null;
+    frontal_robotomy_url?: string | null;
+  };
 }
 
 export interface ScheduledTasksFeature {
@@ -234,6 +240,27 @@ export function selectDeviationMonitorFeature(
   features: FeaturesResponse,
 ): DeviationMonitorFeature {
   return { enabled: features.deviation_monitor?.enabled === true };
+}
+
+export interface CompanionApps {
+  /** Address of the Stockton news app; null has no button. */
+  stocktonUrl: string | null;
+  /** Address of the Frontal Robotomy training app; null has no button. */
+  frontalRobotomyUrl: string | null;
+}
+
+/** The server checks the address too; this is what keeps it a safe link here. */
+function webAddress(value: unknown): string | null {
+  if (typeof value !== "string" || !URL.canParse(value)) return null;
+  return ["http:", "https:"].includes(new URL(value).protocol) ? value : null;
+}
+
+export function selectCompanionApps(features: FeaturesResponse): CompanionApps {
+  const apps = features.companion_apps;
+  return {
+    stocktonUrl: webAddress(apps?.stockton_url),
+    frontalRobotomyUrl: webAddress(apps?.frontal_robotomy_url),
+  };
 }
 
 export function selectThreadActivityFeature(

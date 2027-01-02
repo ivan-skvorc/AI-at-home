@@ -24,6 +24,11 @@ their own labels. A running subagent's card header shows a search call's
 `query`, and without a string `query` it shows the description or the tool
 name.
 
+A call to an MCP server waits for your approval before it runs, unless an
+administrator lets that server run without asking under **Settings > Tool
+approvals**. See [Skills & Tools](skills-and-tools.md) for what asks and what never
+does.
+
 In the chat UI, enable **Token Usage → Debug** to inspect generic/MCP tool calls.
 Each **Tool details** panel starts collapsed and shows the tool name, call ID,
 input, and received result or explicit error. Large previews are truncated;

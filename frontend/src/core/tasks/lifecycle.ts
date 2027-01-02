@@ -3,6 +3,7 @@ import type { AIMessage } from "@langchain/langgraph-sdk";
 import { normalizeTokenUsage } from "../messages/usage";
 
 import { messageToStep } from "./steps";
+import { readModelChoice } from "./subtask-result";
 import type { Subtask } from "./types";
 
 // Live progress is separate from the message-derived card and its REST cache.
@@ -34,7 +35,7 @@ export function taskEventToSubtaskUpdate(
   const update: Partial<Subtask> & { id: string } = { id };
   if (modelName) update.modelName = modelName;
   if (event.type === "task_started") {
-    const routing = normalizeRouting(event.routing);
+    const routing = readModelChoice(event.routing);
     if (routing) update.routing = routing;
   }
   if (event.type === "task_running") {
@@ -52,27 +53,6 @@ export function taskEventToSubtaskUpdate(
     if (!usage && !modelName && !update.steps) return null;
   }
   return update;
-}
-
-/**
- * Read the routing decision the backend attached to `task_started`.
- *
- * Defensive because this is additive metadata on a stream event: an older
- * backend omits it entirely, and a malformed value must leave the card
- * showing the model name rather than break the whole update.
- */
-function normalizeRouting(
-  value: unknown,
-): { rule?: string; reason: string } | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-  const reason = typeof value.reason === "string" ? value.reason.trim() : "";
-  if (!reason) {
-    return undefined;
-  }
-  const rule = typeof value.rule === "string" ? value.rule.trim() : "";
-  return { reason, ...(rule ? { rule } : {}) };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

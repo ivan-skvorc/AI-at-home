@@ -28,6 +28,13 @@ EXTENSION_MESSAGE_ORIGIN_KEY = "deerflow_extension_origin"
 #: every other run request, so a browser client cannot set it.
 SURFACE_PRESENTED_PATHS_CONTEXT_KEY = "deerflow_surface_presented_paths"
 SURFACE_PRESENTED_PATHS_LIMIT = 8
+#: ``AgentRuns.start(context=...)`` key (API 0.2.23): pass ``True`` when the input
+#: is what the user typed, for example on the extension's own page. Without it a
+#: plugin-scoped run's input counts as text somebody else wrote, and the user's
+#: memory learns neither from it nor from the answer to it. Leave it out for text
+#: a script, a tool or another agent produced. Only ``start`` takes it; a browser
+#: client cannot set it, and an older host drops it.
+USER_WRITTEN_INPUT_CONTEXT_KEY = "deerflow_user_written_input"
 
 
 class AgentRunError(Exception):

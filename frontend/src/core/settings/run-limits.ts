@@ -317,7 +317,8 @@ export function buildOverrides(
   return { value: next };
 }
 
-async function readError(response: Response): Promise<string> {
+/** What a settings route says went wrong; shared by the settings modules. */
+export async function readError(response: Response): Promise<string> {
   try {
     const body = (await response.json()) as { detail?: unknown };
     if (typeof body.detail === "string") {

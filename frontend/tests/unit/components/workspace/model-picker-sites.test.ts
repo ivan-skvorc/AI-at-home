@@ -85,6 +85,8 @@ describe("every model-selection site goes through the shared picker", () => {
     // default for new chats.
     "src/components/workspace/deviation-monitor/deviation-monitor-dialog.tsx",
     "src/components/workspace/settings/deviation-monitor-settings-page.tsx",
+    // The chat's model per subagent kind (FORK.md §3).
+    "src/components/workspace/composer-subagent-models.tsx",
   ];
 
   it.each(SHARED_PICKER_USERS)("%s uses ModelSelect", (file) => {

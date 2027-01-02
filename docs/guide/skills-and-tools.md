@@ -13,12 +13,34 @@ arguments are missing or cannot be read as a JSON object, its step uses the
 normal fallback label and empty arguments while retaining the result. This
 compatibility handling is for display; it does not repair or execute calls.
 
-**Runtime tool approvals.** HITL approval is **disabled by default**. When it is
-disabled, tool calls can execute without runtime human review, and the Gateway
-logs a warning at startup. Enable `hitl_approval.enabled` to offer Ask and Auto
-independently of reasoning mode. Operators can also enable Full access in
-`hitl_approval.allowed_modes`. Ask presents the complete operation before
-execution. Auto makes a separate, tool-free review call using
+**Runtime tool approvals.** A call to an MCP server acts outside this server, so it
+waits for your approval before it runs. That is on by default. Commands in the
+sandbox, file changes, web search and the other built-in tools never ask.
+
+- **In a chat** the call shows a card. With the phone in your pocket, a push
+  notification says which tool waits, if you turned notifications on.
+- **A subagent's call** shows its card in the same chat for 5 minutes and is then
+  refused.
+- **A run nobody watches** (a scheduled task, a messaging app, GitHub, a design, a
+  workflow) never waits. The call is refused, the run goes on, and its history
+  names the server.
+
+An administrator changes this under **Settings > Tool approvals**: one switch for
+all MCP servers, and per server **Runs without asking**. Pre-approve the servers your
+scheduled tasks and messaging apps need; nothing is pre-approved on arrival. A
+personal connection is pre-approved as it is saved now and asks again after you
+edit it. Changes apply to the next run. Rules in `config.yaml` about single tools, such
+as `deny_tools`, stay when the switch is off. Without any, the Gateway then logs a
+warning at startup.
+
+An external [ACP agent](configuration.md) calls MCP servers itself, where no card can
+ask. So it is given only the servers that run without asking, and its answer names
+the ones it ran without.
+
+The composer offers Ask and Auto independently of reasoning mode. Operators can
+also enable Full access in `hitl_approval.allowed_modes`, and have more tools ask
+with `hitl_approval.tools` or `review_unknown_tools` in `config.yaml`. Ask presents
+the complete operation before execution. Auto makes a separate, tool-free review call using
 an existing model profile and requests human approval when risk or authorization
 is uncertain. Full skips individual reviews within the operator's policy.
 Mandatory guardrails and account permissions apply in every mode.
@@ -27,7 +49,6 @@ Approval cards support allow, reject, edited arguments, and exact-operation chat
 grants that can be revoked from Tool permissions. Root approvals survive restart
 through checkpoints. A delegated call waits in its original execution; stopping
 its run, timing out, or restarting the worker invalidates that child approval.
-Unattended runs cannot wait for a human. The feature is disabled by default.
 Missing, empty or duplicate tool-call IDs are rejected before execution so an
 unanswerable approval cannot block the chat.
 See [HITL Tool Approval](../../backend/docs/CONFIGURATION.md#hitl-tool-approval) for

@@ -68,8 +68,8 @@ is a separate dependency decision.
 **Voice** (`voice.py`, routes in `app/gateway/routers/voice.py`): read-aloud and
 a transcription tier, both gated on the Grok `voice` switch alone — deliberately
 not on `voice.allow_cloud_fallback`, which means the *browser's* vendor cloud. A
-configured local STT service always wins and its failures are never retried
-against xAI. `/v1/stt` needs the file part last in the multipart body.
+configured service of the operator's own (`voice.stt`, `voice.tts`) always wins
+and its failures are never retried against xAI. `/v1/stt` needs the file part last in the multipart body.
 
 Tests: `tests/test_grok_features.py` (probe, switches, gate),
 `tests/test_grok_xai_tools.py` (tools over offline HTTP),

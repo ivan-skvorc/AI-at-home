@@ -114,12 +114,13 @@ transport, so they check the payload that DeerFlow sends.
 
 ## Fork: pricing, fallback, subscriptions
 
-- **`price`, `discount`, `pricing`, `fallback`, `context_window`, `size_bytes`
-  and `kv_bytes_per_token` stay in `create_chat_model`'s exclude set.**
-  `ModelConfig` allows extra keys, so an unexcluded one reaches the provider
-  request.
+- **`price`, `discount`, `pricing`, `fallback`, `supports_tools`,
+  `context_window`, `size_bytes` and `kv_bytes_per_token` stay in
+  `create_chat_model`'s exclude set.** `ModelConfig` allows extra keys; any
+  other reaches the provider.
 - **`local.py::is_ollama_model` is the one test for a local model**; the GPU gate
-  and `ModelTraits.local` must agree.
+  and `ModelTraits.local` must agree. `is_specialist` beside it mirrors the
+  launch sync's rule for models that get no entry.
 - **A model has one fallback chain**: `fallback:` and the global chain inside the
   model (`fallback.py`), or `fallbacks:` in the error middleware (`fallbacks.py`).
 - Pricing, discount-expiry, model-id, provider-switch and subscription rules and

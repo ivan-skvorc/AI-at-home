@@ -419,6 +419,23 @@ fences, including unclosed fences, in complete and streamed replies.
 
    Models whose provider contract differs from DeerFlow's generic thinking/effort assumptions can declare a per-model mapping-valued `reasoning:` block (thinking `unsupported`/`optional`/`required`, the accepted effort values with aliases and a default, the payload dialect, and the reasoning-history requirement). The setup wizard's Z.AI GLM-5.3-Flash profile uses it: thinking stays on for every foreground and background call, and the effort selector offers the model's own `low`/`high`/`max` levels. Ollama's existing boolean `reasoning: true` remains a native provider setting and is forwarded to ChatOllama. When migrating a profile to a custom effort `path`, remove any old `reasoning_effort` setting from the profile and thinking templates; configuration validation rejects the leftover key. The chat UI drops a remembered provider-specific effort when switching to a legacy model that does not advertise it. `effort.max_without_thinking` names the highest effort the provider accepts with thinking off; a higher request with thinking off is lowered to it, by position in `values`, so list them lowest first. Where a contract's effort values include `xhigh`, each mode sends one rung higher than on other models: Reasoning `medium`, Pro `high`, and Ultra, Democracy and both Ultracodes `xhigh`; `max` is only ever picked by hand. A ChatGPT-subscription model is sent the effort picked from its catalog in every thinking mode, `none` included. A Grok-subscription model gets its contract from the efforts xAI lists for it, so on grok-4.7, whose thinking cannot be turned off, Flash is not offered. The stock Claude and direct GPT-6 key blocks declare the block too, so the mode's effort reaches those APIs; migration 82 adds it to an existing install's unchanged stock blocks and raises their Claude `max_tokens` from 32,000 to 64,000. The two direct xAI blocks declare it with the efforts xAI's API took on 2027-01-01. Grok 4.7 always thinks, so the page turns Flash into Reasoning for it, and a call that names no effort (a title, a summary) runs at `high`, xAI's own default. Grok 4.3 sends `none` in Flash and on such calls, `low` when thinking is on and no effort is named, and `high` or `xhigh` in Pro and Ultra; xAI's text describes only `none`, `low` and `medium` for it, so whether the top two think longer is not known. Profiles without the block keep their existing provider behavior. See `config.example.yaml` for the shape and the equivalent manual configuration.
 
+   Models installed in Ollama are added for you at every launch, by `scripts/sync-ollama-models.py`. Each entry gets the `temperature`, `top_p` and `top_k` the model states in Ollama, else its vendor's advice for the family, else temperature 0.7. A model whose Ollama lists effort levels gets an effort menu with `low`, `medium` and `high`, and each mode sends its own: Flash and Reasoning `low`, Pro `medium`, Ultra `high`. A chat that comes from another model keeps its level where both have it, and `xhigh` or `max` becomes `high`. gpt-oss cannot stop thinking, so Flash is not offered for it; the same goes for Muse Glimmer when your Ollama lists its levels. `ollama.vendor_settings: false` in `config.yaml` turns all of this off at the next launch.
+
+   Some local models end a turn on "Now let me run the tests:" and make no call. `harness_guard.continue_announced_step` (`true` in `config.example.yaml`; without the key it is off) then sends the model "Continue." once, and the chat shows "Stopped after announcing a step. Continued once automatically." under that reply. It happens at most once per message you send, only for models on Ollama that can call tools, and never after a limit ended the run, while a to-do list is open, when a hosted fallback wrote the reply, or after a call you rejected or nobody approved. A reply that asks you something or speaks to you is never continued, and "I'll ..." counts only after a tool call, because a letter or a promise can end that way too. The check reads English only: a reply in another language ends the turn as before, whatever language you write in. It costs at most one extra model call per message. That call is free on a local model; if a fallback answers it, it is billed there. Set the key to `false` to turn it off.
+
+   A model tuned to answer one fixed prompt calls no tools, so it gets no entry and no model list offers it: names that start with `fr-` or `flowlang-`, and any pattern you add as `ollama.specialist_patterns`, for example `["my-tune-*"]`. Write an entry for one by hand if you want to chat with it. **Settings → Models** shows an administrator which ones are installed.
+
+   When the PC with Ollama is off, that page says so in one line, on every server where a launch has found Ollama once. If it was off while DeerFlow started and `config.yaml` had been rebuilt, its models are missing from the model lists until DeerFlow starts again with Ollama on. If you no longer use Ollama, delete `ollama-daemon.json` in the DeerFlow home to end the line.
+
+   **Downloading and deleting Ollama models.** An administrator can do both under **Settings → Models → Ollama models**, without a terminal on the PC that runs Ollama:
+
+   - Type the name as you would after `ollama pull`, for example `gemma4:12b`, and press **Check**. It shows the size and, when DeerFlow knows your GPU memory (the field above it on the same page, `ollama.vram_gb`, or a GPU the last launch detected), whether the model fits on the GPU. That is an estimate from the size alone.
+   - **Download** runs on the PC with Ollama. You can close the page and find the progress again later. One download runs at a time, and **Cancel download** stops it; the next try continues where it stopped. A restart of DeerFlow also ends a download, the one of an automatic update included: start it again and it continues.
+   - When it is there, the model is in every model list at once, with the context window the next launch would give it. Another tab or phone that has DeerFlow open shows it after a reload.
+   - **Delete** removes the model from Ollama after a question. A chat that used it opens on another model from the list, and a custom agent set to it uses the first model in the list. Either can be a paid one. Another tab or phone that is open at the time offers the model until it is reloaded, and a message sent on it is refused. If `config.yaml` has an entry for the model outside the part every launch rewrites, written by `make setup` or by hand, remove it there too: otherwise the model is offered again after the next launch.
+
+   Three settings in the `ollama:` section of `config.yaml` limit this: `manage_models: false` switches it off, `pull_max_gb` is the largest model it downloads (80), and `pull_registries` lists where from (`registry.ollama.ai`; add `hf.co` for names such as `hf.co/<user>/<model>:<tag>`). They apply from the next start of DeerFlow at the latest. If `config.yaml` is rebuilt from `config.example.yaml`, as on a server with a nightly update, change them in the example in your own repository. [SECURITY.md](../../SECURITY.md) says who counts as an administrator without login.
+
    For vLLM 0.19.0, use `deerflow.models.vllm_provider:VllmChatModel`. For Qwen-style reasoning models, DeerFlow toggles reasoning with `extra_body.chat_template_kwargs.enable_thinking` and preserves vLLM's non-standard `reasoning` field across multi-turn tool-call conversations. Legacy `thinking` configs are normalized automatically for backward compatibility, without modifying model defaults or caller-owned `extra_body` dictionaries; a reused dictionary can change the legacy switch between requests. If the endpoint reports a cumulative usage snapshot on every streaming chunk, set `cumulative_stream_usage: true` so DeerFlow converts those snapshots into per-chunk deltas; the option is disabled by default and leaves usage unchanged when a stable completion id is unavailable. Reasoning models may also require the server to be started with `--reasoning-parser ...`. If your local vLLM deployment accepts any non-empty API key, you can still set `VLLM_API_KEY` to a placeholder value.
 
    When prompt caching is enabled for a model configured with
@@ -471,6 +488,7 @@ fences, including unclosed fences, in complete and streamed replies.
    - Set `acp_agents.<name>.model` to an external agent's model ID to select it after session creation and before the prompt. DeerFlow uses an advertised `category: model` select option, or a select option with ID `model` if its category is omitted. For these options, the model must be an advertised choice and the agent must confirm it as the current selection before DeerFlow sends the prompt. If no model option is advertised, DeerFlow uses the legacy `session/set_model` interface. A rejected selection fails the invocation before the prompt; omitting `model` keeps the agent's default.
    - Each ACP agent's `timeout_seconds` (default: 1800) is one shared budget for initialization, session creation, model selection, and the prompt, starting after the subprocess launches. On timeout, DeerFlow aborts the invocation and closes the subprocess before returning an error. Workspace/MCP preparation and subprocess cleanup are outside this budget. A transport timeout raised before the deadline is reported separately.
    - If an ACP agent exits before answering (for example because it is not authenticated or a configured argument is wrong), DeerFlow reports its exit code within a few seconds instead of waiting for `timeout_seconds`, and records the exit status in the Gateway log. DeerFlow drains agent stderr continuously to keep the subprocess responsive.
+   - An ACP agent calls MCP servers itself, so it is given only those that run without asking (**Settings > Tool approvals**, or `hitl_approval.allow_mcp_servers`). As shipped that is none; its answer then names the switched-on servers it ran without.
    - Keep Gateway launch configuration writable only by operators. ACP launchers run with the Gateway OS user, independently of the thread sandbox provider.
    - MiniMax Code speaks ACP directly. Install and authenticate it, then add it as an ACP agent:
 
@@ -613,3 +631,35 @@ configure the server to listen on an interface reachable from that container.
 For Web setup, use **Custom OpenAI-compatible** with the same endpoint and model
 ID; no separate managed-provider preset is required. Streaming and tool calling
 depend on the selected model and server; check both before using it for agent tasks.
+
+## How fast your local models are
+
+`make bench-local-models` measures every Ollama model in `config.yaml` on this
+machine, one after another, and prints one line per model:
+
+```bash
+make bench-local-models DRY_RUN=1                     # list what would be measured, load nothing
+make bench-local-models                               # all of them
+make bench-local-models MODEL="qwen3:8b gemma4:27b"   # only these
+```
+
+| Column | What it says |
+| --- | --- |
+| GPU | The share of the model on the graphics card. Below 100% the rest runs on the processor, which is the usual reason for a slow model |
+| load s | Seconds until the model is in memory |
+| first token s | Seconds until the answer starts, thinking included: for a one-line prompt, and for a long one of about 6,000 tokens, which is closer to a real chat |
+| tokens/s | How fast the answer is written |
+| prompt tokens/s | How fast the long prompt is read |
+| change | The difference to the last run, and what else was different then: the context window, the Ollama version or the model file. "does not count" stands here when another model was in memory too or the model had to be loaded again; such a row is not kept |
+
+Each model runs with the context window of its entry. Run it while nobody is
+chatting and no image is being made: what is in memory is unloaded first, each model
+is unloaded after its turn, and with many models it takes a while. The first chat
+afterwards waits for its model to load. Ctrl+C stops it and keeps what was measured.
+
+The figures are kept in `local-model-speed.jsonl` in the DeerFlow home
+(`$DEER_FLOW_HOME`, else `backend/.deer-flow/`). `make backup` includes them, except
+when `DEER_FLOW_HOME` puts that folder elsewhere. When the folder is not yours to
+write, the table is still printed;
+`bash scripts/backend-python.sh scripts/bench_local_models.py --log /full/path` keeps the
+figures elsewhere, and `--help` lists the other options.

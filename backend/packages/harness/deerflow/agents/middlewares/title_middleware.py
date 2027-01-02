@@ -20,6 +20,7 @@ from deerflow.agents.middlewares.model_response import has_tool_call_intent
 from deerflow.agents.middlewares.pii_redaction_middleware import redact_texts
 from deerflow.config.title_config import get_title_config
 from deerflow.models import create_chat_model
+from deerflow.models.training_gate import without_waiting
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, get_original_user_content_text
 
@@ -415,15 +416,17 @@ class TitleMiddleware(AgentMiddleware[TitleMiddlewareState]):
 
             from deerflow.extensions.notify import observe_system_model_call
 
-            response = await observe_system_model_call(
-                self._extensions,
-                SystemOperationKind.TITLE,
-                messages=prompt,
-                model_name=config.model_name,
-                invoke_config=invoke_config,
-                invoke=lambda: model.ainvoke(prompt, config=invoke_config),
-                task_store=task_store,
-            )
+            # Fork: a title must not keep a finished answer "running" until a training ends.
+            with without_waiting():
+                response = await observe_system_model_call(
+                    self._extensions,
+                    SystemOperationKind.TITLE,
+                    messages=prompt,
+                    model_name=config.model_name,
+                    invoke_config=invoke_config,
+                    invoke=lambda: model.ainvoke(prompt, config=invoke_config),
+                    task_store=task_store,
+                )
             title = self._parse_title(response.content)
             if title:
                 return {"title": title}

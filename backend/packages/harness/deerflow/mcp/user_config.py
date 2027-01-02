@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import Any, TypedDict
 
 from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
 from deerflow.config.paths import get_paths
+
+logger = logging.getLogger(__name__)
 
 PERSONAL_SERVER_PREFIX = "personal_"
 _FileSignature = tuple[int, int, int, int, int] | None
@@ -61,6 +64,23 @@ def personal_server_name_variants(user_id: str, name: str, configuration: dict[s
     so state keyed by that name (stored OAuth tokens) must survive the toggle.
     """
     return {personal_server_name(user_id, name, variant) for variant in (configuration, {**configuration, "enabled": True}, {**configuration, "enabled": False})}
+
+
+def mcp_server_label(user_id: str | None, server_name: str) -> str:
+    """The name a person gave the server: personal connections run under a digest."""
+    if not user_id or not server_name.startswith(PERSONAL_SERVER_PREFIX):
+        return server_name
+    return next((name for name, runtime_name in enabled_personal_servers(user_id).items() if runtime_name == server_name), server_name)
+
+
+def enabled_personal_servers(user_id: str) -> dict[str, str]:
+    """The user's switched-on connections, each name with the runtime name its tools carry."""
+    try:
+        servers = read_user_mcp_config(user_id).get("mcpServers", {})
+        return {name: personal_server_name(user_id, name, definition) for name, definition in servers.items() if definition.get("enabled", True) is not False}
+    except (OSError, ValueError, AttributeError):
+        logger.warning("The personal MCP connections could not be read", exc_info=True)
+        return {}
 
 
 def load_user_mcp_config(user_id: str) -> ExtensionsConfig:

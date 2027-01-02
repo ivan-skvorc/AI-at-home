@@ -59,6 +59,7 @@ from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.hitl_approval import find_pending_interrupts
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.oneshot_requests import read_thread_snapshot, resolve_title_model_name
+from app.gateway.search_corpus import delete_indexed_thread
 from app.gateway.services import (
     _THREAD_METADATA_SETUP_TIMEOUT_SECONDS,
     abuild_checkpoint_state_accessor,
@@ -134,7 +135,7 @@ from deerflow.runtime.serialization import serialize_lc_object
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.uploads.companions import register_companion, resolve_companion
 from deerflow.utils.file_io import await_drained, run_file_io
-from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL
+from deerflow.utils.messages import CONTEXT_COMPACTIONS_CHANNEL, IMPORTED_HISTORY_CHANNEL, read_context_compactions
 from deerflow.utils.oneshot_llm import run_oneshot_llm_with_usage
 from deerflow.utils.thread_id import ThreadId, resolve_thread_id, validate_thread_id
 from deerflow.utils.time import coerce_iso, now_iso
@@ -1390,6 +1391,14 @@ async def _delete_thread_data_with_reservation(
     except Exception:
         logger.warning("Could not delete thread_meta for %s; the thread stays listed", sanitize_log_param(thread_id), exc_info=True)
 
+    # Fork: remove the text the search index copied (best-effort). After the
+    # thread_meta delete, so that a search indexing at this moment finds the
+    # thread gone and does not write the text back.
+    try:
+        await delete_indexed_thread(thread_id)
+    except Exception:
+        logger.warning("Could not remove thread %s from the search index; its text stays there until its owner's next search", sanitize_log_param(thread_id), exc_info=True)
+
     # Fork: tombstone the thread's folder-ledger touches (best-effort), so a
     # shared mount folder only this thread used can be offered for deletion.
     # The orphan query also treats a touch whose thread_meta row is gone as
@@ -2413,7 +2422,8 @@ def _thread_compact_response(result: ThreadCompactionResult) -> ThreadCompactRes
 @require_permission("threads", "write", owner_check=True, require_existing=True)
 async def compact_thread(thread_id: ThreadId, body: ThreadCompactRequest, request: Request) -> ThreadCompactResponse:
     """Manually summarize old thread context while preserving the visible history."""
-    # Compaction writes only base-schema channels (messages + summary_text);
+    # Compaction writes only base-schema channels (the messages, the summary and
+    # the records beside them);
     # every other channel — including middleware-contributed ones — is carried
     # forward by checkpoint fork inheritance, so the base-schema mutation
     # graph is sufficient (and avoids building the full lead graph per call).
@@ -2889,9 +2899,9 @@ async def get_thread_history(
 
     Only the latest (first) checkpoint carries the ``messages`` key to
     avoid duplicating the complete conversation across every entry. It also
-    carries the persisted ``todos`` list, an active ``goal`` and an achieved
-    ``goal_outcome``, because ``useStream`` rebuilds thread values from this
-    head after every run.
+    carries the persisted ``todos`` list, an active ``goal``, an achieved
+    ``goal_outcome`` and the marks of where the chat was summarized, because
+    ``useStream`` rebuilds thread values from this head after every run.
     """
     checkpointer = get_checkpointer(request)
     try:
@@ -2935,6 +2945,9 @@ async def get_thread_history(
                 monitor = materialized_values.get(DEVIATION_MONITOR_CONTEXT_KEY)
                 if isinstance(monitor, dict):
                     values[DEVIATION_MONITOR_CONTEXT_KEY] = monitor
+                # Fork: the lines the chat draws where a summary took over.
+                if compactions := read_context_compactions(materialized_values):
+                    values[CONTEXT_COMPACTIONS_CHANNEL] = compactions
                 messages = materialized_values.get("messages")
                 if messages:
                     serialized_msgs = serialize_channel_values_for_api({"messages": messages}).get("messages", [])

@@ -828,7 +828,7 @@ async def test_bound_batch_tools_do_not_fall_back_after_runtime_stops(monkeypatc
     fallback.get_batch.assert_not_awaited()
 
 
-def _mock_subagent_catalog(monkeypatch) -> None:
+def _mock_subagent_catalog(monkeypatch, *, model: str = "inherit") -> None:
     monkeypatch.setattr(
         tool_module,
         "get_available_subagent_names",
@@ -840,6 +840,7 @@ def _mock_subagent_catalog(monkeypatch) -> None:
         lambda *_args, **_kwargs: SubagentConfig(
             name="general-purpose",
             description="General purpose",
+            model=model,
         ),
     )
 
@@ -1024,6 +1025,51 @@ async def test_a_used_up_spend_window_accepts_only_a_batch_on_a_free_model(monke
     else:
         # The items load their own config later, so the batch itself records that it must stay free.
         assert submitter.submit.await_args.args[0].execution_spec.get("free_models_only", False) is used_up
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("context", "kind_model", "frozen"),
+    [
+        ({"subagent_models": {"general-purpose": "premium"}, "subagent_model_name": "local"}, "local", "premium"),
+        ({"subagent_models": {"reader": "premium"}, "subagent_model_name": "premium"}, "local", "premium"),
+        ({"subagent_models": {"reader": "premium"}}, "local", "local"),
+        ({"subagent_models": {"general-purpose": "removed"}}, "removed", "inherit"),
+        ({}, "inherit", "inherit"),
+    ],
+    ids=["the chat's model for the kind", "the chat's model for all", "the kind's own", "names no longer configured", "the lead"],
+)
+async def test_the_frozen_spec_carries_the_same_choice_of_model_as_a_task(monkeypatch, context, kind_model, frozen) -> None:
+    """A batch used to ignore the chat's subagent model. A worker restores the spec alone, so the choice is made here."""
+    submitter = _explicit_submitter()
+    monkeypatch.setattr(tool_module, "get_subagent_batch_submitter", lambda: submitter)
+    _mock_subagent_catalog(monkeypatch, model=kind_model)
+    runtime = _capped_runtime("local", used_up=False)
+    runtime.context.update(context)
+
+    assert _message(await _submit_one(runtime)).status == "success"
+    spec = submitter.submit.await_args.args[0].execution_spec
+    assert spec["subagent_config"]["model"] == frozen
+    assert spec["parent_model"] == "local"
+
+
+@pytest.mark.asyncio
+async def test_a_batch_on_the_chats_model_passes_the_same_gates_as_a_task(monkeypatch) -> None:
+    submitter = _explicit_submitter()
+    submitter.has_submission = AsyncMock(return_value=False)
+    monkeypatch.setattr(tool_module, "get_subagent_batch_submitter", lambda: submitter)
+    _mock_subagent_catalog(monkeypatch)
+    runtime = _capped_runtime("local", used_up=True)
+    runtime.context["subagent_models"] = {"general-purpose": "premium"}
+    assert "The spend cap is used up" in _message(await _submit_one(runtime)).content
+
+    def deny(name, **kwargs):
+        raise ValueError(f"{name} is not available for {kwargs['context']['user_id']}.")
+
+    monkeypatch.setattr(tool_module, "authorize_selected_model", deny)
+    refused = _message(await _submit_one(runtime))
+    assert (refused.status, refused.content) == ("error", "premium is not available for user-1.")
+    submitter.submit.assert_not_awaited()
 
 
 @pytest.mark.asyncio

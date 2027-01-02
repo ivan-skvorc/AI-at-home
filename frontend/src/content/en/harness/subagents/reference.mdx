@@ -86,7 +86,7 @@ Canonical acceptance criteria: `file:<path> exists`, `file:<path> non-empty`, `f
 
 Result text formats: `Task Succeeded. Result: ...`, `Task Succeeded (capped: <label>). Result: ...`, `Task failed.`, `Task failed (capped: <label>).`, `Task cancelled by user.`, `Task timed out.`, `Task polling timed out after N minutes. ...`; `failed`, `cancelled`, and `timed_out` results may append `Error: <detail>`.
 
-Tool result metadata keys: `subagent_status`, `subagent_stop_reason`, `subagent_error`, `subagent_result_brief`, `subagent_result_sha256`, `subagent_model_name`, `subagent_token_usage`, `subagent_tool_receipts`, `subagent_receipt_verdict`, `subagent_acceptance_verdict`. Contract file: `contracts/subagent_status_contract.json` (version 2).
+Tool result metadata keys: `subagent_status`, `subagent_stop_reason`, `subagent_error`, `subagent_result_brief`, `subagent_result_sha256`, `subagent_model_name`, `subagent_model_choice`, `subagent_token_usage`, `subagent_tool_receipts`, `subagent_receipt_verdict`, `subagent_acceptance_verdict`. Contract file: `contracts/subagent_status_contract.json` (version 2).
 
 ## Events
 
@@ -102,6 +102,7 @@ Tool result metadata keys: `subagent_status`, `subagent_stop_reason`, `subagent_
 | Route                                                            | Purpose                                                        |
 | ---------------------------------------------------------------- | -------------------------------------------------------------- |
 | `GET/POST /api/subagents`, `PUT/DELETE /api/subagents/{name}`    | Managed subagent catalog; `GET` is open to all users (system prompts for administrators only), writes are administrators only |
+| `PUT /api/subagents/{name}/model`                                | Model of a built-in kind (`model`, `null` to follow the lead) and the one that tries again when a check failed (`escalate_to`, `null` for never); administrators only |
 | `GET /api/threads/{thread_id}/runs/{run_id}/events`              | Run events, filtered by `event_types` and `task_id`            |
 | `GET /api/threads/{thread_id}/token-usage`                       | Thread token usage with `by_model` and `by_caller`             |
 | `/api/threads/{thread_id}/subagent-batches/...`                  | Durable batches, see [Observability](/docs/harness/subagents/observability) |

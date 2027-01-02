@@ -23,6 +23,13 @@ here:
 * **GPU memory** — Settings → Models stores the Ollama GPU's memory (FORK.md
   §1) outside ``config.yaml``, so updates and the launch sync never reset it.
   The next launch sizes every local model's window from it. Admin-gated write.
+* **tool approvals** — Settings → Tool approvals switches the approval of calls to
+  MCP servers on or off and names the servers that run without asking, on top of
+  ``hitl_approval`` in ``config.yaml``. Server-wide, so the write is admin-gated;
+  any signed-in user may read what runs follow.
+* **conversation search** — Settings → Memory decides whether the assistant may
+  search its user's past conversations (FORK.md §72). Server-wide, so the write
+  is admin-gated. The Search panel does not ask for it.
 """
 
 from __future__ import annotations
@@ -30,11 +37,12 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.gateway.dependency_update import get_dependency_updater
 from app.gateway.deps import require_admin_user
 from app.gateway.persistent_writes import run_drained_write
+from deerflow.config.hitl_approval_config import HitlApprovalConfig
 from deerflow.config.ollama_config import MAX_VRAM_GB, effective_vram_gb, get_saved_vram_gb, set_saved_vram_gb
 from deerflow.config.run_limit_overrides import (
     RunLimitOverrides,
@@ -47,7 +55,8 @@ from deerflow.config.run_limit_overrides import (
     get_run_limit_overrides,
     set_run_limit_overrides,
 )
-from deerflow.config.runtime_settings import is_multi_user_mode_enabled, set_multi_user_mode
+from deerflow.config.runtime_settings import ASSISTANT_CONVERSATION_SEARCH_KEY, is_multi_user_mode_enabled, may_assistant_search_conversations, set_multi_user_mode, set_runtime_setting
+from deerflow.config.tool_approval_overrides import ToolApprovalOverrides, effective_hitl_approval, get_tool_approval_overrides, set_tool_approval_overrides
 from deerflow.config.user_ui_state import (
     MAX_AUTO_TITLE_MODEL_CHARS,
     MAX_CHAT_FOLDERS,
@@ -90,6 +99,26 @@ async def update_multi_user_mode_setting(body: MultiUserModeUpdate, request: Req
     await require_admin_user(request, detail="Only an admin can change multi-user mode.")
     await asyncio.to_thread(set_multi_user_mode, body.enabled)
     return MultiUserModeResponse(multi_user_mode=await asyncio.to_thread(is_multi_user_mode_enabled))
+
+
+class ConversationSearchSetting(BaseModel):
+    """Whether the assistant may search its user's past conversations."""
+
+    enabled: StrictBool
+
+
+@router.get("/conversation-search", response_model=ConversationSearchSetting)
+async def get_conversation_search_setting() -> ConversationSearchSetting:
+    """Return whether the assistant may search past conversations (default true)."""
+    return ConversationSearchSetting(enabled=await asyncio.to_thread(may_assistant_search_conversations))
+
+
+@router.put("/conversation-search", response_model=ConversationSearchSetting)
+async def update_conversation_search_setting(body: ConversationSearchSetting, request: Request) -> ConversationSearchSetting:
+    """Switch the assistant's conversation search for every account (admin only). Applies to the next run."""
+    await require_admin_user(request, detail="Only an admin can change the assistant's conversation search.")
+    await run_drained_write("Save conversation search setting", set_runtime_setting, (), ASSISTANT_CONVERSATION_SEARCH_KEY, body.enabled)
+    return ConversationSearchSetting(enabled=await asyncio.to_thread(may_assistant_search_conversations))
 
 
 class ChatFolder(BaseModel):
@@ -380,3 +409,81 @@ async def update_ollama_vram_setting(body: OllamaVramUpdate, request: Request) -
     await require_admin_user(request, detail="Only an admin can change the GPU memory.")
     await asyncio.to_thread(set_saved_vram_gb, body.vram_gb)
     return await asyncio.to_thread(_ollama_vram_snapshot)
+
+
+class ToolApprovalValues(BaseModel):
+    """The two values the page edits, as a policy answers them."""
+
+    #: Calls to MCP servers wait for a yes. A config.yaml that reviews only other
+    #: tools has its policy on and still answers no here.
+    enabled: bool
+    allow_mcp_servers: list[str]
+
+
+class EffectiveToolApproval(ToolApprovalValues):
+    """What runs follow now."""
+
+    #: config.yaml has rules for tools other than MCP servers' too, which the page
+    #: cannot change and must not deny.
+    reviews_other_tools: bool
+
+
+class PersonalMcpServer(BaseModel):
+    """One of the caller's own connections and the id ``allow_mcp_servers`` knows it by.
+
+    The id is a digest of the owner and the whole connection, so a pre-approval
+    covers exactly this connection: another person's of the same name, or this one
+    after an edit, asks again.
+    """
+
+    id: str
+    name: str
+
+
+class ToolApprovalResponse(BaseModel):
+    overrides: ToolApprovalOverrides
+    effective: EffectiveToolApproval
+    config: ToolApprovalValues
+    personal_servers: list[PersonalMcpServer]
+
+
+def _tool_approval_values(policy: HitlApprovalConfig) -> dict[str, object]:
+    asks = policy.enabled and (policy.review_mcp_tools or policy.review_unknown_tools)
+    return {"enabled": asks, "allow_mcp_servers": policy.allow_mcp_servers}
+
+
+def _tool_approval_snapshot(user_id: str) -> ToolApprovalResponse:
+    from deerflow.config import get_app_config
+    from deerflow.mcp.user_config import enabled_personal_servers
+
+    app_config = get_app_config()
+    effective = effective_hitl_approval(app_config)
+    return ToolApprovalResponse(
+        overrides=get_tool_approval_overrides(),
+        effective=EffectiveToolApproval(
+            **_tool_approval_values(effective),
+            reviews_other_tools=bool(effective.enabled and (effective.review_unknown_tools or effective.tools or effective.deny_tools or effective.always_ask_tools)),
+        ),
+        config=ToolApprovalValues(**_tool_approval_values(app_config.hitl_approval)),
+        personal_servers=[PersonalMcpServer(id=server_id, name=name) for name, server_id in enabled_personal_servers(user_id).items()],
+    )
+
+
+@router.get("/tool-approvals", response_model=ToolApprovalResponse)
+async def get_tool_approval_setting() -> ToolApprovalResponse:
+    """Return whether calls to MCP servers wait for a yes, and which servers need none."""
+    return await asyncio.to_thread(_tool_approval_snapshot, get_effective_user_id())
+
+
+@router.put("/tool-approvals", response_model=ToolApprovalResponse)
+async def update_tool_approval_setting(body: ToolApprovalOverrides, request: Request) -> ToolApprovalResponse:
+    """Replace the saved tool approval settings (admin only); a null value uses config.yaml.
+
+    The body is the whole set, not a patch. A server name nobody uses today is
+    kept: it may be another person's connection, or one that is switched off.
+    Applies to the next run. A card that is open meanwhile is refused when it is
+    answered, because the policy it was shown under is gone.
+    """
+    await require_admin_user(request, detail="Only an admin can change tool approvals.")
+    await asyncio.to_thread(set_tool_approval_overrides, body)
+    return await asyncio.to_thread(_tool_approval_snapshot, get_effective_user_id())

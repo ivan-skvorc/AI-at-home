@@ -101,6 +101,20 @@ DeerMem and mem0 capture user inputs and final assistant replies. Assistant
 turns that request tools, including malformed or provider-raw calls, are
 excluded from memory extraction even when they contain visible text.
 
+An answer that builds on outside content is not used for memory, with any
+backend, and neither is that content. Memory gets a fixed note in place of the
+answer; your own messages from that turn still count, and the chat itself does
+not change. Outside content is what the web, browser and MCP tools and the tools
+of an extension (such as Workflows) return, the screen of a controlled computer,
+a report from a subagent, a background worker or an external agent, a GitHub
+event, and text looked up in your older chats. A message you did not write
+counts as well: the task the assistant gives a background worker, and a
+workflow's steps and result. To keep a conclusion the assistant reached from a web page, say it in
+your own words ("remember that ..."). This applies to `memory.mode: middleware`
+and to project memory; with `memory.mode: tool` the model decides what it
+stores. The reasons and the limits are in
+[SECURITY.md](../../SECURITY.md#text-the-agent-reads-from-outside-fork-feature).
+
 DeerMem remains the default local backend. An opt-in `mem0` backend is also
 available for the hosted mem0 Platform API or API-compatible self-hosted
 servers. Its token-bearing `base_url` must use HTTPS by default; plaintext HTTP

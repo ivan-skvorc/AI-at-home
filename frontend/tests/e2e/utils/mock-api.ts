@@ -11,6 +11,7 @@ import path from "node:path";
 
 import type { Page, Route } from "@playwright/test";
 
+import type { ContextCompaction } from "@/core/threads/context-marks";
 import type { GoalState, ThreadGoalOutcome } from "@/core/threads/types";
 
 // ---------------------------------------------------------------------------
@@ -73,6 +74,8 @@ export type MockThread = {
    * backend; PUT and DELETE /goal drop it.
    */
   goal_outcome?: ThreadGoalOutcome | null;
+  /** Where the chat was summarized; the worker and /compact write it. */
+  context_compactions?: ContextCompaction[];
   /** Thread search `unread` (a server-originated run changed since it was opened); default false. */
   unread?: boolean;
   /** `model_name` of the thread's mocked run (the model it ran on); default null. */
@@ -179,6 +182,11 @@ export type MockAPIOptions = {
     autoTitleEnabled?: boolean;
     /** Fork: config.yaml -> title.model_name; null means no model call. */
     autoTitleModelName?: string | null;
+    /** Fork: config.yaml -> companion_apps. Omit for no buttons. */
+    companionApps?: {
+      stockton_url: string | null;
+      frontal_robotomy_url: string | null;
+    };
     knowledgeScopeSelectionEnabled?: boolean;
     /** Existing task flags default to true; optional group notifications default to false. */
     scheduledTasks?: {
@@ -813,6 +821,9 @@ export function mockLangGraphAPI(
     artifacts: thread.artifacts ?? [],
     ...(thread.goal ? { goal: thread.goal } : {}),
     ...(thread.goal_outcome ? { goal_outcome: thread.goal_outcome } : {}),
+    ...(thread.context_compactions?.length
+      ? { context_compactions: thread.context_compactions }
+      : {}),
   });
 
   // The POST /history head: only the contract's `history_head_keys`, with
@@ -2474,6 +2485,7 @@ export function mockLangGraphAPI(
         updated_at: new Date().toISOString(),
         goal,
         goal_outcome: goalOutcome,
+        context_compactions: existingThread?.context_compactions,
         metadata: existingThread?.metadata,
         messages: mockStreamMessages(route, inputMessages),
       });
@@ -2483,6 +2495,9 @@ export function mockLangGraphAPI(
         {
           ...(goal ? { goal } : {}),
           ...(goalOutcome ? { goal_outcome: goalOutcome } : {}),
+          ...(existingThread?.context_compactions
+            ? { context_compactions: existingThread.context_compactions }
+            : {}),
         },
         inputMessages,
       );
@@ -2568,6 +2583,7 @@ export function mockLangGraphAPI(
             enabled: featureFlags.autoTitleEnabled,
             model_name: featureFlags.autoTitleModelName,
           },
+          companion_apps: options?.features?.companionApps,
           knowledge_base: {
             scope_selection_enabled:
               featureFlags.knowledgeScopeSelectionEnabled,
@@ -2891,6 +2907,10 @@ export function mockLangGraphAPI(
     }
     return route.fallback();
   });
+
+  void page.route("**/api/settings/conversation-search", (route) =>
+    route.fulfill({ json: { enabled: true } }),
+  );
 
   // Settings → Conversation titles, stored per user like the folders above. A
   // PUT replaces the whole value: leaving `model_name` out stores "follow

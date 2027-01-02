@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
+from deerflow.config import runtime_settings, subagent_model_settings
 from deerflow.config.subagents_config import CustomSubagentConfig, SubagentOverrideConfig, SubagentsAppConfig
 from deerflow.persistence.managed_subagents import ManagedSubagentDefinition
 from deerflow.subagents import registry
@@ -83,6 +87,70 @@ def test_config_yaml_overrides_remain_explicitly_higher_priority(monkeypatch):
     resolved = registry.get_subagent_config("planner", app_config=config)
     assert resolved.model == "configured-model"
     assert resolved.max_turns == 12
+
+
+@pytest.fixture
+def settings_file(tmp_path, monkeypatch):
+    """A real ``runtime_settings.json``; conftest hides the developer's from every test."""
+    path = tmp_path / "runtime_settings.json"
+    monkeypatch.setattr(runtime_settings, "_settings_path", lambda: path)
+    monkeypatch.setattr(subagent_model_settings, "get_runtime_setting", runtime_settings.get_runtime_setting)
+    runtime_settings.reset_cache_for_tests()
+    yield path
+    runtime_settings.reset_cache_for_tests()
+
+
+def test_a_model_set_in_settings_reaches_only_the_built_in_kind(monkeypatch, settings_file):
+    """An install's own agent took the name over, so the setting of the built-in is not about it (FORK.md §3, §60)."""
+    monkeypatch.setattr(registry, "_managed_definitions", lambda **_: [_managed("coder")])
+    for kind in ("reader", "reviewer", "coder", "general-purpose"):
+        subagent_model_settings.set_subagent_model_setting(kind, {"model": "from-settings"})
+    config = SubagentsAppConfig(
+        custom_agents={"reviewer": CustomSubagentConfig(description="Config reviewer", system_prompt="Config wins.")},
+        agents={"general-purpose": SubagentOverrideConfig(model="from-config")},
+    )
+
+    def model(kind):
+        return registry.get_subagent_config(kind, app_config=config).model
+
+    assert model("reader") == "from-settings"
+    assert model("planner") == "inherit"
+    assert model("general-purpose") == "from-config"
+    assert model("reviewer") == model("coder") == "inherit"
+
+
+def test_the_model_of_a_second_attempt_reaches_only_the_built_in_kind(monkeypatch, settings_file):
+    """Off until someone sets it, and an install's own agent never gets one (FORK.md §60)."""
+    assert registry.get_subagent_config("reader", app_config=SubagentsAppConfig()).escalate_to is None
+    monkeypatch.setattr(registry, "_managed_definitions", lambda **_: [_managed("coder")])
+    for kind in ("reader", "reviewer", "coder", "general-purpose"):
+        subagent_model_settings.set_subagent_model_setting(kind, {"escalate_to": "premium"})
+    config = SubagentsAppConfig(
+        custom_agents={"reviewer": CustomSubagentConfig(description="Config reviewer", system_prompt="Config wins.")},
+        agents={"general-purpose": SubagentOverrideConfig(model="from-config")},
+    )
+    resolved = {kind: registry.get_subagent_config(kind, app_config=config) for kind in ("reader", "reviewer", "coder", "general-purpose")}
+    assert {kind: entry.escalate_to for kind, entry in resolved.items()} == {"reader": "premium", "reviewer": None, "coder": None, "general-purpose": "premium"}
+    # Neither model depends on the other.
+    assert (resolved["reader"].model, resolved["general-purpose"].model) == ("inherit", "from-config")
+
+
+def test_a_model_setting_is_changed_and_cleared_by_kind(settings_file):
+    runtime_settings.set_runtime_setting("other", 1)
+    subagent_model_settings.set_subagent_model_setting("coder", {"model": "a"})
+    assert subagent_model_settings.set_subagent_model_setting("reader", {"model": "b"}).model == "b"
+    assert subagent_model_settings.get_subagent_model_setting("coder").model == "a"
+    assert subagent_model_settings.set_subagent_model_setting("coder", {"model": None}).model is None
+    assert json.loads(settings_file.read_text(encoding="utf-8")) == {"other": 1, "subagent_models": {"reader": {"model": "b"}}}
+    subagent_model_settings.set_subagent_model_setting("reader", {"model": None})
+    assert json.loads(settings_file.read_text(encoding="utf-8")) == {"other": 1}
+
+
+@pytest.mark.parametrize("stored", ["a-string", {"coder": "a-string"}, {"coder": {"model": 5}}, {"coder": {"model": ""}}])
+def test_an_invalid_stored_model_is_ignored_and_logged(settings_file, caplog, stored):
+    settings_file.write_text(json.dumps({"subagent_models": stored}), encoding="utf-8")
+    assert registry.get_subagent_config("coder", app_config=SubagentsAppConfig()).model == "inherit"
+    assert "ERROR" in {record.levelname for record in caplog.records}
 
 
 def test_managed_definitions_cache_reuses_and_invalidates_store_snapshot(monkeypatch):

@@ -6,11 +6,13 @@ import asyncio
 import copy
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 from uuid import uuid4
 
 from jsonschema import Draft202012Validator
 from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.middleware.types import ExtendedModelResponse
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.config import get_config
 from langgraph.errors import GraphBubbleUp
@@ -18,16 +20,20 @@ from langgraph.func import task
 from langgraph.types import Command, interrupt
 
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
+from deerflow.agents.middlewares.model_response import last_ai_message
 from deerflow.agents.middlewares.tool_call_args import without_response_chain_id
 from deerflow.agents.middlewares.tool_call_metadata import clone_ai_message_with_tool_calls
-from deerflow.agents.middlewares.tool_result_meta import APPROVED_ARGS_KEY, EDIT_DETAIL_BYTES
-from deerflow.approvals.policy import action_fingerprint, canonical_json, digest, effective_outcome, is_routine_tool, permits_thread_grant, resolve_mode, tool_descriptor
+from deerflow.agents.middlewares.tool_result_meta import APPROVAL_REFUSED_KEY, APPROVED_ARGS_KEY, EDIT_DETAIL_BYTES
+from deerflow.approvals.policy import action_fingerprint, canonical_json, digest, effective_outcome, is_routine_tool, needs_review, permits_thread_grant, resolve_mode, reviews_tool_name, tool_descriptor
 from deerflow.approvals.reviewer import REVIEW_POLICY_VERSION, review_operation
 from deerflow.runtime.run_origin import origin_kind_of
 from deerflow.utils.messages import get_original_user_content_text
 
 logger = logging.getLogger(__name__)
 APPROVAL_RUNTIME_KEY = "__tool_approval_runtime"
+# The tool calls an approval reply in this run answers. Written by the run worker
+# only; the Gateway strips it from client input like the key above.
+RESUMED_CALLS_KEY = "__resumed_approval_calls"
 
 
 def _context(request) -> dict:
@@ -64,7 +70,7 @@ def denial(request, reason: str, *, execution_uncertain: bool = False, feedback:
         name=request.tool_call["name"],
         tool_call_id=request.tool_call["id"],
         status="error",
-        additional_kwargs=additional_kwargs,
+        additional_kwargs={**additional_kwargs, APPROVAL_REFUSED_KEY: True},
     )
 
 
@@ -122,11 +128,11 @@ def _record_edit(result, call_id, edit):
     return result
 
 
-def _discard_tool_calls(last: AIMessage, note: str):
+def _without_tool_calls(last: AIMessage, note: str) -> AIMessage:
     content = [*last.content, {"type": "text", "text": note}] if isinstance(last.content, list) else f"{last.content}\n\n{note}" if last.content else note
     cleaned = clone_ai_message_with_tool_calls(last, [], content=content)
     # Replay the rejection instead of chaining to the provider's unanswered calls.
-    return {"messages": [without_response_chain_id(cleaned)]}
+    return without_response_chain_id(cleaned)
 
 
 class HitlApprovalMiddleware(AgentMiddleware):
@@ -144,7 +150,7 @@ class HitlApprovalMiddleware(AgentMiddleware):
         # A shared or missing ID makes even a denial ToolMessage ambiguous.
         note = "The user rejected this legacy approval. No tools were executed. Do not retry without new authorization."
         clean = last.model_copy(update={"invalid_tool_calls": []})
-        result = _discard_tool_calls(clean, note)
+        result = {"messages": [_without_tool_calls(clean, note)]}
         self._pending = False
         return result
 
@@ -160,8 +166,13 @@ class ToolApprovalMiddleware(AgentMiddleware):
     an entire delegated task to obtain a decision.
     """
 
-    def __init__(self, policy, *, app_config, reviewer=None, supports_resume=True, model_name=None):
+    def __init__(self, policy, *, app_config, reviewer=None, supports_resume=True, model_name=None, tools=()):
+        from deerflow.tools.mcp_metadata import is_mcp_tool
+
         self.policy = policy.model_copy(deep=True)
+        # A model turn names its calls and nothing else, so the tools of this
+        # build say which of those names belong to an MCP server.
+        self._mcp_tool_names = frozenset(tool.name for tool in tools if is_mcp_tool(tool))
         self.app_config = app_config
         self.reviewer = reviewer
         self.supports_resume = supports_resume
@@ -171,30 +182,72 @@ class ToolApprovalMiddleware(AgentMiddleware):
     def release_policy_parameters(self):
         return {"policy_digest": self.policy_digest}
 
-    def before_model(self, state, runtime):
-        context = getattr(runtime, "context", None) or {}
+    # Both jobs at the model's side wrap the call. As before_model and after_model
+    # hooks they would be two more graph nodes, and every turn of every run would
+    # reach its step limit sooner, also where nothing asks.
+    def wrap_model_call(self, request, handler):
+        self._remember_user_messages(request)
+        return self._drop_unusable_calls(handler(request))
+
+    async def awrap_model_call(self, request, handler):
+        self._remember_user_messages(request)
+        return self._drop_unusable_calls(await handler(request))
+
+    @staticmethod
+    def _remember_user_messages(request) -> None:
+        """Keep what the user asked for the automatic review of this run's calls and its subagents'."""
+        context = _context(request)
         bridge = context.get(APPROVAL_RUNTIME_KEY)
         if bridge is not None and not context.get("is_subagent"):
-            bridge.set_user_messages(user_instructions(state.get("messages", [])))
+            bridge.set_user_messages(user_instructions(request.state.get("messages", [])))
 
-    async def abefore_model(self, state, runtime):
-        self.before_model(state, runtime)
-
-    def after_model(self, state, runtime):
-        last = next((message for message in reversed(state.get("messages", [])) if isinstance(message, AIMessage)), None)
-        if last is None or not last.tool_calls:
-            return None
+    def _drop_unusable_calls(self, response):
+        last = last_ai_message(response)
+        if last is None or not any(self._reviews_call(call) for call in last.tool_calls):
+            return response
         ids = [call.get("id") for call in last.tool_calls]
         if all(isinstance(call_id, str) and call_id for call_id in ids) and len(set(ids)) == len(ids):
-            return None
+            return response
         # Neither an interrupt nor a ToolMessage can safely address these calls.
         # Drop the whole group, including ordinary calls sharing an approval id,
         # and synchronize every provider surface before any tool can execute.
         note = "Approval could not be requested because this tool call has no usable id (missing, empty, or duplicated). The tool was not executed. Do not retry unless the user explicitly asks."
-        return _discard_tool_calls(last, note)
+        cleaned = _without_tool_calls(last, note)
+        if isinstance(response, AIMessage):
+            return cleaned
+        model_response = response.model_response if isinstance(response, ExtendedModelResponse) else response
+        model_response = replace(model_response, result=[cleaned if message is last else message for message in model_response.result])
+        return replace(response, model_response=model_response) if isinstance(response, ExtendedModelResponse) else model_response
 
-    async def aafter_model(self, state, runtime):
-        return self.after_model(state, runtime)
+    def _reviews_call(self, call) -> bool:
+        """Whether a call of a model turn goes through the gate, judged by its name alone."""
+        return reviews_tool_name(self.policy, call["name"]) or (self.policy.review_mcp_tools and call["name"] in self._mcp_tool_names)
+
+    def _passes_by(self, request) -> bool:
+        """Whether this call runs as if approval were switched off.
+
+        Never a call a person was asked about: when the policy was narrowed while
+        its card was open, the rejected call would run. It meets its stored review
+        instead, which no longer matches the policy and is refused.
+        """
+        if needs_review(self.policy, request.tool_call["name"], request.tool):
+            return False
+        return request.tool_call.get("id") not in _context(request).get(RESUMED_CALLS_KEY, ())
+
+    async def _unanswerable(self, request, plan, reason: str) -> ToolMessage:
+        """Refuse a call nobody can approve, and name the setting that lets such runs make it."""
+        from deerflow.tools.mcp_metadata import is_mcp_tool
+
+        name = plan["tool_name"]
+        # Neither setting overrules always_ask_tools, and a reject-only run has a person in it.
+        if not is_mcp_tool(request.tool) or name in self.policy.always_ask_tools or self.policy._reject_only:
+            return denial(request, reason)
+        if server := plan["descriptor"]["source"].get("mcp_server"):
+            from deerflow.mcp.user_config import mcp_server_label
+
+            label = await asyncio.to_thread(mcp_server_label, plan["owner"], server)
+            return denial(request, f"Nobody is there to approve this call to the MCP server '{label}'. To let runs like this use it, pre-approve the server under Settings > Tool approvals.")
+        return denial(request, f"Nobody is there to approve this call. To let runs like this make it, add '{name}' to hitl_approval.allow_tools in config.yaml.")
 
     async def _prepare(self, request) -> dict:
         context = _context(request)
@@ -222,7 +275,8 @@ class ToolApprovalMiddleware(AgentMiddleware):
         last_ai = next((message for message in reversed(request.state.get("messages", [])) if isinstance(message, AIMessage)), None)
         calls = last_ai.tool_calls if last_ai is not None else [request.tool_call]
         ids = [call.get("id") for call in calls]
-        if (self.policy.max_actions and len(calls) > self.policy.max_actions) or len(ids) != len(set(ids)):
+        reviewed = sum(1 for call in calls if self._reviews_call(call))
+        if (self.policy.max_actions and reviewed > self.policy.max_actions) or len(ids) != len(set(ids)):
             return {**plan, "outcome": "deny", "reason": "Too many tool calls or duplicate tool-call identities in this turn."}
         if name in self.policy.deny_tools:
             return {**plan, "outcome": "deny", "reason": "The deployment policy denies this tool."}
@@ -234,9 +288,11 @@ class ToolApprovalMiddleware(AgentMiddleware):
                 return {**plan, "outcome": "allow", "reason": "The operator explicitly allows unattended operations."}
         if mode == "full" or name in self.policy.allow_tools:
             return {**plan, "outcome": "allow", "reason": "Allowed by the selected permission mode or operator rule."}
+        if descriptor["source"].get("mcp_server") in self.policy.allow_mcp_servers:
+            return {**plan, "outcome": "allow", "reason": "This MCP server is pre-approved."}
         if name not in self.policy.tools and is_routine_tool(descriptor, request.tool):
             return {**plan, "outcome": "allow", "reason": "Trusted host read or navigation tool."}
-        if not self.policy.review_unknown_tools and name not in self.policy.tools:
+        if name not in self.policy.tools and not needs_review(self.policy, name, request.tool):
             return {**plan, "outcome": "allow", "reason": "The operator limits review to explicitly selected tools."}
         if bridge is not None and await bridge.has_grant(fingerprint):
             return {**plan, "outcome": "allow", "basis": "thread_grant", "reason": "Exact operation approved for this thread."}
@@ -322,15 +378,15 @@ class ToolApprovalMiddleware(AgentMiddleware):
             return denial(request, "The complete approval card exceeds the size limit.")
         interactive = resolve_run_interaction_policy({"context": context}).allows_clarification
         if not interactive or origin_kind_of(get_config().get("metadata") or {}) is not None:
-            return denial(request, "This run cannot collect human approval.")
+            return await self._unanswerable(request, plan, "This run cannot collect human approval.")
         if context.get("is_subagent"):
             if bridge is None or not bridge.interactive:
-                return denial(request, "No parent approval channel is available.")
+                return await self._unanswerable(request, plan, "No parent approval channel is available.")
             response = await bridge.wait_for_decision(plan, payload)
         elif self.supports_resume:
             response = interrupt(payload)
         else:
-            return denial(request, "This runtime does not support approval resume.")
+            return await self._unanswerable(request, plan, "This runtime does not support approval resume.")
         try:
             decision, args = self._validate_response(plan, response)
         except Exception:
@@ -347,6 +403,9 @@ class ToolApprovalMiddleware(AgentMiddleware):
         return request.override(tool_call={**request.tool_call, "args": args}), edit
 
     async def awrap_tool_call(self, request, handler):
+        if self._passes_by(request):
+            return await handler(request)
+
         @task(name="prepare_tool_approval")
         async def prepare():
             return await self._prepare(request)
@@ -364,6 +423,9 @@ class ToolApprovalMiddleware(AgentMiddleware):
         return _record_edit(await handler(approved), plan["tool_call_id"], edit)
 
     def wrap_tool_call(self, request, handler):
+        if self._passes_by(request):
+            return handler(request)
+
         @task(name="prepare_tool_approval")
         def prepare():
             return asyncio.run(self._prepare(request))

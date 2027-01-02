@@ -37,6 +37,84 @@ is treated as a potential credential-exposure path rather than as plain data:
 For redacted diagnostics intended for sharing, use `make support-bundle`, which
 is built for that purpose — not a backup archive.
 
+## What the agent may do outside this server (fork feature)
+
+A call to an MCP server acts on someone else's system with the credentials the
+server was given, so a person approves each one before it runs. This ships on
+(`hitl_approval` in `config.yaml`, **Settings > Tool approvals**).
+
+- **Covered:** every tool of a deployment, personal or platform MCP server. The
+  server's own claim that a tool only reads is not trusted. Commands in the sandbox,
+  file changes, web search and web fetch, memory, and the other built-in and plugin
+  tools are not covered: the sandbox is their boundary, and a command the agent runs
+  there can still reach the network.
+- **Nobody there, no call.** A scheduled, messaging, design or workflow run cannot
+  wait, so the call is refused. An administrator may pre-approve a server; from then
+  on its calls run unasked in every chat and every run on this server, for everyone
+  who may use it. No server is pre-approved on arrival.
+- **An external ACP agent gets pre-approved servers only.** It calls a server itself,
+  with the credentials it was handed, so nobody could be asked about the call. Its own
+  tools and its process are outside this approval; it runs as the Gateway's user.
+- **A pre-approval of a personal connection is bound to its owner and its exact
+  settings**, so nobody else can take it over by choosing the same name.
+- Approval is a question to a person, not an authorization: guardrails, tool
+  authorization and the server's own permissions still apply. Give a server a token
+  that can do no more than you want done.
+
+## Text the agent reads from outside (fork feature)
+
+A web page, a post or a tool server's answer can contain sentences written to steer
+the agent. Nothing here decides whether such a sentence is an instruction, and a model
+may follow one. What is limited is what follows from it.
+
+**What protects:**
+
+- **Outside text cannot pose as the framework.** Tags such as `<system-reminder>` are
+  made harmless in the results of the web, browser and X search tools and of every MCP
+  tool before the model sees them.
+- **A call to an MCP server waits for your yes**, whatever made the agent want it (the
+  section above), unless you set the chat to Auto (below).
+- **An answer built on outside content teaches memory nothing.** Otherwise a sentence on
+  a page became a lasting fact about you as soon as the answer repeated it. What counts
+  is every web, browser, screen and MCP result, tools of an extension unless it declares
+  that they work on this machine only, reports of subagents, background workers and
+  external agents, GitHub events, and text read from your older chats. Text that stands
+  in your place but is not yours counts too: the task the assistant gives a background
+  worker, and what an extension writes, such as a workflow's steps and result. From such
+  a turn memory and project memory learn only what you wrote yourself. There is no
+  setting to turn this off.
+
+**What does not protect:**
+
+- **An agent can change itself.** In a chat with a custom agent the tool `update_agent`
+  replaces that agent's instructions and its choice of tools without asking, and every
+  later chat with it runs on the new ones. Only runs from GitHub do not have it. With
+  `skill_evolution` on (it ships off), `skill_manage` does the same for skills. Both ask
+  first when `tools: [update_agent, skill_manage]` stands under `hitl_approval` in
+  `config.yaml`.
+- **A chat set to Auto.** There a second model decides on a call to an MCP server and can
+  let it through without you. It sees your messages and the call, not the page, and asks
+  you when it is unsure. In a background worker it takes the task the assistant wrote
+  for a message of yours.
+- **Commands in the sandbox.** They have the network and the `GITHUB_TOKEN` you gave the
+  sandbox, and run without asking as shipped. What a command downloads, and a file it
+  writes, counts as local work and is not marked. Give that token as few rights as
+  you can.
+- **Reading can send.** An address the agent fetches can carry data out in its path or
+  query, and no approval covers it. The internet switch under the chat box turns the
+  web tools off for a chat.
+- **Your uploads and what you paste** are read as your own words.
+- **Browser tools** act on pages without asking, signed in where that browser is.
+- **Later turns of the same chat.** Outside text stays in the chat. An answer that only
+  looks back at it, without reading anything new, is learned from again. So is an answer
+  in a side chat, which starts with the messages of its main chat.
+- **Memory in tool mode** (`memory.mode: tool`): the model itself decides what to store.
+- **MCP servers you pre-approved** run without a card.
+- **What was there before.** Facts stored before this existed stay. Review them under
+  Settings > Memory. In chats from that time the results of MCP servers and extensions
+  carry no mark, so an answer built on one can still be learned from when the chat is
+  compacted.
+
 ## Where model-written CAD code runs (fork feature)
 
 The CAD design page and the `cad-modeling` skill (FORK.md §58) have the model
@@ -71,3 +149,26 @@ boundary is where it runs:
   the CAD model preview's parser, which checks every count against fixed caps
   before allocating (FORK.md §56); the preview itself does the same for STL and
   GLB in the artifact panel. JSON reports are shown as text, never as HTML.
+
+## Who may download and delete Ollama models (fork feature)
+
+**Settings → Models** can have the PC that runs Ollama download a model and delete one
+(`/api/ollama/*`). Both are for administrators. With login off, every device that
+reaches the server is one, a whole tailnet included, so what an administrator can do
+here is limited by the `ollama:` section of `config.yaml`, which no API writes:
+
+- **`manage_models: false`** removes both, in the page and in the API.
+- **Only registries on `pull_registries`**, which holds `registry.ollama.ai` unless you
+  change it. A model name is taken apart and matched part by part before an address is
+  built from it, a redirect is not followed, and the daemon is never told to accept an
+  insecure registry.
+- **No model over `pull_max_gb`** (80 GiB unless you change it), by the size the registry
+  states and again while it downloads, and one download at a time. The limit is per
+  model: several downloads, one after the other, can still fill the disk of that PC.
+- **Deleting needs no second person.** Anyone who counts as an administrator can delete
+  every model but the specialists. Nothing is lost that cannot be downloaded again,
+  except a model that was built on that PC.
+
+The Gateway asks the registry for the size over https, which tells that host the name of
+the model; Ollama itself does the download. No agent tool and no personal access token
+reaches these routes.

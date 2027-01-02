@@ -1,17 +1,30 @@
-"""Compute the current message-context usage for a thread."""
+"""Compute how full a thread's context is.
+
+The figure shown is the one the context guard decided with for the last model
+call: the whole request (system prompt, tool definitions, injected context and
+messages) against the room one request has on that model. The guard puts it on
+the answer (``REQUEST_FIT_KEY``). Until a thread has such an answer, or when its
+messages changed since, the figure comes from the captured composition, and
+without one from the stored messages, which leaves out the prompt and the tools.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from typing import Any
 
 from fastapi import HTTPException, Request
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.gateway.deps import get_config
 from app.gateway.services import build_thread_checkpoint_state_accessor
 from deerflow.agents.middlewares.context_usage_middleware import CONTEXT_USAGE_KEY, ContextUsageSnapshot
+from deerflow.agents.middlewares.context_window_guard_middleware import REQUEST_FIT_KEY, count_request_tokens
+from deerflow.utils.context_budget import ContextBudget, configured_model_budget
+from deerflow.utils.messages import read_context_compactions
 
 logger = logging.getLogger(__name__)
 
@@ -25,16 +38,15 @@ def _count_messages_approximately(messages: list[Any]) -> int:
     return int(count_tokens_approximately(messages))
 
 
-def _read_context_usage_breakdown(messages: list[Any]) -> dict[str, Any] | None:
-    """Return the newest validated composition snapshot persisted in the thread.
+def _read_current_stamp(messages: list[Any], key: str, parse: Callable[[Any, int], dict[str, Any] | None]) -> dict[str, Any] | None:
+    """Return the newest usable *key* stamp that still describes the thread.
 
-    ``ContextUsageMiddleware`` stamps each model response with the composition
-    of the request that produced it. A snapshot is current only when the
-    response is still the end of the context, or when the only messages after
-    it are later user turns (a new request has not reached the model yet). A
-    tool result or another assistant message after it means the context grew
-    past what the snapshot counted, so the stale value is skipped rather than
-    rendered next to a smaller message count.
+    Each model response carries the figures of the request that produced it.
+    They are current while no other assistant message follows. A later user turn
+    has not reached the model yet and is not counted. Tool results after it are:
+    a run that asks the user a question or is stopped ends on one, and without
+    the stamp the figure would fall to the stored messages alone until the next
+    answer. *parse* gets the persisted value and the tokens of those results.
     """
     for index in range(len(messages) - 1, -1, -1):
         message = messages[index]
@@ -43,22 +55,71 @@ def _read_context_usage_breakdown(messages: list[Any]) -> dict[str, Any] | None:
         additional_kwargs = getattr(message, "additional_kwargs", None)
         if not isinstance(additional_kwargs, dict):
             continue
-        snapshot = ContextUsageSnapshot.from_dict(additional_kwargs.get(CONTEXT_USAGE_KEY))
-        if snapshot is None:
-            continue
-        if any(not isinstance(later, HumanMessage) for later in messages[index + 1 :]):
-            continue
-        return snapshot.to_payload()
+        later = messages[index + 1 :]
+        if any(not isinstance(message, (HumanMessage, ToolMessage)) for message in later):
+            return None
+        payload = parse(additional_kwargs.get(key), count_request_tokens(message for message in later if isinstance(message, ToolMessage)))
+        if payload is not None:
+            return payload
     return None
 
 
-async def _load_checkpoint_messages(accessor: Any, config: dict[str, Any]) -> list[Any]:
-    """Read materialized messages so full and delta checkpoints behave alike."""
+def _breakdown_payload(raw: Any, later_results: int) -> dict[str, Any] | None:
+    snapshot = ContextUsageSnapshot.from_dict(raw)
+    if snapshot is None:
+        return None
+    return replace(snapshot, tool_result_tokens=snapshot.tool_result_tokens + later_results).to_payload()
+
+
+def _read_context_usage_breakdown(messages: list[Any]) -> dict[str, Any] | None:
+    """Return the composition ``ContextUsageMiddleware`` recorded for the last model call."""
+    return _read_current_stamp(messages, CONTEXT_USAGE_KEY, _breakdown_payload)
+
+
+def _request_fit_payload(raw: Any, later_results: int) -> dict[str, Any] | None:
+    """Validate the context guard's record; ``None`` when it is not usable.
+
+    Checkpoints written by other versions or direct integrations are untrusted,
+    so every field is type-checked. The percentage is not capped: a request the
+    guard refused reads above 100.
+    """
+    if not isinstance(raw, Mapping):
+        return None
+    counts = {field: raw.get(field, 0) for field in ("total", "limit", "masked_results", "elided_results", "dropped_messages")}
+    # ``bool`` is an ``int`` subclass; a boolean count is malformed.
+    if any(type(value) is not int or value < 0 for value in counts.values()) or counts["limit"] == 0:
+        return None
+    first_kept, model = raw.get("first_kept_message_id"), raw.get("model")
+    if any(value is not None and not isinstance(value, str) for value in (first_kept, model)):
+        return None
+    total = counts["total"] + later_results
+    return {
+        "total_tokens": total,
+        "limit_tokens": counts["limit"],
+        "percentage": round(total / counts["limit"] * 100, 1),
+        "masked_results": counts["masked_results"],
+        "elided_results": counts["elided_results"],
+        "dropped_messages": counts["dropped_messages"],
+        "first_kept_message_id": first_kept,
+        "model": model,
+    }
+
+
+def _read_request_fit(messages: list[Any]) -> dict[str, Any] | None:
+    """Return what the context guard recorded for the last model call."""
+    return _read_current_stamp(messages, REQUEST_FIT_KEY, _request_fit_payload)
+
+
+async def _load_checkpoint_values(accessor: Any, config: dict[str, Any]) -> dict[str, Any]:
+    """Read materialized values so full and delta checkpoints behave alike."""
     snapshot = await accessor.aget(config)
     values = getattr(snapshot, "values", None) or {}
-    if not isinstance(values, dict):
-        return []
-    return list(values.get("messages") or [])
+    return values if isinstance(values, dict) else {}
+
+
+async def _load_checkpoint_messages(accessor: Any, config: dict[str, Any]) -> list[Any]:
+    """The stored messages alone, for the notification worker's check (``app.py``)."""
+    return list((await _load_checkpoint_values(accessor, config)).get("messages") or [])
 
 
 async def _resolve_thread_model_name(run_store: Any, thread_id: str, app_config: Any, user_id: str | None = None) -> str | None:
@@ -80,21 +141,37 @@ async def _resolve_thread_model_name(run_store: Any, thread_id: str, app_config:
     return models[0].name if models else None
 
 
-def build_context_usage_payload(*, token_count: int, max_context_tokens: int | None, breakdown: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Build the stable API payload for a message count and model capacity.
+def build_context_usage_payload(
+    *,
+    token_count: int,
+    budget: ContextBudget | None,
+    request: dict[str, Any] | None = None,
+    breakdown: dict[str, Any] | None = None,
+    compactions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build the stable API payload for a thread and the budget of its model.
 
-    ``token_count`` keeps its messages-only meaning for the header indicator.
-    ``breakdown`` is additive: it carries the composition captured at the last
-    model call, and is ``None`` for threads that never ran with tracking on.
+    ``request`` is the context guard's record of the last model call and
+    ``breakdown`` the composition captured with it; each is ``None`` when the
+    thread has none that is current. ``compactions`` says where the chat was
+    summarized. Without ``request``, ``percentage`` comes from the composition (an
+    answer from before the guard kept its record), and without that from
+    ``token_count``, an estimate that counts the stored messages only.
     """
+    limit = budget.request_limit if budget is not None else None
     percentage: float | None = None
-    if max_context_tokens and max_context_tokens > 0:
-        percentage = round(token_count / max_context_tokens * 100, 1)
+    if request is not None:
+        percentage = request["percentage"]
+    elif limit:
+        percentage = round((breakdown["total_tokens"] if breakdown is not None else token_count) / limit * 100, 1)
     return {
         "token_count": token_count,
-        "max_context_tokens": max_context_tokens,
+        "max_context_tokens": budget.context_window if budget is not None else None,
+        "limit_tokens": limit,
         "percentage": percentage,
+        "request": request,
         "breakdown": breakdown,
+        "compactions": compactions or [],
     }
 
 
@@ -110,7 +187,8 @@ async def build_context_usage(request: Request, thread_id: str, run_store: Any, 
 
     try:
         accessor, checkpoint_config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
-        messages = await _load_checkpoint_messages(accessor, checkpoint_config)
+        values = await _load_checkpoint_values(accessor, checkpoint_config)
+        messages = list(values.get("messages") or [])
     except Exception:
         logger.warning("Failed to load checkpoint for context usage on thread %s", thread_id, exc_info=True)
         return None
@@ -122,12 +200,15 @@ async def build_context_usage(request: Request, thread_id: str, run_store: Any, 
         return None
 
     model_name = await _resolve_thread_model_name(run_store, thread_id, app_config, user_id=user_id)
-    model_config = app_config.get_model_config(model_name) if model_name else None
-    configured_window = getattr(model_config, "context_window", None) if model_config is not None else None
-    max_context_tokens = int(configured_window) if configured_window else None
     try:
+        fit = _read_request_fit(messages)
         breakdown = _read_context_usage_breakdown(messages)
+        if fit is not None and sum(getattr(entry, "model", None) == fit["model"] for entry in getattr(app_config, "models", None) or []) > 1:
+            # Two entries can serve one provider model with different windows. The
+            # guard only knows the provider's name, so it does not say whose room
+            # this was, and the page must not apply it to the entry picked there.
+            fit["model"] = None
     except Exception:
-        logger.warning("Failed to read context usage breakdown for thread %s", thread_id, exc_info=True)
-        breakdown = None
-    return build_context_usage_payload(token_count=token_count, max_context_tokens=max_context_tokens, breakdown=breakdown)
+        logger.warning("Failed to read the recorded context figures for thread %s", thread_id, exc_info=True)
+        fit = breakdown = None
+    return build_context_usage_payload(token_count=token_count, budget=configured_model_budget(app_config, model_name), request=fit, breakdown=breakdown, compactions=read_context_compactions(values))

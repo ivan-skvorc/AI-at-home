@@ -30,6 +30,7 @@ import {
 const FULL = {
   model_name: "claude-opus-5",
   subagent_model_name: "ollama:llama3",
+  subagent_models: { coder: "claude-opus-5", "test-runner": "ollama:llama3" },
   mode: "ultra",
   reasoning_effort: "high",
 };
@@ -57,6 +58,7 @@ describe("readThreadWorkflow", () => {
           mode: 5,
           api_key: "sk-live-secret",
           reasoning_effort: "",
+          subagent_models: { coder: 5 },
         },
       }),
     ).toEqual({ model_name: "claude-opus-5" });
@@ -99,6 +101,17 @@ describe("workflowChanged", () => {
     // The composer re-reports its context on every render pass that touches it;
     // without this the chat would PATCH its own metadata continuously.
     expect(workflowChanged(FULL, { ...FULL })).toBe(false);
+    // The model per kind is an object: a rebuilt but equal one, as every read of
+    // storage or metadata returns, must not PATCH the thread again.
+    expect(
+      workflowChanged(FULL, {
+        ...FULL,
+        subagent_models: {
+          "test-runner": "ollama:llama3",
+          coder: "claude-opus-5",
+        },
+      }),
+    ).toBe(false);
   });
 
   test("key order is not a change", () => {
@@ -106,6 +119,7 @@ describe("workflowChanged", () => {
       workflowChanged(FULL, {
         reasoning_effort: "high",
         mode: "ultra",
+        subagent_models: { ...FULL.subagent_models },
         subagent_model_name: "ollama:llama3",
         model_name: "claude-opus-5",
       }),
@@ -119,6 +133,12 @@ describe("workflowChanged", () => {
       workflowChanged(FULL, {
         ...FULL,
         subagent_model_name: "claude-haiku-4-5",
+      }),
+    ).toBe(true);
+    expect(
+      workflowChanged(FULL, {
+        ...FULL,
+        subagent_models: { coder: "claude-opus-5" },
       }),
     ).toBe(true);
   });

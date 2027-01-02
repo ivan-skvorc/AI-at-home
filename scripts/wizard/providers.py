@@ -738,8 +738,8 @@ GOOGLE_HOME_BUNDLE_MODELS: list[dict] = [
 DEEPSEEK_HOME_BUNDLE_MODELS: list[dict] = [
     # 1,000,000 (DeepSeek's pricing page, 2026-12-11 audit).
     _home_deepseek_style_model("deepseek-v4-pro", "DeepSeek V4 Pro (DeepSeek)", "deepseek-v4-pro", api_key_env="DEEPSEEK_API_KEY", api_base="https://api.deepseek.com", supports_vision=False, max_tokens=8192, context_window=1000000),
-    # 1,000,000 (DeepSeek's pricing page, 2026-12-11 audit).
-    _home_deepseek_style_model("deepseek-v4.1-flash", "DeepSeek V4.1 Flash (DeepSeek)", "deepseek-flash", api_key_env="DEEPSEEK_API_KEY", api_base="https://api.deepseek.com", supports_vision=False, max_tokens=8192, context_window=1000000),
+    # 1,000,000 (DeepSeek's pricing page, 2026-12-11 audit). Images: DeepSeek's vision guide, 2027-01-01; V4 Pro takes none.
+    _home_deepseek_style_model("deepseek-v4.1-flash", "DeepSeek V4.1 Flash (DeepSeek)", "deepseek-flash", api_key_env="DEEPSEEK_API_KEY", api_base="https://api.deepseek.com", supports_vision=True, max_tokens=8192, context_window=1000000),
 ]
 
 # Mistral: Large 4 (flagship, GA 2026-11-05) + Small 4. Mistral deprecated Large 3
@@ -793,9 +793,9 @@ MOONSHOT_HOME_BUNDLE_MODELS: list[dict] = [
 QWEN_HOME_BUNDLE_MODELS: list[dict] = [
     # 1,000,000 (Alibaba's pricing page, 2026-12-11 audit).
     _home_openai_compat_model("qwen-4-max", "Qwen4 Max (Qwen)", "qwen4-max", api_key_env="DASHSCOPE_API_KEY", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1", supports_vision=True, context_window=1000000),
-    # 1,000,000 (Alibaba's model page, 2026-12-31).
+    # 1,000,000 (Alibaba's model page, 2026-12-31). Images: Model Studio's vision page, 2027-01-01.
     _home_openai_compat_model(
-        "qwen-3.7-plus", "Qwen3.7 Plus (Qwen)", "qwen3.7-plus", api_key_env="DASHSCOPE_API_KEY", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1", supports_vision=False, max_tokens=16000, context_window=1000000
+        "qwen-3.7-plus", "Qwen3.7 Plus (Qwen)", "qwen3.7-plus", api_key_env="DASHSCOPE_API_KEY", base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1", supports_vision=True, max_tokens=16000, context_window=1000000
     ),
 ]
 
@@ -1321,7 +1321,10 @@ LLM_PROVIDERS: list[LLMProvider] = [
         extra_config={
             "base_url": "http://localhost:11434",
             "num_predict": 8192,
-            "temperature": 0.7,
+            # The vendor's advice, as in FAMILY_TUNING of sync-ollama-models.py.
+            "temperature": 0.6,
+            "top_p": 0.95,
+            "top_k": 20,
             "reasoning": True,
             "supports_thinking": True,
             "supports_vision": False,
@@ -1340,7 +1343,10 @@ LLM_PROVIDERS: list[LLMProvider] = [
         extra_config={
             "base_url": "http://localhost:11434",
             "num_predict": 8192,
-            "temperature": 0.7,
+            # The vendor's advice, as in FAMILY_TUNING of sync-ollama-models.py.
+            "temperature": 1.0,
+            "top_p": 0.95,
+            "top_k": 64,
             "reasoning": True,
             "supports_thinking": True,
             "supports_vision": True,

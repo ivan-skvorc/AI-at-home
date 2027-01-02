@@ -134,7 +134,7 @@ async def send_task_followup(task_id: str, message: str, runtime: Runtime, reply
     if reply_to_execution_id is not None:
         view = await service.resume_task(owner, task_id, request_id=key, value=message, expected_execution_id=reply_to_execution_id, clarification_only=True)
         return _json({**_summary(view), "replied_to_execution_id": reply_to_execution_id})
-    receipt = await service.submit_input(owner, task_id, request_id=f"input:{key}", content=message, runs=runs)
+    receipt = await service.submit_input(owner, task_id, request_id=f"followup:{key}", content=message, runs=runs)
     return _json({**_summary(await service.background_view(owner, thread, task_id)), "sequence": receipt["sequence"]})
 
 

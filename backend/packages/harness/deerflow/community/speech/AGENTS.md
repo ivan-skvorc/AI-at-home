@@ -1,8 +1,8 @@
-### Server-side speech-to-text (`packages/harness/deerflow/community/speech/`)
+### Speech services of the operator's own (`packages/harness/deerflow/community/speech/`)
 
-The second tier of voice input. Read this before changing anything here: the
-module is small, and most of what makes it correct is a refusal rather than a
-feature.
+The second tier of voice input (`stt_client.py`), and answers read aloud
+(`tts_client.py`). Read this before changing anything here: the module is small,
+and most of what makes it correct is a refusal rather than a feature.
 
 **What the feature is for.** The composer's microphone used to wrap the browser
 `SpeechRecognition` API, whose default implementation streams audio to the
@@ -51,6 +51,17 @@ whisper.cpp's `server` and LocalAI all implement. Keep it that way rather than
 special-casing a backend; `_read_transcript` already tolerates both the JSON and
 bare-text reply shapes those servers ship with.
 
+**Read-aloud has one rule of its own: an address that is set is the only one
+asked.** The button says that the text stays on the operator's server, so
+`POST /api/voice/speak` answers a failure with an error and never tries Grok.
+Redirects are not followed, and a service on the private network is not reached
+through `HTTP_PROXY`, for the same reason; `is_local_endpoint` decides that, since
+a tailnet name looks public to `control_plane_trust_env`. The request repeats
+what the button named, and a changed destination is a 409, never a request.
+The reply is read as a stream: the services send audio while they make it, so the
+size cap and the wall-clock limit both have to work on an answer that has not
+ended. A compressed reply is refused, because httpx unpacks it before the cap.
+
 **Tests** — `backend/tests/test_voice_stt.py` (endpoint contract, client
-transport, screening) and `frontend/tests/unit/core/voice-input/` (tier
+transport, screening, read-aloud) and `frontend/tests/unit/core/voice-input/` (tier
 selection, recorder microphone release, capability fail-closed).

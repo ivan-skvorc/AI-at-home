@@ -24,8 +24,17 @@ READ_BEFORE_WRITE_ELISION_PLACEHOLDER_TEMPLATE = "[payload elided: {chars} chars
 # must not initialize the tool/subagent packages while importing this key.
 CONVERSATION_READER_CONTEXT_KEY = "__conversation_reader"
 CONVERSATION_TOOL_USE = "deerflow.tools.conversation:read_conversation"
+# The group both conversation tools belong to, for agents that list their groups.
+CONVERSATION_TOOL_GROUP = "conversation"
 # The Gateway sizes reader pages by this tool's tool-output budget entry.
 CONVERSATION_TOOL_NAME = "read_conversation"
+
+# The agent's search over its user's own past conversations. The key is a grant
+# for one run: the Gateway sets it when the owner started the run in the browser
+# and may read conversations and runs. Client copies are stripped at admission.
+CONVERSATION_SEARCH_CONTEXT_KEY = "__deerflow_conversation_search"
+CONVERSATION_SEARCH_TOOL_USE = "deerflow.tools.conversation_search:search_conversations"
+CONVERSATION_SEARCH_TOOL_NAME = "search_conversations"
 
 # Only these tools' successful presentation paths count as verified delivery in
 # worker receipts and Gateway archive downloads. Keep the tuple ordered for

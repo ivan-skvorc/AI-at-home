@@ -41,6 +41,14 @@ When the request still does not fit, the guard:
    uses, so the run is recorded as failed rather than as a confident answer to a
    truncated prompt.
 
+What was sent rides on the answer (``REQUEST_FIT_KEY``): how large the request
+was, what it had room for, and what was left out, by this guard or by the
+``ContextBudgetMiddleware`` inside it, which counts with the provider's own
+figures and trims once more when the provider refuses a request as too long. The
+chat shows these figures, so messages are never dropped without it saying so.
+They are numbers, one message id and the model's name, never any of the
+conversation, and they are written whether or not the token display is on.
+
 An unknown window keeps the guard a no-op, as every other budget helper is.
 
 Placement: right after ``ModelContentCompatibilityMiddleware`` in both the lead
@@ -53,19 +61,27 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, override
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
+from deerflow.agents.middlewares.context_budget_middleware import inner_trim
 from deerflow.agents.middlewares.context_window import trim_messages_to_budget
+from deerflow.agents.middlewares.model_response import stamp_last_ai_message
 from deerflow.agents.middlewares.tool_transform_meta import is_masked_tool_result
-from deerflow.utils.context_budget import REQUEST_FIT_SHARE, ContextBudget, estimate_tokens, resolve_context_budget
+from deerflow.models.fallback import chosen_model
+from deerflow.utils.context_budget import ContextBudget, estimate_tokens, resolve_context_budget
+from deerflow.utils.messages import is_synthetic_hint_message, shown_message_after_removed
 
 logger = logging.getLogger(__name__)
 
+#: Server-owned ``AIMessage.additional_kwargs`` key: what the request behind this
+#: answer cost and what was left out of it. ``app.gateway.context_usage`` reads it
+#: back; a caller-supplied copy is stripped at the Gateway input boundary.
+REQUEST_FIT_KEY = "deerflow_request_fit"
 ELIDED_TOOL_RESULT_PREFIX = "[Earlier tool result removed from this request"
 # Role, separators and framing each message costs on top of its text.
 _PER_MESSAGE_TOKENS = 4
@@ -73,10 +89,6 @@ _PER_MESSAGE_TOKENS = 4
 # vision encoder spends on the order of a thousand tokens per image.
 _IMAGE_TOKENS = 1_600
 _MODEL_LABEL_ATTRS = ("model_name", "model", "name", "deployment_name")
-# The estimate counts four characters per token, which is right for prose and
-# ~25% low for JSON and code (closer to three) — and the tool schemas riding on
-# every request are JSON. Aim inside the window by this share to cover the mix.
-_SAFETY_MARGIN = REQUEST_FIT_SHARE
 # Short-form tool schemas: a tool's description keeps its opening sentences up
 # to this many characters, a parameter's up to the second. What a tool does and
 # what each argument means survive; worked examples and long caveats do not.
@@ -123,7 +135,7 @@ def _message_tokens(message: BaseMessage) -> int:
     return tokens
 
 
-def _messages_tokens(messages: list[BaseMessage]) -> int:
+def _messages_tokens(messages: Iterable[BaseMessage]) -> int:
     return sum(_message_tokens(message) for message in messages)
 
 
@@ -138,12 +150,19 @@ def _tool_tokens(tool: Any) -> int:
         return estimate_tokens(str(getattr(tool, "description", "")))
 
 
+def count_request_tokens(messages: Iterable[BaseMessage], *, tools: Iterable[Any] | None = None) -> int:
+    """The guard's estimate with the signature of LangChain's ``count_tokens_approximately``.
+
+    ``ContextUsageMiddleware`` counts with it, so the composition it records adds
+    up to the total this guard decides with.
+    """
+    return _messages_tokens(messages) + sum(_tool_tokens(tool) for tool in tools or ())
+
+
 def estimate_request_tokens(request: ModelRequest) -> int:
     """Estimate everything one model call sends: system prompt, tool schemas and messages."""
-    total = _messages_tokens(request.messages)
-    if request.system_message is not None:
-        total += _message_tokens(request.system_message)
-    return total + sum(_tool_tokens(tool) for tool in request.tools or ())
+    system = [request.system_message] if request.system_message is not None else []
+    return count_request_tokens([*system, *request.messages], tools=request.tools)
 
 
 def _shorten(text: str, limit: int) -> str:
@@ -235,6 +254,7 @@ def tool_schemas_for_window(tools: list[Any], budget: ContextBudget | None) -> l
 
 
 def _model_label(model: Any) -> str:
+    model = chosen_model(model)
     for attr in _MODEL_LABEL_ATTRS:
         value = getattr(model, attr, None)
         if isinstance(value, str) and value:
@@ -256,6 +276,55 @@ def _placeholder(message: ToolMessage, window: int, *, can_analyze: bool) -> str
     # tool the model does not have costs a failed call and a wasted turn.
     advice = "; to cover a long document, call `analyze_document`, which reads it in parts that each fit." if can_analyze else "."
     return f"{ELIDED_TOOL_RESULT_PREFIX} to fit the model's {window:,}-token context window: `{name}` returned about {size:,} characters here.] Do not re-read it in full. Work from what you have already concluded{advice}"
+
+
+def _is_elided(message: BaseMessage) -> bool:
+    return isinstance(message, ToolMessage) and isinstance(message.content, str) and message.content.startswith(ELIDED_TOOL_RESULT_PREFIX)
+
+
+def _dropped_messages(messages: list[BaseMessage], kept: list[BaseMessage]) -> list[BaseMessage]:
+    """The messages of the conversation that trimming took out of *messages*.
+
+    Trimming can also shorten a tool result it keeps, which makes that message
+    another object with the same id. The transient notices middlewares add to one
+    request are not part of the conversation, so losing one is not reported.
+    """
+
+    def identity(message: BaseMessage) -> object:
+        return message.id or getattr(message, "tool_call_id", None) or id(message)
+
+    kept_identities = {identity(message) for message in kept}
+    return [message for message in messages if identity(message) not in kept_identities and not is_synthetic_hint_message(message)]
+
+
+def _request_fit(model: str, limit: int, total: int, messages: list[BaseMessage], *, before: list[BaseMessage] | None = None) -> dict[str, Any]:
+    """The record for the answer: *messages* is what was sent, *before* what trimming started from."""
+    dropped = _dropped_messages(before, messages) if before is not None else []
+    elided = sum(_is_elided(message) for message in messages)
+    return {
+        "total": total,
+        "limit": limit,
+        "masked_results": sum(is_masked_tool_result(message) and not _is_elided(message) for message in messages),
+        "elided_results": elided,
+        "dropped_messages": len(dropped),
+        "first_kept_message_id": shown_message_after_removed(before, dropped)[0] if dropped else None,
+        "model": model,
+    }
+
+
+def _with_inner_trim(fit: dict[str, Any]) -> dict[str, Any]:
+    """Add to *fit* what ``ContextBudgetMiddleware`` left out of the request it delivered."""
+    trim = inner_trim()
+    if trim is None:
+        return fit
+    before, sent = trim
+    total = fit["total"] - _messages_tokens(before) + _messages_tokens(sent)
+    final = _request_fit(fit["model"], fit["limit"], total, sent, before=before)
+    return {
+        **final,
+        "dropped_messages": fit["dropped_messages"] + final["dropped_messages"],
+        "first_kept_message_id": final["first_kept_message_id"] or fit["first_kept_message_id"],
+    }
 
 
 def _refusal(model: str, budget: ContextBudget, *, limit: int, total: int, fixed: int, tool_count: int) -> str:
@@ -306,12 +375,14 @@ class ContextWindowGuardMiddleware(AgentMiddleware):
         except Exception:
             return None
 
-    def _guard(self, request: ModelRequest) -> ModelRequest | AIMessage:
+    def _guard(self, request: ModelRequest) -> tuple[ModelRequest | AIMessage, dict[str, Any] | None]:
+        """Return the request to send, or the refusal, and the record for the answer."""
         budget: ContextBudget | None = resolve_context_budget(request.model, self._resolved_app_config())
         if budget is None:
-            return request
+            return request, None
         window = budget.prompt_tokens
-        limit = int(window * _SAFETY_MARGIN)
+        limit = budget.request_limit
+        model = _model_label(request.model)
         original_tools = list(request.tools or ())
         tools = tool_schemas_for_window(original_tools, budget)
         messages = list(request.messages)
@@ -319,7 +390,8 @@ class ContextWindowGuardMiddleware(AgentMiddleware):
         fixed = estimate_request_tokens(request.override(messages=[], tools=tools))
         total = fixed + sum(costs)
         if total <= limit:
-            return request.override(tools=tools) if tools is not original_tools else request
+            guarded = request.override(tools=tools) if tools is not original_tools else request
+            return guarded, _request_fit(model, limit, total, messages)
 
         # Everything after the last assistant message is what the model is about
         # to read; only tool results before it may go, oldest first.
@@ -332,7 +404,7 @@ class ContextWindowGuardMiddleware(AgentMiddleware):
             message = messages[index]
             if total <= limit:
                 break
-            if not isinstance(message, ToolMessage) or (isinstance(message.content, str) and message.content.startswith(ELIDED_TOOL_RESULT_PREFIX)):
+            if not isinstance(message, ToolMessage) or _is_elided(message):
                 continue
             replacement = message.model_copy(update={"content": _placeholder(message, budget.context_window, can_analyze=can_analyze)})
             saved = costs[index] - _message_tokens(replacement)
@@ -351,6 +423,7 @@ class ContextWindowGuardMiddleware(AgentMiddleware):
             total = fixed + sum(costs)
 
         dropped = 0
+        untrimmed = messages
         if total > limit and fixed < limit:
             trimmed = trim_messages_to_budget(messages, target_tokens=limit - fixed, token_counter=_messages_tokens)
             if trimmed is not None and fixed + _messages_tokens(trimmed) <= limit:
@@ -358,7 +431,7 @@ class ContextWindowGuardMiddleware(AgentMiddleware):
                 messages = trimmed
                 total = fixed + _messages_tokens(trimmed)
 
-        model = _model_label(request.model)
+        fit = _request_fit(model, limit, total, messages, before=untrimmed)
         if total <= limit:
             shortened = " and sent tool schemas in short form" if tools is not original_tools else ""
             logger.info(
@@ -369,11 +442,11 @@ class ContextWindowGuardMiddleware(AgentMiddleware):
                 model,
                 window,
             )
-            return request.override(messages=messages, tools=tools)
+            return request.override(messages=messages, tools=tools), fit
 
         content = _refusal(model, budget, limit=limit, total=total, fixed=fixed, tool_count=len(tools))
         logger.warning("Context guard: refused a request to %s (~%d tokens, ~%d of them system prompt and tool schemas; room for %d)", model, total, fixed, limit)
-        return AIMessage(
+        refusal = AIMessage(
             content=content,
             additional_kwargs={
                 "deerflow_error_fallback": True,
@@ -382,13 +455,16 @@ class ContextWindowGuardMiddleware(AgentMiddleware):
                 "error_detail": content,
             },
         )
+        return refusal, fit
 
     @override
     def wrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], ModelResponse]) -> ModelCallResult:
-        guarded = self._guard(request)
-        return guarded if isinstance(guarded, AIMessage) else handler(guarded)
+        guarded, fit = self._guard(request)
+        response = guarded if isinstance(guarded, AIMessage) else handler(guarded)
+        return response if fit is None else stamp_last_ai_message(response, REQUEST_FIT_KEY, _with_inner_trim(fit))
 
     @override
     async def awrap_model_call(self, request: ModelRequest, handler: Callable[[ModelRequest], Awaitable[ModelResponse]]) -> ModelCallResult:
-        guarded = self._guard(request)
-        return guarded if isinstance(guarded, AIMessage) else await handler(guarded)
+        guarded, fit = self._guard(request)
+        response = guarded if isinstance(guarded, AIMessage) else await handler(guarded)
+        return response if fit is None else stamp_last_ai_message(response, REQUEST_FIT_KEY, _with_inner_trim(fit))

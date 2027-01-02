@@ -65,6 +65,22 @@ rs.mock("@/core/models/hooks", () => {
 
 const onSubmit = rs.fn();
 
+const KINDS = [
+  { name: "general-purpose" },
+  { name: "coder", model_setting: "account-model" },
+  { name: "debugger", model_setting: "retired-model", model_missing: true },
+  { name: "reviewer", model_setting: "hidden-model" },
+  { name: "switched-off", enabled: false },
+  { name: "test-runner", conflict: true },
+].map((kind) => ({
+  display_name: null,
+  model: "inherit",
+  enabled: true,
+  conflict: false,
+  config_overrides: {},
+  ...kind,
+}));
+
 function Chat({ threadId }: { threadId: string }) {
   const [settings, setSettings] = useThreadSettings(threadId);
   return (
@@ -120,12 +136,21 @@ function runContext() {
   >;
 }
 
-function stubFetch(voice: Record<string, unknown>, transcript = "") {
+function stubFetch(
+  voice: Record<string, unknown>,
+  transcript = "",
+  subagents?: unknown[],
+) {
   rs.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     const url = input instanceof Request ? input.url : String(input);
     if (url.endsWith("/api/voice/config")) return Response.json(voice);
     if (url.endsWith("/api/voice/transcribe")) {
       return Response.json({ text: transcript });
+    }
+    if (url.endsWith("/api/subagents")) {
+      return subagents
+        ? Response.json({ subagents })
+        : new Response(null, { status: 500 });
     }
     return Response.json({});
   });
@@ -207,6 +232,110 @@ describe("the chat's own selection", () => {
       internet_enabled: false,
     });
     expect(runContext().internet_enabled).toBe(false);
+  });
+});
+
+// FORK.md §3: the Subagent button opens one row for all kinds and one per kind.
+describe("the model per subagent kind", () => {
+  const copy = enUS.subagentModels;
+
+  async function openDialog(threadId: string) {
+    updateThreadSettings(threadId, "context", { mode: "ultra" });
+    showChat(threadId);
+    const button = await screen.findByRole("button", { name: /^Subagent/ });
+    fireEvent.click(button);
+    await screen.findByRole("dialog");
+    return () => button.textContent;
+  }
+
+  async function choose(kind: string, option: RegExp) {
+    fireEvent.click(screen.getByRole("button", { name: copy.modelFor(kind) }));
+    fireEvent.click(await screen.findByRole("option", { name: option }));
+  }
+
+  const shown = (kind: string) =>
+    screen.getByRole("button", { name: copy.modelFor(kind) }).textContent;
+
+  it("offers every kind a run can use and says what an unset one runs on", async () => {
+    stubFetch({}, "", KINDS);
+    const button = await openDialog("kinds-unset");
+    await screen.findByText("coder");
+    expect(shown(copy.allKinds)).toBe(copy.byKind);
+    expect(shown("general-purpose")).toBe(copy.followLead);
+    expect(shown("coder")).toBe(copy.kindDefault("Account Model"));
+    // Its default left the catalog, so the harness follows the lead.
+    expect(shown("debugger")).toBe(copy.followLead);
+    // This one is only missing from the models this user may choose.
+    expect(shown("reviewer")).toBe(copy.kindDefault("hidden-model"));
+    expect(screen.queryByText("switched-off")).toBeNull();
+    expect(screen.queryByText("test-runner")).toBeNull();
+    expect(button()).toBe(`Subagent${copy.byKind}`);
+  });
+
+  it("stores a choice per kind in this chat alone, and resets it", async () => {
+    stubFetch({}, "", KINDS);
+    const button = await openDialog("kinds-set");
+    await screen.findByText("coder");
+
+    await choose("coder", /Chat Model/);
+    await choose("general-purpose", /Account Model/);
+    expect(getThreadContextSnapshot("kinds-set").subagent_models).toEqual({
+      coder: "chat-model",
+      "general-purpose": "account-model",
+    });
+    expect(button()).toBe(`Subagent${copy.byKindCount(2)}`);
+    expect(getThreadContextSnapshot("another-chat")).toEqual({});
+
+    await choose(copy.allKinds, /Chat Model/);
+    expect(getThreadContextSnapshot("kinds-set").subagent_model_name).toBe(
+      "chat-model",
+    );
+    // With a model for all kinds, an unset kind no longer uses its default.
+    expect(shown("debugger")).toBe(copy.sameAsAllKinds);
+    await choose("coder", new RegExp(copy.sameAsAllKinds));
+    expect(getThreadContextSnapshot("kinds-set").subagent_models).toEqual({
+      "general-purpose": "account-model",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: copy.reset }));
+    expect(getThreadContextSnapshot("kinds-set").subagent_models).toBe(
+      undefined,
+    );
+    expect(getThreadContextSnapshot("kinds-set").subagent_model_name).toBe(
+      undefined,
+    );
+    expect(button()).toBe(`Subagent${copy.byKind}`);
+  });
+
+  it("keeps a row for a chosen kind that is no longer offered, to clear it alone", async () => {
+    stubFetch({}, "", KINDS);
+    updateThreadSettings("kinds-left", "context", {
+      subagent_models: {
+        coder: "account-model",
+        "switched-off": "chat-model",
+        deleted: "chat-model",
+      },
+    });
+    const button = await openDialog("kinds-left");
+    await screen.findByText("general-purpose");
+    expect(button()).toBe(`Subagent${copy.byKindCount(3)}`);
+    expect(shown("deleted")).toBe("Chat Model");
+    await choose("switched-off", new RegExp(copy.followLead));
+    expect(getThreadContextSnapshot("kinds-left").subagent_models).toEqual({
+      coder: "account-model",
+      deleted: "chat-model",
+    });
+    expect(screen.queryByText("switched-off")).toBeNull();
+    expect(button()).toBe(`Subagent${copy.byKindCount(2)}`);
+  });
+
+  it("keeps the row for all kinds when the catalog does not load", async () => {
+    const button = await openDialog("kinds-failed");
+    await choose(copy.allKinds, /Chat Model/);
+    expect(button()).toBe("SubagentChat Model");
+    expect(screen.getAllByRole("button", { name: /^Model for / })).toHaveLength(
+      1,
+    );
   });
 });
 

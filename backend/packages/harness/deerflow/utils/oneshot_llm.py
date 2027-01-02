@@ -24,6 +24,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from deerflow.config.app_config import AppConfig
 from deerflow.model_ids import normalize_reported_model_name
 from deerflow.models import create_chat_model
+from deerflow.models.training_gate import without_waiting
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.tracing import inject_langfuse_metadata
 from deerflow.utils.assembly_io import run_assembly
@@ -116,13 +117,15 @@ async def run_oneshot_llm_detailed(
         model_name=model_name,
         environment=_resolve_environment(),
     )
-    response = await model.ainvoke(
-        [
-            SystemMessage(content=system_instruction),
-            HumanMessage(content=user_content),
-        ],
-        config=invoke_config,
-    )
+    # Fork: whoever asked for this small call is not shown why it would take hours.
+    with without_waiting():
+        response = await model.ainvoke(
+            [
+                SystemMessage(content=system_instruction),
+                HumanMessage(content=user_content),
+            ],
+            config=invoke_config,
+        )
     return OneshotLLMResult(text=extract_response_text(response.content), message=response)
 
 

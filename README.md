@@ -5,7 +5,10 @@
 > **Getting it running**
 >
 > - 🔓 **Passwordless on your own network** — `make dev`, `make start` and `make up` come up with no login wall. They listen on this machine only: `make up` and `make docker-start` add your [Tailscale](https://tailscale.com/) address on their own, and `BIND_HOST=0.0.0.0` in `.env` opens the LAN. Opt out with `DEER_FLOW_AUTH_DISABLED=0`; auth stays on in production regardless.
-> - 🦙 **Auto-populated Ollama models** — `config.yaml` syncs from your `ollama pull` list on every launch, with capabilities detected and each model's context window sized to your GPU instead of Ollama's 2048-token default. The GPU is detected on its own (an NVIDIA or AMD card beside the daemon). When Ollama runs on another machine, enter its GPU memory in **Settings → Models**: updates and syncs never reset it, and it wins over `ollama.vram_gb`. Local models are **free** — you pay for electricity.
+> - 🦙 **Auto-populated Ollama models** — `config.yaml` syncs from your `ollama pull` list on every launch, with capabilities detected and each model's context window sized to your GPU instead of Ollama's 2048-token default. A model tuned for one fixed prompt (named `fr-…`) is left out of the list and shown in **Settings → Models** instead. The GPU is detected on its own (an NVIDIA or AMD card beside the daemon). When Ollama runs on another machine, enter its GPU memory in **Settings → Models**: updates and syncs never reset it, and it wins over `ollama.vram_gb`. Each model samples at its vendor's recommended temperature and runs at the effort of the chat's mode, where it has effort levels. Local models are **free** — you pay for electricity.
+> - **Ollama models from Settings** — download a model to the PC that runs Ollama, or delete one, under **Settings → Models**: type its name, see its size and whether it fits your GPU, press **Download**. It runs on without the page, can be cancelled and continued, and the model is selectable the moment it is there. Administrators only; the source and the largest size are limited in `config.yaml`.
+> - **How fast your local models are** — `make bench-local-models` loads each Ollama model in turn, asks it two fixed prompts and prints tokens per second, the wait for the first token, the load time and how much of it fits on the graphics card, with the change since the last run. Only you start it; run it while nobody is chatting.
+> - **Chats that wait for a training** — while [FrontalRobotomy](https://github.com/ivan-skvorc/FrontalRobotomy) trains on your graphics card, a chat on a local model waits, says what it waits for, and answers when the card is free. Cloud models go on as always, and a messaging channel is told at once instead of waiting. Off until you name its lock file.
 > - 🔑 **API-key model auto-config** — drop a cloud key in `.env` and the matching models uncomment themselves in `config.yaml` on the next launch. Anthropic, OpenAI, xAI, Gemini, DeepSeek, Moonshot, Qwen, Mistral, MiniMax, Z.ai, Meta direct, plus a routed set via OpenRouter — one flagship per lab, except Anthropic and OpenAI, whose top tier is really two models a factor of two or more apart in price, so both halves are routed (Fable 5.2 + Opus 5.6, GPT-6.3 Astra + GPT-6.2 Sol), and DeepSeek, whose V4.1 Flash rides beside V4 Pro because it tops OpenRouter's rankings on its own.
 > - 🎟️ **Subscription models from Settings → Models** — connect a ChatGPT plan in your browser, sign in to Grok with a device code, or add a Kimi Code subscription key. Available models populate the picker automatically, with encrypted server-side credentials and refresh/disconnect controls. ChatGPT uses a manual return-URL handoff for LAN/Tailscale access; Kimi is restricted to personal interactive chats. A Grok or Kimi plan request that is accepted and then never answered now times out and, after the usual retries, ends in a visible error instead of showing "Working" for ever.
 > - 🎨 **Grok Imagine, X search and voice on your Grok plan** — once Grok is connected, an administrator can switch on image generation and editing, short video clips, X (Twitter) search and Grok voice (read answers aloud, transcribe speech), all paid for by the Grok subscription instead of API billing. **Every switch starts off**, a feature xAI refuses for your plan stays locked (image and video run on the plan's own Imagine quota, so the plan is checked on their first request), and each one says it sends your prompt (and, for edits, your images) to xAI; the internet switch turns them all off for a chat. Costs nothing to turn on beyond the plan you already have.
@@ -19,12 +22,14 @@
 > - ➕ **Plus Ultracode — the plan becomes a script** — inspired by Claude Code's *ultracode* (this is the mode that used to be called Double Plus Ultracode). In this composer mode the agent answers a substantive request by writing an inspectable workflow script that many agents run in the background (understand, change, verify, with findings checked by a second agent), and the result **comes back to the same chat on its own**, exactly once. The Script workflows extension it runs on is bundled and on by default. Agent and time limits live under **Settings → Subagents**, one failed agent no longer ends the whole workflow, and the usual **tool-call limits still apply** — a runaway tool loop is still told to wrap up.
 > - 🧬 **Double Plus Ultracode — the same script, with the automatic limits lifted** — the same workflow as Plus Ultracode with **no step limit** (not even the 1,000-step ceiling), **no loop or tool-call limits** (including the number of subtasks per run), **no token budgets and no workflow time limit**, for the lead, every workflow agent, every subagent it delegates to and the turn that receives the result. That is not "nothing stops it": the workflow's **agent count and size limits** still apply (**Settings → Subagents**), a **spend cap applies only if you set one** (Settings → Run limits; it is off by default, and agents running in parallel can overshoot it), a configuration change mid-run ends the workflow, and the model provider's own stops (output length, safety, failed retries) still end a turn. A **warning line stays in the composer** for as long as the mode is selected — **token-risky**, meant for **extremely large tasks** — with the full text on hover or focus. Do not leave this selected for ordinary chat.
 > - 🎚️ **Run limits you can change or switch off in Settings** — the spend cap, the limits that tell an agent to "wrap up" when it keeps repeating the same call, the token budgets, the step limit for background runs and the step ceiling of every run all live under **Settings → Run limits**, so a long merge or refactor — in Plus Ultracode or any other mode — no longer stops halfway because of a number buried in `config.yaml`. Double Plus Ultracode already ignores every limit on that page but the spend cap, for that one run (the workflow's own limits are not on the page and still apply). Each limit shows whether it comes from `config.yaml` or was set on the page, and **one click goes back to `config.yaml`**. Administrators only; changes apply from the next run, with no restart.
+> - **Calls to other systems wait for your yes** — when the agent wants to act on another system through an **MCP server** (create a repository, send a message, change a record), the chat shows a card with the exact call and nothing happens until you approve it. Commands in the sandbox, file changes and web search never ask. Scheduled tasks, messaging apps, design runs and workflows have nobody to ask, so there the call is refused and the history names the server. Trusted servers can **run without asking**, per server, under **Settings → Tool approvals**; the same page switches the question off. The phone gets a notification when a run waits.
 > - 🔀 **Independent model per conversation, remembered by the conversation** — every chat keeps its own model, subagent model, mode and reasoning effort, recorded on the chat itself rather than in one browser. Switching conversations switches the picker to *that* chat's model instead of leaving the last one selected — on your phone and after a site-data clear too — and a brand-new chat no longer forgets its model the moment it is created.
 > - 🚦 **Concurrent chats** — leaving a chat used to cancel its run. Now a chat you leave mid-answer keeps streaming in the background and notifies you when it lands; come back and the answer is already there.
 > - 🗃️ **Folders in the sidebar, with subfolders** — the chat list is a tree. A conversation you file is **inside its folder and gone from the list outside it**, the way a file manager works, and folders nest up to five levels. Drag chats and folders around, or use the **⋯** menus. Deleting a folder never deletes the chats in it. Stored per user on the server; nothing to configure.
 > - 🪆 **Sub-conversations under their conversation** — the conversations an extension runs for a chat (each `agent()` step of a Plus Ultracode workflow, say) are listed under that chat in the sidebar, **collapsed behind an arrow with a count**, the way a folder holds its chats, instead of filling the list one step at a time. They go wherever the chat goes (its pins, folder and project), a running workflow lifts its chat to the top, opening a step opens its group, and each one's model picker shows the model it actually ran on. Deleting the chat leaves them in the main list. Nothing to configure.
 > - ☑️ **Select several chats and act on them at once** — **Select** beside *New folder* (or in a chat's **⋯** menu) puts a checkbox on every sidebar row: click to tick, Shift-click for a range, then move the batch into a folder, make a **new folder from the selection**, archive it with one Undo, or delete it. **Deleting is permanent**, as it is for one chat: the confirmation names the chats and says so, and a chat whose answer is still running stays ticked for you to try again rather than being retried on its own. Nothing to configure.
 > - 🧹 **Clean-up mode: a model renames and files your chats** — **Clean up…** in the selection toolbar (or **Clean up all…** for your 200 most recent chats) has a model you pick read each conversation, suggest a clearer title and file it into folders you name or folders it proposes. **Nothing changes until you have reviewed the plan and pressed Apply**, and applying it never reorders the sidebar. One model call per chat (plus, in auto mode, at most one to group the folders), counted in each chat's cost and stopped by your spend cap; nothing to configure.
+> - **Find what an earlier chat concluded** — Search (Cmd/Ctrl+K) looks inside messages, not only at titles, and the assistant can look up your past chats itself when you refer to one. It sees your own chats only, and only in a chat you started in the browser on a model with a large window. **Settings > Memory** switches it off.
 > - 🗂️ **A file explorer for each conversation** — a labelled **Files** button right after the token counter in the chat header (or **Show files** in a chat's sidebar menu) browses the folders the agent created in that chat: its `workspace`, your `uploads` and the `outputs`, as a tree you open folder by folder, with sizes and times. Any file opens in the preview panel or downloads, including the scratch files the agent never presented, and open folders refresh while a run is working. The tab says plainly that this folder is **deleted together with the chat**. Read-only; nothing to configure.
 > - 📒 **Shared folders remember which chats wrote to them** — a folder a conversation creates or edits inside a writable custom `sandbox.mounts` directory is recorded, with an edit log, and listed under **Shared folders** in that chat's **Files** tab. Such folders outlive the chat, so when you delete the last conversation that used one, DeerFlow **offers** to delete it: never on its own, with nothing pre-ticked, and only for a folder a conversation was seen creating. Needs the default SQL database and a writable mount; nothing else to switch on.
 > - 🧩 **Extensions whose tools produce files** — an installed extension's tool can write a file into the conversation that called it, and the file opens in the artifact panel and the Files view like one from a built-in tool. It works on the default sandbox with no shell, because the Gateway does the writing. **The tool only names a file:** it cannot choose a conversation or a folder, and an existing file is never replaced. Nothing to switch on; `plugin_outputs` in `config.yaml` caps a file at 8 MiB and one tool call at 32 MiB.
@@ -34,16 +39,19 @@
 > - 🕯️ **Gaslight mode** — edit **either half of a turn**. Edit your own message and it replays from there; edit the assistant's answer and your text simply *becomes* what it said. Both versions are kept behind a `‹ 2/2 ›` switcher, and one conversation stays **one** sidebar entry however many times you edit it.
 > - 🌐 **An internet switch on the composer** — a globe takes *this* conversation offline: search, fetching, browser control, MCP and external agents are left out of the run, and subagents inherit it. Per chat, not a global setting.
 > - 📄 **PDF / Office uploads that just work** — `pymupdf4llm` is bundled, so PDF / DOCX / PPTX / XLSX uploads are reliably readable by the agent once you set `uploads.auto_convert_documents: true` (off by default).
-> - 📚 **Big documents on small models** — `analyze_document` reads a document in parts sized for whichever model is serving, so a 300-page PDF never has to fit in a 32K local model. A **scanned** PDF is detected and transcribed by a vision model rather than summarised into fiction. An upload too large to read in one window now says so in the prompt — with its real extracted size, not the compressed file size — and every answer names the **pages** it came from, so a read that stopped early hands back a `start_part` to continue from instead of quietly answering about the first 40%.
+> - 📚 **Big documents on small models** — `analyze_document` reads a document in parts sized for whichever model is serving, so a 300-page PDF never has to fit in a 32K local model. It looks at the headings first and **reads only the parts that can hold the answer**, says which parts it skipped, and reads all of them when the headings do not help. A **scanned** PDF is detected and transcribed by a vision model rather than summarised into fiction. An upload too large to read in one window now says so in the prompt — with its real extracted size, not the compressed file size — and every answer names the **pages** it came from, so a read that stopped early hands back a `start_part` to continue from instead of quietly answering about the first 40%.
 > - 📖 **Books in any format, zipped or not** — an HTML, EPUB, plain-text or zipped book (a Project Gutenberg download, say) now states its size in the prompt and, when it is too big for one window, is routed to `analyze_document`, which reads HTML and EPUB as Markdown and reads the documents inside a zip. **Nothing is parsed or unpacked on the host to size an upload**, and a zip that would unpack past 64 MB, holds over 1,000 files, nests another archive or is encrypted is refused with the reason. Nothing to turn on.
 > - 🧱 **No request bigger than the window** — before every model call the whole request (system prompt, tool schemas, conversation) is measured against the serving model's window. If it does not fit, the oldest tool results are dropped from that request — never your messages or the instructions — and if it still does not fit it is **not sent**: the chat says why, instead of Ollama silently cutting off the start of the prompt. On a local model the request is also **built to fit from the first message**: tools are described in short form, skills are listed by name and MCP tools wait behind a search, so a synced 32K Ollama model keeps about 15K tokens for the conversation in Flash mode (it had about 7K). Compaction fires before the window fills, and a refusal states the real limit and what is using it. Nothing to turn on; a model whose window is unknown is left alone.
 > - **Long tasks on local models** — in a long run, an old tool result is sent as one line that names the file with its text instead of in full. In a simulated run of 40 tool calls a 32K model needed no summary where it needed seven before. The conversation keeps every result, and large cloud models get the request as it was.
+> - **A local model that stops too early is sent on once** — some local models end their turn on "Now let me run the tests:" and do nothing. The run then sends "Continue." for you, once per message, and the chat says so under that reply. It works for replies in English, costs at most one more local call, and hosted models never get it. On by default.
+> - **A context number you can trust** — the percentage in the chat header is the one the fork itself decides by: the whole request against the room the model really has. A line in the chat shows where older messages were summarized or left out. ([guide](docs/guide/context.md), FORK.md §69)
 > - 🎯 **A drift check for long documents** — `make drift-eval` gives a model a large PDF with facts planted at known pages, then has a *second* model judge whether the answer still addresses the question that was asked or quietly became "summarise this document". The planted facts grade the judge too, so a judge that waves through a wrong answer is reported as the judge failing. Runs offline against the document path, or end to end through the running agent with `MODE=agent`.
+> - **A score for the agent, before and after a change** — `make agent-bench` runs five everyday tasks on your own install, checks the answers with a program and gives one number, with tokens and minutes. Change a setting, a model or the prompt, run it again and compare. Only you start it, and it removes its chats afterwards.
 > - 🔭 **A deviation monitor that stops a run once it drifts off your request** — the compass under the message box turns it on for one chat: pick the model that checks and how often (every few agent steps, or just before the final answer of every few turns), and while the agent works that second model judges whether its recent steps still serve what you asked. **A confirmed drift stops the run** before the drifting tool calls run, with a note naming your request; in Ultra, Democracy and the Ultracode modes it first retries once, split across subagents. An unsure verdict is shown and never acted on. Off in every chat until you turn it on; each check is a model call the agent waits for, billed to the run (`deviation_monitor:` in `config.yaml`, offered by default).
 > - 🛠️ **A coding agent that checks its own work** — `str_replace` refuses an edit whose text matches more than one place, a write that leaves a Python, JSON, YAML or TOML file unparseable comes back with the line of the error, the project's own linter or type checker runs in the sandbox on each file it edits and the first problems come back with the edit, and before its final answer the agent is reminded once to run something when it edited code and ran nothing afterwards. On by default (`harness_guard.check_after_edit`, `harness_guard.verify_before_finish`); at most one extra model call per run.
 > - 🎓 **Skills the agent learns, uses and retires** — with `skill_evolution.enabled: true`, a long run (8+ tool calls) ends with one reminder to save what it worked out as a skill, or to patch the custom skill it followed; every later load is counted, and agent-written skills nobody loaded for 90 days are switched off (Capability Center → Skills turns them back on, nothing is deleted). Off by default, because each skill write runs a security-scan model call.
 > - 📚 **Coding skills from day one** — test-driven development, systematic debugging, pre-commit code review, simplify-code, spikes and subagent-driven development (adapted from Hermes Agent, MIT), plus `git-pr-workflow`: a script that branches, checkpoints, commits (refusing secrets and the default branch), pushes with a read-back and opens a PR exactly once. Bundled in `skills/public/`: a fresh install has them and every update improves them.
-> - 🧭 **Subagent kinds and skills that do the work in a script** — besides `general-purpose` and `bash`, delegations can go to a read-only `reader` and `planner`, a `reviewer` that runs checks but cannot write files, and a `coder` for one bounded change; all follow the lead's model unless you set one, and an agent of yours with the same name keeps it. Four more skills ship enabled: `repo-map` (a script ranks a repository's classes and functions into one budgeted outline), `verification-before-completion` (a script finds the repo's own check commands and boils long logs down to the failures), `writing-plans` and `receiving-code-review`. Ultra may run 6 helpers at once and 18 per run (upstream: 3 and 6), on a fresh install and after an update. Nothing to configure.
+> - 🧭 **Subagent kinds and skills that do the work in a script** — besides `general-purpose` and `bash`, delegations can go to a read-only `reader` and `planner`, a `reviewer` that runs checks but cannot write files, and a `coder` for one bounded change; all follow the lead's model unless you set one, and an agent of yours with the same name keeps it; an admin can give a kind a second model that tries once more when a task's own check failed (off until set). Four more skills ship enabled: `repo-map` (a script ranks a repository's classes and functions into one budgeted outline), `verification-before-completion` (a script finds the repo's own check commands and boils long logs down to the failures), `writing-plans` and `receiving-code-review`. Ultra may run 6 helpers at once and 18 per run (upstream: 3 and 6), on a fresh install and after an update. Nothing to configure.
 > - 🗺️ **A repo map and a three-level change cycle** — `change_cycle.md` runs every change at level 1 (the tests of the features the changed files map to), 2 (the whole app) or 3 (plus a quality review), against [`docs/repo-map/`](docs/repo-map/index.md), a feature-by-feature map of this repository and its tests. The `repo-change-cycle` skill sets up any repository the agent creates the same way, from the bundled setup brief. Nothing to switch on.
 > - 🐳 **Full clone-and-debug sandbox runs** — one-command per-thread containers, host-reachable ports, native debuggers (`gdb` / `strace`), and a `repo-runner` skill that encodes clone → install → run → debug.
 > - 🖥️ **Hardware-accelerated virtual machines in the sandbox, opt-in** — set `sandbox.devices: [/dev/kvm]` and a QEMU guest the agent starts inside its per-conversation container runs on the host's KVM instead of slow software emulation; the `repo-runner` skill carries the recipe (headless QEMU, a cloud-init seed, SSH on a loopback port). What you would not expect: it is **off by default**, it needs a sandbox image that **already contains QEMU** (none is shipped, and the agent cannot `apt-get` one in), and **it has not been run end to end** — it was written without Docker or KVM at hand. Switching it on costs one config key and a larger attack surface: the host kernel's KVM interface is handed to everything the agent runs.
@@ -69,11 +77,13 @@
 > - 🏛️ **Democracy — several models answer, then decide together** — pick an organizer and panelists; the organizer researches once, briefs them identically, they review each other anonymously, and it synthesizes one answer reporting the split rather than averaging it away. Extremely token-heavy, and the setup page estimates the multiple before you commit.
 > - 🤖 **Generate a custom agent from your history** — point a model at past conversations and let it decide whether a new agent is even worth adding. It is allowed to say **no**, naming the agent that already covers the work. You get an editable **SOUL.md** draft; nothing is saved until you press Create.
 > - 🧵 **Sub-agents that respect what your GPU can hold** — local dispatch asks the card instead of using a fixed number, so five sub-agents on a model that fits once run one at a time rather than queueing invisibly inside Ollama. On by default.
-> - 🧩 **Per-thread subagent model** — in Ultra mode, route `task` subagents to a cheaper or local model (defaults to "Follow lead").
+> - **A model for each kind of subagent** — in Ultra and the Ultracode modes, the **Subagent** button gives all subagents one model or each kind its own (a cheap one reads, a strong one writes code), and Settings → Subagents sets it per kind for every conversation; the subagent's card says which model ran and what chose it. Defaults to "Follow lead".
 > - 🪃 **Model fallback chains** — a retryable failure (daemon down, context overflow, no tool support, provider 5xx) degrades to the next model you listed. Cancels, spend caps and guardrail refusals never fall back, and a local run in a used-up spend window skips the paid models in its chain.
 > - 📜 **The system prompt is visible and editable** — Settings → System prompt shows the template in force, an Edit tab, and a Preview with every placeholder filled in. Saved beside your other state, applied with no restart, admin-gated. The built-in prompt answers **overview-first** in every mode — the result, then detail only when you ask — and puts every command in its own copy-pasteable block.
 > - 🔃 **A sortable, grouped model picker on every screen that picks a model** — sort by name or price, group by provider, search, with prices as one right-aligned column, and under its id a local model's weights and context window and *reads images* on a model that can look at an image. Remembered per browser and shared across all of them.
 > - 🎙️ **Dictation that stops shipping your voice to Google** — Chrome's on-device recognition first, then a Whisper-compatible service on **your** machine. The vendor cloud is `voice.allow_cloud_fallback: true`, off by default.
+> - **Answers read aloud at home** — the speaker button under an answer can use a speech service on **your** server, such as Kokoro on the processor. Once one is set, no answer is sent to Grok to be read, also not when your service is down.
+> - **Your other apps on the welcome screen** — an empty chat can show two buttons, **Stockton** and **Frontal Robotomy**, that open those apps in a new tab. Set their addresses in `.env` or `config.yaml`; without one there is no button.
 >
 > **Keeping it healthy**
 >
@@ -169,6 +179,7 @@ DeerFlow has newly integrated the intelligent search and crawling toolset indepe
     - [Grok Features: Imagine, X Search and Voice](#grok-features-imagine-x-search-and-voice)
   - [Token usage dashboard](#token-usage-dashboard)
   - [Local Models Get the Parallelism the GPU Has](#local-models-get-the-parallelism-the-gpu-has)
+  - [How Fast Your Local Models Are](#how-fast-your-local-models-are)
   - [Democracy — Several Models Answer, Then Decide Together](#democracy--several-models-answer-then-decide-together)
   - [Plus Ultracode and Double Plus Ultracode — The Plan Becomes a Script](#plus-ultracode-and-double-plus-ultracode--the-plan-becomes-a-script)
   - [Run Limits — What Can End a Run Early](#run-limits--what-can-end-a-run-early)
@@ -192,6 +203,8 @@ DeerFlow has newly integrated the intelligent search and crawling toolset indepe
   - [Sub-conversations in the Sidebar](#sub-conversations-in-the-sidebar)
   - [Selecting Several Chats at Once](#selecting-several-chats-at-once)
   - [Cleaning Up Your Chats With a Model](#cleaning-up-your-chats-with-a-model)
+  - [Finding What an Earlier Chat Concluded](#finding-what-an-earlier-chat-concluded)
+  - [Companion Apps on the Welcome Screen](#companion-apps-on-the-welcome-screen)
   - [A Conversation Remembers Its Model](#a-conversation-remembers-its-model)
   - [Automatic Conversation Titles](#automatic-conversation-titles)
   - [Renaming a Conversation on Demand](#renaming-a-conversation-on-demand)
@@ -200,8 +213,11 @@ DeerFlow has newly integrated the intelligent search and crawling toolset indepe
 - [Large Documents and Scanned PDFs](#large-documents-and-scanned-pdfs)
   - [Books That Are Not PDFs](#books-that-are-not-pdfs)
   - [Requests That Would Overflow the Window](#requests-that-would-overflow-the-window)
+  - [When a Local Model Stops After Announcing a Step](#when-a-local-model-stops-after-announcing-a-step)
 - [Measuring Mission Drift on a Large Document](#measuring-mission-drift-on-a-large-document)
+- [Did a Change Make the Agent Better?](#did-a-change-make-the-agent-better)
 - [Voice Input](#voice-input)
+  - [Answers read aloud by your own server](#answers-read-aloud-by-your-own-server)
 - [Updating Camoufox and SearXNG](#updating-camoufox-and-searxng)
 - [More Documentation](#more-documentation)
 - [⚠️ Security Notice](#️-security-notice)
@@ -773,7 +789,9 @@ transcribes through Grok when `voice.stt.enabled` is false. **A local
 transcription service always wins** when one is configured, and its failures are
 never retried against xAI. Both voice paths say that the text or recording goes
 to xAI. Grok voice does not depend on `voice.allow_cloud_fallback`, which still
-governs only the browser's own cloud recognition.
+governs only the browser's own cloud recognition. A speech service of your own
+takes the speaker button over as soon as its address is set
+([read-aloud](docs/guide/read-aloud.md)), and then Grok reads nothing.
 
 Grok models that xAI serves only through its newer Responses API also appear in
 the picker, but only once the probe shows this grant reaches xAI's public API.
@@ -857,6 +875,19 @@ ollama:
 ```
 
 `queue_timeout_seconds` here is deliberately much larger than `subagent_runtime.queue_timeout_seconds` (300s): that one bounds a wait for a process slot, this one bounds a wait for work that is *supposed* to be serialized, and the fifth of five sequential sub-agents should not fail just for being fifth. **This does not add waiting** — five sub-agents on a card that holds one take the same total time whether Ollama serializes them invisibly or this does; it just makes the queue visible and tunable. Do keep the total in mind, though: `subagents.timeout_seconds` (30 minutes by default) is measured from the moment a sub-agent is dispatched, so a long serialized batch can lose its last item to that timeout.
+
+When FrontalRobotomy trains on the same card, local models can [wait for it](docs/guide/training-signal.md).
+
+### How Fast Your Local Models Are
+
+With many local models on one card, the fast enough one is worth knowing. `make bench-local-models` measures every Ollama model in `config.yaml` with two fixed prompts, one model at a time, and prints one line each: the share on the graphics card, the load time, the seconds to the first token, tokens per second and what changed since the last run.
+
+```bash
+make bench-local-models DRY_RUN=1          # list what would be measured
+make bench-local-models MODEL=qwen3:8b     # one model; leave MODEL out for all
+```
+
+It unloads whatever is in memory, so run it while nobody is chatting. The figures are kept in the DeerFlow home and never in the repository. The columns and options are in the [Configuration guide](docs/guide/configuration.md#how-fast-your-local-models-are).
 
 ### Democracy — Several Models Answer, Then Decide Together
 
@@ -1291,10 +1322,18 @@ files and the web), `planner` (a step-by-step plan with files, risks and
 checks), `reviewer` (finds bugs and runs the tests and linters) and `coder`
 (one bounded change, tested). **`reader` and `planner` have no write tools
 and no shell, and `reviewer` has no file-write tools**: that is a tool list,
-not a request in a prompt. Every kind runs on the lead's model unless
-`subagents.agents.<kind>.model` names another, and **an agent you already
-defined under one of those four names keeps running** in place of the
-built-in one (Settings → Subagents marks the built-in as the conflict).
+not a request in a prompt. Every kind runs on the lead's model unless the chat's
+**Subagent** button, Settings → Subagents or `subagents.agents.<kind>.model`
+names another ([which one wins](docs/guide/coding-agent.md#subagent-kinds)), and
+**an agent you already defined under one of those four names keeps running** in
+place of the built-in one (Settings → Subagents marks the built-in as the
+conflict).
+
+Settings → Subagents can also name a second model per kind. When a task came
+with a check that a program can decide, such as "`make test` passes", and it
+failed, the task runs once more on that model, and the card names both. It is
+off until you set it, a model chosen in the chat is never replaced, and a chat
+on a local model gets no hosted one from it.
 
 Four coding skills ship with them. `repo-map` and
 `verification-before-completion` hand the model a script's result instead of
@@ -1316,23 +1355,20 @@ fork adds the following.
 
 #### Containerized sandbox as a one-command capability
 
-This fork makes the AIO container sandbox a zero-friction, self-managed capability. Instead of DeerFlow spawning a container per conversation, you can run **one** long-lived sandbox container and point DeerFlow at it:
+This fork makes the AIO container sandbox a zero-friction, self-managed capability. One command gives every conversation a container of its own:
 
 ```fish
 # 1. Switch config.yaml to the containerized sandbox (rewrites only the
 #    sandbox: section, backs up to config.yaml.bak, keeps your environment:)
 make sandbox-enable
 
-# 2. Start the container (image is tag-pinned in docker/docker-compose.sandbox.yml,
-#    published loopback-only on 127.0.0.1:8091)
-make sandbox-up
-
-# 3. Run DeerFlow — `make dev` auto-starts the sandbox if it isn't already
-#    reachable, health-polls it, and fails fast with actionable guidance
+# 2. Run DeerFlow; it starts and stops the containers itself
 make dev
 ```
 
-The resulting `sandbox:` block is:
+The conversation's folder is mounted from the host, so files the agent writes reach the artifact panel and the Files tab. `make sandbox-disable` reverts to the default `LocalSandboxProvider` (no `bash`, guardrail intact). Users who don't run any of this need no Docker. `make check` reports whether Docker, the `docker` group and compose are ready, printing fish-compatible remediation for Arch and Debian.
+
+**One shared container instead (`MODE=external`).** `make sandbox-enable MODE=external`, then `make sandbox-up`, points DeerFlow at **one** long-lived container you run yourself (`docker/docker-compose.sandbox.yml`, published loopback-only on `127.0.0.1:8091`). `make dev` starts it if it is not reachable and health-polls it. Its block has a `base_url`:
 
 ```yaml
 sandbox:
@@ -1343,9 +1379,9 @@ sandbox:
     GITHUB_TOKEN: $GITHUB_TOKEN
 ```
 
-`$`-values resolve from the host env / `.env` at load. In this **external** mode DeerFlow never creates or destroys the container — its lifecycle is yours (`make sandbox-up` / `make sandbox-down` / `make sandbox-logs`). `make check` reports whether Docker, the `docker` group, compose, and port 8091 are ready, printing fish-compatible remediation for Arch and Debian. `make sandbox-disable` reverts to the default `LocalSandboxProvider` (host `bash` disabled, guardrail intact). Users who don't run any of this see **zero** behavior change and need no Docker.
+DeerFlow never creates or destroys that container (`make sandbox-up` / `make sandbox-down` / `make sandbox-logs`). **Its files stay inside it:** `/mnt/user-data` is not the host's folder there, so what the agent writes reaches neither the artifact panel nor the Files tab. The Gateway says so when it starts, and `make doctor` does too. `$`-values resolve from the host env / `.env` at load.
 
-> Note: `mounts:` is honored only by `LocalSandboxProvider` and the auto-spawn AIO backend. In external mode, declare volumes in `docker/docker-compose.sandbox.yml` instead — DeerFlow logs a warning if it sees an ignored `mounts:` list.
+> Note: `mounts:` works in container mode and with the local sandbox. In external mode, declare volumes in `docker/docker-compose.sandbox.yml` instead; DeerFlow logs a warning if it sees an ignored `mounts:` list.
 
 #### Host-run Ollama from inside the sandbox
 
@@ -1471,7 +1507,7 @@ in the browser ([guide](docs/guide/cad-design.md#change-a-design-by-hand)). STEP
 3MF are exported when you ask for files. Writing while an older version is
 selected tells the assistant which one you are looking at. **Every figure is a
 check on the model, not on a print**: the export STEP is faceted (written from the
-mesh) unless you ask for an editable one, which the assistant rebuilds in CadQuery and proves against the body, OpenSCAD 2021.01 renders curved booleans slowly, the container has 2 GiB
+mesh) unless you ask for an editable one, which the assistant rebuilds in CadQuery and proves against the body, OpenSCAD is a release candidate (2026.12-RC2), the container has 2 GiB
 of memory by default (`DEER_FLOW_SANDBOX_MEMORY=4g` for big STEP exports), and
 `text()` has only the DejaVu and Liberation fonts. Designs are per user and stay
 out of the chat list; deleted ones go to a Trash in the page, and **Delete
@@ -1760,6 +1796,33 @@ in auto mode, each counted in the conversation's cost under **Chat clean-up** an
 stopped by your spend cap. No new configuration keys. Details:
 [Chat clean-up](docs/guide/workspace.md#chat-clean-up).
 
+### Finding What an Earlier Chat Concluded
+
+**Search** in the sidebar (or Cmd/Ctrl+K) finds words inside your messages and the assistant's answers, and opens the message in its place. In a chat you can also just refer to an earlier one ("which filament did we settle on?"): the assistant looks it up, quotes the passage and links the conversation.
+
+It searches your own conversations only. It is not offered to models with a small window, to subagents, or to runs from messaging apps, schedules, webhooks, API tokens and workflows. What it finds becomes part of the chat you are in, so that chat's model provider receives the excerpts. If you do not want that, an administrator switches off "The assistant can search your earlier chats" under **Settings > Memory**. It applies from the next message to every account, updates keep it, and the Search panel stays as it is.
+
+The index is kept in DeerFlow's own database. To turn off the search inside messages as well, together with the tool:
+
+```bash
+make extension-disable NAME=workspace-search    # then restart the Gateway
+```
+
+This changes `config.yaml`. A server whose `config.yaml` is written anew from `config.example.yaml` needs `enabled: false` there.
+
+Details are in the [workspace guide](docs/guide/workspace.md#search-conversations-and-messages).
+
+### Companion Apps on the Welcome Screen
+
+If you run the Stockton news app or the Frontal Robotomy training app beside DeerFlow, an empty chat can link to them. Put the address your browser uses into `.env`:
+
+```bash
+DEER_FLOW_STOCKTON_URL=http://my-server:8028
+DEER_FLOW_FRONTAL_ROBOTOMY_URL=http://127.0.0.1:8742
+```
+
+Then restart the Gateway (`make up-start` for the Docker stack). Frontal Robotomy's page answers only under `127.0.0.1` or `localhost` until that project's own roadmap item 26 is done, so for now its button works only in a browser on the machine that runs it. Each app keeps its own sign-in: DeerFlow only links to it. The same two settings exist as `companion_apps` in `config.yaml`; see the [Configuration reference](backend/docs/CONFIGURATION.md#companion-apps-on-the-welcome-screen).
+
 ### A Conversation Remembers Its Model
 
 Each chat has its own model, subagent model, mode and reasoning effort — selecting one in an open conversation never changes another. What is new is that the conversation **remembers** it: the selection is recorded on the chat itself, not only in the browser you happened to pick it in.
@@ -1887,13 +1950,22 @@ upload and ask a question:
 
 > analyze_document(path="/mnt/user-data/uploads/annual-report.pdf", question="What did they say about supply chain risk?")
 
-The document is split into parts, every part is read on its own against your
-question, and the notes are combined in a separate pass — so no model call ever
-holds more than one part. **The part size follows whichever model is serving the
+The document is split into parts, each part that is read is read on its own
+against your question, and the notes are combined in a separate pass — so no
+model call ever holds more than one part. **The part size follows whichever model is serving the
 run**: a 200K-token cloud model reads a chapter at a time, a 32K local model
 reads a few pages, from the same code path and with nothing to configure per
 model. When the notes themselves grow past the window they are merged in rounds
 rather than overflowing it.
+
+**Only the parts that can hold the answer are read.** When the document has
+usable headings, the model sees them first, one line per part, and names the
+parts to read: a question about one dish does not have to read a whole cookbook.
+All parts are read when the headings do not help, when the question needs the
+whole document, such as a summary or a full list, and when nothing came from the
+chosen parts. The answer's last line says which parts were read, which were
+skipped and how to read everything (`start_part=1`). `documents.choose_parts:
+false` always reads every part.
 
 **A scanned PDF is no longer summarised into fiction.** `pymupdf4llm` extracts a
 PDF's *text layer*; a scan has none, so conversion "succeeds" and produces a file
@@ -1944,6 +2016,7 @@ layer is actually missing:
 documents:
   enabled: true                   # exposes the `analyze_document` tool
   model_name: null                # null = the default chat model
+  choose_parts: true              # choose the parts to read from the headings first; false reads every part
   max_chunks: 60                  # ceiling on parts read per call
   max_chunk_chars: 60000          # ceiling on the derived part size
   concurrency: 2
@@ -2038,6 +2111,23 @@ margin for JSON-heavy tool schemas. A model whose window is unknown — no
 `num_ctx`, no `context_window` in `config.yaml` — is not measured, and compacts
 at 32,000 tokens at most. Nothing to configure.
 
+### When a Local Model Stops After Announcing a Step
+
+Local models, Qwen above all, can end a turn on "Now let me run the tests:" without running anything, and you had to type "Continue" yourself. Now the run sends that word once and the work goes on in the same turn. The reply keeps its words, with one line under it: "Stopped after announcing a step. Continued once automatically."
+
+**It happens at most once per message you send.** If the model stops the same way again, the turn ends. It is only for models on Ollama that can call tools, and it never goes past a limit (loop, tokens, spend) or a stop by the deviation monitor. A reply of a hosted fallback is left alone. An open to-do list has its own reminder, which comes first.
+
+**A question is never answered for you.** If the reply asks you something or speaks to you, anywhere in it, the run stops and waits. The same holds after a call you rejected.
+
+**It reads English only.** The last sentence must announce the model's own next step and name work to do ("Let me check...", "Now let me run..."). "I'll run..." counts only after the model has used a tool for this message, because a letter or a promise can end that way too. A reply in another language ends the turn as before. The check is narrow on purpose: a missed stop costs you one typed word, while a "Continue" after a finished answer can make a model start work you did not ask for. That can still happen when a text the model wrote for you after using a tool ends on a sentence like "I will fix it by Friday."
+
+It costs at most one extra model call per message, free on a local model. If a fallback to a hosted model answers that call, it is billed there. It is on in `config.example.yaml`:
+
+```yaml
+harness_guard:
+  continue_announced_step: true    # false turns it off; without the key it is off
+```
+
 ## Measuring Mission Drift on a Large Document
 
 A long document fails in a way that looks like success. The run completes and
@@ -2055,7 +2145,8 @@ question that was asked:
 ```bash
 make drift-eval                                    # 300 pages, offline, the document path
 make drift-eval PRIMARY=qwen2.5:7b JUDGE=claude-sonnet-5-6
-make drift-eval MODE=agent                         # the whole agent loop (needs `make dev`)
+make drift-eval MODE=agent PRIMARY=qwen2.5:7b      # as a chat on the running install
+make drift-eval MODE=agent PRIMARY=qwen2.5:7b MONITOR=sonnet   # with the deviation monitor watching
 make drift-eval WINDOW=8192                        # reproduce a small-model failure on any model
 ```
 
@@ -2069,6 +2160,19 @@ than only inform one.
 
 The protocol, the flags and the drift categories are in
 [`backend/scripts/benchmark/drift_eval/README.md`](backend/scripts/benchmark/drift_eval/README.md).
+
+## Did a Change Make the Agent Better?
+
+`make agent-bench` answers that with a number. Five tasks run as ordinary chats on your running install: a question to look up, a table to clean up, something only memory knows, an answer in an attached note, and a chain of 16 pages to follow. Each has one right answer, so a program grades it and no model judges.
+
+```bash
+make agent-bench MODEL=qwen3.8:27b DRY_RUN=1                       # is the install ready? starts nothing
+make agent-bench MODEL=qwen3.8:27b SETUP="masking on" ROUNDS=3 LOG=1
+make agent-bench MODEL=grok NOTE=grok ROUNDS=3 LOG=1               # with and without a prompt note
+make agent-bench MODEL=qwen3.8:27b MONITOR=sonnet LOG=1            # with the deviation monitor watching
+```
+
+The runs cost model calls, so only you start them; the command says roughly how many tokens before it starts. The bench deletes its chats and its temporary agent, also after Ctrl-C or a closed terminal, and keeps its made-up facts out of your memory. `LOG=1` prints a row that you can paste into [docs/agent-bench-log.md](docs/agent-bench-log.md). One round shows only a large difference; use `ROUNDS=3` for both setups on one day. The tasks and how to read a score are in [`backend/scripts/benchmark/agent_bench/README.md`](backend/scripts/benchmark/agent_bench/README.md).
 
 ## Voice Input
 
@@ -2130,6 +2234,16 @@ only the on-device tier works with no configuration at all. If you point
 composer labels the tier — the endpoint is not refused, but you are told your
 audio is leaving the house.
 
+### Answers read aloud by your own server
+
+The speaker button under an answer uses Grok while Grok's voice is switched on. To keep the text at home, run a speech service and name it in `.env`:
+
+```bash
+DEER_FLOW_TTS_BASE_URL=http://kokoro:8880
+```
+
+Any service with the OpenAI `/v1/audio/speech` endpoint works; Kokoro-FastAPI needs no graphics card. **Once an address is set, only that service reads.** A failure is shown with the address and is never sent to Grok instead. The tooltip says where the text goes. [docs/guide/read-aloud.md](docs/guide/read-aloud.md) shows how to start one without opening a port.
+
 ## Updating Camoufox and SearXNG
 
 DeerFlow installs two components for itself that do not otherwise self-update: the [Camoufox](https://camoufox.com/) browser behind `web_fetch`, and the bundled SearXNG search image. `camoufox fetch` only re-downloads when the installed browser differs from the one the package expects, and Docker only pulls `searxng:latest` when the image is missing — so a long-running stack keeps whatever it started with.
@@ -2154,7 +2268,7 @@ The refresh takes a few minutes, so the button starts it and the page polls: eac
 
 DeerFlow can execute commands and read and write files. It is designed to run in a local trusted environment, and a Gateway admin account is equivalent to code execution on the host. Before you deploy it on a server or expose it to a network, read the full [Security Notice](docs/guide/security.md) and [SECURITY.md](SECURITY.md).
 
-Runtime tool approval is disabled by default. The Gateway warns at startup when it is disabled. See [Skills & Tools](docs/guide/skills-and-tools.md) for configuration.
+Calls to MCP servers wait for your approval by default; commands in the sandbox, file changes and web access do not. The Gateway warns at startup when the whole approval policy is off. See [Skills & Tools](docs/guide/skills-and-tools.md) for configuration.
 
 ### Improper Deployment May Introduce Security Risks
 
