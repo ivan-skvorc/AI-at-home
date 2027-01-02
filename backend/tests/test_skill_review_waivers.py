@@ -109,55 +109,17 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
         "sha256:bd7bc409540265f91eac3f2c82e104b6db0e0aeb12b3aa7ef4d79116cff8791b",
         "sha256:9de295d782b3d8e88b03c2489ea2bac64c894bab1f88302ce68b8fc61f72c535",
     )
-    # cad-modeling's cadkit.py runs openscad, prusa-slicer and, for a CadQuery design, a child python3 (roadmap
-    # item 80): the first three waivers pin one reviewed file, the fourth the file that added its call. Roadmap item
-    # 78 added the last two, render's parse pass and CalculiX for fea, pinned to its own file.
+    # cad-modeling's cadkit.py runs openscad for --help and for a body, prusa-slicer, a child for a CadQuery or SolidCraft
+    # body, the parse pass before a render, and CalculiX for fea. Every change so far kept each call on its line, so all six
+    # waivers name one reviewed file.
     cad = [waiver for waiver in parsed.waivers if waiver.package == "skills/public/cad-modeling"]
     lines = [427, 509, 977, 3649, 4824, 5278]
     assert [(waiver.path, waiver.line) for waiver in cad] == [("scripts/cadkit.py", line) for line in lines]
-    assert [waiver.file_sha256 for waiver in cad] == ["sha256:fb5114dc381b7685d6a859fc62a7b83cef6594642ddcb2c21a5635b09f690fc4"] * 3 + [
-        "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772",
-        "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
-        "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
-    ]
-    # The robust help string's escaped percent sign and SolidCraft designs (FORK.md §64) move no call, so every waiver
-    # preapproves those files.
-    assert all(
-        waiver.preapproved_file_sha256s
-        == (
-            "sha256:91dac17e0d9e8851cb94163b6128b75985f043e38549a404b517858afe41a7cd",
-            "sha256:c7bc72c52a5faf25f6211988d44c39a0448ae9b6291627e1e42fb75639c32645",
-        )
-        for waiver in cad[4:]
-    )
-    # Roadmap items 76 to 78 keep every call on its line, so all four waivers preapprove those files.
-    assert cad[3].preapproved_file_sha256s == (
-        "sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028",
-        "sha256:6aca7d3bf3eef9d6e625a0f2c0a7e049aed499c7294f9ebd0c47d5a0cdeb9b19",
-        "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
-        "sha256:91dac17e0d9e8851cb94163b6128b75985f043e38549a404b517858afe41a7cd",
-        "sha256:c7bc72c52a5faf25f6211988d44c39a0448ae9b6291627e1e42fb75639c32645",
-    )
-    cad = cad[:3]
-    # Each cadkit pass (FORK.md §61) is preapproved here, before the pull request that changes the file:
-    # holes, gaps and reference bodies (the shared skill pass before them left the list, which holds eight), then roadmap item 79's
-    # depth-buffered views and `cycle` command, then roadmap item 80's CadQuery designs, then item 76's checks,
-    # then item 77's generated parts, then item 78's print and strength tools, then the
-    # robust help string's escaped percent sign, then SolidCraft designs (FORK.md §64).
-    assert all(
-        waiver.preapproved_file_sha256s
-        == (
-            "sha256:4b9614a7afe8d8141da7a63b69c55fa59fb1c127261b7ab7c14b2593ad0368dd",
-            "sha256:8764212122254b904f68bb98993e1ea4d702bc7554aa355573362302334576d5",
-            "sha256:41ade8631a3893b2cc468c64a3b658315bbc90d4318f30eaa7ff203a40934772",
-            "sha256:9d02a7b740dfcb766740874a1d52ffc5a9204cb8493fbecc2481846684d67028",
-            "sha256:6aca7d3bf3eef9d6e625a0f2c0a7e049aed499c7294f9ebd0c47d5a0cdeb9b19",
-            "sha256:0502902554c61472ae5cf966fa403ee9852139028c68744e33ffeb206772b9ff",
-            "sha256:91dac17e0d9e8851cb94163b6128b75985f043e38549a404b517858afe41a7cd",
-            "sha256:c7bc72c52a5faf25f6211988d44c39a0448ae9b6291627e1e42fb75639c32645",
-        )
-        for waiver in cad
-    )
+    assert {waiver.file_sha256 for waiver in cad} == {"sha256:c7bc72c52a5faf25f6211988d44c39a0448ae9b6291627e1e42fb75639c32645"}
+    # A change of cadkit.py is preapproved here, in a pull request of its own before the one that brings it (FORK.md §61):
+    # the triangles that enclose nothing taken out of a rendered body (docs/cad-parity-fixes.md, E8), and what OpenSCAD
+    # 2026.12 leaves out or words anew reported.
+    assert {waiver.preapproved_file_sha256s for waiver in cad} == {("sha256:c13577bce51f673995fe20de9ac46c9c00cad49294991339f782d606271f1a41",)}
 
 
 def test_committed_waivers_match_current_error_findings() -> None:
