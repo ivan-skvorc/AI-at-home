@@ -25,6 +25,7 @@ import { DeviationMonitorStatus } from "@/components/workspace/deviation-monitor
 import { useDeviationMonitorNewChatDefault } from "@/components/workspace/deviation-monitor/use-new-chat-default";
 import { ExportTrigger } from "@/components/workspace/export-trigger";
 import { GoalStatus } from "@/components/workspace/goal-status";
+import { HeaderOverflow } from "@/components/workspace/header-overflow";
 import {
   InputBox,
   type InputBoxSubmitOptions,
@@ -283,6 +284,7 @@ export default function AgentChatPage() {
     canSendInput,
     activeRunId,
     activeRunStartedAt,
+    localModelWait,
     latestRunStartedAt,
     regenerateMessage,
     isUploading,
@@ -633,6 +635,8 @@ export default function AgentChatPage() {
                 // A named container: header labels (Files) follow the chat
                 // column's width, which an open side panel narrows.
                 "@container/chat-header absolute top-0 right-0 left-0 flex h-12 shrink-0 items-center gap-2 px-2 sm:px-4",
+                // The open More list reaches down to the composer on a low screen.
+                "has-[[data-header-more-open]]:z-40",
                 isWelcomeMode
                   ? "bg-background/0 z-40 backdrop-blur-none"
                   : "bg-background/80 z-30 shadow-xs backdrop-blur",
@@ -640,9 +644,9 @@ export default function AgentChatPage() {
             >
               <WorkspaceSidebarTrigger className="md:hidden" />
               {/* Agent badge */}
-              <div className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-md border px-2 py-1">
+              <div className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 max-[22rem]:hidden">
                 <BotIcon className="text-primary h-3.5 w-3.5" />
-                <span className="hidden max-w-24 truncate text-xs font-medium sm:inline sm:max-w-none">
+                <span className="phone:hidden truncate text-xs font-medium">
                   {agent?.display_name?.length
                     ? agent.display_name
                     : (agent?.name ?? agent_name)}
@@ -665,37 +669,6 @@ export default function AgentChatPage() {
                   )}
               </div>
               <div className="flex shrink-0 items-center sm:mr-4">
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadAutoRename
-                      threadId={threadId}
-                      disabled={thread.isLoading}
-                    />
-                  )}
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadBackgroundTasks threadId={threadId} />
-                  )}
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadSubagentBatches threadId={threadId} />
-                  )}
-                <Tooltip content={t.agents.newChat}>
-                  <Button
-                    className="px-2 sm:px-3"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      router.push(`/workspace/agents/${agent_name}/chats/new`);
-                    }}
-                  >
-                    <PlusSquare />
-                    <span className="hidden sm:inline">{t.agents.newChat}</span>
-                  </Button>
-                </Tooltip>
                 {tokenUsageEnabled ? (
                   <TokenUsageIndicator
                     threadId={isNewThread || isMock ? undefined : threadId}
@@ -714,14 +687,56 @@ export default function AgentChatPage() {
                 ) : (
                   <ContextUsageBadge contextUsage={contextUsage} />
                 )}
-                {/* Ahead of the icon-only triggers: the row cannot shrink, so
+                <HeaderOverflow
+                  leading={
+                    <>
+                      {!isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                          <ThreadAutoRename
+                            threadId={threadId}
+                            disabled={thread.isLoading}
+                          />
+                        )}
+                      {!isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                          <ThreadBackgroundTasks threadId={threadId} />
+                        )}
+                      {!isNewThread &&
+                        !isMock &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                          <ThreadSubagentBatches threadId={threadId} />
+                        )}
+                      <Tooltip content={t.agents.newChat}>
+                        <Button
+                          className="px-2 sm:px-3"
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            router.push(
+                              `/workspace/agents/${agent_name}/chats/new`,
+                            );
+                          }}
+                        >
+                          <PlusSquare />
+                          <span className="hidden sm:inline">
+                            {t.agents.newChat}
+                          </span>
+                        </Button>
+                      </Tooltip>
+                    </>
+                  }
+                >
+                  {/* Ahead of the icon-only triggers: the row cannot shrink, so
                 the last controls are the ones clipped. The Files panel also
                 holds the Artifacts tab. */}
-                {threadFilesEnabled && <ThreadFilesTrigger header="agent" />}
-                <SidecarTrigger />
-                {browserEnabled && <BrowserTrigger />}
-                <ExportTrigger threadId={threadId} />
-                <ThreadExtensionActions threadId={threadId} />
+                  {threadFilesEnabled && <ThreadFilesTrigger header="agent" />}
+                  <SidecarTrigger />
+                  {browserEnabled && <BrowserTrigger />}
+                  <ExportTrigger threadId={threadId} />
+                  <ThreadExtensionActions threadId={threadId} />
+                </HeaderOverflow>
                 <ArtifactTrigger />
               </div>
             </header>
@@ -731,6 +746,7 @@ export default function AgentChatPage() {
                 <MessageList
                   activeRunId={activeRunId}
                   activeRunStartedAt={activeRunStartedAt}
+                  localModelWait={localModelWait}
                   archiveDownloadsEnabled={
                     isNewThread || isMock || threadMetadata.data != null
                   }
@@ -739,6 +755,7 @@ export default function AgentChatPage() {
                   threadId={threadId}
                   thread={thread}
                   scheduledTaskEvents={scheduledTaskEvents.data}
+                  contextUsage={contextUsage}
                   enableConversationOutline
                   paddingBottom={MESSAGE_LIST_DEFAULT_PADDING_BOTTOM}
                   hasMoreHistory={hasMoreHistory}
@@ -922,6 +939,7 @@ export default function AgentChatPage() {
                       hasPendingApproval
                     }
                     inputLocked={hasPendingApproval}
+                    contextUsage={contextUsage}
                     contextUsageBreakdown={contextUsageBreakdown}
                     contextUsageEnabled={tokenUsageEnabled}
                     onContextUsageOpen={() => {

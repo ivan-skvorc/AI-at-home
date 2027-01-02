@@ -1410,8 +1410,19 @@ def check_sandbox(config_path: Path) -> list[CheckResult]:
                         fix="Remove the key from config.yaml",
                     )
                 )
-        elif "AioSandboxProvider" in sandbox_use:
+        elif "AioSandboxProvider" in sandbox_use or sandbox_use == "aio":
             results.append(CheckResult("sandbox configured", "ok", "Container sandbox"))
+            # Fork: the rule of deerflow.config.sandbox_config.external_mode_loses_files,
+            # on the raw YAML (test_doctor.py runs one table through both).
+            if sandbox.get("base_url") and not sandbox.get("provisioner_url") and sandbox.get("thread_data_mounts") is not True:
+                results.append(
+                    CheckResult(
+                        "files reach the artifact panel",
+                        "warn",
+                        "external mode (sandbox.base_url): files the agent writes to /mnt/user-data stay inside that one shared container",
+                        fix="Run 'make sandbox-enable' for one container per conversation, then restart the Gateway",
+                    )
+                )
             if "bash" not in tool_names:
                 results.append(
                     CheckResult(
@@ -1567,6 +1578,59 @@ def _ollama_concurrency_result(data: Mapping[str, Any]) -> CheckResult:
     )
 
 
+def check_local_card(config_path: Path, ask=None) -> list[CheckResult]:
+    """What this machine cannot see by itself about the card behind the local models.
+
+    Its memory, when Ollama runs on another PC: without the number every window
+    and the subagent queue are sized blind. And whether a training holds it, when
+    the operator named FrontalRobotomy's signal. Warn-only.
+    """
+    from urllib.parse import urlsplit
+
+    from deerflow.config.ollama_config import effective_vram_gb, is_training_signal
+    from deerflow.models.training_gate import ask_training_signal
+
+    try:
+        data = _load_yaml_file(config_path) if config_path.exists() else {}
+    except Exception:
+        return []  # check_ollama_readiness reports the file
+    section = data.get("ollama") if isinstance(data.get("ollama"), Mapping) else {}
+    results: list[CheckResult] = []
+
+    local = [model for model in (data.get("models") or []) if isinstance(model, Mapping) and "ollama" in str(model.get("use") or "").lower()]
+    if local:
+        address = str(local[0].get("base_url") or os.environ.get("OLLAMA_HOST") or "http://localhost:11434")
+        try:
+            host = urlsplit(address if "://" in address else f"http://{address}").hostname or ""
+        except ValueError:
+            host = ""
+        if host not in {"", "localhost", "127.0.0.1", "0.0.0.0", "::1", "host.docker.internal"} and effective_vram_gb(section.get("vram_gb")) is None:
+            results.append(
+                CheckResult(
+                    "GPU memory of the Ollama PC",
+                    "warn",
+                    f"Ollama runs at {host}, and the memory of a card on another PC cannot be seen from here; context windows are sized without it",
+                    fix="Set Local GPU memory in Settings -> Models, or `ollama.vram_gb: 24` in config.yaml (24 for a 24 GB card)",
+                )
+            )
+
+    # The Gateway container sees the lock under another path (docker-compose.training-signal.yaml); this script runs beside the file.
+    signal = str(os.environ.get("DEER_FLOW_TRAINING_LOCK") or os.environ.get("DEER_FLOW_TRAINING_SIGNAL") or section.get("training_signal") or "").strip()
+    if not signal:
+        return results
+    fix = "Correct DEER_FLOW_TRAINING_LOCK or DEER_FLOW_TRAINING_SIGNAL in .env (docs/guide/training-signal.md)"
+    if not is_training_signal(signal):
+        results.append(CheckResult("training signal", "warn", "it is neither an absolute path nor an http(s) address, so local models do not wait for a training", fix=fix))
+        return results
+    try:
+        holder = (ask or ask_training_signal)(signal)
+    except Exception as exc:
+        results.append(CheckResult("training signal", "warn", f"cannot be read ({type(exc).__name__}), so local models do not wait for a training", fix=fix))
+    else:
+        results.append(CheckResult("training signal", "ok", f"{holder}; calls to local models wait for it" if holder else "no training holds the card"))
+    return results
+
+
 def _comfyui_tools_enabled(data: Mapping[str, Any]) -> bool:
     tools = data.get("tools")
     if not isinstance(tools, list):
@@ -1683,6 +1747,79 @@ def _gpu_residency_result(stats: Mapping[str, Any], nvidia_used=None) -> CheckRe
     if used_mb is not None and used_mb >= 1024:
         return CheckResult("GPU residency", "ok", f"ComfyUI holds nothing; {used_mb:.0f} MiB in use by other processes (local models, desktop)")
     return CheckResult("GPU residency", "ok", "card is free")
+
+
+UNKNOWN_HOST = "no such host"
+
+
+def _voice_probe(url: str) -> str | None:
+    """Why nothing useful answers at ``url``, or None when something does.
+
+    A 404 counts as an answer: whisper.cpp's server has no list of models.
+    """
+    import socket
+    import urllib.error
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url, timeout=3.0):  # noqa: S310 - the operator's own service
+            return None
+    except urllib.error.HTTPError as exc:
+        return f"HTTP {exc.code}" if exc.code >= 500 else None
+    except urllib.error.URLError as exc:
+        return UNKNOWN_HOST if isinstance(exc.reason, socket.gaierror) else str(exc.reason)
+    except (OSError, ValueError) as exc:
+        return str(exc) or type(exc).__name__
+
+
+def check_voice_services(config_path: Path, probe=_voice_probe) -> list[CheckResult]:
+    """Do the services behind dictation (`voice.stt`) and read-aloud (`voice.tts`) answer?
+
+    Warn-only: both are optional, and both show their own error on a click.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        data = _load_yaml_file(config_path) if config_path.exists() else {}
+    except Exception as exc:
+        return [CheckResult("voice services", "warn", str(exc))]
+    voice = data.get("voice") if isinstance(data.get("voice"), Mapping) else {}
+    stt = voice.get("stt") if isinstance(voice.get("stt"), Mapping) else {}
+    tts = voice.get("tts") if isinstance(voice.get("tts"), Mapping) else {}
+    stt_url = (os.environ.get("DEER_FLOW_STT_BASE_URL") or stt.get("base_url") or "http://localhost:8000") if stt.get("enabled") is True else ""
+    tts_url = os.environ.get("DEER_FLOW_TTS_BASE_URL") or tts.get("base_url") or ""
+
+    results: list[CheckResult] = []
+    for label, address, unset in (
+        ("dictation service", stt_url, "voice.stt.enabled is not true; on-device dictation needs no service"),
+        ("read-aloud service", tts_url, "voice.tts.base_url is not set"),
+    ):
+        address = str(address).strip().rstrip("/").removesuffix("/v1")
+        if not address:
+            results.append(CheckResult(label, "skip", unset))
+            continue
+        try:
+            parts = urlsplit(address)
+            host = parts.hostname or ""
+        except ValueError:
+            results.append(CheckResult(label, "warn", "the address is not a web address"))
+            continue
+        shown = urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+        problem = probe(f"{address}/v1/models")
+        if problem is None:
+            results.append(CheckResult(label, "ok", shown))
+        elif problem == UNKNOWN_HOST and "." not in host:
+            results.append(
+                CheckResult(
+                    label,
+                    "skip",
+                    f"{shown} looks like a container's name, which only the Gateway container can look up",
+                    fix=f"Check it from there: docker exec deer-flow-gateway curl -sS {shown}/v1/models",
+                )
+            )
+        else:
+            results.append(CheckResult(label, "warn", f"{shown} is not reachable: {problem}", fix="Start the service, or correct its address (docs/guide/read-aloud.md, config.yaml section voice)"))
+    return results
 
 
 def check_deployment_exposure(project_root: Path, env: Mapping[str, str] | None = None) -> list[CheckResult]:
@@ -1845,10 +1982,13 @@ def main() -> int:
     sections.append(("Sandbox", sandbox_checks))
 
     # ── Local models ─────────────────────────────────────────────────────────
-    sections.append(("Local Models", check_ollama_readiness(config_path)))
+    sections.append(("Local Models", [*check_ollama_readiness(config_path), *check_local_card(config_path)]))
 
     # ── Local media generation ───────────────────────────────────────────────
     sections.append(("Local Media", check_media_generation(config_path)))
+
+    # ── Voice ────────────────────────────────────────────────────────────────
+    sections.append(("Voice", check_voice_services(config_path)))
 
     # ── Deployment exposure ──────────────────────────────────────────────────
     sections.append(("Deployment", check_deployment_exposure(project_root)))

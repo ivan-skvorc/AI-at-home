@@ -12,15 +12,16 @@ from langgraph._internal._constants import ERROR, ERROR_SOURCE_NODE, INTERRUPT, 
 from langgraph.constants import START
 from langgraph.types import Overwrite
 
-from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware, SummaryGenerationError, create_summarization_middleware
+from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware, SummaryGenerationError, create_summarization_middleware, with_compaction_mark
 from deerflow.config.agents_config import validate_agent_name
 from deerflow.config.app_config import AppConfig, get_app_config
+from deerflow.models.training_gate import without_waiting
 from deerflow.runtime.checkpoint_history import recent_checkpoint_history
 from deerflow.runtime.checkpoint_state import CheckpointStateAccessor
 from deerflow.runtime.context_keys import CHECKPOINT_AGENT_NAME_METADATA_KEY, DEFAULT_AGENT_NAME_METADATA_VALUE
 from deerflow.runtime.goal import _call_checkpointer_method
 from deerflow.utils.assembly_io import run_assembly
-from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL
+from deerflow.utils.messages import CONTEXT_COMPACTIONS_CHANNEL, IMPORTED_HISTORY_CHANNEL
 
 logger = logging.getLogger(__name__)
 _AGENT_CONFIG_NOT_LOADED = object()
@@ -530,6 +531,7 @@ async def compact_thread_context(
         "summary_text": channel_values.get("summary_text"),
         "task_history": channel_values.get("task_history"),
         IMPORTED_HISTORY_CHANNEL: channel_values.get(IMPORTED_HISTORY_CHANNEL),
+        CONTEXT_COMPACTIONS_CHANNEL: channel_values.get(CONTEXT_COMPACTIONS_CHANNEL),
     }
 
     runtime_context = {"thread_id": thread_id, "user_id": user_id}
@@ -540,7 +542,9 @@ async def compact_thread_context(
         # ``raise_on_failure`` is independent of ``force``: a manual caller always wants
         # a generation failure surfaced (even a force=False call that met the threshold),
         # so it must not collapse into the force=False "nothing to compact" branch below.
-        result = await middleware.acompact_state(state, runtime, force=force, raise_on_failure=True)  # type: ignore[arg-type]
+        # Fork: the web request holds the thread's locks, and nobody would see why it takes hours.
+        with without_waiting():
+            result = await middleware.acompact_state(state, runtime, force=force, raise_on_failure=True)  # type: ignore[arg-type]
     except SummaryGenerationError as exc:
         # A compressible thread whose summary LLM failed (after the run-model fallback)
         # is a real failure, distinct from "nothing to compact". Route it to the
@@ -554,9 +558,9 @@ async def compact_thread_context(
     update_config = dict(snapshot.config)
     if binding_known:
         update_config["metadata"] = {CHECKPOINT_AGENT_NAME_METADATA_KEY: (DEFAULT_AGENT_NAME_METADATA_VALUE if checkpoint_agent_name is None else checkpoint_agent_name)}
-    # The retained AIMessage carries a stamp for the request that produced it,
-    # which counted messages compaction is now removing. Clear it so the thread
-    # endpoint shows the placeholder instead of a stale composition.
+    # The retained AIMessage carries the figures of the request that produced it,
+    # which counted messages compaction is now removing. Clear them so the thread
+    # endpoint shows its estimate instead of a stale size and composition.
     from deerflow.agents.middlewares.context_usage_middleware import strip_context_usage_stamps
 
     preserved_messages = strip_context_usage_stamps(result.preserved_messages)
@@ -565,6 +569,7 @@ async def compact_thread_context(
         {
             "messages": Overwrite(list(preserved_messages)),
             "summary_text": result.summary_text,
+            CONTEXT_COMPACTIONS_CHANNEL: with_compaction_mark(state, result.messages_to_summarize),
             **({"task_history": result.task_history} if getattr(result, "task_history", None) is not None else {}),
         },
         as_node="manual_compaction",

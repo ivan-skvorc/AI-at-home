@@ -8,11 +8,14 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.gateway.routers import subagents as router
+from deerflow.config import runtime_settings, subagent_model_settings
 from deerflow.config.app_config import AppConfig, reset_app_config, set_app_config
+from deerflow.config.model_config import ModelConfig
 from deerflow.config.sandbox_config import SandboxConfig
-from deerflow.config.subagents_config import CustomSubagentConfig, SubagentsAppConfig
+from deerflow.config.subagents_config import CustomSubagentConfig, SubagentOverrideConfig, SubagentsAppConfig
 from deerflow.persistence.managed_subagents.file import FileManagedSubagentStore
 
 pytestmark = pytest.mark.asyncio
@@ -31,6 +34,105 @@ def _environment(tmp_path, monkeypatch):
     monkeypatch.setattr(router, "get_managed_subagent_store", lambda *_: store)
     yield
     reset_app_config()
+
+
+@pytest.fixture
+def kind_models(monkeypatch):
+    """Two configured models, a real settings file, and a coder of the install's own."""
+    monkeypatch.setattr(subagent_model_settings, "get_runtime_setting", runtime_settings.get_runtime_setting)
+    runtime_settings.reset_cache_for_tests()
+    set_app_config(
+        AppConfig(
+            sandbox=SandboxConfig(use="deerflow.sandbox.local:LocalSandboxProvider"),
+            models=[ModelConfig(name=name, use="x:Y", model=name) for name in ("cheap", "premium")],
+            subagents=SubagentsAppConfig(
+                custom_agents={"coder": CustomSubagentConfig(description="The install's coder", system_prompt="Code.")},
+                agents={"bash": SubagentOverrideConfig(model="premium")},
+            ),
+        )
+    )
+    yield
+    runtime_settings.reset_cache_for_tests()
+
+
+async def _builtin_rows():
+    return {item.name: item for item in (await router.list_subagents(_request("user"))).subagents if item.source == "builtin"}
+
+
+async def test_an_admin_sets_and_clears_the_model_of_a_built_in_kind(kind_models):
+    """Fork: the model per kind is stored outside config.yaml, which the Web UI never rewrites (FORK.md §3)."""
+    saved = await router.set_subagent_kind_model("reader", _request("admin"), router.SubagentKindModelRequest(model="cheap"))
+    assert (saved.name, saved.source, saved.model_setting) == ("reader", "builtin", "cheap")
+    # The definition is unchanged, so the page can say what "not set" means.
+    assert saved.model == "inherit"
+    await router.set_subagent_kind_model("general-purpose", _request("admin"), router.SubagentKindModelRequest(model="premium"))
+    rows = await _builtin_rows()
+    assert {name: row.model_setting for name, row in rows.items() if row.model_setting} == {"reader": "cheap", "general-purpose": "premium"}
+
+    cleared = await router.set_subagent_kind_model("reader", _request("admin"), router.SubagentKindModelRequest(model=None))
+    assert cleared.model_setting is None
+    assert (await _builtin_rows())["general-purpose"].model_setting == "premium"
+
+
+async def test_the_model_of_a_second_attempt_is_set_apart_from_the_first(kind_models):
+    """Each picker sends its own field, so setting one must not clear the other (FORK.md §60)."""
+    assert all(row.escalate_to is None for row in (await _builtin_rows()).values())
+    await router.set_subagent_kind_model("reader", _request("admin"), router.SubagentKindModelRequest(model="cheap"))
+    saved = await router.set_subagent_kind_model("reader", _request("admin"), router.SubagentKindModelRequest(escalate_to="premium"))
+    assert (saved.model_setting, saved.escalate_to) == ("cheap", "premium")
+    await router.set_subagent_kind_model("reader", _request("admin"), router.SubagentKindModelRequest(model=None))
+    row = (await _builtin_rows())["reader"]
+    assert (row.model_setting, row.escalate_to) == (None, "premium")
+    await router.set_subagent_kind_model("reader", _request("admin"), router.SubagentKindModelRequest(escalate_to=None))
+    assert (await _builtin_rows())["reader"].escalate_to is None
+
+    # config.yaml names the first model of this kind and says nothing about a second one.
+    assert (await router.set_subagent_kind_model("bash", _request("admin"), router.SubagentKindModelRequest(escalate_to="cheap"))).escalate_to == "cheap"
+
+
+@pytest.mark.parametrize(
+    ("name", "role", "model", "status"),
+    [("reader", "user", "cheap", 403), ("researcher", "admin", "cheap", 404), ("coder", "admin", "cheap", 409), ("reader", "admin", "unknown", 422)],
+    ids=["not an admin", "not a built-in kind", "the install's own agent", "unknown model"],
+)
+async def test_a_second_model_that_cannot_apply_to_a_kind_is_refused(kind_models, name, role, model, status):
+    with pytest.raises(HTTPException) as excinfo:
+        await router.set_subagent_kind_model(name, _request(role), router.SubagentKindModelRequest(escalate_to=model))
+    assert excinfo.value.status_code == status
+    assert all(row.escalate_to is None for row in (await _builtin_rows()).values())
+
+
+async def test_an_empty_model_change_is_refused():
+    with pytest.raises(ValidationError, match="Set model or escalate_to"):
+        router.SubagentKindModelRequest()
+
+
+async def test_the_catalog_says_when_a_kinds_own_model_is_gone(kind_models):
+    """The browser's model list leaves out what the user may not choose, so only the server knows a name is gone."""
+    subagent_model_settings.set_subagent_model_setting("reader", {"model": "retired"})
+    subagent_model_settings.set_subagent_model_setting("planner", {"model": "cheap"})
+    # config.yaml wins for this kind, so the stale name behind it does not matter.
+    subagent_model_settings.set_subagent_model_setting("bash", {"model": "retired"})
+    assert {name for name, row in (await _builtin_rows()).items() if row.model_missing} == {"reader"}
+
+
+@pytest.mark.parametrize(
+    ("name", "role", "model", "status"),
+    [
+        ("reader", "user", "cheap", 403),
+        ("researcher", "admin", "cheap", 404),
+        ("coder", "admin", "cheap", 409),
+        ("bash", "admin", "cheap", 409),
+        ("reader", "admin", "unknown", 422),
+        ("reader", "admin", "inherit", 422),
+    ],
+    ids=["not an admin", "not a built-in kind", "the install's own agent", "set in config.yaml", "unknown model", "not a model name"],
+)
+async def test_a_model_that_cannot_apply_to_a_kind_is_refused(kind_models, name, role, model, status):
+    with pytest.raises(HTTPException) as excinfo:
+        await router.set_subagent_kind_model(name, _request(role), router.SubagentKindModelRequest(model=model))
+    assert excinfo.value.status_code == status
+    assert all(row.model_setting is None for row in (await _builtin_rows()).values())
 
 
 @pytest.mark.parametrize("operation", ["create", "update", "delete"])

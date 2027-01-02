@@ -33,6 +33,10 @@ same background recorder, behind the run's loads; it runs at most daily, and
 only for an owner who can switch a skill back on (an admin, or a run with no
 role such as the embedded client). That half is telemetry: every failure is
 logged and swallowed.
+
+For a local model the same hook first asks ``AnnouncedStepMiddleware`` whether
+the reply only announces a step. It is hosted here because a middleware of its
+own would add a graph step to every model turn.
 """
 
 from __future__ import annotations
@@ -43,7 +47,7 @@ import posixpath
 import threading
 from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable, Iterable, Iterator
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse, hook_config
@@ -60,6 +64,9 @@ from deerflow.agents.middlewares.todo_middleware import (
     _stored_todo_status,
 )
 from deerflow.utils.run_scope import context_scope
+
+if TYPE_CHECKING:
+    from deerflow.agents.middlewares.announced_step_middleware import AnnouncedStepMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -273,19 +280,21 @@ class CompletionReviewMiddleware(AgentMiddleware):
         skill_learning: bool = False,
         nudge_after_tool_calls: int = 8,
         archive_unused_after_days: int = 0,
+        announced_step: AnnouncedStepMiddleware | None = None,
     ) -> None:
         super().__init__()
         self.verify_code_edits = verify_code_edits
         self.skill_learning = skill_learning
         self.nudge_after_tool_calls = max(0, int(nudge_after_tool_calls))
         self.archive_unused_after_days = max(0, int(archive_unused_after_days))
+        self.announced_step = announced_step
         self._lock = threading.Lock()
         self._reminded: BoundedDict[tuple[str, str], bool] = BoundedDict(maxsize=_MAX_TRACKED_RUNS)
         self._pending: BoundedDict[tuple[str, str], str] = BoundedDict(maxsize=_MAX_TRACKED_RUNS)
         self._tool_names: BoundedDict[tuple[str, str], frozenset[str]] = BoundedDict(maxsize=_MAX_TRACKED_RUNS)
 
     @classmethod
-    def from_app_config(cls, app_config: Any) -> CompletionReviewMiddleware | None:
+    def from_app_config(cls, app_config: Any, *, announced_step: AnnouncedStepMiddleware | None = None) -> CompletionReviewMiddleware | None:
         """Build from ``harness_guard`` and ``skill_evolution``; ``None`` when neither check is on."""
         harness_guard = getattr(app_config, "harness_guard", None)
         skill_evolution = getattr(app_config, "skill_evolution", None)
@@ -298,6 +307,7 @@ class CompletionReviewMiddleware(AgentMiddleware):
             skill_learning=learning,
             nudge_after_tool_calls=getattr(skill_evolution, "nudge_after_tool_calls", 0) if learning else 0,
             archive_unused_after_days=getattr(skill_evolution, "archive_unused_after_days", 0) if learning else 0,
+            announced_step=announced_step,
         )
 
     def release_policy_parameters(self) -> dict[str, object]:
@@ -315,6 +325,7 @@ class CompletionReviewMiddleware(AgentMiddleware):
             "code_suffixes_hash": canonical_hash(sorted(CODE_SUFFIXES)),
             "curator_role": _CURATOR_ROLE,
             "curate_without_role": True,
+            "announced_step": self.announced_step.release_policy_parameters() if self.announced_step is not None else None,
         }
 
     # -- run identity ------------------------------------------------------------
@@ -328,6 +339,9 @@ class CompletionReviewMiddleware(AgentMiddleware):
     @hook_config(can_jump_to=["model"])
     @override
     def after_model(self, state: Any, runtime: Runtime) -> dict[str, Any] | None:
+        continued = self.announced_step.after_model(state, runtime) if self.announced_step is not None else None
+        if continued is not None:
+            return continued
         context = getattr(runtime, "context", None)
         context = context if isinstance(context, dict) else {}
         if context.get("is_subagent") or context.get("stop_reason") in _COMPLETION_REMINDER_RUN_STOP_REASONS:

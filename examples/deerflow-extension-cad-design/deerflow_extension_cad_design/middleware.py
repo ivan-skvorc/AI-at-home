@@ -1,11 +1,12 @@
-"""Design runs only: append the design brief to the system message.
+"""Design runs only: append the design brief to the system message, take out the media tools.
 
 A lead-scoped middleware at ``Placement.MODEL_LOGICAL``, outside the context
 guard, which then measures what is really sent. The host forwards only removed
-tools and appended system text from this placement, and this middleware only
-appends: on a design run the brief (notes.py), plus a line telling the model
-to send the user to the setup and stop when the run cannot render in a
-per-thread CAD container. Every other model call, a delegated subagent's
+tools and appended system text from this placement, and this middleware does
+both on a design run: it appends the brief (notes.py), plus a line telling the
+model to send the user to the setup and stop when the run cannot render in a
+per-thread CAD container, and it leaves out ``MEDIA_TOOLS`` (constants.py), on
+every call of the run alike. Every other model call, a delegated subagent's
 included, passes unchanged, so ordinary conversations pay 0 tokens for this
 extension.
 
@@ -61,7 +62,7 @@ from deerflow_extension_api import PLUGIN_OPTIONS_CONTEXT_KEY, AgentScope, Middl
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import SystemMessage
 
-from .constants import BASH_TOOL, COMPACT, ID, NAMESPACE, OPENSCAD, STANDARD, TOOLLESS, WORKFLOWS_NAMESPACE
+from .constants import BASH_TOOL, COMPACT, ID, MEDIA_TOOLS, NAMESPACE, OPENSCAD, STANDARD, TOOLLESS, WORKFLOWS_NAMESPACE
 from .notes import COMPACT_READING, DETAIL_NOTE, FAMILY_NOTES, LOOP_CARD, NO_CONTAINER, NO_TOOLS, brief
 from .store import Store
 from .trace_middleware import DesignTrace, run_context
@@ -216,11 +217,13 @@ class DesignMode(AgentMiddleware):
         content = current.content if current is not None else ""
         text = content if isinstance(content, str) else "\n".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in content)
         return request.override(
+            # The same objects in the same order: the host compares them by identity.
+            tools=[tool for tool in request.tools if tool_name(tool) not in MEDIA_TOOLS],
             system_message=SystemMessage(
                 content="\n\n".join([text, *notes]) if text else "\n\n".join(notes),
                 id=getattr(current, "id", None),
                 additional_kwargs=dict(getattr(current, "additional_kwargs", None) or {}),
-            )
+            ),
         )
 
     def wrap_model_call(self, request, handler):

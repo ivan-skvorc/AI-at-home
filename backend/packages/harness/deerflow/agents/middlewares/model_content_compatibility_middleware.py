@@ -142,7 +142,7 @@ from langchain_openai.chat_models.base import BaseChatOpenAI
 
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
 from deerflow.agents.middlewares.tool_call_args import without_response_chain_id
-from deerflow.models.foreign_content import without_foreign_blocks
+from deerflow.models.foreign_content import IMAGE_BLOCK_TYPES, IMAGE_OMITTED_TEXT, without_foreign_blocks
 from deerflow.tools.resource_placeholder import model_visible_location, resource_placeholder_text
 
 logger = logging.getLogger(__name__)
@@ -151,8 +151,6 @@ logger = logging.getLogger(__name__)
 # else (``ui://``, scheme-less virtual paths, unknown schemes) is downgraded to
 # a text reference. ``data:`` embeds the payload inline, so it is fetchable.
 _FETCHABLE_IMAGE_SCHEMES = frozenset({"http", "https", "data"})
-# Image block types: standard, Chat Completions and Responses API.
-_IMAGE_BLOCK_TYPES = frozenset({"image", "image_url", "input_image"})
 
 
 def _str_or_none(value: Any) -> str | None:
@@ -214,9 +212,9 @@ def _sanitize_block(block: Any, model: Any, supports_vision: bool | None) -> Any
     if not isinstance(block, dict):
         return block
     block_type = block.get("type")
-    if block_type in _IMAGE_BLOCK_TYPES:
+    if block_type in IMAGE_BLOCK_TYPES:
         if supports_vision is False:
-            return {"type": "text", "text": "[Image omitted: the selected model does not support image inputs]"}
+            return {"type": "text", "text": IMAGE_OMITTED_TEXT}
         if "text" in block:
             # Image types have no ``text`` data field. LangChain's
             # ``is_data_content_block`` checks key presence (not value type),
@@ -353,7 +351,7 @@ def _sends_text_only_tool_results(request: ModelRequest) -> bool:
 
 
 def _is_tool_image(block: Any) -> bool:
-    return isinstance(block, dict) and block.get("type") in _IMAGE_BLOCK_TYPES
+    return isinstance(block, dict) and block.get("type") in IMAGE_BLOCK_TYPES
 
 
 def _has_inline_anthropic_source(block: dict) -> bool:

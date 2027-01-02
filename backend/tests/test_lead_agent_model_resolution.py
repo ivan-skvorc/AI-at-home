@@ -117,6 +117,13 @@ def test_assembly_child_selection_requires_enabled_subagents(model_control_assem
     assert fallback.call_args.args == ("default",)
 
 
+# A tune loses its entry at the first launch that knows it is a specialist
+# (FORK.md §1). A custom agent, or a chat's stored subagent choice, that still
+# names one must run, not fail. A run that names it itself is refused before it
+# starts (`ModelNotConfigured` in app/gateway/services.py).
+_REMOVED_SPECIALIST = "fr-hetzner-bash-r1:latest"
+
+
 def test_unconfigured_subagent_model_follows_the_lead(model_control_assembly):
     """Fork: the Ultra dropdown value is persisted per thread (FORK.md §3).
 
@@ -124,10 +131,47 @@ def test_unconfigured_subagent_model_follows_the_lead(model_control_assembly):
     thread at assembly: the picker already reads "Follow lead", so the run does.
     """
     app_config, strict, fallback, model_factory = model_control_assembly
-    config = {"context": {"subagent_enabled": True, "subagent_model_name": "removed-model"}}
+    config = {"context": {"subagent_enabled": True, "subagent_model_name": _REMOVED_SPECIALIST}}
     lead_agent_module._make_lead_agent(config, app_config=app_config)
     strict.assert_not_called()
     assert "subagent_model_name" not in config["context"]
+
+
+@pytest.mark.parametrize("table", [None, {}, {"coder": "removed-model"}, {"coder": "chosen", "reader": "removed-model"}])
+def test_a_table_of_models_per_kind_keeps_the_task_schema_unbound(model_control_assembly, monkeypatch, caplog, table):
+    """Fork: the schema default of ``model_name`` reaches the tool on every call that omits it (FORK.md §3).
+
+    With a table it would name the all-kinds model for a kind that has its own.
+    """
+    import deerflow.models.selection as selection
+
+    app_config, strict, _, _ = model_control_assembly
+    bind = MagicMock(side_effect=lambda tools, name: tools)
+    monkeypatch.setattr(selection, "bind_selected_task_model", bind)
+    context = {"subagent_enabled": True, "subagent_model_name": "chosen"}
+    if table is not None:
+        context["subagent_models"] = table
+    config = {"context": context, "configurable": {"subagent_models": table}}
+    with caplog.at_level("WARNING"):
+        lead_agent_module._make_lead_agent(config, app_config=app_config)
+
+    usable = {"coder": "chosen"} if table and "chosen" in table.values() else None
+    # Only names that are still configured reach the tool, in the same context object.
+    assert context.get("subagent_models") == usable
+    assert bind.called is (usable is None)
+    # The choice for all kinds is still checked: it serves every kind the table leaves out.
+    assert strict.call_args.args == ("chosen",)
+    assert sum("removed-model" in record.getMessage() for record in caplog.records) == (1 if table else 0)
+
+
+@pytest.mark.parametrize("context", [{"subagent_enabled": False}, {}])
+def test_a_table_on_a_run_that_does_not_delegate_is_dropped_and_never_fails_it(model_control_assembly, context):
+    app_config, strict, _, _ = model_control_assembly
+    config = {"context": {**context, "subagent_models": {"coder": "chosen"}}, "configurable": {"subagent_models": {"coder": "chosen"}}}
+    lead_agent_module._make_lead_agent(config, app_config=app_config)
+    assert "subagent_models" not in config["context"]
+    assert "subagent_models" not in config["configurable"]
+    strict.assert_not_called()
 
 
 class ConfiguredGuardMiddleware(AgentMiddleware):
@@ -184,6 +228,46 @@ def test_lead_conversation_tool_requires_callable_host_reader(monkeypatch, reade
         assert "include_conversation_reader" not in kwargs
     else:
         assert kwargs["include_conversation_reader"] is expected
+
+
+_SEARCH_RUN = {"__deerflow_conversation_search": True}
+
+
+@pytest.mark.parametrize(
+    ("window", "context", "searcher", "offered"),
+    [
+        (128_000, _SEARCH_RUN, True, True),
+        (None, _SEARCH_RUN, True, True),
+        (128_000, {**_SEARCH_RUN, "internet_enabled": False}, True, True),
+        (32_768, _SEARCH_RUN, True, False),
+        (128_000, {}, True, False),
+        (128_000, {**_SEARCH_RUN, "is_subagent": True}, True, False),
+        (128_000, {**_SEARCH_RUN, "is_bootstrap": True}, True, False),
+        (128_000, {**_SEARCH_RUN, "non_interactive": True}, True, False),
+        (128_000, _SEARCH_RUN, False, False),
+    ],
+    ids=["browser-chat", "unknown-window", "internet-off", "small-window", "not-granted", "subagent", "bootstrap", "unattended", "no-index"],
+)
+def test_the_lead_gets_conversation_search_only_in_a_granted_chat_with_room_for_it(model_control_assembly, monkeypatch, window, context, searcher, offered):
+    import deerflow.tools as tools_module
+    from deerflow.tools.conversation_search import set_conversation_searcher
+    from deerflow.tools.tools import get_available_tools
+
+    app_config, _, _, _ = model_control_assembly
+    app_config = app_config.model_copy(
+        update={
+            "models": [model.model_copy(update={"context_window": window}) for model in app_config.models],
+            "tools": [],
+        }
+    )
+    monkeypatch.setattr(tools_module, "get_available_tools", lambda **kwargs: get_available_tools(**{**kwargs, "include_mcp": False}))
+    set_conversation_searcher(object() if searcher else None)
+    try:
+        built = lead_agent_module._make_lead_agent({"context": dict(context)}, app_config=app_config)
+    finally:
+        set_conversation_searcher(None)
+
+    assert ("search_conversations" in {tool.name for tool in built["tools"]}) is offered
 
 
 @pytest.fixture
@@ -871,10 +955,10 @@ def test_resolve_model_name_falls_back_to_default(monkeypatch, caplog):
     monkeypatch.setattr(lead_agent_module, "get_app_config", lambda: app_config)
 
     with caplog.at_level("WARNING"):
-        resolved = lead_agent_module._resolve_model_name("missing-model")
+        resolved = lead_agent_module._resolve_model_name(_REMOVED_SPECIALIST)
 
     assert resolved == "default-model"
-    assert "fallback to default model 'default-model'" in caplog.text
+    assert f"'{_REMOVED_SPECIALIST}' not found in config; fallback to default model 'default-model'" in caplog.text
 
 
 def test_resolve_model_name_uses_default_when_none(monkeypatch):
@@ -1287,6 +1371,46 @@ def test_build_middlewares_orders_skill_activation_before_durable_context(monkey
     activation_idx = next(i for i, middleware in enumerate(middlewares) if isinstance(middleware, SkillActivationMiddleware))
     durable_idx = next(i for i, middleware in enumerate(middlewares) if isinstance(middleware, DurableContextMiddleware))
     assert durable_idx == activation_idx + 1
+
+
+@pytest.mark.parametrize(
+    ("use", "switched_on", "built"),
+    [("langchain_ollama:ChatOllama", True, True), ("langchain_ollama:ChatOllama", False, False), ("langchain_openai:ChatOpenAI", True, False)],
+    ids=["local", "switched-off", "hosted"],
+)
+def test_a_local_model_gets_the_automatic_continue_without_another_graph_step(monkeypatch, use, switched_on, built):
+    """Roadmap item 81. after_model runs in reverse, so an open to-do list asks first and the review waits for the real answer.
+
+    A hook of its own would cost every local run about 5 percent of its turns
+    (the step count README.md and config.example.yaml state), so the completion
+    review runs it; it is in the chain itself only when there is no review.
+    """
+    from deerflow.agents.middlewares.announced_step_middleware import AnnouncedStepMiddleware
+    from deerflow.agents.middlewares.completion_review_middleware import CompletionReviewMiddleware
+    from deerflow.agents.middlewares.todo_middleware import TodoMiddleware
+    from deerflow.subagents.turn_budget import count_turn_steps
+
+    app_config = _make_app_config([ModelConfig(name="m", display_name="m", description=None, use=use, model="m", supports_thinking=False, supports_vision=False)])
+    app_config.harness_guard.continue_announced_step = switched_on
+    monkeypatch.setattr(lead_agent_module, "_create_summarization_middleware", lambda **_kwargs: None)
+
+    def build() -> list:
+        return lead_agent_module.build_middlewares({"configurable": {"is_plan_mode": True, "subagent_enabled": False}}, model_name="m", app_config=app_config)
+
+    chain = build()
+    kinds = [type(middleware) for middleware in chain]
+    review = kinds.index(CompletionReviewMiddleware)
+    assert kinds[review + 1] is TodoMiddleware and AnnouncedStepMiddleware not in kinds
+    assert isinstance(chain[review].announced_step, AnnouncedStepMiddleware) is built
+
+    app_config.harness_guard.continue_announced_step = False
+    assert count_turn_steps(chain) == count_turn_steps(build())
+
+    app_config.harness_guard.continue_announced_step = switched_on
+    app_config.harness_guard.verify_before_finish = False
+    kinds = [type(middleware) for middleware in build()]
+    assert CompletionReviewMiddleware not in kinds
+    assert (kinds[kinds.index(TodoMiddleware) - 1] is AnnouncedStepMiddleware) is built
 
 
 def test_build_middlewares_places_mcp_routing_before_deferred_filter(monkeypatch):
@@ -2019,11 +2143,12 @@ def test_hard_deny_drops_a_persisted_subagent_model_instead_of_failing(monkeypat
     monkeypatch.setattr(lead_agent_module, "create_chat_model", lambda **kwargs: object())
     monkeypatch.setattr(lead_agent_module, "create_agent", lambda **kwargs: kwargs)
 
-    config = {"context": {"agent_name": "researcher", "subagent_enabled": True, "subagent_model_name": "child"}}
+    config = {"context": {"agent_name": "researcher", "subagent_enabled": True, "subagent_model_name": "child", "subagent_models": {"coder": "child"}}}
     lead_agent_module._make_lead_agent(config, app_config=app_config)
 
     assert config["context"]["subagent_enabled"] is False
     assert "subagent_model_name" not in config["context"]
+    assert "subagent_models" not in config["context"]
 
 
 def test_make_lead_agent_no_agent_settings_passes_none_overrides(monkeypatch):

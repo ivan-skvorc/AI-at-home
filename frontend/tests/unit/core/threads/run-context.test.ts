@@ -108,6 +108,50 @@ describe("buildRunContext", () => {
       "subagent_model_name",
     );
   });
+  it("sends the model per kind only on a run that can delegate", () => {
+    const chosen = {
+      ...settings,
+      subagent_model_name: "kimi",
+      subagent_models: { coder: "opus", "test-runner": 7 },
+    } as unknown as LocalSettings["context"];
+    expect(
+      buildRunContext({
+        settings: { ...chosen, mode: "ultra" },
+        threadId: "t-1",
+      }),
+    ).toMatchObject({
+      subagent_model_name: "kimi",
+      // A damaged entry is dropped here, or the Gateway answers 400.
+      subagent_models: { coder: "opus" },
+    });
+    for (const context of [
+      // Pro cannot delegate, and the settings spread alone would send it.
+      buildRunContext({ settings: chosen, threadId: "t-1" }),
+      buildRunContext({
+        settings: { ...chosen, mode: "ultra", subagent_models: {} },
+        threadId: "t-1",
+      }),
+    ]) {
+      expect(JSON.parse(JSON.stringify(context))).not.toHaveProperty(
+        "subagent_models",
+      );
+    }
+  });
+  it("lets a one-run child choice replace the model per kind", () => {
+    // "ask <model> to ..." arrives under the key of the all-kinds choice, which
+    // the Gateway ranks below the table, so the table has to stay home.
+    const context = buildRunContext({
+      settings: {
+        ...settings,
+        mode: "ultra",
+        subagent_models: { coder: "opus" },
+      },
+      threadId: "t-1",
+      extraContext: { subagent_model_name: "child-choice" },
+    });
+    expect(context.subagent_model_name).toBe("child-choice");
+    expect(context.subagent_models).toBeUndefined();
+  });
   it("sends attached references as a plain string[] under context.conversation_references", () => {
     const context = buildRunContext({
       settings,

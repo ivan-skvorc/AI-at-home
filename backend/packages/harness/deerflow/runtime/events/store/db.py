@@ -16,7 +16,7 @@ import weakref
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import and_, delete, func, or_, select, text, update
+from sqlalchemy import String, and_, column, delete, func, or_, select, text, update, values
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as SqlTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -492,6 +492,25 @@ class DbRunEventStore(RunEventStore):
                 result = await session.execute(stmt)
                 rows = list(result.scalars())
                 return [self._row_to_dict(r) for r in reversed(rows)]
+
+    async def latest_message_seqs(
+        self,
+        thread_ids,
+        *,
+        user_id: str | None | _AutoSentinel = AUTO,
+    ):
+        resolved_user_id = resolve_user_id(user_id, method_name="DbRunEventStore.latest_message_seqs")
+        if not thread_ids:
+            return {}
+        # One index seek for each thread. MAX(seq) with GROUP BY would read every
+        # message row instead, because the owner is not part of the index.
+        wanted = values(column("thread_id", String), name="wanted").data([(thread_id,) for thread_id in thread_ids]).cte()
+        newest = select(RunEventRow.seq).where(RunEventRow.thread_id == wanted.c.thread_id, RunEventRow.category == "message")
+        if resolved_user_id is not None:
+            newest = newest.where(RunEventRow.user_id == resolved_user_id)
+        stmt = select(wanted.c.thread_id, newest.order_by(RunEventRow.seq.desc()).limit(1).scalar_subquery())
+        async with self._sf() as session:
+            return {thread_id: seq for thread_id, seq in await session.execute(stmt) if seq is not None}
 
     async def evidence_receipt(self, thread_id: str, run_id: str):
         """Capture acknowledged durable bounds after the journal's producer drain."""

@@ -10,7 +10,8 @@ Run inputs and scheduled dispatch, which start or feed runs, are covered too.
 The runs go through the real host → ``start_run`` → worker path against real
 config files, and assert values only the file on disk provides (the recursion
 limit, the model allowlist), so an anchor cannot pass because the read was
-skipped.
+skipped. Fork: every start, resume and worker also reads Settings > Tool
+approvals from a real ``runtime_settings.json``.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from deerflow_extension_api.agent_runs import AgentRunError
 from test_extension_agent_runs import host, runtime  # noqa: F401  (fixtures)
 
 import app.gateway.services as services  # the runtime fixture imports it lazily; import before the gate
+from deerflow.config import runtime_settings, tool_approval_overrides
 from deerflow.config.app_config import get_app_config, reset_app_config
 from deerflow.config.extensions_config import reset_extensions_config
 
@@ -71,6 +73,8 @@ async def runs(runtime, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # noq
         return built[-1]
 
     monkeypatch.setattr(services, "build_run_config", recording_build_run_config)
+    monkeypatch.setattr(runtime_settings, "_settings_path", lambda: tmp_path / "runtime_settings.json")
+    monkeypatch.setattr(tool_approval_overrides, "get_runtime_setting", runtime_settings.get_runtime_setting)
     agent_runs, _, _, entered, _ = runtime
     try:
         yield agent_runs, built, entered

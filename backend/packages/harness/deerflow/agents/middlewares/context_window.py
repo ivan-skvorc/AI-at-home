@@ -24,7 +24,7 @@ from deerflow.agents.middlewares.durable_context_middleware import durable_conte
 from deerflow.agents.middlewares.dynamic_context_middleware import is_dynamic_context_reminder
 from deerflow.agents.middlewares.message_utils import is_genuine_user_message
 from deerflow.agents.middlewares.tool_call_args import without_response_chain_id
-from deerflow.utils.messages import FINAL_TURN_MESSAGE_NAME, ORIGINAL_USER_CONTENT_KEY, SUBAGENT_LIMIT_MESSAGE_NAME, UNTRUSTED_INPUT_KEY
+from deerflow.utils.messages import AUTO_CONTINUE_MESSAGE_NAME, FINAL_TURN_MESSAGE_NAME, ORIGINAL_USER_CONTENT_KEY, SUBAGENT_LIMIT_MESSAGE_NAME, UNTRUSTED_INPUT_KEY
 
 CONTEXT_TRIM_POLICY = "preserve_injected_context_v1"
 
@@ -236,6 +236,11 @@ def _is_tool_result_images_message(message: object) -> bool:
     return isinstance(message_id, str) and message_id.startswith(_TOOL_RESULT_IMAGES_ID_PREFIX) and bool(message.additional_kwargs.get("hide_from_ui"))
 
 
+def _is_auto_continue(message: object) -> bool:
+    """Return True for the hidden "Continue." after a reply that only announced a step."""
+    return isinstance(message, HumanMessage) and message.name == AUTO_CONTINUE_MESSAGE_NAME
+
+
 def message_units(messages: list[Any]) -> list[list[Any]]:
     """Group an assistant tool-call message with the tool results answering it.
 
@@ -243,7 +248,8 @@ def message_units(messages: list[Any]) -> list[list[Any]]:
     adapter) rejects on malformed history, so the pair moves as one unit. Any
     relocated ``tool-result-images:`` user message emitted right after a run of
     tool results stays in the same unit so dropping an old exchange removes its
-    images too.
+    images too. A "Continue." stays with the reply it answers: alone, the word
+    makes a local model start work nobody asked for (FORK.md §73).
     """
     units: list[list[Any]] = []
     index = 0
@@ -261,6 +267,9 @@ def message_units(messages: list[Any]) -> list[list[Any]]:
                 unit.append(messages[index])
                 index += 1
         elif isinstance(message, ToolMessage) and index < len(messages) and _is_tool_result_images_message(messages[index]):
+            unit.append(messages[index])
+            index += 1
+        elif isinstance(message, AIMessage) and index < len(messages) and _is_auto_continue(messages[index]):
             unit.append(messages[index])
             index += 1
         units.append(unit)
@@ -370,7 +379,7 @@ def _pinned_context_ids(history: list[Any], protected: list[Any]) -> set[int]:
     """Keep injected context and the same reconstructable durable tail as compaction."""
     pinned = {id(message) for message in durable_context_messages_to_rescue(history, later=protected)}
     for message in history:
-        if not isinstance(message, HumanMessage) or _is_caller_input(message) or is_durable_context_data(message) or _is_tool_result_images_message(message):
+        if not isinstance(message, HumanMessage) or _is_caller_input(message) or is_durable_context_data(message) or _is_tool_result_images_message(message) or _is_auto_continue(message):
             continue
         if read_provenance(message) is not None or is_dynamic_context_reminder(message) or message.name == "summary" or message.additional_kwargs.get("deerflow_tool_receipt_context") is True:
             pinned.add(id(message))

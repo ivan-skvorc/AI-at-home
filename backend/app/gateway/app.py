@@ -86,6 +86,8 @@ from app.gateway.routers import (
 )
 from app.gateway.trace_middleware import TraceMiddleware
 from deerflow.config import app_config as deerflow_app_config
+from deerflow.config.sandbox_config import external_mode_loses_files
+from deerflow.config.tool_approval_overrides import effective_hitl_approval
 from deerflow.logging_config import DEFAULT_LOG_DATE_FORMAT, DEFAULT_LOG_FORMAT, configure_logging
 from deerflow.sandbox.sandbox_provider import get_sandbox_provider, hold_sandbox_shutdown_ownership
 from deerflow.tracing.monocle import setup_monocle_tracing_if_enabled
@@ -376,6 +378,10 @@ async def _shutdown_memory_backend(*, retrieval_warm_finished: bool) -> None:
     except Exception:
         logger.exception("Failed to flush memory queue on shutdown")
     finally:
+        # Fork: a memory update that waits for a training would hold this process until the training is done.
+        from deerflow.models.training_gate import stop_waiting
+
+        stop_waiting()
         close = getattr(manager, "close", None)
         if callable(close) and retrieval_warm_finished:
             try:
@@ -954,9 +960,18 @@ async def _gateway_lifespan(
         ensure_browser_runtime_available(startup_config)
         logger.info("Configuration loaded successfully")
         warn_if_auth_disabled_enabled()
-        hitl_approval = getattr(startup_config, "hitl_approval", None)
+        # Said here and not by the provider, which is built on first use: by then
+        # the agent has already reported files nobody can open.
+        if external_mode_loses_files(getattr(startup_config, "sandbox", None)):
+            logger.warning(
+                "The sandbox runs in external mode (sandbox.base_url): files the agent writes to /mnt/user-data stay inside that container and do not reach the artifact panel or the Files tab. "
+                "Run `make sandbox-enable` for one container per conversation, then restart the Gateway."
+            )
+        hitl_approval = await asyncio.to_thread(effective_hitl_approval, startup_config)
         if getattr(hitl_approval, "enabled", False) is not True:
-            logger.warning("hitl_approval is not enabled. Tool calls can execute without runtime human review. Set hitl_approval.enabled to true in config.yaml to enable tool approvals. See docs/guide/skills-and-tools.md.")
+            logger.warning(
+                "hitl_approval is not enabled. Tool calls can execute without runtime human review. Switch it on under Settings > Tool approvals, or set hitl_approval.enabled to true in config.yaml. See docs/guide/skills-and-tools.md."
+            )
         warn_if_computer_use_unavailable(startup_config)
         extensions = getattr(startup_config, "extensions", None)
         if extensions is not None:
@@ -1211,6 +1226,7 @@ async def _gateway_lifespan(
                 set_subagent_batch_submitter(batch_service)
                 app.state.subagent_batches_available = True
 
+        from app.gateway.conversation_search import installed_conversation_searcher
         from deerflow.coordination_runtime import set_coordination_task_runtime
 
         workers = getattr(app.state, "coordination_workers", None)
@@ -1218,10 +1234,12 @@ async def _gateway_lifespan(
             if workers is not None:
                 workers.start_recovery()
                 set_coordination_task_runtime(workers)
-            # Final synchronous commit immediately before yield: zero awaits
-            # remain between committing adoption/extensions and serving traffic.
-            _commit_gateway_startup(app, bind_state)
-            yield
+            # Fork: the agent's search over its user's own past conversations.
+            with installed_conversation_searcher(app.state):
+                # Final synchronous commit immediately before yield: zero awaits
+                # remain between committing adoption/extensions and serving traffic.
+                _commit_gateway_startup(app, bind_state)
+                yield
         finally:
             if workers is not None:
                 set_coordination_task_runtime(None)
@@ -1291,6 +1309,10 @@ async def _gateway_lifespan(
         from deerflow.mcp.tasks.runtime import set_mcp_task_config_snapshot
 
         set_mcp_task_config_snapshot(None)
+
+        if getattr(app.state, "ollama_model_manager", None) is not None:
+            # Not waited for: the download ends while the steps below run.
+            app.state.ollama_model_manager.stop()
 
         await _shutdown_subagent_batch_service(app)
 
@@ -1614,10 +1636,12 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
 
     # Include routers
     # Models API is mounted at /api/models
-    from app.gateway.routers import managed_models, subscriptions
+    from app.gateway.routers import managed_models, ollama_models, subscriptions
 
     app.include_router(managed_models.router)
     app.include_router(subscriptions.router)
+    # Fork: the models the local Ollama daemon holds, at /api/ollama (FORK.md §1)
+    app.include_router(ollama_models.router)
     app.include_router(models.router)
 
     # Features API is mounted at /api/features

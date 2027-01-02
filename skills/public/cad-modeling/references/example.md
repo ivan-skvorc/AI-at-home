@@ -71,7 +71,7 @@ python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py print /mnt/user-data/o
 Right, all three exit 0 (lines picked from each answer):
 
 ```text
-v1: 2/2 bodies rendered in 0.1 s -> /mnt/user-data/outputs/box/v1
+v1: 2/2 bodies rendered in 0.2 s -> /mnt/user-data/outputs/box/v1
   box: 60 x 40 x 30 mm, vol 15552 mm3, ~19.3 g solid PLA, 28 triangles
   lid: 60 x 40 x 8 mm, vol 6485.8 mm3, ~8 g solid PLA, 44 triangles
   smallest gap: 0.2 mm, box / lid at [seated]
@@ -93,8 +93,8 @@ fails the seated pose and the first lift state:
 ```
 
 Broken: the lip 0.1 mm short of the plate (`-D join=-0.1`). Render exits 0, so
-read the shells. `-D join=0` meets the plate exactly and merges, but
-`-D join=0 -D lip_h=6.3` misses it by rounding and gives 2 shells: overlap.
+read the shells. `-D join=0` meets the plate exactly and merges here; where a sum
+misses by its rounding it does not (`openscad.md`): overlap.
 
 ```text
   lid: 60 x 40 x 8 mm, vol 6457.7 mm3, ~8 g solid PLA, 2 separate shells, 44 triangles
@@ -154,7 +154,7 @@ if (part == "knob" || part == "all") knob();
 ```
 
 ```text
-  knob: 36 x 36 x 16 mm, vol 11990.7 mm3, ~14.9 g solid PLA, 1868 triangles
+  knob: 36 x 36 x 16 mm, vol 11990.7 mm3, ~14.9 g solid PLA, 1870 triangles
   SPEC OK   R1 knob 0 through-hole(s) (want 0)
   SPEC OK   R2 knob hole d6.3 at (0, 0) @ z=8: d6.30 at (0.0, 0.0) (within 0.2 mm)
 ```

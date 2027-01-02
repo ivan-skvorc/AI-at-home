@@ -1,8 +1,8 @@
 # Writing the OpenSCAD
 
 The conventions `cadkit.py` relies on, a template, and the mistakes that cost a
-render. The image's OpenSCAD is the Ubuntu release (2021.01); `cadkit.py` uses
-the faster Manifold backend on its own when the installed build has it.
+render. The image's OpenSCAD is 2026.12-RC2, which draws most bodies in under a
+second.
 
 ## The template
 
@@ -11,7 +11,7 @@ the faster Manifold backend on its own when the installed build has it.
 part = "all";            // cadkit sets this per body
 layout = "assembled";    // cadkit sets "print" for the print layout
 BODIES = ["base", "rest", "strut"];
-$fn = 48;                // 32-48 while designing; 64-96 for the final export
+$fn = 48;                // 64-96 only where a large round face shows
 
 // Sizes; a user's size carries its range [least:step:most]
 base_l = 160;            // [120:10:240]
@@ -60,8 +60,8 @@ if (part == "strut" || part == "all") place("strut") strut();
   failed: "the pin needs a gap"`; at the top level it empties every body.
 - A user's size carries its range, `// [least:step:most]` (the Customizer's
   form), and an `assert()` that holds it. A count is a whole number, 1 or more;
-  derive it with `floor()`. With `n = 0`, `[for (i = [0 : n - 1])]` gives -1
-  and 0 and a `DEPRECATED` line; `n = 2.5` gives a row off centre.
+  derive it with `floor()`. With `n = 0`, `[0 : n - 1]` is empty, so the
+  feature is gone and nothing warns; `n = 2.5` gives a row off centre.
 - One module per thing the user names (`usb_cut()`, `mount_holes()`), so
   "move the port 3 mm" changes one variable.
 - A body named `ref_<name>` stands for a real object the part must fit: the
@@ -93,34 +93,34 @@ if (part == "strut" || part == "all") place("strut") strut();
   `translate(c) mirror(v) translate(-c)`.
 - Centre n features on a pitch at `(i - (n - 1) / 2) * pitch`: 4 at 10 mm are
   at -15, -5, 5, 15.
-- A `rotate_extrude()` profile sits at x >= 0. One that crosses x = 0 fails at
-  render with `ERROR: all points for rotate_extrude() must have the same X
-  coordinate sign`.
+- A `rotate_extrude()` profile sits at x >= 0. One that crosses x = 0, even by
+  rounding, fails at render with `ERROR: Children of rotate_extrude() may not
+  lie across the Y axis`.
 - Keep reasoning out of the file: one short comment per variable or module.
 
 ## Parse before you render
 
-A `.csg` output only evaluates the file, in under a second where a
-render can take minutes. `render` runs it first and stops on an error:
+A `.csg` output draws nothing. `render` runs it first and stops on an error:
 
 ```bash
 openscad -o /tmp/parse.csg /mnt/user-data/workspace/<design>/model.scad 2>&1 | grep -E '^(ERROR|WARNING|DEPRECATED)' || echo clean
 ```
 
-Fix every line. A syntax error exits 1, but an unknown
-module, variable or function, a wrong argument name and a failed `assert()`
-all exit 0: read the lines, not the exit code. Add `-D 'layout="print"'` to
-parse the print branches of `place()`. It builds no geometry: a 2D shape in a
-3D body or a bad `rotate_extrude()` profile shows only in the render.
+Fix every line. Only a syntax error exits 1; an unknown module, variable or
+function, a wrong argument name and a failed `assert()` exit 0: read the lines,
+not the exit code. Add `-D 'layout="print"'` to parse `place()`'s print
+branches. It builds nothing, so a 2D shape in a 3D body or a bad
+`rotate_extrude()` profile shows only in the render, where `openscad` exits 0
+too: read its lines.
 
 ## Habits that keep renders clean
 
 - **Cut through, not to the surface.** A hole through a 6 mm plate is
   `translate([x, y, -1]) cylinder(d = d, h = 8)`. A cut that ends exactly on a
-  face leaves a skin of zero thickness and a body that is not closed.
+  face can leave a skin of zero thickness and a body that is not closed.
 - **Join with overlap.** Two parts of one body that only touch may merge or
-  may stay two shells, by rounding; a gap always does. Overlap them by 0.01 to
-  0.5 mm.
+  may stay two shells, by rounding: 0.3 and 0.1 + 0.2 differ. Overlap them by
+  0.01 to 0.5 mm.
 - **`center = true` is per primitive.** `cube` and `cylinder` default to a
   corner and a base at z = 0. Say which in the code when it is not obvious.
 - **`rotate([x, y, z])` turns about X, then Y, then Z, about the origin.**
@@ -132,25 +132,24 @@ parse the print branches of `place()`. It builds no geometry: a 2D shape in a
   outline's outer corners to r at the same size. Extruded, its vertical edges
   are round, and `offset(delta = -wall)` of it is an even wall (`example.md`,
   the tray).
-- **Slow operations.** `minkowski`, `hull` of many parts and a high `$fn` on
-  many small cylinders make CGAL renders take minutes; keep `$fn` low until
-  the export.
-- **A slow body that others only cut with or line up against.** Render it
-  once, and have the others `import()` its STL from that version folder, as in
-  `import("/mnt/user-data/outputs/<design>/v3/housing.stl")`, instead of
-  rebuilding it inside each of them. Go back to the module when its sizes
-  change.
-- **2D stays 2D.** A `square` or `circle` left outside an extrude makes the
-  body fail to render as a solid.
+- **One slow operation.** A `minkowski` of a body with round holes or a curved
+  hollow can take minutes: round in 2D or with `bosl2.md`.
+- **2D stays 2D.** A `square` or `circle` outside an extrude is a `DEFECT`, or
+  `not a 3D object` if it is alone.
+- **A design from 2026** was drawn by OpenSCAD 2021.01: parts that only touch
+  joined more often, `[0 : -1]` ran backwards, `twist` was coarser, letters
+  narrower, and a file loaded with `use` kept its own `$fn` (set it in
+  `model.scad`). `since v<N>` shows what a new render changed.
 - **Lettering.** `text()` works in the image with the DejaVu and Liberation
   fonts; name a bold one (`font = "Liberation Sans:style=Bold"`). Its `size` is
-  about the capital height. The stroke decides what prints: raised strokes at
-  least two nozzle widths, 0.8 mm; cut strokes at least 1 mm, since a groove
-  prints narrower than drawn. Bold strokes are about 0.2 × `size`, regular
-  0.13 ×. Raised letters at least 5 mm tall, cut ones 6 mm, both 0.6 mm high
-  or deep. Text on the face that lies on the bed is cut, not raised, one or
-  two layers (0.2 to 0.4 mm) deep, and drawn through `mirror([1, 0, 0])` so it
-  reads right from below.
+  about the capital height, and `textmetrics("A1", size = 8, font = f).size` is
+  what it draws, `[width, height]`: fit the plate to it. The stroke decides
+  what prints: raised strokes at least two nozzle widths, 0.8 mm; cut strokes
+  at least 1 mm, since a groove prints narrower than drawn. Bold strokes are
+  about 0.2 × `size`, regular 0.13 ×. Raised letters at least 5 mm tall, cut
+  ones 6 mm, both 0.6 mm high or deep. Text on the face that lies on the bed is
+  cut, not raised, one or two layers (0.2 to 0.4 mm) deep, and drawn through
+  `mirror([1, 0, 0])` so it reads right from below.
 - **Threads.** Draw them with BOSL2's `threaded_rod` and `threaded_nut`
   (`bosl2.md`) at `elements.md`'s clearance; check nut and screw as two bodies.
 

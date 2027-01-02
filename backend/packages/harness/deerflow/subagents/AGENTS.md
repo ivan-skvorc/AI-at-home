@@ -110,11 +110,11 @@ from `deerflow.utils.messages`. Keep delayed Steer reports as sanitized history.
 
 Full text and tests: [FORK_NOTES.md](FORK_NOTES.md).
 
-- **`task(model=...)` outranks every other model choice** (FORK.md §22). It is set
-  before `apply_routing_policy` runs, so it beats the per-thread
-  `subagent_model_name` and stands cost-aware routing down; otherwise a Democracy
-  panel reports several opinions from one model. An unknown name fails that
-  delegation and never falls back.
+- **One function chooses the model**: `routing.py::choose_subagent_model`; its
+  docstring states the order (FORK.md §3). Callers write the answer into
+  `SubagentConfig.model`, which later code reads. Add a source there, not in a
+  caller. `task(model=...)` is first and never falls back, or a Democracy panel
+  runs on one model.
 - **Local models wait for GPU residency inside the capacity slot**
   (`local_residency.py`, FORK.md §34): `ollama.num_parallel` callers per resident
   model, a VRAM ledger across models, strict FIFO, and no gate without numbers.

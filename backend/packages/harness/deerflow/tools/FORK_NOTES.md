@@ -14,7 +14,8 @@ Four invariants, all silent when broken:
   key and must keep the configured tools. `"false"` and `0` are not opt-outs; the
   frontend normalizes before sending.
 - **The group classification is an allowlist** (`OFFLINE_ALLOWED_TOOL_GROUPS`:
-  `file:read`, `file:write`, `bash`, `media`, `knowledge`, `local_extensions`).
+  `file:read`, `file:write`, `bash`, `media`, `knowledge`, `conversation`,
+  `local_extensions`).
   An unrecognized group is dropped. `local_extensions` is the name an
   extension's local-only tool declares. The switch filters `config.yaml` tools;
   it does not yet filter plugin tools, so this name records the classification
@@ -32,6 +33,19 @@ Four invariants, all silent when broken:
 `bash` deliberately stays: the shell is the sandbox's local execution surface,
 and its network belongs to the operator's container. Pinned by
 `tests/test_internet_toggle.py`.
+
+## Searching past conversations (`conversation_search.py`, FORK.md, Conversation search)
+
+`search_conversations` is bound only when the run carries the server's grant
+(`CONVERSATION_SEARCH_CONTEXT_KEY`), the model's window is not small, a person is
+there to answer, the run is no subagent, and the Gateway installed a searcher.
+It is bound in code and has no `tools:` entry: `config.yaml` changes before the
+image does, and an entry the running Gateway cannot import fails every chat.
+The Gateway stamps the grant at run admission and strips a client's copy, so the
+harness never decides who the caller is. The tool checks the grant again when it
+is called, and the searcher reads the owner's account and permissions afresh.
+Keep the grant a positive one: a list of excluded callers would hand the next
+kind of caller, or a token with few scopes, the owner's whole history.
 
 ## Grok subscription tools (FORK.md §43)
 

@@ -22,6 +22,7 @@ from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.middlewares.spend_budget_middleware import priced_delegate_refusal, spend_window_used_up
 from deerflow.agents.middlewares.turn_budget_middleware import inheritable_recursion_limit
 from deerflow.authz.principal import normalize_authz_attributes
+from deerflow.config.app_config import get_app_config
 from deerflow.config.subagent_batches_config import MAX_ITEMS_PER_BATCH_CEILING
 from deerflow.config.tool_output_config import ToolOutputConfig
 from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_RUNTIME_KEY, execution_scope
@@ -30,6 +31,7 @@ from deerflow.mcp_scope import (
     THREAD_INCARNATION_METADATA_GUARD_KEY,
     runtime_thread_incarnation,
 )
+from deerflow.models.selection import authorize_selected_model
 from deerflow.runtime.user_context import DEFAULT_USER_ID, resolve_runtime_owner, resolve_runtime_user_id
 from deerflow.sandbox.skill_view import SHARED_THREAD_SKILL_VIEW_KEY, SHARED_THREAD_SKILL_VIEW_REVISION_KEY
 from deerflow.skills.projection import ThreadSkillViewRevision
@@ -43,6 +45,7 @@ from deerflow.subagents.batch_runtime import (
 from deerflow.subagents.config import resolve_subagent_model_name, resolve_subagent_skills
 from deerflow.subagents.registry import get_available_subagent_names, get_subagent_config
 from deerflow.subagents.report_contract import MAX_ACCEPTANCE_CRITERIA, MAX_CRITERION_CHARS
+from deerflow.subagents.routing import RUN_CHOICE_SOURCES, choose_subagent_model
 from deerflow.tools.sync import make_sync_tool_wrapper
 from deerflow.tools.types import Runtime
 from deerflow.utils.assembly_io import run_assembly
@@ -399,6 +402,29 @@ async def batch_task(
     user_id = owner or DEFAULT_USER_ID
     identity = json.dumps((str(thread_id), context.get(THREAD_INCARNATION_CONTEXT_KEY), dispatch.id, tool_call_id), separators=(",", ":"))
     submission_key = BATCH_SUBMISSION_KEY_PREFIX + hashlib.sha256(identity.encode("utf-8")).hexdigest()
+    # Fork: the same order of precedence as ``task`` (FORK.md §3), decided once
+    # for the batch and frozen in its spec, which is all a worker restores. There
+    # is no per-call model here, and no routing: a rule reads one prompt, and the
+    # items' prompts differ.
+    try:
+        choice = choose_subagent_model(
+            subagent_type,
+            lead_model=metadata.get("model_name"),
+            configured=[model.name for model in getattr(app_config, "models", None) or []],
+            kind_model=config.model,
+            thread_models=context.get("subagent_models"),
+            thread_model=context.get("subagent_model_name"),
+        )
+        if choice.source in RUN_CHOICE_SOURCES:
+            await run_assembly(
+                authorize_selected_model,
+                choice.model_name,
+                context={**context, "user_id": owner},
+                app_config=app_config or await run_assembly(get_app_config),
+            )
+    except ValueError as exc:
+        return _result(tool_call_id, content=str(exc), error=True)
+    config = replace(config, model=choice.config_model)
     # Fork: batch items run outside this run, so the in-run spend cap never sees
     # them. In a used-up window a new batch on a priced model is refused here, and
     # a free one is marked, because each item loads its own config (FORK.md §10).

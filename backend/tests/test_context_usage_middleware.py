@@ -18,6 +18,7 @@ from deerflow.agents.middlewares.context_usage_middleware import (
     ContextUsageMiddleware,
     ContextUsageSnapshot,
 )
+from deerflow.agents.middlewares.context_window_guard_middleware import estimate_request_tokens
 from deerflow.tools.mcp_metadata import tag_mcp_tool
 
 
@@ -129,6 +130,23 @@ def test_snapshot_partitions_every_source_exactly_once() -> None:
     assert payload["context_window"] == 1000
     # Only counts are persisted; window-relative figures are derived on read.
     assert "percentage" not in payload
+
+
+def test_the_parts_add_up_to_what_the_context_guard_counts() -> None:
+    """Fork: both figures of the display come from one estimate, so the parts of
+    the composition can never add up to another number than the total above them."""
+    messages = [
+        HumanMessage(content="Vergleiche die beiden Bücher, 中文也行"),
+        AIMessage(content="", tool_calls=[{"id": "c1", "name": "builtin_tool", "args": {"query": "one"}}]),
+        ToolMessage(content="t" * 301, tool_call_id="c1"),
+        _provenance_message(ContentKind.MEMORY, "m" * 61),
+        HumanMessage(content=[{"type": "text", "text": "and this"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}]),
+    ]
+    request = _request(messages, tools=[builtin_tool, _mcp_tool()])
+
+    payload = _snapshot(ContextUsageMiddleware(model_name="test-model", context_window=1000), request)
+
+    assert payload["total_tokens"] == estimate_request_tokens(request)
 
 
 def test_snapshot_without_context_window_still_counts_and_has_no_percentage() -> None:

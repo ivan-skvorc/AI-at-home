@@ -1,0 +1,26 @@
+# The training signal of FrontalRobotomy (fork feature, docs/guide/training-signal.md).
+#
+# Lets the Gateway see that a training holds the graphics card, so that a chat
+# on a local model waits for it. FrontalRobotomy locks `gpu.lock` in its home
+# for the whole training; a file lock is visible through a bind mount of the same
+# file.
+#
+# Appended by scripts/deploy.sh only when DEER_FLOW_TRAINING_LOCK names a file
+# that exists. One file, read only: nothing else of that home is in reach, and the
+# Gateway cannot change who holds the card.
+#
+# The long form, because Docker also starts the container by itself after a reboot.
+# With the short one it would make a directory where the file is gone, and
+# FrontalRobotomy could then not open its own lock. This way only the Gateway does
+# not start, until the next launch leaves the file out.
+services:
+  gateway:
+    environment:
+      DEER_FLOW_TRAINING_SIGNAL: /run/deerflow/training.lock
+    volumes:
+      - type: bind
+        source: ${DEER_FLOW_TRAINING_LOCK:?set by the operator}
+        target: /run/deerflow/training.lock
+        read_only: true
+        bind:
+          create_host_path: false

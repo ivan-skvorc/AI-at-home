@@ -97,13 +97,12 @@ the key. CI runs `scripts/check_config_version.sh` on the chart.
 - **A settings write never destroys what it could not read** (`JsonFileStore`):
   an unreadable file fails it, a damaged one is kept beside the new one.
   Read with `strict=True` before you write back what you read.
-- **Run limits are read through their `effective_*` helpers**
+- **Run limits and `hitl_approval` are read through `effective_*` helpers**
   (`run_limit_overrides.py`, FORK.md §46). Settings → Run limits stores
-  per-section replacements in `runtime_settings.json`, and a direct
-  `app_config.<limit>` read silently ignores them. A saved section replaces every
-  field the page edits, YAML per-tool overrides included; an invalid one falls
-  back to YAML. An autouse fixture keeps a developer's saved file out
-  of the other tests.
+  replacements in `runtime_settings.json`, and a direct `app_config.<limit>` read
+  ignores them. A saved section replaces every field the page edits, YAML
+  per-tool overrides included; an invalid one falls back to YAML. A test fixture
+  hides saved ones. A run keeps one approval policy (`pin_hitl_approval`).
 - **A new shipped value for an existing key needs a text migration** that
   moves only the stock value, because the key merge adds missing keys only
   (FORK.md §63).

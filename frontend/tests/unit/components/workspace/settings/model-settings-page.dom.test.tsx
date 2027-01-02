@@ -20,6 +20,7 @@ import {
   loadGpuMemory,
   loadManagedModels,
   loadManagedModelProviders,
+  loadOllamaModels,
   modelDraft,
   saveGpuMemory,
   saveManagedModel,
@@ -63,6 +64,7 @@ rs.mock("@/core/models/management", () => ({
   testManagedModel: rs.fn(),
   loadGpuMemory: rs.fn(),
   saveGpuMemory: rs.fn(),
+  loadOllamaModels: rs.fn(),
 }));
 
 const existing: ManagedModel = {
@@ -129,6 +131,12 @@ beforeEach(() => {
     config_vram_gb: null,
     effective_vram_gb: null,
   });
+  rs.mocked(loadOllamaModels).mockResolvedValue({
+    in_use: true,
+    reachable: true,
+    can_manage: false,
+    models: [],
+  });
 });
 afterEach(() => {
   cleanup();
@@ -171,6 +179,7 @@ test("non-admin cannot load credentials configuration or add models", () => {
   expect(loadManagedModelProviders).not.toHaveBeenCalled();
   expect(loadSubscriptions).not.toHaveBeenCalled();
   expect(loadGpuMemory).not.toHaveBeenCalled();
+  expect(loadOllamaModels).not.toHaveBeenCalled();
   expect(screen.queryByRole("heading", { name: "Subscriptions" })).toBeNull();
 });
 
@@ -217,8 +226,120 @@ test("GPU memory saves a number, refuses garbage, and clears back to config.yaml
   ).toBeTruthy();
 });
 
-test("subscription device sign-in refreshes the picker and keys are cleared after saving", async () => {
+test("a model whose window nobody knows names the setting that gives it one", async () => {
+  const row = (name: string, known?: boolean) => ({
+    id: name,
+    name,
+    model: name,
+    display_name: name,
+    context_window_known: known,
+  });
+  rs.mocked(loadManagedModels).mockResolvedValue({
+    models: [
+      existing,
+      ...["haiku", "sized", "older-gateway"].map((name) => ({
+        name,
+        display_name: name,
+        model: name,
+        source: "config" as const,
+        enabled: true,
+      })),
+    ],
+  });
   const client = mount();
+  client.setQueryData(["models"], {
+    models: [
+      row("custom", false),
+      row("haiku", false),
+      row("sized", true),
+      row("older-gateway"),
+    ],
+    token_usage: { enabled: false },
+  });
+  const { managed, config } = enUS.settings.models.windowUnknown;
+  const card = async (name: string) =>
+    (await screen.findByText(name)).closest<HTMLElement>("div.rounded-lg")!;
+  expect(within(await card("Custom")).getByText(managed)).toBeTruthy();
+  expect(within(await card("haiku")).getByText(config)).toBeTruthy();
+  for (const name of ["sized", "older-gateway"])
+    expect((await card(name)).textContent).not.toContain("window");
+});
+
+test("installed specialists are listed with their size, and only they are", async () => {
+  const chat = {
+    name: "qwen3:8b",
+    size_bytes: 5_200_000_000,
+    specialist: false,
+    configured: true,
+  };
+  rs.mocked(loadOllamaModels).mockResolvedValue({
+    in_use: true,
+    reachable: true,
+    can_manage: false,
+    models: [
+      {
+        name: "flowlang-4b-v7:latest",
+        size_bytes: null,
+        specialist: true,
+        configured: true,
+      },
+      {
+        name: "fr-hetzner-bash-r1:latest",
+        size_bytes: 2.5 * 1024 ** 3,
+        specialist: true,
+        configured: false,
+      },
+      chat,
+    ],
+  });
+  mount();
+  const list = await screen.findByRole("list", { name: "Specialists" });
+  const rows = within(list).getAllByRole("listitem");
+  expect(rows.map((row) => row.textContent)).toEqual([
+    "flowlang-4b-v7:latestHas its own entry in config.yaml, so the model lists offer it.",
+    "fr-hetzner-bash-r1:latest2.5 GiB",
+  ]);
+
+  // Without one there is no empty heading.
+  cleanup();
+  rs.mocked(loadOllamaModels).mockResolvedValue({
+    in_use: true,
+    reachable: true,
+    can_manage: false,
+    models: [chat],
+  });
+  mount();
+  await screen.findByText("Custom");
+  await waitFor(() => expect(loadOllamaModels).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText("Specialists")).toBeNull();
+});
+
+test("a PC that is off is said in one line, an install without Ollama is not", async () => {
+  rs.mocked(loadOllamaModels).mockResolvedValue({
+    in_use: true,
+    reachable: false,
+    can_manage: false,
+    models: [],
+  });
+  mount();
+  expect(await screen.findByText(/^Ollama does not answer/)).toBeTruthy();
+  expect(screen.queryByText("Specialists")).toBeNull();
+
+  cleanup();
+  rs.mocked(loadOllamaModels).mockResolvedValue({
+    in_use: false,
+    reachable: false,
+    can_manage: false,
+    models: [],
+  });
+  mount();
+  await screen.findByText("Custom");
+  await waitFor(() => expect(loadOllamaModels).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText(/^Ollama does not answer/)).toBeNull();
+});
+
+test("subscription device sign-in refreshes the picker and keys are cleared after saving", async () => {
+  mount();
   expect(
     await screen.findByRole("heading", { name: "Subscriptions" }),
   ).toBeTruthy();
@@ -246,9 +367,7 @@ test("subscription device sign-in refreshes the picker and keys are cleared afte
   await waitFor(() => expect(pollGrokSignIn).toHaveBeenCalledTimes(1), {
     timeout: 3000,
   });
-  await waitFor(() =>
-    expect(client.getQueryState(["models"])?.isInvalidated).toBe(true),
-  );
+  await waitFor(() => expect(loadModels).toHaveBeenCalled());
   rs.mocked(connectKimiSubscription).mockResolvedValue({
     status: "connected",
     provider: "kimi",
@@ -316,7 +435,7 @@ test("Grok features start off, keep plan refusals locked, and refresh read-aloud
 });
 
 test("remote ChatGPT browser sign-in keeps callbacks private and preserves the helper fallback", async () => {
-  const client = mount();
+  mount();
   fireEvent.click(
     screen.getByRole("button", { name: "Continue with ChatGPT" }),
   );
@@ -333,7 +452,7 @@ test("remote ChatGPT browser sign-in keeps callbacks private and preserves the h
   );
   expect(callback.type).toBe("password");
   expect(callback.autocomplete).toBe("off");
-  expect(client.getQueryState(["models"])?.isInvalidated).toBe(false);
+  expect(loadModels).not.toHaveBeenCalled();
   const callbackURL =
     "http://127.0.0.1:1455/auth/callback?state=state&code=private-one-time-code&client_id=oaiapp_test";
   rs.mocked(completeChatGPTSignIn).mockRejectedValueOnce(
@@ -348,10 +467,8 @@ test("remote ChatGPT browser sign-in keeps callbacks private and preserves the h
   expect(
     within(dialog).queryByText("private-one-time-code in provider failure"),
   ).toBeNull();
-  await waitFor(() =>
-    expect(client.getQueryState(["models"])?.isInvalidated).toBe(true),
-  );
-  client.setQueryData(["models"], { models: [] });
+  await waitFor(() => expect(loadModels).toHaveBeenCalled());
+  rs.mocked(loadModels).mockClear();
   fireEvent.click(screen.getByRole("button", { name: "Start a new sign-in" }));
   await waitFor(() => expect(beginChatGPTSignIn).toHaveBeenCalledTimes(2));
   expect(callback.value).toBe("");
@@ -368,7 +485,7 @@ test("remote ChatGPT browser sign-in keeps callbacks private and preserves the h
     "chatgpt-flow",
     callbackURL,
   );
-  expect(client.getQueryState(["models"])?.isInvalidated).toBe(true);
+  expect(loadModels).toHaveBeenCalled();
   fireEvent.click(
     screen.getByRole("button", { name: "Continue with ChatGPT" }),
   );
@@ -435,7 +552,7 @@ test("remote ChatGPT browser sign-in keeps callbacks private and preserves the h
 });
 
 test("editing preserves saved key and refreshes chat catalog after saving", async () => {
-  const client = mount();
+  mount();
   fireEvent.click(await screen.findByRole("button", { name: "Edit model" }));
   const input = screen.getByLabelText<HTMLInputElement>("API Key");
   expect(input.value).toBe("");
@@ -451,9 +568,7 @@ test("editing preserves saved key and refreshes chat catalog after saving", asyn
   expect(
     rs.mocked(saveManagedModel).mock.calls[0]?.[0].config,
   ).not.toHaveProperty("api_key");
-  await waitFor(() =>
-    expect(client.getQueryState(["models"])?.isInvalidated).toBe(true),
-  );
+  await waitFor(() => expect(loadModels).toHaveBeenCalled());
 });
 
 test("failed save keeps draft open and displays conflict", async () => {
@@ -491,7 +606,7 @@ test("connection test never saves and supports explicit key removal", async () =
 });
 
 test("new preset needs only provider, API key and arbitrary model ID", async () => {
-  const client = mount();
+  mount();
   await waitFor(() =>
     expect(
       screen
@@ -522,9 +637,7 @@ test("new preset needs only provider, API key and arbitrary model ID", async () 
     enabled: true,
   });
   expect(body.config).not.toHaveProperty("base_url");
-  await waitFor(() =>
-    expect(client.getQueryState(["models"])?.isInvalidated).toBe(true),
-  );
+  await waitFor(() => expect(loadModels).toHaveBeenCalled());
 });
 
 async function selectProvider(name: string) {
@@ -693,7 +806,7 @@ test("preset key clearing requires disabling and does not save a password mask",
 });
 
 test("enable/disable uses the existing revision and invalidates both catalogs", async () => {
-  const client = mount();
+  mount();
   fireEvent.click(await screen.findByRole("button", { name: "Disable" }));
   await waitFor(() => expect(saveManagedModel).toHaveBeenCalledTimes(1));
   expect(rs.mocked(saveManagedModel).mock.calls[0]![0]).toMatchObject({
@@ -703,9 +816,7 @@ test("enable/disable uses the existing revision and invalidates both catalogs", 
   expect(
     rs.mocked(saveManagedModel).mock.calls[0]![0].config,
   ).not.toHaveProperty("api_key");
-  await waitFor(() =>
-    expect(client.getQueryState(["models"])?.isInvalidated).toBe(true),
-  );
+  await waitFor(() => expect(loadModels).toHaveBeenCalled());
   expect(loadManagedModels).toHaveBeenCalledTimes(2);
 });
 

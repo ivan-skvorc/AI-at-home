@@ -6,11 +6,13 @@ import { useMemo, useState } from "react";
 
 import { PromptInputButton } from "@/components/ai-elements/prompt-input";
 import { useI18n } from "@/core/i18n/hooks";
+import type { Model } from "@/core/models/types";
 import {
+  contextFill,
+  contextLimit,
   contextUsageCategories,
-  contextUsageDenominator,
   contextUsageShare,
-  withContextUsageWindow,
+  type ContextUsage,
   type ContextUsageBreakdown,
   type ContextUsageCategory,
   type ContextUsageCategoryKey,
@@ -19,6 +21,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import {
+  contextUsageNotes,
   formatContextUsagePercentage,
   formatContextUsageTokens,
 } from "./context-usage-format";
@@ -48,15 +51,13 @@ const CATEGORY_COLOR: Record<ContextUsageCategoryKey, string> = {
 };
 
 interface ContextUsageRingProps {
+  usage?: ContextUsage | null;
   breakdown: ContextUsageBreakdown | null;
   /**
-   * The selected model's window. ``undefined`` keeps the window recorded in the
-   * snapshot (for example while the model list is loading); ``null`` means the
-   * selected model declares no window.
+   * The model picked in the composer: the next request goes to it, so the ring
+   * measures against its room. ``undefined`` while the model list is loading.
    */
-  contextWindow?: number | null;
-  /** Selected model name; overrides the name recorded in the snapshot. */
-  modelName?: string;
+  model?: Pick<Model, "name" | "model" | "prompt_limit">;
   /** Called when the popover opens, so the caller can refresh the snapshot. */
   onOpen?: () => void;
   className?: string;
@@ -160,7 +161,7 @@ function ContextUsageBar({
   denominator: number;
 }) {
   // Keep the segments inside the track even when the request exceeds the
-  // declared window; the percentage text still reports the overage.
+  // room for it; the percentage text still reports the overage.
   const barDenominator = Math.max(
     denominator,
     categories.reduce((total, category) => total + category.tokens, 0),
@@ -185,9 +186,9 @@ function ContextUsageBar({
 }
 
 export function ContextUsageRing({
+  usage = null,
   breakdown,
-  contextWindow,
-  modelName,
+  model,
   onOpen,
   className,
 }: ContextUsageRingProps) {
@@ -196,52 +197,35 @@ export function ContextUsageRing({
     Partial<Record<ContextUsageCategoryKey, boolean>>
   >({});
 
-  // The snapshot belongs to the last model call; the selected model may have a
-  // different window before the next call.
-  const effectiveBreakdown = useMemo(
-    () => (breakdown ? withContextUsageWindow(breakdown, contextWindow) : null),
-    [breakdown, contextWindow],
-  );
-
-  const effectiveWindow = effectiveBreakdown
-    ? effectiveBreakdown.contextWindow
-    : contextWindow != null && contextWindow > 0
-      ? contextWindow
-      : null;
-  const hasWindow = Boolean(effectiveWindow && effectiveWindow > 0);
-  // Before the first snapshot the selected model still decides the track: a
-  // solid light circle when it declares a window, a light dashed one otherwise.
-  // A dashed track turns dark only once there is composition data to show.
-  const trackClassName =
-    !hasWindow && effectiveBreakdown ? "text-primary" : "text-border";
-  const percentage = formatContextUsagePercentage(
-    effectiveBreakdown?.percentage,
-  );
-  const ariaLabel = effectiveBreakdown
-    ? hasWindow
+  const fill = contextFill(usage, model);
+  const limit = contextLimit(usage, model);
+  const hasLimit = limit != null;
+  // Before the first figure the selected model still decides the track: a
+  // solid light circle when its window is known, a light dashed one otherwise.
+  // A dashed track turns dark only once there is a figure to show.
+  const trackClassName = !hasLimit && fill ? "text-primary" : "text-border";
+  const percentage = formatContextUsagePercentage(fill?.percentage);
+  const ariaLabel = fill
+    ? hasLimit
       ? t.contextUsage.ringAriaLabel(percentage ?? "0")
       : t.contextUsage.ringAriaLabelNoWindow(
-          formatContextUsageTokens(effectiveBreakdown.totalTokens),
+          formatContextUsageTokens(fill.usedTokens),
         )
     : t.contextUsage.ringAriaLabelEmpty;
 
   const fraction =
-    effectiveBreakdown && effectiveWindow
-      ? Math.min(1, effectiveBreakdown.totalTokens / effectiveWindow)
-      : null;
+    fill && hasLimit ? Math.min(1, fill.usedTokens / limit) : null;
   const arcFraction =
     fraction != null && fraction > 0
       ? Math.max(fraction, MIN_ARC_FRACTION)
       : null;
 
   const categories = useMemo(
-    () =>
-      effectiveBreakdown ? contextUsageCategories(effectiveBreakdown) : [],
-    [effectiveBreakdown],
+    () => (breakdown ? contextUsageCategories(breakdown) : []),
+    [breakdown],
   );
-  const denominator = effectiveBreakdown
-    ? contextUsageDenominator(effectiveBreakdown)
-    : 0;
+  // Without a known window the only meaningful whole is what was counted.
+  const denominator = limit ?? breakdown?.totalTokens ?? 0;
   const categoryLabels: Record<ContextUsageCategoryKey, string> = {
     systemPrompt: t.contextUsage.categories.systemPrompt,
     tools: t.contextUsage.categories.tools,
@@ -259,11 +243,7 @@ export function ContextUsageRing({
     toolResults: t.contextUsage.subcategories.toolResults,
   };
 
-  const hasRemaining =
-    effectiveBreakdown != null &&
-    hasWindow &&
-    effectiveBreakdown.remainingTokens != null;
-  const displayModelName = modelName ?? effectiveBreakdown?.modelName;
+  const displayModelName = model?.name ?? breakdown?.modelName;
 
   return (
     <PopoverPrimitive.Root
@@ -279,7 +259,7 @@ export function ContextUsageRing({
           title={ariaLabel}
           data-testid="context-usage-ring"
           data-context-usage-state={
-            !effectiveBreakdown ? "empty" : hasWindow ? "window" : "used-only"
+            !fill ? "empty" : hasLimit ? "window" : "used-only"
           }
           className={cn("size-8 shrink-0 p-0", className)}
         >
@@ -295,7 +275,7 @@ export function ContextUsageRing({
               fill="none"
               stroke="currentColor"
               strokeWidth={RING_STROKE}
-              strokeDasharray={hasWindow ? undefined : "2 3"}
+              strokeDasharray={hasLimit ? undefined : "2 3"}
               className={trackClassName}
             />
             {arcFraction != null && (
@@ -334,23 +314,17 @@ export function ContextUsageRing({
               </span>
             )}
           </div>
-          {effectiveBreakdown ? (
-            <div className="space-y-2">
+          <div className="space-y-2">
+            {fill && (
               <div className="flex items-baseline justify-between gap-2 text-xs">
                 <span className="font-mono tabular-nums">
-                  {hasWindow
-                    ? t.contextUsage.usedOfWindow(
-                        formatContextUsageTokens(
-                          effectiveBreakdown.totalTokens,
-                        ),
-                        formatContextUsageTokens(
-                          effectiveBreakdown.contextWindow ?? 0,
-                        ),
+                  {hasLimit
+                    ? t.contextUsage.usedOfRoom(
+                        formatContextUsageTokens(fill.usedTokens),
+                        formatContextUsageTokens(limit),
                       )
                     : t.contextUsage.usedOnly(
-                        formatContextUsageTokens(
-                          effectiveBreakdown.totalTokens,
-                        ),
+                        formatContextUsageTokens(fill.usedTokens),
                       )}
                 </span>
                 {percentage != null && (
@@ -359,27 +333,40 @@ export function ContextUsageRing({
                   </span>
                 )}
               </div>
+            )}
+            {breakdown && (
               <ContextUsageBar
                 categories={categories}
                 denominator={denominator}
               />
-              <div className="text-muted-foreground flex items-center justify-between gap-2 text-[10px]">
-                <span>
-                  {hasWindow
-                    ? t.contextUsage.shareOfWindow
-                    : t.contextUsage.shareOfUsed}
-                </span>
-                {hasRemaining && (
-                  <span className="font-mono tabular-nums">
-                    {t.contextUsage.remaining(
-                      formatContextUsageTokens(
-                        effectiveBreakdown.remainingTokens ?? 0,
-                      ),
-                    )}
-                  </span>
+            )}
+            {fill && (
+              <div className="text-muted-foreground space-y-0.5 text-[10px] leading-snug">
+                {contextUsageNotes(fill, usage?.request ?? null, t).map(
+                  (note) => (
+                    <p key={note}>{note}</p>
+                  ),
                 )}
               </div>
+            )}
+            {breakdown ? (
               <div className="border-border/60 space-y-0.5 border-t pt-1.5">
+                <div className="text-muted-foreground flex items-center justify-between gap-2 text-[10px]">
+                  <span>
+                    {hasLimit
+                      ? t.contextUsage.shareOfRoom
+                      : t.contextUsage.shareOfUsed}
+                  </span>
+                  {fill && hasLimit && (
+                    <span className="font-mono tabular-nums">
+                      {t.contextUsage.remaining(
+                        formatContextUsageTokens(
+                          Math.max(limit - fill.usedTokens, 0),
+                        ),
+                      )}
+                    </span>
+                  )}
+                </div>
                 {categories.map((category) => (
                   <BreakdownRow
                     key={category.key}
@@ -406,12 +393,12 @@ export function ContextUsageRing({
                   />
                 ))}
               </div>
-            </div>
-          ) : (
-            <p className="text-muted-foreground text-xs leading-relaxed">
-              {t.contextUsage.empty}
-            </p>
-          )}
+            ) : (
+              <p className="text-muted-foreground text-xs leading-relaxed">
+                {t.contextUsage.empty}
+              </p>
+            )}
+          </div>
         </PopoverPrimitive.Content>
       </PopoverPrimitive.Portal>
     </PopoverPrimitive.Root>

@@ -938,6 +938,72 @@ def test_delete_thread_route_tolerates_store_without_bulk_cleanup(tmp_path):
     event_store.delete_by_thread.assert_awaited_once()
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("index", ["running", "switched-off", "never-installed"])
+async def test_delete_thread_route_takes_the_text_out_of_the_search_index(tmp_path, caplog, monkeypatch, index):
+    """The index drops a chat at its owner's next search, which never comes once the plugin is disabled."""
+    from deerflow_extension_api import ExtensionRuntimeDeps
+    from deerflow_workspace_search.index import WorkspaceSearchIndex
+    from sqlalchemy import text
+
+    from app.gateway.search_corpus import GatewaySearchCorpus
+    from deerflow.config import runtime_settings
+    from deerflow.runtime.events.store.db import DbRunEventStore
+
+    owner = User(email="indexed@example.com", password_hash="x")
+    user_id = str(owner.id)
+    await init_engine("sqlite", url=f"sqlite+aiosqlite:///{tmp_path / 'deerflow.db'}", sqlite_dir=str(tmp_path))
+    search_index = WorkspaceSearchIndex(wait_seconds=10)
+    try:
+        sessions = get_session_factory()
+        app = make_authed_test_app(user_factory=lambda: owner, bind_current_user=True)
+        app.state.run_manager = RunManager()
+        app.state.run_store = SimpleNamespace()
+        app.state.run_event_store = events = DbRunEventStore(sessions)
+        app.state.thread_store = ThreadMetaRepository(sessions)
+        app.include_router(threads.router)
+        token = set_current_user(owner)
+        try:
+            for thread_id in ("gone", "kept"):
+                await app.state.thread_store.create(thread_id, user_id=user_id)
+                for number in range(2):
+                    await events.put(thread_id=thread_id, run_id="r", event_type="llm.ai.response", category="message", content={"id": f"m{number}", "type": "ai", "content": f"zanzibar {thread_id}"})
+        finally:
+            reset_current_user(token)
+        if index != "never-installed":
+            await search_index.start(ExtensionRuntimeDeps(session_factory=sessions))
+            # With multi-user mode off every login lists all chats, so each that searched has rows for them.
+            monkeypatch.setattr(runtime_settings, "is_multi_user_mode_enabled", lambda: False)
+            for reader in (user_id, "second-login"):
+                corpus = GatewaySearchCorpus(app.state.thread_store, events, app.state.run_manager, reader)
+                page = await search_index.search(corpus, query="zanzibar", threads=await corpus.threads(), limit=10)
+                assert len(page.items) == (4 if reader == user_id else 0)
+        if index == "switched-off":
+            await search_index.stop()
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            with patch("app.gateway.routers.threads.get_paths", return_value=Paths(tmp_path)):
+                response = await client.delete("/api/threads/gone")
+
+        assert response.status_code == 200, response.text
+        assert "search index" not in caplog.text
+        if index == "never-installed":
+            return
+        async with sessions() as session:
+            counts = [
+                (await session.execute(text(query))).all()
+                for query in (
+                    "SELECT thread_id, count(*) FROM extension_workspace_search_documents GROUP BY thread_id",
+                    "SELECT thread_id, count(*) FROM extension_workspace_search_revisions GROUP BY thread_id",
+                    "SELECT normalized, count(*) FROM extension_workspace_search_fts GROUP BY normalized",
+                )
+            ]
+        assert counts == [[("kept", 2)], [("kept", 2)], [("zanzibar kept", 2)]]
+    finally:
+        await search_index.stop()
+        await close_engine()
+
+
 class _LegacyRunEventStore:
     """Event store still on the pre-owner-scope delete contract.
 

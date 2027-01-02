@@ -15,11 +15,14 @@ defeat them and spend money doing it.
 from __future__ import annotations
 
 import asyncio
+import json
 
+import httpx
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
 
 from deerflow.models import fallback as fallback_module
 from deerflow.models.fallback import FallbackChatModel, resolve_fallback_chain, should_fall_back
@@ -339,6 +342,144 @@ class TestHistoryOfAnotherProvider:
         assert [call["function"]["name"] for call in local.sent[0][1]["tool_calls"]] == ["read_file"]
 
 
+class TestWhatAMemberIsSent:
+    """The request on the wire: the wrapper holds the agent's tools and pictures, and the member that answers needs them."""
+
+    TOOL = {"name": "read_file", "description": "Read a file.", "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}
+    PICTURE = {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}
+
+    def _chain(self, **fields):
+        """A vendor that is down and its backup, both real clients over a mock transport, and the payloads they sent."""
+        sent = {}
+
+        def respond(request):
+            payload = json.loads(request.content)
+            sent[payload["model"]] = payload
+            if payload["model"] == "main":
+                return httpx.Response(503, json={"error": {"message": "overloaded"}})
+            message = {"role": "assistant", "content": None, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "a.txt"}'}}]}
+            return httpx.Response(200, json={"id": "chatcmpl-1", "object": "chat.completion", "created": 0, "model": "backup", "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls"}]})
+
+        transport = httpx.MockTransport(respond)
+        main, backup = (ChatOpenAI(model=name, api_key="synthetic-test-key", max_retries=0, http_client=httpx.Client(transport=transport), http_async_client=httpx.AsyncClient(transport=transport)) for name in ("main", "backup"))
+        return FallbackChatModel(primary=main, fallbacks=[backup], model_names=["main", "backup"], **fields), sent
+
+    @staticmethod
+    def _ask(model, messages, mode):
+        return model.invoke(messages) if mode == "sync" else asyncio.run(model.ainvoke(messages))
+
+    @pytest.mark.parametrize("mode", ["sync", "async"])
+    def test_every_member_is_sent_the_bound_tools(self, mode):
+        model, sent = self._chain()
+        reply = self._ask(model.bind_tools([self.TOOL], tool_choice="auto"), [HumanMessage("Read a.txt")], mode)
+        for name in ("main", "backup"):
+            assert [tool["function"]["name"] for tool in sent[name]["tools"]] == ["read_file"], name
+            assert sent[name]["tool_choice"] == "auto"
+        assert [(call["name"], call["args"]) for call in reply.tool_calls] == [("read_file", {"path": "a.txt"})]
+
+    def test_a_setting_of_the_call_wins_over_the_bindings(self):
+        model, sent = self._chain()
+        model.bind_tools([self.TOOL], tool_choice="auto").invoke([HumanMessage("Read a.txt")], tool_choice="none")
+        assert {name: payload["tool_choice"] for name, payload in sent.items()} == {"main": "none", "backup": "none"}
+
+    def test_structured_output_works_through_the_chain(self):
+        # The binding also holds LangChain's own note of the schema, which a vendor's client refuses as an unknown argument.
+        model, sent = self._chain()
+        assert model.with_structured_output(self.TOOL).invoke("Read a.txt") == {"path": "a.txt"}
+        assert all(sent[name]["tools"] for name in ("main", "backup"))
+
+    @pytest.mark.parametrize("mode", ["sync", "async"])
+    @pytest.mark.parametrize(
+        ("supports_tools", "sent_tools"),
+        [
+            pytest.param([True, False], ["main"], id="the last resort answers in words"),
+            pytest.param([False, True], ["main", "backup"], id="a refusal moves the call to a member that has tools"),
+            pytest.param([False, None], ["main", "backup"], id="an entry that says nothing has tools"),
+            pytest.param([False, False], [], id="no member has tools"),
+        ],
+    )
+    def test_a_member_without_tools_is_sent_them_only_while_a_later_one_has_tools(self, mode, supports_tools, sent_tools):
+        model, sent = self._chain(supports_tools=supports_tools)
+        self._ask(model.bind_tools([self.TOOL], tool_choice="auto", parallel_tool_calls=False), [HumanMessage("Read a.txt")], mode)
+        assert list(sent) == ["main", "backup"]
+        for name, payload in sent.items():
+            # A vendor refuses the two settings when the list they are about is missing.
+            assert {"tools", "tool_choice", "parallel_tool_calls"} & set(payload) == ({"tools", "tool_choice", "parallel_tool_calls"} if name in sent_tools else set()), name
+
+    @pytest.mark.parametrize("mode", ["sync", "async"])
+    def test_a_text_only_member_gets_a_note_for_each_picture(self, mode):
+        model, sent = self._chain(supports_vision=[True, False])
+        question = [HumanMessage([{"type": "text", "text": "What is it?"}, self.PICTURE])]
+        before = [message.model_copy(deep=True) for message in question]
+        self._ask(model.bind_tools([self.TOOL]), question, mode)
+        assert sent["main"]["messages"][0]["content"][1] == self.PICTURE
+        assert sent["backup"]["messages"][0]["content"] == [
+            {"type": "text", "text": "What is it?"},
+            {"type": "text", "text": "[Image omitted: the selected model does not support image inputs]"},
+        ]
+        assert question == before
+
+    def test_a_member_that_says_nothing_about_pictures_gets_them(self):
+        model, sent = self._chain()
+        model.invoke([HumanMessage([self.PICTURE])])
+        assert sent["backup"]["messages"][0]["content"] == [self.PICTURE]
+
+
+class TestARequestLongerThanALocalMembersWindow:
+    """Ollama drops the start of a prompt longer than num_ctx and answers the rest, so the chain has to look (FORK.md §14)."""
+
+    @staticmethod
+    def _local():
+        local = _OfflineOllama(model="qwen3", num_ctx=2_000, num_predict=500)
+        local.sent = []
+        return local
+
+    @staticmethod
+    def _chat(turns):
+        return [message for turn in range(turns) for message in (HumanMessage(f"question {turn} " + "x" * 400, id=f"h{turn}"), AIMessage(f"answer {turn} " + "y" * 400, id=f"a{turn}"))] + [HumanMessage("And now?", id="last")]
+
+    @pytest.mark.parametrize("mode", ["sync", "async"])
+    def test_it_goes_to_the_next_member(self, mode):
+        local = self._local()
+        model = FallbackChatModel(primary=failing(ConnectionError("down")), fallbacks=[local, answering("from the other provider")], model_names=["claude", "local", "other"])
+        ask = model.invoke if mode == "sync" else lambda messages: asyncio.run(model.ainvoke(messages))
+        assert ask(self._chat(1)).content == "from the local model"
+        local.sent.clear()
+        assert ask(self._chat(20)).content == "from the other provider"
+        assert local.sent == []
+
+    def test_the_bound_tools_count(self):
+        local = self._local()
+        # A long description is sent in short form, as the guard does it for a local model. The parameters stay whole.
+        for tool, served_by in (
+            ({"name": "read_file", "description": "Read a file. " * 600, "parameters": {"type": "object", "properties": {}}}, "from the local model"),
+            ({"name": "read_file", "description": "Read a file.", "parameters": {"type": "object", "properties": {f"argument_{n}": {"type": "string"} for n in range(300)}}}, "from the other provider"),
+        ):
+            model = FallbackChatModel(primary=failing(ConnectionError("down")), fallbacks=[local, answering("from the other provider")]).bind_tools([])
+            model.fallbacks[0] = local.bind_tools([tool])
+            assert model.invoke(self._chat(1)).content == served_by
+
+    def test_the_first_member_is_left_to_the_context_guard(self):
+        # A title or a summary calls the chain without the guard, and the model alone would take it too.
+        local = self._local()
+        assert FallbackChatModel(primary=local, fallbacks=[answering("no")]).invoke(self._chat(20)).content == "from the local model"
+
+    @pytest.mark.parametrize("mode", ["sync", "async"])
+    def test_the_last_member_answers_without_the_oldest_messages(self, mode):
+        """The chain is there for the day the chosen model is down, also in a long chat."""
+        local = self._local()
+        model = FallbackChatModel(primary=failing(ConnectionError("down")), fallbacks=[local], model_names=["claude", "local"])
+        ask = model.invoke if mode == "sync" else lambda messages: asyncio.run(model.ainvoke(messages))
+        chat = [SystemMessage("Answer in English.", id="system"), *self._chat(20)]
+        assert ask(chat).content == "from the local model"
+        (sent,) = local.sent
+        assert (sent[0]["content"], sent[-1]["content"]) == ("Answer in English.", "And now?")
+        assert 2 < len(sent) < len(chat)
+        # One message alone is longer than the window: nothing can be left out.
+        with pytest.raises(fallback_module.MemberWindowError, match="too long for local"):
+            ask([HumanMessage("x" * 40_000)])
+
+
 class TestFactoryWiring:
     def test_a_model_without_a_chain_is_returned_unwrapped(self, monkeypatch):
         from deerflow.config.app_config import AppConfig
@@ -371,6 +512,27 @@ class TestFactoryWiring:
         model = factory.create_chat_model("local", app_config=config, attach_tracing=False)
         assert isinstance(model, FallbackChatModel)
         assert model.model_names == ["local", "cloud"]
+
+    def test_each_member_keeps_the_vision_and_the_tools_its_entry_declares(self):
+        from deerflow.config.app_config import AppConfig
+        from deerflow.models import factory
+
+        fake = "langchain_core.language_models.fake_chat_models:FakeMessagesListChatModel"
+        config = AppConfig.model_validate(
+            {
+                "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+                "models": [
+                    {"name": "eyes", "use": fake, "model": "eyes", "responses": [], "supports_vision": True, "fallback": ["broken", "text", "also"]},
+                    {"name": "broken", "use": "deerflow.does.not:Exist", "model": "broken", "supports_vision": True, "supports_tools": False},
+                    {"name": "text", "use": fake, "model": "text", "responses": [], "supports_tools": False},
+                    {"name": "also", "use": fake, "model": "also", "responses": [], "supports_vision": True},
+                ],
+            }
+        )
+        model = factory.create_chat_model("eyes", app_config=config, attach_tracing=False)
+        # A member that could not be built is left out of every list. An entry without `supports_tools` says nothing.
+        assert (model.model_names, model.supports_vision, model.supports_tools) == (["eyes", "text", "also"], [True, False, True], [None, False, None])
+        assert model.bind_tools([]).supports_tools == [None, False, None]
 
     def test_fallback_is_not_forwarded_to_the_provider_client(self):
         # ModelConfig is extra="allow", so an unexcluded key would be passed

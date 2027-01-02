@@ -28,6 +28,11 @@ class HitlApprovalConfig(BaseModel):
     default_mode: Literal["ask", "auto", "full"] = "ask"
     allowed_modes: list[Literal["ask", "auto", "full"]] = Field(default_factory=lambda: ["ask", "auto"])
     review_unknown_tools: bool = Field(default=True, description="Review unknown, extension and MCP tools, ignoring remote read-only hints")
+    review_mcp_tools: bool = Field(default=False, description="Review every call to an MCP server, also when review_unknown_tools is off; a remote read-only hint is ignored")
+    allow_mcp_servers: list[str] = Field(
+        default_factory=list,
+        description="Operator-approved MCP servers by their runtime name (the mcpServers key of a deployment server); deny_tools and always_ask_tools still win",
+    )
     allow_tools: list[str] = Field(default_factory=list, description="Operator-approved tool names; mandatory authorization still applies")
     deny_tools: list[str] = Field(default_factory=list, description="Always block these tools, including in Full mode")
     always_ask_tools: list[str] = Field(default_factory=list, description="Require a human in every mode; unavailable in unattended runs")
@@ -36,9 +41,13 @@ class HitlApprovalConfig(BaseModel):
     reviewer_max_input_bytes: int = Field(default=64 * 1024, ge=1024, le=512 * 1024)
     max_payload_bytes: int = Field(default=512 * 1024, ge=1024, le=2 * 1024 * 1024)
     child_approval_timeout_seconds: float = Field(default=300, gt=0, le=3600, allow_inf_nan=False)
-    # Set by the run worker on its own copy, never by configuration. A private
-    # attribute stays out of the policy digest, which binds the paused call.
+    # Set by the host on its own copies, never by configuration. Private attributes
+    # stay out of the policy digest, which binds the paused call.
+    # Reject only: the run clears a pause that was left from before the policy was
+    # switched off. Pinned: one run's policy, which a later save in Settings no
+    # longer changes (tool_approval_overrides.pin_hitl_approval).
     _reject_only: bool = PrivateAttr(default=False)
+    _pinned: bool = PrivateAttr(default=False)
 
     @model_validator(mode="after")
     def _validate_policy(self):
@@ -46,6 +55,8 @@ class HitlApprovalConfig(BaseModel):
             raise ValueError("hitl_approval.default_mode must belong to a non-empty, unique allowed_modes list")
         for names in (self.allow_tools, self.deny_tools, self.always_ask_tools):
             self._validate_tool_names(names)
+        if any(not name.strip() for name in self.allow_mcp_servers) or len(set(self.allow_mcp_servers)) != len(self.allow_mcp_servers):
+            raise ValueError("hitl_approval.allow_mcp_servers must hold unique, non-empty server names")
         if set(self.allow_tools) & (set(self.deny_tools) | set(self.always_ask_tools)):
             raise ValueError("hitl_approval allow rules conflict with mandatory deny/ask rules")
         return self

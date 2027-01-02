@@ -494,7 +494,7 @@ def _overlaps(meshes: dict, matrices: dict | None, ignore: list, tolerance: floa
 
 def _render_set(exe: str, flags: list[str], source_path: Path, folder: Path, bodies: list[str], defines: list[str], timeout: int) -> dict:
     """Render each body of *source_path* into *folder* and measure it; the report as a dict."""
-    np, trimesh = _lazy_imports()
+    _lazy_imports()  # a missing library stops here, not after a long render
     started = time.monotonic()
     report = {"model": str(source_path), "defines": defines, "bodies": {}, "warnings": [], "echo": []}
     for name in bodies or ["part"]:
@@ -508,16 +508,16 @@ def _render_set(exe: str, flags: list[str], source_path: Path, folder: Path, bod
         try:
             run = subprocess.run(command, capture_output=True, text=True, timeout=timeout, cwd=source_path.parent)
         except subprocess.TimeoutExpired:
-            report["bodies"][name] = {"error": f"render took longer than {timeout} s; keep the feature: render again with a higher --timeout, lower $fn for a draft only, and avoid minkowski and hulls of many parts."}
+            report["bodies"][name] = {"error": f"render took longer than {timeout} s; keep the feature: render again with a higher --timeout, lower $fn for a draft only, and round in 2D or with BOSL2 where a minkowski does it."}
             continue
         log = (run.stdout + run.stderr).splitlines()
         report["warnings"] += [f"{name}: {line}" for line in log if line.startswith(("WARNING", "DEPRECATED"))]
         report["echo"] += [f"{name}: {line[6:]}" for line in log if line.startswith("ECHO:")][:50]
-        errors = [line for line in log if line.startswith("ERROR") or "top level object is empty" in line.lower()]
-        if run.returncode != 0 or not out.is_file():
-            report["bodies"][name] = {"error": "; ".join(errors) or f"openscad exited {run.returncode}", "file": out.name}
+        failed = _render_error(log, run.returncode, out)
+        if failed:
+            report["bodies"][name] = {"error": failed, "file": out.name}
             continue
-        mesh = trimesh.load(out, force="mesh", process=True)
+        mesh = _rendered(out)
         if len(mesh.faces) == 0:
             report["bodies"][name] = {"error": "the body is empty: nothing is drawn for this part value", "file": out.name}
             continue
@@ -742,11 +742,11 @@ SECTION_NAMES = {"x": "side", "y": "front", "z": "plan"}
 def _draw_section(ax, meshes: dict, axis: str, value: float, colours: dict | None = None, limits=None) -> list[str]:
     """One section plane through the bodies on a 2D axis; the names of the bodies it cuts."""
     np, trimesh = _lazy_imports()
+    from matplotlib.collections import LineCollection
     from matplotlib.patches import Polygon as Patch
 
     u, v, normal = SECTION_AXES[axis]
-    origin = [0.0, 0.0, 0.0]
-    origin["xyz".index(axis)] = value
+    origin = [value if letter == axis else 0.0 for letter in "xyz"]
     cut = []
     for colour_index, (name, mesh) in enumerate(meshes.items()):
         colour = (colours or {}).get(name, PALETTE[colour_index % len(PALETTE)])
@@ -756,8 +756,8 @@ def _draw_section(ax, meshes: dict, axis: str, value: float, colours: dict | Non
         cut.append(name)
         for polygon in _polygons(lines[:, :, [u, v]]):
             ax.add_patch(Patch(polygon, closed=True, facecolor=colour, alpha=0.35, edgecolor=colour, linewidth=1.2))
-        for segment in lines:
-            ax.plot(segment[:, u], segment[:, v], color=colour, linewidth=1.0)
+        # One artist for the whole cut, drawn as its lines were: one for each segment took 1 GB for a plate of 900 holes.
+        ax.add_collection(LineCollection(lines[:, :, [u, v]], colors=colour, linewidths=1.0, capstyle="projecting", joinstyle="round", zorder=2))
         ax.plot([], [], color=colour, label=name, linewidth=4)
     ax.grid(True, linewidth=0.3)
     ax.set_xlabel(f"{'xyz'[u]} mm")
@@ -1474,7 +1474,7 @@ def cmd_export(args) -> int:
     if args.step:
         for name, mesh in meshes.items():
             if f"{name}.step" not in exact and len(mesh.faces) > MAX_STEP_TRIANGLES:
-                raise Unusable(f"{name} has {len(mesh.faces)} triangles (> {MAX_STEP_TRIANGLES}); render the export with a lower $fn, e.g. -D '$fn=64'.")
+                raise Unusable(f"{name} has {len(mesh.faces)} triangles (> {MAX_STEP_TRIANGLES}), too many for a faceted STEP; lower $fn in model.scad and render again, or export --3mf, which has no such limit.")
         for name, mesh in meshes.items():
             target = version / f"{name}.step"
             if target.name not in exact:
@@ -2175,16 +2175,16 @@ def cmd_compare(args) -> int:
 
 # ---------------------------------------------------------------- render: what changed, and warnings that are defects
 
-# OpenSCAD 2021.01 exits 0 on these, yet each means the model is not what the file says: a name it skipped, a 2D
-# shape dropped from a 3D body, an expression it could not evaluate, a variable set twice so the first value is lost.
+# OpenSCAD exits 0 on these, yet each means the model is not what the file says: a name it skipped, a 2D shape dropped from
+# a 3D body, a file, a value or a range it could not use (it goes on without the shape or the move), a variable set twice.
 # SolidCraft builds on after a cut or a join that changes nothing, which means the feature is not where it was meant.
 DEFECT_WARNING = re.compile(
-    r"Ignoring unknown (?:module|variable|function)"
-    r"|Mixing 2D and 3D"
-    r"|Ignoring [23]D child object"
-    r"|undefined operation"
+    r"Ignoring unknown (?:module|variable|function)|Mixing 2D and 3D|Ignoring [23]D child object"
+    r"|Can't (?:open|find|read|parse)|couldn't be opened|Bad range parameter|out of bounds"
+    r"|Unable to convert|Problem converting|could not be converted|should be a number"
+    r"|undefined operation|but step is (?:positive|negative)"
     r"|was assigned on line \d+ but was overwritten"
-    r"|not specified as parameter"
+    r"|not specified as parameter|unexpected argument"
     r"|Too many unnamed arguments"
     r"|\b(?:removes?|adds?|cuts?) no material"
 )
@@ -2236,7 +2236,7 @@ def _render_changes(version: Path, report: dict, previous: Path | None) -> dict:
     source = _working_file(version)
     same_file = (previous / source.name).is_file() and source.is_file() and source.read_bytes() == (previous / source.name).read_bytes()
     same_defines = report.get("defines", []) == earlier.get("defines", [])
-    bodies = _body_changes(before, now)
+    bodies = _moved_inside(_body_changes(before, now), previous, version)
     layouts = [(_read_json(v / "print" / "report.json") or {}).get("bodies") for v in (previous, version)]
     if layouts[0] and layouts[1]:
         bodies.update({k: v for k, v in _body_changes(*layouts, "print/").items() if v != "unchanged"})
@@ -3451,7 +3451,7 @@ def _scale_bar(ax, mm_per_px: float, width: int, height: int) -> None:
 
 # ---------------------------------------------------------------- bodies side by side
 
-#: At most this many bodies render at once, whatever the CPUs: each CGAL render holds its own memory.
+#: At most this many bodies render at once, whatever the CPUs: each build holds its own memory.
 MAX_RENDER_JOBS = 4
 #: cgroup v2's CPU quota of this container: "<quota> <period>", or "max <period>" for none.
 CGROUP_CPU_MAX = Path("/sys/fs/cgroup/cpu.max")
@@ -3637,7 +3637,7 @@ def _render_set_cq(exe: str, flags: list[str], source_path: Path, folder: Path, 
     """_render_set for a CadQuery or SolidCraft model: each body built in its own child (_child), as its STL and exact STEP."""
     import tempfile
 
-    np, trimesh = _lazy_imports()
+    _lazy_imports()
     started = time.monotonic()
     source = source_path.read_text(errors="replace")
     report = {"model": str(source_path), "defines": defines, "bodies": {}, "warnings": [], "echo": []}
@@ -3657,7 +3657,7 @@ def _render_set_cq(exe: str, flags: list[str], source_path: Path, folder: Path, 
         if run.returncode != 0 or not out.is_file():
             report["bodies"][name] = {"error": failed or f"{Path(exe).name} exited {run.returncode}", "file": out.name}
             continue
-        mesh = trimesh.load(out, force="mesh", process=True)
+        mesh = _rendered(out)
         if len(mesh.faces) == 0:
             report["bodies"][name] = {"error": "the body is empty: build drew nothing for this part value", "file": out.name}
             continue
@@ -3675,13 +3675,13 @@ def _render_bodies(exe: str, flags: list[str], source_path: Path, folder: Path, 
     """_render_set with the bodies side by side, *jobs* at a time (default: _cpu_budget); the report in body order.
 
     Each body is one _render_set call, so each is still its own openscad process with its own timeout. A body the
-    kernel killed (exit -9: two CGAL renders can run out of the container's memory together) renders again alone
-    afterwards; killed again, its error says so. Seconds are the wall time of the whole set.
+    kernel killed (exit -9) beside another renders again alone afterwards. Killed while it renders alone, then or
+    with one job, its error says it was memory and what to do. Seconds are the wall time of the whole set.
     """
     render = _render_set_cq if source_path.suffix in WORKING else _render_set
     jobs = _cpu_budget(flags) if jobs is None else jobs
     if jobs <= 1 or len(bodies) < 2:
-        return render(exe, flags, source_path, folder, bodies, defines, timeout)
+        return _memory_named(render(exe, flags, source_path, folder, bodies, defines, timeout))
     from concurrent.futures import ThreadPoolExecutor
 
     started = time.monotonic()
@@ -3690,10 +3690,8 @@ def _render_bodies(exe: str, flags: list[str], source_path: Path, folder: Path, 
         parts = list(pool.map(lambda name: render(exe, flags, source_path, folder, [name], defines, timeout), bodies))
     for index, name in enumerate(bodies):
         if _killed(parts[index]["bodies"][name].get("error")):
-            parts[index] = render(exe, flags, source_path, folder, [name], defines, timeout)
-            error = parts[index]["bodies"][name].get("error")
-            if _killed(error):
-                parts[index]["bodies"][name]["error"] = f"{error}: killed, most likely out of memory, even rendering alone; lower $fn for a draft, or give the sandbox more memory (DEER_FLOW_SANDBOX_MEMORY=4g)"
+            # Two bodies can run out of memory together. The pool has finished, so a second kill means this one alone does.
+            parts[index] = _memory_named(render(exe, flags, source_path, folder, [name], defines, timeout))
     report = {"model": str(source_path), "defines": defines, "bodies": {}, "warnings": [], "echo": []}
     for name, part in zip(bodies, parts):
         report["bodies"][name] = part["bodies"][name]
@@ -4092,8 +4090,10 @@ def _body_solid(version: Path, name: str):
 
 
 def _located_parts(solid) -> list:
-    parts = sorted(((part.volume(), part.bounding_box()) for part in solid.decompose()), key=lambda item: -item[0])
-    return [{"mm3": _r(volume, 1), "where": _fmt_box(box[:3], box[3:])} for volume, box in parts if volume >= DIFF_MIN_MM3][:DIFF_PARTS]
+    parts = _largest_pieces(solid, DIFF_PARTS)
+    # Letters that moved leave slivers, each too small to name: then the box around all of them.
+    named = [part for part in parts if part[0] >= DIFF_MIN_MM3] or [(solid.volume(), solid.bounding_box())]
+    return [{"mm3": _r(volume, 1), "where": _fmt_box(box[:3], box[3:])} for volume, box in named if volume >= DIFF_MIN_MM3]
 
 
 def _located(changes: dict, version: Path) -> dict:
@@ -4103,10 +4103,10 @@ def _located(changes: dict, version: Path) -> dict:
     previous = version.parent / changes["previous"]
     where = {}
     for name, what in changes["bodies"].items():
-        unshaped = what in ("new", "gone", "unchanged", "rendered now", "failed now", "failed in both") or (what.startswith("moved") and "vol" not in what)
+        unshaped = what in ("new", "gone", "unchanged", "rendered now", "failed now", "failed in both") or (what.startswith("moved") and "vol" not in what and "reshaped" not in what)
         if unshaped or name.startswith("print/"):
             continue
-        before, after = _body_solid(previous, name), _body_solid(version, name)
+        before, after = _solid_pair(previous, version, name, what)
         if before is None or after is None:
             continue
         added, removed = _located_parts(after - before), _located_parts(before - after)
@@ -4785,7 +4785,7 @@ def _print_verdict(out: dict, problems: list, sliced: dict, version: Path) -> in
 
 # ---------------------------------------------------------------- parse pass, per-body slices, loads, drawings, fea
 
-# The parse pass evaluates the file without building geometry, in well under a second where a render takes minutes.
+# The parse pass evaluates the file without building geometry, so a typo or a failed assert makes no version.
 PARSE_TIMEOUT_S = 60
 # Below this, a support the slicer adds is a tip or a seam, not a region that needs one.
 SUPPORT_MIN_G = 0.05
@@ -5363,12 +5363,148 @@ SC_RESULTS = "results.json"
 SC_NOT_LAID = "no print face marked, or its face is gone"
 SC_MAX_ERRORS = 6
 SC_MAX_LISTED = 40
+#: A triangle lower than this has no area: far below what a printer draws, above float32's rounding a metre from the origin.
+FLAT_MM = 1e-3
+#: Two coordinates this close are one: above the rounding of an STL (0.00006 mm at a metre), below what anyone draws.
+SAME_MM = 2e-4
 #: What solidcraft-cli reported for a design's text with its -D values, so one command evaluates each once.
 _SC_SEEN: dict[tuple, dict] = {}
 
 
 def _openscad_errors(log: list[str], code: int) -> list[str]:
     return [line.removeprefix("ERROR: ") for line in log if line.startswith("ERROR")] or ([f"openscad exited {code}"] if code != 0 else [])
+
+
+def _render_error(log: list[str], code: int, out: Path) -> str:
+    """Why openscad made no whole body of it, or "" when it did.
+
+    It leaves out a shape it cannot build, such as a rotate_extrude() outline that crosses the axis or a polyhedron with
+    a gap, prints an ERROR for it, draws the rest and exits 0. The rest would pass every check as the body, so an ERROR
+    fails the render whatever the exit status, and the file goes, as there is none after any other failed render.
+    """
+    errors = [line for line in log if line.startswith("ERROR") or "top level object is empty" in line.lower()]
+    if code == 0 and out.is_file():
+        if not any(line.startswith("ERROR") for line in errors):
+            return ""
+        out.unlink()
+        errors.append("OpenSCAD left that shape out")
+    return "; ".join(errors) or f"openscad exited {code}"
+
+
+def _memory_named(report: dict) -> dict:
+    """*report* of a render that ran one body at a time: a body the kernel killed says that it was memory, and what to do."""
+    for info in report["bodies"].values():
+        if _killed(info.get("error")):
+            draft = "lower $fn for a draft, or " if info["error"].startswith(KILLED) else ""
+            info["error"] += f": killed, most likely out of memory, even rendering alone; {draft}give the sandbox more memory (DEER_FLOW_SANDBOX_MEMORY=4g)"
+    return report
+
+
+def _rendered(path: Path):
+    """The mesh of an STL just rendered, without the triangles that enclose nothing; the file loses them too.
+
+    OpenCASCADE writes some at the pole of a sphere patch and at the tip of a cone, OpenSCAD's Manifold backend where
+    two surfaces meet on one circle. They cover no area, but a reader that joins equal points counts them as shells
+    of their own or as edges of four triangles, and then a sound body is "not a closed solid". Every later command
+    reads the file again, so it is written without them. A body that is nothing else keeps its file, and with it
+    the message that it is no solid.
+    """
+    np, trimesh = _lazy_imports()
+    mesh = trimesh.load(path, force="mesh", process=True)
+    if len(mesh.faces):
+        nothing = _encloses_nothing(np.asarray(mesh.vertices), np.asarray(mesh.faces))
+        if nothing.any() and not nothing.all():
+            mesh.update_faces(~nothing)
+            mesh.remove_unreferenced_vertices()
+            mesh.export(path)
+    return mesh
+
+
+def _encloses_nothing(vertices, faces):
+    """Which triangles enclose nothing, as a mask: one with two corners on one point, and a flat one beside its mirror image.
+
+    Two mirrored triangles with an area are a wall of no thickness. That is a fault of the model, so they stay and
+    the body is reported as no closed solid.
+    """
+    np, _ = _lazy_imports()
+    edges = vertices[faces] - vertices[np.roll(faces, 1, axis=1)]
+    longest = np.linalg.norm(edges, axis=2).max(axis=1)
+    flat = np.linalg.norm(np.cross(edges[:, 0], edges[:, 1]), axis=1) <= FLAT_MM * longest
+    # Which way round the corners go: 1, -1, or 0 where two of them are one point. Equal triangles that add up to 0 cancel.
+    side = np.sign(faces - np.roll(faces, 1, axis=1)).prod(axis=1)
+    _, same = np.unique(np.sort(faces, axis=1), axis=0, return_inverse=True)
+    same = same.ravel()  # numpy 2.0 returns it with a second axis
+    return flat & (np.bincount(same, weights=side)[same] == 0)
+
+
+def _moved_inside(bodies: dict, before: Path, now: Path) -> dict:
+    """*bodies* of _body_changes, with the change no figure of report.json shows.
+
+    Cut letters that move apart, or two equal holes, leave the size, the place, the volume and the centre of mass as they
+    were, and a body that moved may have a hole that went elsewhere in the same edit. So a body whose figures are equal,
+    or differ in the place alone, and whose file is another one is compared as a solid. The same file draws the same bytes
+    again, and what another writer's rounding adds stays far below DIFF_MIN_MM3.
+    """
+    figures = [(_read_json(version / "report.json") or {}).get("bodies", {}) for version in (before, now)]
+    for name, what in list(bodies.items()):
+        moved = what.startswith("moved ") and "vol" not in what
+        files = [version / f"{name}.stl" for version in (before, now)]
+        if not (moved or what == "unchanged") or not all(file.is_file() for file in files) or files[0].read_bytes() == files[1].read_bytes():
+            continue
+        old, new = _solid_pair(before, now, name, what)
+        if old is None or new is None or (new - old).volume() + (old - new).volume() < DIFF_MIN_MM3:
+            continue
+        if moved:
+            bodies[name] = what.replace(" mm", " mm and reshaped", 1)
+        else:
+            measured = all("volume_mm3" in version.get(name, {}) for version in figures)
+            bodies[name] = "reshaped inside the same box" + (" (volume and centre of mass as before)" if measured else "")
+    return bodies
+
+
+def _solid_pair(before: Path, now: Path, name: str, what: str) -> tuple:
+    """A body of two versions as solids, each None when it is none; where *what* says that it moved, the older one set on the newer.
+
+    An STL holds seven digits, so a face that moved is a few nanometres off after that. Cut from each other, the two solids
+    would leave a film over the whole face, and the box of a change beside it would be the whole body. So each coordinate of
+    the older one that lies within SAME_MM of one of the newer takes its value.
+    """
+    old, new = (_body_solid(version, name) for version in (before, now))
+    if old is None or new is None or not what.startswith("moved "):
+        return old, new
+    np, trimesh = _lazy_imports()
+    mesh = old.to_mesh()
+    points, aim = (np.asarray(part.vert_properties, dtype=float)[:, :3] for part in (mesh, new.to_mesh()))
+    # How far it moved comes from the files: report.json rounds it to 0.01 mm.
+    points = points + (aim.min(axis=0) - points.min(axis=0))
+    for axis in range(3):
+        values, own = np.unique(aim[:, axis]), points[:, axis]
+        above = np.searchsorted(values, own).clip(1, len(values) - 1)
+        nearest = np.where(own - values[above - 1] < values[above] - own, values[above - 1], values[above])
+        points[:, axis] = np.where(np.abs(nearest - own) < SAME_MM, nearest, own)
+    return _to_manifold(name, trimesh.Trimesh(points, np.asarray(mesh.tri_verts), process=False)), new
+
+
+def _largest_pieces(solid, most: int) -> list[tuple]:
+    """Volume and box of the largest separate pieces of *solid*, at most *most* of them.
+
+    manifold3d's decompose() copies the whole solid for every piece. A ball drawn with another $fn differs from the one
+    before in 27,000 slivers, which the render was still measuring after four minutes.
+    """
+    np, trimesh = _lazy_imports()
+    mesh = solid.to_mesh()
+    corners, faces = np.asarray(mesh.vert_properties, dtype=float)[:, :3], np.asarray(mesh.tri_verts)
+    if not len(faces):
+        return []
+    labels = trimesh.graph.connected_component_labels(faces[:, [0, 1, 1, 2]].reshape(-1, 2), node_count=len(corners))
+    _, piece = np.unique(labels[faces[:, 0]], return_inverse=True)
+    a, b, c = (corners[faces[:, column]] for column in range(3))
+    volumes = np.bincount(piece, weights=np.einsum("ij,ij->i", a, np.cross(b, c)) / 6)
+    largest = []
+    for index in np.argsort(-volumes, kind="stable")[:most]:
+        own = corners[faces[piece == index]].reshape(-1, 3)
+        largest.append((float(volumes[index]), [float(v) for v in (*own.min(axis=0), *own.max(axis=0))]))
+    return largest
 
 
 def _listed_bodies(source: str, python: bool) -> list[str]:
@@ -5522,7 +5658,7 @@ def _exact_maker(version: Path) -> str:
 def _defect_kind(working: Path) -> str:
     if working.suffix == ".json":
         return "SolidCraft warning(s) mean a feature changed nothing"
-    return "OpenSCAD warning(s) mean the model is not what the file says (an unknown name, a 2D shape in a 3D body, a value set twice)"
+    return "OpenSCAD warning(s) mean the model is not what the file says (an unknown name, a file or a value it cannot use, a 2D shape in a 3D body, a value set twice)"
 
 
 def _laid_out(source_path: Path, folder: Path, layout: dict) -> dict:
@@ -5630,7 +5766,7 @@ def _parser() -> argparse.ArgumentParser:
     render.add_argument("--timeout", type=int, default=600, help="seconds per body")
     render.add_argument("--clearance", type=float, default=0.3, help="report gaps below this, mm")
     render.add_argument("--print-layout", action="store_true", help='also render each body with layout="print" into <version>/print')
-    render.add_argument("--jobs", type=_jobs, help=f"bodies rendered at once (default: the container's CPUs, at most {MAX_RENDER_JOBS}; 1 with Manifold)")
+    render.add_argument("--jobs", type=_jobs, help=f"bodies rendered at once (default: the container's CPUs, at most {MAX_RENDER_JOBS}; 1 for OpenSCAD's Manifold backend, which uses them all)")
     render.set_defaults(run=cmd_render_checked)
 
     cycle = sub.add_parser("cycle", help="render the next version, then spec, check --stability, views and print on it, in one report")

@@ -3,20 +3,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { GatewayApiError } from "@/core/api/errors";
 import { useI18n } from "@/core/i18n/hooks";
 import { speakText, toSpeakableText } from "@/core/voice-input/read-aloud";
+import { useReadAloudConfig } from "@/core/voice-input/read-aloud-context";
 
 import { Tooltip } from "./tooltip";
 
-/** Read one answer aloud through Grok. The label names xAI as the destination. */
-export function ReadAloudButton({
-  text,
-  maxChars,
-}: {
-  text: string;
-  maxChars: number;
-}) {
+/** Read one answer aloud. The label names where the text goes. */
+export function ReadAloudButton({ text }: { text: string }) {
   const { t } = useI18n();
+  const { provider, host, maxChars, refresh } = useReadAloudConfig();
   const [state, setState] = useState<"idle" | "loading" | "playing">("idle");
   const abortRef = useRef<AbortController | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -39,13 +36,13 @@ export function ReadAloudButton({
 
   const start = useCallback(() => {
     const speakable = toSpeakableText(text, maxChars);
-    if (!speakable) {
+    if (!speakable || provider === null) {
       return;
     }
     const controller = new AbortController();
     abortRef.current = controller;
     setState("loading");
-    void speakText(speakable, { signal: controller.signal })
+    void speakText(speakable, { provider, host }, { signal: controller.signal })
       .then(async (blob) => {
         if (controller.signal.aborted) {
           return;
@@ -58,15 +55,26 @@ export function ReadAloudButton({
         setState("playing");
         await audio.play();
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!controller.signal.aborted) {
           stop();
-          toast.error(t.common.readAloudFailed);
+          if (error instanceof GatewayApiError && error.status === 409) {
+            refresh();
+          }
+          toast.error(t.common.readAloudFailed, {
+            description: error instanceof Error ? error.message : undefined,
+          });
         }
       });
-  }, [maxChars, stop, t.common.readAloudFailed, text]);
+  }, [host, maxChars, provider, refresh, stop, t.common.readAloudFailed, text]);
 
-  const label = state === "idle" ? t.common.readAloud : t.common.stopReadAloud;
+  const readAloud =
+    provider === "local"
+      ? t.common.readAloudLocal
+      : provider === "service"
+        ? t.common.readAloudService(host ?? "?")
+        : t.common.readAloud;
+  const label = state === "idle" ? readAloud : t.common.stopReadAloud;
   return (
     <Tooltip content={label}>
       <Button

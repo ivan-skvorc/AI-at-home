@@ -29,13 +29,18 @@ import {
 } from "@/core/messages/usage-model";
 import { useActiveThreadTokenUsage } from "@/core/threads/hooks";
 import {
+  contextFill,
   formatCost,
   type ContextUsage,
   type ThreadCostSummary,
 } from "@/core/threads/token-usage";
 import { cn } from "@/lib/utils";
 
-import { formatContextUsagePercentage } from "./context-usage-format";
+import {
+  contextUsageNotes,
+  formatContextUsagePercentage,
+  formatContextUsageTokens,
+} from "./context-usage-format";
 import { CostPerStepChart } from "./cost-per-step-chart";
 import { Tooltip } from "./tooltip";
 
@@ -119,9 +124,21 @@ export function TokenUsageIndicator({
   // stream deltas), and is shown only when a thread exists and pricing is set.
   const cost = threadId ? costSummary : null;
   const auxEntries = cost ? Object.entries(cost.aux) : [];
+  const contextDetails = contextFill(contextUsage ?? null);
   const contextPercentage = formatContextUsagePercentage(
-    contextUsage?.percentage,
+    contextDetails?.percentage,
   );
+  const paid = cost?.promoTotalCost ?? cost?.totalCost;
+  const currency = cost?.currency;
+  const pillCost =
+    preferences.headerTotal && paid != null && currency
+      ? formatCost(paid, currency)
+      : null;
+  // From a thousand up a phone shows no cents, which the title needs more.
+  const phonePillCost =
+    pillCost != null && paid! >= 1000
+      ? formatCost(paid!, currency!, { whole: true })
+      : null;
 
   if (!enabled) {
     return null;
@@ -138,37 +155,49 @@ export function TokenUsageIndicator({
             className,
           )}
         >
-          <CoinsIcon size={14} />
-          <span>{t.tokenUsage.label}</span>
-          <span className="font-mono">
+          {/* A phone has no room for the word, nor for the icon and the token
+              total beside a price. The dropdown names them all. */}
+          <CoinsIcon
+            size={14}
+            className={cn(pillCost != null && "phone:hidden")}
+          />
+          <span className="phone:hidden">{t.tokenUsage.label}</span>
+          <span className={cn("font-mono", pillCost != null && "phone:hidden")}>
             {preferences.headerTotal
               ? usage
                 ? formatTokenCount(usage.totalTokens)
                 : "-"
               : t.tokenUsage.presets[presetKeyToTranslationKey(preset)]}
           </span>
-          {preferences.headerTotal &&
-            cost?.totalCost != null &&
-            cost.currency && (
-              <>
-                <span className="opacity-40">·</span>
-                {/* The pill shows one number — what you actually pay, i.e. the
-                    promo rate when one is live. The standard rate it reverts to
-                    is in the dropdown, where there is room to label the pair. */}
-                <span className="font-mono text-emerald-500">
-                  {formatCost(
-                    cost.promoTotalCost ?? cost.totalCost,
-                    cost.currency,
-                  )}
+          {pillCost != null && (
+            <>
+              <span className="phone:hidden opacity-40">·</span>
+              {/* The pill shows one number — what you actually pay, i.e. the
+                  promo rate when one is live. The standard rate it reverts to
+                  is in the dropdown, where there is room to label the pair. */}
+              <span
+                className={cn(
+                  "font-mono text-emerald-500",
+                  phonePillCost != null && "phone:hidden",
+                )}
+              >
+                {pillCost}
+              </span>
+              {phonePillCost != null && (
+                <span className="phone:inline hidden font-mono text-emerald-500">
+                  {phonePillCost}
                 </span>
-              </>
-            )}
+              )}
+            </>
+          )}
+          {/* A whole number: a phone has no room for the decimal, which an
+              estimate does not need. The menu has the exact figure. */}
           {contextPercentage != null && (
             <span
               className="text-muted-foreground/80 border-l pl-1.5 font-mono"
               aria-label={t.contextUsage.badgeAriaLabel(contextPercentage)}
             >
-              {contextPercentage}%
+              {Math.round(contextDetails?.percentage ?? 0)}%
             </span>
           )}
           <ChevronDownIcon className="size-3" />
@@ -206,6 +235,35 @@ export function TokenUsageIndicator({
             </div>
           )}
         </div>
+        {contextDetails?.limitTokens != null && contextPercentage != null && (
+          <>
+            <DropdownMenuSeparator />
+            <div
+              className="px-2 py-1 text-xs"
+              data-testid="token-usage-context"
+            >
+              <div className="flex justify-between gap-4">
+                <span>{t.contextUsage.label}</span>
+                <span className="font-mono">{contextPercentage}%</span>
+              </div>
+              <div className="text-muted-foreground mt-1 space-y-0.5 text-[11px] leading-snug">
+                <p>
+                  {t.contextUsage.usedOfRoom(
+                    formatContextUsageTokens(contextDetails.usedTokens),
+                    formatContextUsageTokens(contextDetails.limitTokens),
+                  )}
+                </p>
+                {contextUsageNotes(
+                  contextDetails,
+                  contextUsage?.request ?? null,
+                  t,
+                ).map((note) => (
+                  <p key={note}>{note}</p>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
         {cost && (
           <>
             <DropdownMenuSeparator />

@@ -1,7 +1,7 @@
 """Snapshot the context-window composition of the final model request.
 
-The thread view's percentage counts checkpoint messages only, so the static
-system prompt, bound tool schemas and middleware-injected context are invisible.
+The stored messages alone do not show what a request holds: the static system
+prompt, bound tool schemas and middleware-injected context are invisible there.
 This middleware records an approximate per-source breakdown at the model-call
 boundary, where all of them are finally visible together.
 
@@ -28,17 +28,19 @@ provider payload.
 Fork: the context-window guard is one of those. What it does on every request to
 a small window, sending tool schemas in short form, is counted here through the
 same function. Tool results and turns it leaves out of an oversized request are
-still counted.
+still counted; what was sent and what was left out is the guard's own stamp
+(``REQUEST_FIT_KEY``).
 
-Counts are LangChain's network-free approximation, consistent with the existing
-percentage. Exact provider tokenization is deliberately out of scope.
+Counts use the guard's network-free estimate, so the parts add up to its total
+when nothing was left out, give or take the few tokens of framing that
+coalescing saves. Exact provider tokenization is deliberately out of scope.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any, override
 
@@ -46,10 +48,10 @@ from deerflow_extension_api import ContentKind, read_provenance
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
-from langchain_core.messages.utils import count_tokens_approximately
+from langchain_core.messages import SystemMessage, ToolMessage
 
-from deerflow.agents.middlewares.context_window_guard_middleware import tool_schemas_for_window
+from deerflow.agents.middlewares.context_window_guard_middleware import REQUEST_FIT_KEY, count_request_tokens, tool_schemas_for_window
+from deerflow.agents.middlewares.model_response import stamp_last_ai_message
 from deerflow.agents.middlewares.skill_context import (
     SKILL_CONTEXT_DENIED_KEY,
     read_skill_entry_metadata,
@@ -62,6 +64,7 @@ logger = logging.getLogger(__name__)
 #: Server-owned ``AIMessage.additional_kwargs`` key carrying the last snapshot.
 #: A caller-supplied copy is stripped at the Gateway input boundary.
 CONTEXT_USAGE_KEY = "deerflow_context_usage"
+_STAMP_KEYS = frozenset({CONTEXT_USAGE_KEY, REQUEST_FIT_KEY})
 
 _COUNT_FIELDS = (
     "system_prompt_tokens",
@@ -94,23 +97,22 @@ def _callable_identity(counter: Callable[..., int]) -> str:
 
 
 def strip_context_usage_stamps(messages: Iterable[Any]) -> list[Any]:
-    """Return messages with the server-owned snapshot key removed.
+    """Return messages without the figures of the request that produced them.
 
-    Compaction keeps the newest AIMessage, whose stamp describes the
-    pre-compaction request. Leaving it in place would make the read path report
-    a composition that includes messages compaction just removed. Clearing it
-    on write makes the endpoint fall back to the placeholder until the next
-    model call records a snapshot for the compacted context.
+    Compaction keeps the newest AIMessage, whose stamps (this snapshot and the
+    context guard's ``REQUEST_FIT_KEY``) describe the pre-compaction request.
+    Leaving them in place would make the read path report a size that includes
+    messages compaction just removed. Clearing them on write makes the endpoint
+    fall back to its estimate until the next model call records new ones.
     """
     return [_strip_context_usage_stamp(message) for message in messages]
 
 
 def _strip_context_usage_stamp(message: Any) -> Any:
     additional_kwargs = getattr(message, "additional_kwargs", None)
-    if not isinstance(additional_kwargs, dict) or CONTEXT_USAGE_KEY not in additional_kwargs:
+    if not isinstance(additional_kwargs, dict) or not _STAMP_KEYS & additional_kwargs.keys():
         return message
-    cleaned = dict(additional_kwargs)
-    cleaned.pop(CONTEXT_USAGE_KEY, None)
+    cleaned = {key: value for key, value in additional_kwargs.items() if key not in _STAMP_KEYS}
     model_copy = getattr(message, "model_copy", None)
     if model_copy is None:
         return message
@@ -243,7 +245,7 @@ class ContextUsageMiddleware(AgentMiddleware[AgentState]):
         *,
         model_name: str | None = None,
         context_window: int | None = None,
-        token_counter: Callable[..., int] = count_tokens_approximately,
+        token_counter: Callable[..., int] = count_request_tokens,
         app_config: Any | None = None,
     ) -> None:
         super().__init__()
@@ -257,7 +259,8 @@ class ContextUsageMiddleware(AgentMiddleware[AgentState]):
     def release_policy_parameters(self) -> dict[str, object]:
         return {
             "token_counter": _callable_identity(self._token_counter),
-            "snapshot_version": 1,
+            # 2: counted with the context guard's estimate (fork, item 38).
+            "snapshot_version": 2,
             "categories": list(_COUNT_FIELDS),
             "model_name": self._model_name,
             "context_window": self._context_window,
@@ -321,32 +324,8 @@ class ContextUsageMiddleware(AgentMiddleware[AgentState]):
 
     @staticmethod
     def _attach(response: ModelResponse, snapshot: ContextUsageSnapshot | None) -> ModelResponse:
-        """Return *response* with the snapshot on its last AIMessage.
-
-        The scan is backwards because structured-output handlers return the
-        AIMessage followed by its ToolMessage; the snapshot belongs on the
-        assistant message, not on the tool result. The provider message is
-        copied rather than mutated: other middlewares may still hold the
-        original response object.
-        """
-        if snapshot is None:
-            return response
-        try:
-            messages = list(response.result)
-            payload = snapshot.to_dict()
-            for index in range(len(messages) - 1, -1, -1):
-                message = messages[index]
-                if not isinstance(message, AIMessage):
-                    continue
-                additional_kwargs = dict(getattr(message, "additional_kwargs", {}) or {})
-                if additional_kwargs.get(CONTEXT_USAGE_KEY) == payload:
-                    return response
-                additional_kwargs[CONTEXT_USAGE_KEY] = payload
-                messages[index] = message.model_copy(update={"additional_kwargs": additional_kwargs})
-                return replace(response, result=messages)
-        except Exception:
-            logger.warning("Context usage stamp could not be attached; skipping this model call", exc_info=True)
-        return response
+        """Return *response* with the snapshot on its last AIMessage."""
+        return response if snapshot is None else stamp_last_ai_message(response, CONTEXT_USAGE_KEY, snapshot.to_dict())
 
     @override
     def wrap_model_call(

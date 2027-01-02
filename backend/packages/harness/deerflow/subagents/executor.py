@@ -34,6 +34,7 @@ from deerflow.agents.middlewares.audit_context import (
     TOOL_PROGRESS_RECORDER_CONTEXT_KEY,
     TOOL_PROMOTION_RECORDER_CONTEXT_KEY,
 )
+from deerflow.agents.middlewares.tool_result_meta import has_refused_approval
 from deerflow.agents.thread_state import SandboxState, ThreadDataState, ThreadState
 from deerflow.authz.principal import normalize_authz_attributes
 from deerflow.authz.provider import Principal
@@ -199,6 +200,8 @@ class SubagentResult:
             and marked ``compacted``, which the leaf treats as UNVERIFIED.
             ``None`` when no criterion names a tool result, the run ended
             before streaming, or harvesting failed.
+        approval_refused: Whether the approval gate refused a call of this run
+            (fork). Another attempt would ask for the same call again.
         execution_done_event: Internal lifecycle fence set only after stream,
             sandbox, extension, and capacity cleanup has settled. A configured
             timeout may publish ``TIMED_OUT`` before this fence opens.
@@ -222,6 +225,7 @@ class SubagentResult:
     tool_receipts: list[dict[str, Any]] | None = field(default=None, kw_only=True)
     bash_executions: list[dict[str, Any]] | None = field(default=None, kw_only=True)
     tool_results: list[dict[str, Any]] | None = field(default=None, kw_only=True)
+    approval_refused: bool = field(default=False, kw_only=True)
     knowledge_sources: list[dict[str, Any]] = field(default_factory=list, kw_only=True)
     _knowledge_messages: list[Any] = field(default_factory=list, init=False, repr=False)
     _execution_timeout: _ExecutionTimeout | None = field(default=None, init=False, repr=False, compare=False)
@@ -300,6 +304,11 @@ class SubagentResult:
                 merged[key] = current.pop(key) if key in current else {**entry, "compacted": True}
             merged.update(current)
             self.tool_results = list(merged.values())[-TOOL_RESULT_MAX_CALLS:]
+
+    def update_approval_refused(self, messages: list[Any]) -> None:
+        """Remember a refused approval, also after compaction took its message away."""
+        if has_refused_approval(messages):
+            self.approval_refused = True
 
     def snapshot_tool_receipts(self) -> list[dict[str, Any]] | None:
         """Copy the latest published receipts for a racing terminal writer."""
@@ -2461,6 +2470,7 @@ class SubagentExecutor:
                     result.update_tool_receipts(terminal_receipts())
                     result.update_bash_executions(current_bash_executions())
                     result.update_tool_results(current_tool_results())
+                    result.update_approval_refused(chunk.get("messages") or [])
 
                     # Cooperative cancellation: check if parent requested stop.
                     # Note: cancellation is only detected at astream iteration boundaries,

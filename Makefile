@@ -1,6 +1,6 @@
 # DeerFlow - Unified Development Environment
 
-.PHONY: help drift-eval cad-bench config config-upgrade test-config-version check check-agent-guidance install extension-install extension-upgrade extension-list extension-enable extension-disable extension-remove setup doctor support-bundle detect-thread-boundaries detect-blocking-io backup restore dev dev-daemon dev-multi dev-multi-check dev-multi-down start start-daemon nginx stop up up-start down clean docker-init docker-start docker-start-nightly docker-stop-nightly docker-stop docker-logs docker-logs-frontend docker-logs-gateway docker-logs-redis searxng searxng-stop solidcraft solidcraft-stop comfy-up comfy-down comfy-logs comfy-models comfy-model-add sandbox-up sandbox-down sandbox-logs sandbox-enable sandbox-disable sandbox-cad-image setup-sandbox prod-logs fetch-browser auto-update auto-update-install auto-update-uninstall
+.PHONY: help drift-eval cad-bench agent-bench bench-local-models config config-upgrade test-config-version check check-agent-guidance install extension-install extension-upgrade extension-list extension-enable extension-disable extension-remove setup doctor support-bundle detect-thread-boundaries detect-blocking-io backup restore dev dev-daemon dev-multi dev-multi-check dev-multi-down start start-daemon nginx stop up up-start down clean docker-init docker-start docker-start-nightly docker-stop-nightly docker-stop docker-logs docker-logs-frontend docker-logs-gateway docker-logs-redis searxng searxng-stop solidcraft solidcraft-stop comfy-up comfy-down comfy-logs comfy-models comfy-model-add sandbox-up sandbox-down sandbox-logs sandbox-enable sandbox-disable sandbox-cad-image setup-sandbox prod-logs fetch-browser auto-update auto-update-install auto-update-uninstall
 
 # docker compose shim: prefer the v2 plugin, fall back to legacy docker-compose.
 DOCKER_COMPOSE ?= docker compose
@@ -42,8 +42,10 @@ help:
 	@echo "  make check-agent-guidance - Validate scoped AGENTS.md file and chain budgets"
 	@echo "  make detect-thread-boundaries - Inventory backend executor/thread/event-loop boundaries"
 	@echo "  make detect-blocking-io        - Inventory blocking IO that may block the backend event loop"
-	@echo "  make drift-eval      - Measure mission drift on a large PDF (PAGES=/MODE=/PRIMARY=/JUDGE=)"
+	@echo "  make drift-eval      - Measure mission drift on a large PDF (PAGES=/MODE=/PRIMARY=/JUDGE=; MODE=agent also MONITOR=/CADENCE=)"
 	@echo "  make cad-bench MODEL=... - Compare CAD briefs on one model, costs model calls (ARMS=/TASKS=/ROUNDS=/DRY_RUN=1/RESUME=/LOG=1)"
+	@echo "  make bench-local-models - Measure how fast each configured Ollama model answers here (MODEL=/DRY_RUN=1)"
+	@echo "  make agent-bench MODEL=... - Score the agent on five everyday tasks, costs model calls (SETUP=/TASKS=/ROUNDS=/NOTE=/MONITOR=/DRY_RUN=1/LOG=1)"
 	@echo "  make install         - Install all dependencies (frontend + backend + pre-commit hooks)"
 	@echo "  make extension-install SOURCE=... - Install and enable a trusted Python extension"
 	@echo "  make extension-upgrade SOURCE=... - Replace an installed extension and keep its config"
@@ -52,7 +54,7 @@ help:
 	@echo "  make extension-disable NAME=...  - Disable an extension without uninstalling it"
 	@echo "  make extension-remove NAME=...   - Uninstall a managed extension"
 	@echo "  make setup-sandbox   - Pre-pull sandbox container image (recommended)"
-	@echo "  make sandbox-enable  - Switch config.yaml to the containerized AIO sandbox (MODE=container [IMAGE=stock])"
+	@echo "  make sandbox-enable  - Switch config.yaml to the containerized AIO sandbox ([IMAGE=stock], or MODE=external for the shared container)"
 	@echo "  make sandbox-disable - Switch config.yaml back to the local sandbox"
 	@echo "  make sandbox-cad-image - Build the CAD sandbox image now (launches build it in the background)"
 	@echo "  make sandbox-up      - Start the standalone AIO sandbox container (localhost:8091)"
@@ -109,12 +111,15 @@ doctor:
 # Mission drift on a large PDF: a primary model does the work, a secondary
 # judges whether it still answered the question it was given, and facts planted
 # at known pages keep the judge honest. Defaults to the offline document path;
-# MODE=agent drives the whole loop and needs `make dev` up.
+# MODE=agent runs PRIMARY in the whole agent loop of the running install, and
+# MONITOR= and CADENCE= let the deviation monitor watch it there.
 # Depth: backend/scripts/benchmark/drift_eval/README.md
 drift-eval:
 	@cd backend && PYTHONPATH=. uv run python -m scripts.benchmark.drift_eval run \
 		--mode $(or $(MODE),pipeline) --pages $(or $(PAGES),300) \
-		$(if $(PRIMARY),--primary-model $(PRIMARY),) $(if $(JUDGE),--judge-model $(JUDGE),) \
+		$(if $(PRIMARY),--primary-model "$(PRIMARY)",) $(if $(JUDGE),--judge-model "$(JUDGE)",) \
+		$(if $(MONITOR),--monitor "$(MONITOR)",) $(if $(CADENCE),--cadence "$(CADENCE)",) \
+		$(if $(BASE_URL),--base-url "$(BASE_URL)",) $(if $(filter-out 0,$(NO_JUDGE)),--no-judge,) \
 		$(if $(WINDOW),--context-window $(WINDOW),) $(if $(FACT),--fact $(FACT),)
 
 # Does the tuned CAD brief make a model's parts better? The same design tasks run
@@ -129,6 +134,27 @@ cad-bench:
 		$(if $(TIMEOUT),--timeout-minutes $(TIMEOUT),) $(if $(BASE_URL),--base-url "$(BASE_URL)",) \
 		$(if $(RESUME),--resume "$(abspath $(RESUME))",) $(if $(filter-out 0,$(DRY_RUN)),--dry-run,) $(if $(filter-out 0,$(LIST)),--list,) \
 		$(if $(filter-out 0,$(LOG)),--log,) $(if $(filter-out 0,$(DELETE)),--delete,)
+
+# How fast does each configured Ollama model answer on this machine? Loads and
+# unloads every one of them in turn, so a chat afterwards starts cold. MODEL names
+# one or more of them. The figures stay in the DeerFlow home, with the change
+# since the last run. Runs without uv on a Docker-only host (scripts/backend-python.sh).
+bench-local-models:
+	@$(RUN_SHELL_SCRIPT) ./scripts/backend-python.sh scripts/bench_local_models.py $(foreach name,$(MODEL),--model "$(name)") $(if $(filter-out 0,$(DRY_RUN)),--dry-run,)
+
+# Did a change make the agent better? Five everyday tasks on the running install,
+# graded by a program, one score per setup. NOTE= compares a prompt note,
+# MONITOR= and CADENCE= let the deviation monitor watch. Only the owner starts it:
+# every run is a real chat that costs model calls. DRY_RUN=1 starts nothing.
+# Depth: backend/scripts/benchmark/agent_bench/README.md
+agent-bench:
+	@cd backend && PYTHONPATH=. uv run python -m scripts.benchmark.agent_bench \
+		$(if $(MODEL),--model "$(MODEL)",) $(if $(SETUP),--setup "$(SETUP)",) $(if $(NOTE),--note "$(NOTE)",) \
+		$(if $(TASKS),--tasks "$(TASKS)",) $(if $(ROUNDS),--rounds $(ROUNDS),) $(if $(MODE),--mode $(MODE),) \
+		$(if $(MONITOR),--monitor "$(MONITOR)",) $(if $(CADENCE),--cadence "$(CADENCE)",) \
+		$(if $(TIMEOUT),--timeout-minutes $(TIMEOUT),) $(if $(BASE_URL),--base-url "$(BASE_URL)",) \
+		$(if $(filter-out 0,$(DRY_RUN)),--dry-run,) $(if $(filter-out 0,$(LIST)),--list,) \
+		$(if $(filter-out 0,$(LOG)),--log,) $(if $(filter-out 0,$(KEEP)),--keep,)
 
 support-bundle:
 	@$(BACKEND_UV_RUN) python ../scripts/support_bundle.py --include-doctor
@@ -220,16 +246,17 @@ setup-sandbox:
 
 # Switch config.yaml between the local and containerized AIO sandbox (rewrites
 # only the sandbox: section, backs up to config.yaml.bak, preserves environment:).
-# MODE=external (default): one shared container managed by `make sandbox-up`.
-# MODE=container: per-thread containers with host-backed /mnt/user-data mounts —
-# the mode to use for clone-and-debug workflows (`make sandbox-enable MODE=container`).
+# MODE=container (default): per-thread containers with host-backed /mnt/user-data
+# mounts, so files the agent writes reach the artifact panel and the Files tab.
+# MODE=external: one shared container managed by `make sandbox-up`. Files the
+# agent writes stay inside it.
 # Runs without uv on a Docker-only host (scripts/backend-python.sh).
 # Container mode writes the CAD image (FORK.md §58), which every launch builds
 # and keeps current (scripts/sandbox_cad_image.sh); on macOS with Apple Container
 # it writes the stock pinned image. IMAGE=stock or IMAGE=cad (container mode only)
 # picks one. IMAGE is read from the command line only, so an IMAGE exported by a
 # CI job or shell is ignored.
-SANDBOX_MODE ?= $(or $(MODE),external)
+SANDBOX_MODE ?= $(or $(MODE),container)
 SANDBOX_IMAGE_FLAG = $(if $(filter command line,$(origin IMAGE)),--image $(IMAGE),)
 sandbox-enable:
 	@$(RUN_SHELL_SCRIPT) ./scripts/backend-python.sh scripts/sandbox_toggle.py enable --mode $(SANDBOX_MODE) $(SANDBOX_IMAGE_FLAG)

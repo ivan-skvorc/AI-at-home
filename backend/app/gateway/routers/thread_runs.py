@@ -505,11 +505,44 @@ class ThreadContextUsageBreakdown(BaseModel):
     captured_at: str | None = None
 
 
+class ThreadContextRequest(BaseModel):
+    """Fork: what the context guard recorded for the last model call.
+
+    ``total_tokens`` is the request as it was sent, or the size that did not fit
+    when the guard refused it. ``limit_tokens`` is the room one request has: the
+    window minus the reply, with 10% held back. ``percentage`` is not capped.
+    """
+
+    total_tokens: int
+    limit_tokens: int
+    percentage: float
+    masked_results: int = Field(default=0, description="Old tool results sent as a pointer to the file that holds them")
+    elided_results: int = Field(default=0, description="Old tool results left out of the request")
+    dropped_messages: int = Field(default=0, description="Earlier messages left out of the request")
+    first_kept_message_id: str | None = Field(default=None, description="The chat's first message after the ones left out")
+    model: str | None = Field(default=None, description="Provider model identifier the request went to")
+
+
+class ThreadContextCompaction(BaseModel):
+    """Fork: from one message on, the model gets the earlier ones as a summary."""
+
+    before_message_id: str
+    removed_messages: int
+    at: str
+    in_reply: bool = Field(default=False, description="The removed messages were steps of the reply to the named message")
+
+
 class ThreadContextUsage(BaseModel):
-    token_count: int = 0
+    """How full the context is. Without ``request`` the percentage is an estimate
+    from the stored messages, which leaves out the prompt and the tools."""
+
+    token_count: int = Field(default=0, description="Estimated tokens of the stored messages")
     max_context_tokens: int | None = None
+    limit_tokens: int | None = Field(default=None, description="Fork: room for one request on the thread's model; null when its window is unknown")
     percentage: float | None = None
+    request: ThreadContextRequest | None = None
     breakdown: ThreadContextUsageBreakdown | None = None
+    compactions: list[ThreadContextCompaction] = Field(default_factory=list, description="Fork: where the chat was summarized, oldest first")
 
 
 class ThreadDelegatedUsage(BaseModel):

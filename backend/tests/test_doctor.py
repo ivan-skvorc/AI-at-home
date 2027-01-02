@@ -15,6 +15,7 @@ from pathlib import Path
 
 import doctor
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -1521,6 +1522,35 @@ class TestCheckSandbox:
         results = doctor.check_sandbox(cfg)
         assert all(result.label != "bash tool present" for result in results)
 
+    @pytest.mark.parametrize(
+        ("section", "loses_files"),
+        [
+            pytest.param({"base_url": "http://localhost:8091"}, True, id="external"),
+            pytest.param({"base_url": "http://localhost:8091", "thread_data_mounts": False}, True, id="external-not-shared"),
+            pytest.param({"base_url": "http://localhost:8091", "use": "deerflow.community.aio_sandbox.aio_sandbox_provider:AioSandboxProvider"}, True, id="external-long-path"),
+            pytest.param({"base_url": "http://localhost:8091", "use": "aio"}, True, id="external-short-id"),
+            pytest.param({}, False, id="container"),
+            pytest.param({"base_url": ""}, False, id="empty-base-url"),
+            pytest.param({"base_url": "http://localhost:8091", "provisioner_url": "http://provisioner:8002"}, False, id="provisioner"),
+            pytest.param({"base_url": "http://localhost:8091", "thread_data_mounts": True}, False, id="shared-storage"),
+            pytest.param({"base_url": "http://localhost:8091", "use": "deerflow.sandbox.local:LocalSandboxProvider"}, False, id="local"),
+        ],
+    )
+    def test_external_mode_warns_that_files_stay_in_the_container(self, tmp_path, monkeypatch, section, loses_files):
+        """Doctor reads the raw YAML, so it repeats the rule the Gateway warns by; both answer this table."""
+        from deerflow.config.sandbox_config import SandboxConfig, external_mode_loses_files
+
+        section = {"use": "deerflow.community.aio_sandbox:AioSandboxProvider", **section}
+        assert external_mode_loses_files(SandboxConfig.model_validate(section)) is loses_files
+
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text(yaml.safe_dump({"config_version": 5, "sandbox": section, "tools": [{"name": "bash", "use": "deerflow.sandbox.tools:bash_tool"}]}), encoding="utf-8")
+        monkeypatch.setattr(doctor.shutil, "which", lambda _name: "/usr/bin/docker")
+        warnings = [result for result in doctor.check_sandbox(cfg) if result.label == "files reach the artifact panel"]
+        assert [warning.status for warning in warnings] == (["warn"] if loses_files else [])
+        if loses_files:
+            assert "make sandbox-enable" in warnings[0].fix
+
 
 # ---------------------------------------------------------------------------
 # check_core_tools
@@ -1863,6 +1893,77 @@ class TestCheckMediaGeneration:
 
         doctor.check_media_generation(cfg, probe=probe)
         assert seen == ["http://gpu-box:8188"]
+
+
+class TestCheckVoiceServices:
+    """Dictation and read-aloud each name a service that nothing else looks at before the first click."""
+
+    @pytest.fixture(autouse=True)
+    def _no_addresses_from_the_developer(self, monkeypatch):
+        for name in ("DEER_FLOW_STT_BASE_URL", "DEER_FLOW_TTS_BASE_URL"):
+            monkeypatch.delenv(name, raising=False)
+
+    @staticmethod
+    def _config(tmp_path, body: str = "{}\n"):
+        config = tmp_path / "config.yaml"
+        config.write_text(body, encoding="utf-8")
+        return config
+
+    def test_both_are_skipped_while_nothing_is_set(self, tmp_path):
+        def probe(url):  # pragma: no cover - must not run
+            raise AssertionError(url)
+
+        results = doctor.check_voice_services(self._config(tmp_path), probe=probe)
+        assert [(r.label, r.status) for r in results] == [("dictation service", "skip"), ("read-aloud service", "skip")]
+        assert all(r.status == "skip" for r in doctor.check_voice_services(tmp_path / "missing.yaml", probe=probe))
+
+    def test_a_service_that_answers_is_ok_and_is_asked_below_v1_once(self, tmp_path, monkeypatch):
+        asked = []
+        monkeypatch.setenv("DEER_FLOW_TTS_BASE_URL", "http://reader:secret@127.0.0.1:8880/v1/")
+        config = self._config(tmp_path, "voice:\n  stt:\n    enabled: true\n    base_url: http://127.0.0.1:8000\n  tts:\n    base_url: http://ignored:1\n")
+        results = doctor.check_voice_services(config, probe=lambda url: asked.append(url))
+        assert asked == ["http://127.0.0.1:8000/v1/models", "http://reader:secret@127.0.0.1:8880/v1/models"]
+        assert [r.status for r in results] == ["ok", "ok"]
+        assert "http://127.0.0.1:8880" in results[1].detail and "secret" not in results[1].detail
+
+    def test_one_that_does_not_answer_is_a_warning_with_the_address(self, tmp_path):
+        config = self._config(tmp_path, "voice:\n  tts:\n    base_url: http://192.168.1.50:8880\n")
+        result = doctor.check_voice_services(config, probe=lambda url: "connection refused")[1]
+        assert result.status == "warn" and "http://192.168.1.50:8880" in result.detail and "connection refused" in result.detail
+
+    def test_a_container_name_is_left_to_the_gateway_container(self, tmp_path, monkeypatch):
+        """Only the compose network knows `kokoro`; a warning on each run would report a service that works."""
+        monkeypatch.setenv("DEER_FLOW_TTS_BASE_URL", "http://kokoro:8880")
+        result = doctor.check_voice_services(self._config(tmp_path), probe=lambda url: doctor.UNKNOWN_HOST)[1]
+        assert result.status == "skip" and "docker exec deer-flow-gateway curl" in result.fix and "http://kokoro:8880/v1/models" in result.fix
+        monkeypatch.setenv("DEER_FLOW_TTS_BASE_URL", "http://speech.example.com")
+        assert doctor.check_voice_services(self._config(tmp_path), probe=lambda url: doctor.UNKNOWN_HOST)[1].status == "warn"
+
+    def test_the_probe_tells_an_answer_from_none(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response({"/v1/models": 200, "/other/v1/models": 404}.get(self.path, 502))
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        root = f"http://127.0.0.1:{server.server_port}"
+        try:
+            assert doctor._voice_probe(f"{root}/v1/models") is None
+            # whisper.cpp's server has no model list and transcribes all the same.
+            assert doctor._voice_probe(f"{root}/other/v1/models") is None
+            assert "502" in doctor._voice_probe(f"{root}/broken")
+        finally:
+            server.shutdown()
+            server.server_close()
+        assert doctor._voice_probe(f"{root}/v1/models")
+        assert doctor._voice_probe("http://no-such-host.invalid/v1/models") == doctor.UNKNOWN_HOST
 
 
 class TestMainConfigResolution:

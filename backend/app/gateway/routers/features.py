@@ -7,6 +7,7 @@ request, while startup-scoped capabilities report the runtime that actually
 started.
 """
 
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -18,7 +19,9 @@ from app.gateway.deps import get_config
 from app.gateway.routers.thread_activity import thread_activity_available
 from app.gateway.run_models import MAX_CONVERSATION_REFERENCES
 from deerflow.config.app_config import AppConfig
+from deerflow.config.companion_apps_config import CompanionAppsConfig, companion_app_addresses
 from deerflow.config.deviation_monitor_config import DeviationMonitorConfig
+from deerflow.config.tool_approval_overrides import effective_hitl_approval
 from deerflow.knowledge.providers import get_knowledge_capabilities
 from deerflow.scheduler.runtime import scheduler_tools_enabled
 from deerflow.subagents.capacity import configured_subagent_max_running
@@ -103,6 +106,13 @@ class DeviationMonitorFeature(BaseModel):
     enabled: bool = Field(..., description="Whether config.yaml -> deviation_monitor.enabled offers the monitor, so the composer shows its button")
 
 
+class CompanionAppsFeature(BaseModel):
+    """Where the welcome screen's two buttons lead (fork feature)."""
+
+    stockton_url: str | None = Field(default=None, description="Address of the Stockton news app; null hides its button")
+    frontal_robotomy_url: str | None = Field(default=None, description="Address of the Frontal Robotomy training app; null hides its button")
+
+
 class ToolApprovalFeature(BaseModel):
     enabled: bool = False
     default_mode: Literal["ask", "auto", "full"] = "ask"
@@ -132,6 +142,7 @@ class FeaturesResponse(BaseModel):
     voice_input: VoiceInputFeature = Field(default_factory=VoiceInputFeature)
     tool_approval: ToolApprovalFeature = Field(default_factory=ToolApprovalFeature)
     deviation_monitor: DeviationMonitorFeature
+    companion_apps: CompanionAppsFeature = Field(default_factory=CompanionAppsFeature)
 
 
 @router.get(
@@ -143,7 +154,7 @@ class FeaturesResponse(BaseModel):
 async def list_features(request: Request, config: AppConfig = Depends(get_config)) -> FeaturesResponse:
     """Return availability of optional frontend features."""
     browser = browser_capability(config)
-    approval = getattr(config, "hitl_approval", None)
+    approval = await asyncio.to_thread(effective_hitl_approval, config)
     voice = getattr(config, "voice_input", None)
     subagent_batch_worker_running = bool(getattr(request.app.state, "subagent_batches_available", False))
     return FeaturesResponse(
@@ -187,6 +198,8 @@ async def list_features(request: Request, config: AppConfig = Depends(get_config
         # object without the block (an older embedder) offers it, as the
         # operator default does.
         deviation_monitor=DeviationMonitorFeature(enabled=getattr(getattr(config, "deviation_monitor", None), "enabled", DeviationMonitorConfig().enabled)),
+        # Read per request, so an edited address shows at the next empty chat.
+        companion_apps=CompanionAppsFeature(**companion_app_addresses(getattr(config, "companion_apps", None) or CompanionAppsConfig())),
     )
 
 

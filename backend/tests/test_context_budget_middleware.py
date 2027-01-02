@@ -619,6 +619,27 @@ def test_message_units_groups_invalid_and_raw_tool_calls_with_tool_results() -> 
     assert message_units([non_list_raw_ai, stray_result]) == [[non_list_raw_ai], [stray_result]]
 
 
+def test_an_old_automatic_continue_is_dropped_with_the_reply_it_belongs_to() -> None:
+    """Its provenance stamp pinned it, and a local model read a row of bare "Continue." before the question (FORK.md §73)."""
+    from deerflow.agents.middlewares.announced_step_middleware import AnnouncedStepMiddleware
+    from deerflow.agents.middlewares.context_window import message_units, trim_messages_to_budget
+
+    messages: list = [SystemMessage(content="sys", id="s")]
+    for turn in range(4):
+        messages += [HumanMessage(content=f"question {turn} " + "x" * 2_000, id=f"h{turn}"), AIMessage(content="Let me run the tests.", id=f"a{turn}", response_metadata={"model_provider": "ollama"})]
+        stamped, follow_up = AnnouncedStepMiddleware().after_model({"messages": messages}, SimpleNamespace(context={}))["messages"]
+        messages[-1:] = [stamped, follow_up, AIMessage(content=f"answer {turn} " + "y" * 3_000, id=f"f{turn}")]
+    messages.append(HumanMessage(content="Thanks. What does the config file look like?", id="last"))
+
+    # Also when the cut falls between the two.
+    assert message_units(messages[2:5]) == [messages[2:4], [messages[4]]]
+    for target in (100, 900, 1_800):
+        trimmed = trim_messages_to_budget(messages, target_tokens=target)
+        assert trimmed is not None and trimmed[-1].id == "last"
+        before = [trimmed[index - 1].content for index, message in enumerate(trimmed) if message.name == "auto_continue"]
+        assert before == ["Let me run the tests."] * len(before), [message.content[:30] for message in trimmed]
+
+
 def test_dangling_repair_and_context_budget_do_not_leave_orphan_tool_message_for_invalid_tool_calls() -> None:
     from deerflow.agents.middlewares.dangling_tool_call_middleware import DanglingToolCallMiddleware
 

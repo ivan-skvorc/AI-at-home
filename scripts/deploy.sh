@@ -557,7 +557,9 @@ fi
 # is mapped via extra_hosts in docker-compose.yaml). Best-effort: unreachable
 # daemon = no-op. Skipped for `build` (image-only) and `down`.
 if [ -n "$_detect_python" ]; then
-    "$_detect_python" "$REPO_ROOT/scripts/sync-ollama-models.py" --config "$DEER_FLOW_CONFIG_PATH" --container --verbose || true
+    # The training signal holds a preload back (docs/guide/training-signal.md).
+    DEER_FLOW_TRAINING_LOCK="$(read_dotenv_value DEER_FLOW_TRAINING_LOCK)" DEER_FLOW_TRAINING_SIGNAL="$(read_dotenv_value DEER_FLOW_TRAINING_SIGNAL)" \
+        "$_detect_python" "$REPO_ROOT/scripts/sync-ollama-models.py" --config "$DEER_FLOW_CONFIG_PATH" --container --verbose || true
 fi
 
 # ── API-key model auto-config ─────────────────────────────────────────────────
@@ -630,6 +632,20 @@ if [ "$sandbox_mode" = "aio" ]; then
     echo -e "${GREEN}✓ Docker socket: $docker_socket${NC}"
     echo -e "${YELLOW}  Mounting host Docker socket into gateway (DooD = host root-equivalent). See SECURITY.md.${NC}"
     COMPOSE_CMD+=(-f "$DOCKER_DIR/docker-compose.dood.yaml")
+fi
+
+# ── Training signal (fork, docs/guide/training-signal.md) ────────────────────
+# FrontalRobotomy's gpu.lock, read only, so that local models wait while it
+# trains. Never mounted when it is missing: the Gateway could not start.
+training_lock="$(read_dotenv_value DEER_FLOW_TRAINING_LOCK)"
+if [ -n "$training_lock" ]; then
+    if [[ "$training_lock" == /* ]] && [ -f "$training_lock" ]; then
+        COMPOSE_CMD+=(-f "$DOCKER_DIR/docker-compose.training-signal.yaml")
+        echo -e "${GREEN}Training signal: local models wait while $training_lock is held by a training.${NC}"
+    else
+        echo -e "${YELLOW}Training signal: DEER_FLOW_TRAINING_LOCK is not the absolute path of an existing file ($training_lock).${NC}"
+        echo "  Local models do not wait for a training. FrontalRobotomy makes the file at its first GPU job; run 'make up-start' after that."
+    fi
 fi
 
 # ── CAD sandbox image (fork, FORK.md §58) ────────────────────────────────────

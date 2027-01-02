@@ -22,6 +22,11 @@ Scope: the built-in network tools are matched by name
 ``deerflow_mcp`` metadata tag (third-party remote code, untrusted by default).
 Local tool output (bash, file reads) is left untouched so legitimate code/log
 content is never mangled.
+
+It also marks every result that brought outside content into the chat
+(``OUTSIDE_CONTENT_KEY``), because only here is it known which tool a result came
+from. Memory reads the mark (``own_messages_for_memory``). That set is wider than
+the neutralized one: see ``OUTSIDE_CONTENT_TOOL_NAMES``.
 """
 
 from __future__ import annotations
@@ -38,7 +43,10 @@ from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.types import Command
 
 from deerflow.agents.middlewares.tool_transform_meta import append_tool_transform
+from deerflow.constants import CONVERSATION_SEARCH_TOOL_NAME, CONVERSATION_TOOL_NAME
 from deerflow.tools.mcp_metadata import is_mcp_tool
+from deerflow.tools.tool_provenance import is_plugin_tool, plugin_tool_is_local
+from deerflow.utils.messages import OUTSIDE_CONTENT_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +61,7 @@ logger = logging.getLogger(__name__)
 # page-state result carries the page URL, title and interactive element names,
 # and ``browser_get_text`` returns the visible text. ``browser_screenshot`` and
 # ``browser_close`` return only fixed DeerFlow text, so they are not listed.
+# ``x_search`` (fork) returns what people posted on X.
 # The gate is name-based for the first-party web tools; MCP-sourced tools are
 # covered by their ``deerflow_mcp`` metadata tag instead (every MCP server is
 # third-party remote code, so its results are untrusted regardless of what the
@@ -71,8 +80,30 @@ _REMOTE_CONTENT_TOOL_NAMES: frozenset[str] = frozenset(
         "browser_type",
         "browser_back",
         "browser_get_text",
+        "x_search",
     }
 )
+
+# Fork: the tools whose results count as outside content for memory, by name.
+# Besides the remote ones these are
+# - helpers, whose sources the lead cannot see: a page that a subagent, a
+#   background worker or an ACP agent read comes back as that helper's own words;
+# - the screen of a controlled computer, which shows pages and other programs;
+# - the user's old chats. Memory has already learned what it may from them, and
+#   they also hold what it must not learn: replies that were kept from it because
+#   of their sources, another person's chat opened from a share, and chats held
+#   while memory was off. An answer that repeats such text must not let it in.
+# Listing a tool here never costs anything the user says, only the assistant's
+# own wording in that turn.
+OUTSIDE_CONTENT_TOOL_NAMES: frozenset[str] = _REMOTE_CONTENT_TOOL_NAMES | {
+    "task",
+    "read_batch_result",
+    "get_background_task",
+    "invoke_acp_agent",
+    "computer_observe",
+    CONVERSATION_TOOL_NAME,
+    CONVERSATION_SEARCH_TOOL_NAME,
+}
 
 
 def _neutralize_content(content: object) -> object:
@@ -130,6 +161,15 @@ def _sanitize_result(result: ToolMessage | Command) -> ToolMessage | Command:
     return result
 
 
+def _mark_outside_content(result: ToolMessage | Command) -> None:
+    """Mark the tool messages of *result* in place, so a clean result stays the same object."""
+    update = getattr(result, "update", None)
+    messages = update.get("messages") if isinstance(update, dict) else [result]
+    for message in messages if isinstance(messages, list) else ():
+        if isinstance(message, ToolMessage):
+            message.additional_kwargs[OUTSIDE_CONTENT_KEY] = True
+
+
 class ToolResultSanitizationMiddleware(AgentMiddleware[AgentState]):
     """Escape injection/framework tags in remote tool results before the model sees them.
 
@@ -151,16 +191,22 @@ class ToolResultSanitizationMiddleware(AgentMiddleware[AgentState]):
             return True
         return is_mcp_tool(getattr(request, "tool", None))
 
+    def _finish(self, request: ToolCallRequest, result: ToolMessage | Command) -> ToolMessage | Command:
+        tool = getattr(request, "tool", None)
+        remote = self._should_sanitize(request)
+        # An extension's tool counts unless it declares that it works on this
+        # machine only, as for the internet switch (FORK.md section 27).
+        if remote or request.tool_call.get("name") in OUTSIDE_CONTENT_TOOL_NAMES or (is_plugin_tool(tool) and not plugin_tool_is_local(tool)):
+            _mark_outside_content(result)
+        return _sanitize_result(result) if remote else result
+
     @override
     def wrap_tool_call(
         self,
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], ToolMessage | Command],
     ) -> ToolMessage | Command:
-        result = handler(request)
-        if not self._should_sanitize(request):
-            return result
-        return _sanitize_result(result)
+        return self._finish(request, handler(request))
 
     @override
     async def awrap_tool_call(
@@ -168,7 +214,4 @@ class ToolResultSanitizationMiddleware(AgentMiddleware[AgentState]):
         request: ToolCallRequest,
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
     ) -> ToolMessage | Command:
-        result = await handler(request)
-        if not self._should_sanitize(request):
-            return result
-        return _sanitize_result(result)
+        return self._finish(request, await handler(request))

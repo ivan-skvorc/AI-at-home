@@ -58,9 +58,9 @@ Phase 3 is smaller than the plan it started from:
   brief with a reading line and the loop card. Either may carry one note of at most 320
   characters for the model's family. The evidence for each note, and for the families that
   have none on purpose, is in [model-family-notes.md](model-family-notes.md).
-- **No `extended` variant.** Nothing would use it: it was a challenger that needed a measured
-  win before any model got it, and the bench that measures is Phase 4. It returns with a
-  measurement or not at all.
+- **No `extended` variant.** It was a challenger for hosted models: the card and an order to
+  read every page first. Dropped on 2027-01-01, because hosted models already read the pages
+  the brief names and the bench has no arm for it.
 - **No feasibility clamp.** On a synced 32K entry the messages have about 5,060 tokens (*The
   room for messages*), and no reading path fits that with 2,000 to spare. `compact` has the
   shortest path there is, so a clamp would have nowhere to step down to. The reading line asks
@@ -74,8 +74,7 @@ Phase 3 is smaller than the plan it started from:
 - **A design can be set to a variant** (`set_variant`, a table of its own), for comparing two
   texts on one task. It beats a pin, never `routing: off`.
 
-The sections below are the plan with these changes worked in. Where the table of models still
-names `extended` as a challenger, that is the plan: there is no such variant.
+The sections below are the plan with these changes worked in.
 
 ## What varies
 
@@ -88,9 +87,11 @@ get nothing and pay 0 tokens.
 | --- | --- | --- |
 | `standard` | Today's `DESIGN_BRIEF`, byte for byte | The control arm, the fallback for anything unknown, and what `routing: off` gives every model |
 | `compact` | `standard` + a reading line per language (after `SKILL.md`, `openscad.md` and `example.md`, or `cadquery.md`, or `solidcraft.md`, before the first write; any other page at its step) + `LOOP_CARD` | Every local model, whatever its window: the class decides, so teacher and student share it. The brief survives compaction and the skill body does not |
-| `extended`, not built | `standard` + `LOOP_CARD` + an eager reading line: `SKILL.md` and every reference before the first render | A challenger for cloud models; never a default without a measured win |
 | A family's note | At most 320 characters after either variant (`FAMILY_NOTES`): what that family tends to get wrong in a long tool loop | Any model of a family that has one |
 | no-tools note | A twin of `NO_CONTAINER`: this model cannot call tools, so ask the user to pick one that can, then stop | The host binds the tools whatever `supports_tools` says, so such a model got the plain brief and could only describe a part. It helps where the provider accepts the tool list; Ollama answers "does not support tools" before the model reads anything (*unverified* live). A server without per-thread containers still gets `NO_CONTAINER` first |
+
+Every design run, whatever its variant and with `routing: off` too, is also not offered the
+five local media tools (`MEDIA_TOOLS` in `constants.py`, since 2027-01-01; Phase 5 below).
 
 `DETAIL_NOTE` and `NO_CONTAINER` keep their rules. A run that is told to stop gets no card and
 no note. Neither rides a run that carries the workflows (Ultracode) options; that run gets
@@ -171,12 +172,13 @@ its usage, as the Ollama, OpenAI and Anthropic clients do, the host compares tha
 the whole last request, system prompt and tool schemas included; so does the ChatGPT
 subscription route once its catalog has named the window. Compaction then keeps the newest tokens, at most half of the
 trigger, so the room is the larger of that kept tail and the trigger minus the fixed part.
-*Measured* 2026-12-31 with the shipped `keep` and the fixed parts of a design run under
-*Token and window budgets* (7,830 in Flash, 10,555 in Ultra): on a synced 32K entry the
-messages are summarized from about 5,060 tokens in both modes, not from 10,118; at a window
-of 102,400 from about 39,300 and 36,500; on a cloud entry without a window from about 24,200
-and 21,400. That is why there is no clamp: `compact` reads about 7,100 tokens before the first
-write (4,600 for CadQuery, 5,100 for SolidCraft; *measured* 2026-12-31), more than 5,060.
+*Measured* 2027-01-01 with the shipped `keep` and the fixed parts of a design run under
+*Token and window budgets* (`compact` and the longest family note: 6,838 in Flash, 9,181 in
+Ultra): on a synced 32K entry the messages are summarized from about 5,060 tokens in both
+modes, not from 10,118; at a window of 102,400 from about 40,300 and 37,900; on a cloud entry
+without a window from about 25,200 and 22,800. That is why there is no clamp: `compact` reads
+about 7,100 tokens before the first write (4,600 for CadQuery, 5,100 for SolidCraft;
+*measured* 2026-12-31), more than 5,060.
 
 **When.** At the first model call of a design run, with the narration decision and kept with it
 (`DesignMode.decide` in `middleware.py`), and so is whether the run can render. It holds for the
@@ -264,17 +266,16 @@ falls silently to `standard`.
 ## The owner's five models
 
 This table is the plan of 2026-12-01, by model. Since the owner's decision the text follows the
-family, so each row holds for its whole family; the traits still decide the class. `extended` is
-not built.
+family, so each row holds for its whole family; the traits still decide the class.
 
 | Model (config names) | Traits that decide | Variant at start | Notes |
 | --- | --- | --- | --- |
-| **Claude Opus 5.5**: `claude-opus-5-5` (ChatAnthropic), `openrouter-opus-5-5`; key `claude-opus-5-5` | Cloud, tools, vision, thinking always on; a declared 1M `context_window` on both entries (since roadmap item 79), so compaction at 150,000 | `standard`; `extended` is the challenger | 1M-token window (OpenRouter catalog). A `SKILL.md` read costs about $0.009 at $4/M |
-| **GPT-6.2 Astra**: `openai-gpt-6.2-astra`, `openrouter-gpt-6.2-astra`; key `gpt-6-2-astra` | Cloud, tools, vision (a `subscription-chatgpt-<slug>` copy has the vision and the window its catalog names, since 2027-01-01); no sourced window yet, so compaction at 32,000 until a model-audit pass declares one | `standard`; `extended` challenger, benched last (most expensive) | "GPT Astra" is assumed to be GPT-6.2 Astra, the only Astra in the example config (*unverified*) |
-| **Grok 4.7**: `xai-grok-4.7`, `openrouter-grok-4.7`; key `grok-4-7` | Cloud, tools, vision; a declared 500K `context_window` on both entries (since roadmap item 79), so compaction at 150,000 | `standard`; `extended` challenger, benched first (cheapest, $2/$6) | Grok 4.20 and Grok 4.7 Fast have other keys and are the same family |
+| **Claude Opus 5.5**: `claude-opus-5-5` (ChatAnthropic), `openrouter-opus-5-5`; key `claude-opus-5-5` | Cloud, tools, vision, thinking always on; a declared 1M `context_window` on both entries (since roadmap item 79), so compaction at 150,000 | `standard` | 1M-token window (OpenRouter catalog). A `SKILL.md` read costs about $0.009 at $4/M |
+| **GPT-6.2 Astra**: `openai-gpt-6.2-astra`, `openrouter-gpt-6.2-astra`; key `gpt-6-2-astra` | Cloud, tools, vision (a `subscription-chatgpt-<slug>` copy has the vision and the window its catalog names, since 2027-01-01); no sourced window yet, so compaction at 32,000 until a model-audit pass declares one | `standard`; its family's note is benched last (most expensive) | "GPT Astra" is assumed to be GPT-6.2 Astra, the only Astra in the example config (*unverified*) |
+| **Grok 4.7**: `xai-grok-4.7`, `openrouter-grok-4.7`; key `grok-4-7` | Cloud, tools, vision; a declared 500K `context_window` on both entries (since roadmap item 79), so compaction at 150,000 | `standard`; its family's note is benched first among the hosted models (cheapest, $2/$6) | Grok 4.20 and Grok 4.7 Fast have other keys and are the same family |
 | **Qwen 27B**: the synced `qwen3.8:27b` (17 GB), confirmed by the owner (2026-12-03); his `ollama list` also holds `qwen3.8-mtp2:27b`, `qwen3.6:27b` and `orcarouter/Qwen3.8-27B-Uncensored:q5_K_S`, which are not it; key `qwen3-8-27b` | Local; synced 32K compacts at a count of 10,118 and a small window; the VRAM-sized window is *unverified* (it depends on the attention geometry: `qwen3.6:27b`, also 17 GB, gets 102,400 with an f16 cache or 192,512 with q8_0 on a 24 GB card) | `compact` | Its Ollama vision flag is *unverified*. If it reports vision, `view_image` is bound and its tool set differs from the teacher's |
-| **gpt-oss-120b**: the synced `gpt-oss:120b`; a hand entry `gpt-oss-120b` must keep `use: ChatOllama` or be pinned | Local, text only, thinking; synced 32K compacts at a count of 10,118; sized to 24 GB, 86,016 (f16) or 131,072 (q8_0) | `compact` (the teacher) | Same variant as the student: one local class. Its level is set by hand as `reasoning: high` (*unverified owner config*) |
-| **The student**: base `qwen3.5:4b` (owner-confirmed 2026-12-03; the report's figures are 9B figures); key `qwen3-5-4b`; later its tune, trained from `Qwen/Qwen3.5-4B` with LLaMA-Factory template `qwen3_5` | Local, tools, thinking, vision (*re-check with `ollama show`*); synced 32K compacts at a count of 10,118 and a small window only with GPU sizing off or `--num-ctx-cap 32768` | `compact`, automatically | Its name must not start with `fr-`, or item 65 hides it from every picker; the installed `fr-qwen3.5-4b-flowlang-*` tunes are coding specialists, not the CAD student. If it reports vision, `view_image` is bound and its tool set differs from the text-only teacher's |
+| **gpt-oss-120b**: the synced `gpt-oss:120b`; a hand entry `gpt-oss-120b` must keep `use: ChatOllama` or be pinned | Local, text only, thinking; synced 32K compacts at a count of 10,118; sized to 24 GB, 86,016 (f16) or 131,072 (q8_0) | `compact` (the teacher) | Same variant as the student: one local class. The launch sync gives the synced entry its effort levels (FORK.md §1), so the mode's effort reaches it: `high` in Ultra |
+| **The student**: base `qwen3.5:4b` (owner-confirmed 2026-12-03; the report's figures are 9B figures); key `qwen3-5-4b`; later its tune, trained from `Qwen/Qwen3.5-4B` with LLaMA-Factory template `qwen3_5` | Local, tools, thinking, vision (*re-check with `ollama show`*); synced 32K compacts at a count of 10,118 and a small window only with GPU sizing off or `--num-ctx-cap 32768` | `compact`, automatically | Its name must not start with `fr-` or `flowlang-`, or the launch sync leaves it out of every picker (FORK.md §1); the installed `fr-qwen3.5-4b-flowlang-*` tunes are coding specialists, not the CAD student. If it reports vision, `view_image` is bound and its tool set differs from the text-only teacher's |
 | Anything else, or an older host | Unknown traits | `standard` | Byte-identical to today |
 
 ## What the report and the collected texts feed
@@ -283,13 +284,14 @@ not built.
 | --- | --- | --- |
 | 1 parse pass, 5 sizes against requirements, 6 countable fix rules, 8 trimmed core with "Start here" and absolute paths, 9 asserts and echoed pose values | Every variant (the shared pass) | `SKILL.md`, `references/checks.md`, `references/openscad.md` |
 | 2 the "OpenSCAD is not Python" card | Shared page; required before the first write in `compact` | `references/openscad.md` |
-| 7 a worked example | Shared page; required in `compact`, eager in `extended` | New `references/example.md`, rendered in `docker/sandbox-cad/smoke.sh` |
-| 11 a CadQuery page | Shared page, written fresh against CadQuery 2.7.0; eager in `extended` | New `references/cadquery.md`, 3.5 KB at most |
+| 7 a worked example | Shared page; required in `compact` | New `references/example.md`, rendered in `docker/sandbox-cad/smoke.sh` |
+| 11 a CadQuery page | Shared page, written fresh against CadQuery 2.7.0 | New `references/cadquery.md`, 3.5 KB at most |
 | 13 parameter table, honest hand-off, `fdm.md` and `strength.md` additions | Shared | `SKILL.md` Steps 7–8, `fdm.md`, `strength.md` |
-| 13 real product sizes | Eager in `extended`; in `compact` only when the user names a product (0.5–2K tokens is 5–20% of the trigger) | The reading line |
-| 3 loop card | `compact` and `extended`; never `standard` or Ultracode | `notes.py` `LOOP_CARD` |
+| 13 real product sizes | In `compact` only when the user names a product (0.5–2K tokens is 5–20% of the trigger) | The reading line |
+| 3 loop card | `compact`; never `standard` or Ultracode | `notes.py` `LOOP_CARD` |
 | 12 numeric eye check for models without vision | Phase 5, measured separately; cadkit `views --text` preferred to a second script | cadkit proposal |
-| 13 design-state line per turn; a design-run tool subset | Phase 5, measured separately | `notes.py`, beside `VIEWING_SUFFIX` |
+| 13 design-state line per turn | Declined, see Phase 5 | — |
+| 13 a design-run tool subset | Every variant, `routing: off` included (Phase 5) | `constants.py` `MEDIA_TOOLS` |
 | 4 a bigger window | No variant; a note on window class in `docs/guide/cad-design.md` | Docs |
 | 10 loop bench | No variant; it is the evaluation below | Extension and `scripts/` |
 | cadkit proposals | No variant; a separate reviewed change, because cadkit's hash is pinned | — |
@@ -364,21 +366,22 @@ The rule (roadmap, the CAD rule): 0 tokens on requests that are not design runs,
 design run fits `FIXED_REQUEST_ALLOWANCE_TOKENS` (12,000) on a 32K window. Each pull request
 re-measures and dates its figures.
 
-Fixed tokens of an OpenSCAD design run in container mode with `bash`, *measured* 2026-12-31 with
-`test_context_fit_critical.py`'s own helpers. The second column is the most a run can be told:
+Fixed tokens of an OpenSCAD design run in container mode with `bash`, *measured* 2027-01-01 with
+`test_context_fit_critical.py`'s own helpers, without the five media tools (they cost 1,455
+tokens more in every mode until then). The second column is the most a run can be told:
 `compact`, the longest family note and, after the slash, the detailed log's note too. A CadQuery
 or SolidCraft design is at most 45 tokens above these figures:
 
 | Mode | The brief alone (`standard`), with the log's note | `compact` and the longest family note, with the log's note |
 | --- | --- | --- |
-| Flash, Reasoning, Pro | 7,999 / 8,059 | 8,293 / 8,353 |
-| Ultra | 10,342 / 10,403 | 10,637 / 10,697 (at least 1,290 to spare) |
-| Plus Ultracode | 11,875 | unchanged: `standard`, no card, no note |
-| Double Plus Ultracode | 12,001 (over before this change) | unchanged |
+| Flash, Reasoning, Pro | 6,544 / 6,604 | 6,838 / 6,898 |
+| Ultra | 8,887 / 8,948 | 9,181 / 9,242 (at least 2,740 to spare) |
+| Plus Ultracode | 10,420 | the same: `standard`, no card, no note |
+| Double Plus Ultracode | 10,546 (12,001 with the media tools, over the allowance) | the same |
 
 `standard` adds 0, the longest family note alone about 70, and `ModelTraits` is build-time data
-that costs no prompt token. A growing card is the likeliest way to break Ultra's margin, hence
-the 600-character cap.
+that costs no prompt token. The card has a 600-character cap all the same: it rides every call
+of a local model's design run.
 
 Reading path before the first render, on demand:
 
@@ -474,8 +477,8 @@ Tests, in the extension's `tests/` unless named:
 ### Phase 4: evaluation (0 tokens in any run)
 
 The command-line bench under *Evaluation*: `backend/scripts/benchmark/cad_bench/` with its
-tasks, the target `make cad-bench`, and [cad-bench-log.md](cad-bench-log.md), which takes a row
-only with `LOG=1`. Nothing was added to the extension; the bench needs its `set_variant`
+tasks, the target `make cad-bench`, and [cad-bench-log.md](cad-bench-log.md) for the rows that
+`LOG=1` prints. Nothing was added to the extension; the bench needs its `set_variant`
 action and says so when it is missing.
 
 Tests (`backend/tests/test_bench_cad.py`, against a fake Gateway with the extension's real
@@ -486,14 +489,21 @@ answered; an install without the action or the container; the page's request.
 `backend/tests/test_cad_design_end_to_end.py` measures one design over the real routes. The
 acceptance check is live and the owner's.
 
-### Phase 5: optional, each measured on its own
+### Phase 5: optional, each measured on its own (1, 3 and 4 settled 2027-01-01)
 
-1. Tool parity: `compact` removes `view_image` on design runs (`MODEL_LOGICAL` may remove
-   tools).
+1. Tool parity, `compact` without `view_image`: **declined.** The host offers that tool only to
+   a model whose entry says `supports_vision`, so a text-only model never had it. Taking it
+   from a local model that can see would hide the part from it.
 2. The rec 12 numeric eye check, preferably as cadkit `views --text`, since a second script
-   breaks the pinned "one script" test.
-3. The rec 13 design-state line.
-4. A design-run tool subset, which might bring the Ultracode design runs under 12,000.
+   breaks the pinned "one script" test. Not built, and on no roadmap item.
+3. The rec 13 design-state line: **declined.** The brief already sends the model to the newest
+   `report.json` and to `spec.json`, and `cycle` prints what changed and the attempts so far.
+4. A design-run tool subset: **built.** A design run is not offered `generate_image`,
+   `generate_video`, `list_media_models`, `refine_start` and `refine_verdict`. A part needs no
+   picture or clip, and a call to one can push a local model off the graphics card. That saves
+   1,455 tokens on every call, and Double Plus Ultracode now fits the allowance in every
+   language. Searching, reading and viewing images stay, for parts made to fit a product or a
+   data sheet.
 
 ### Phase 6: only when a second skill needs per-model text
 
@@ -544,8 +554,8 @@ packages), which is why this waits for a real second user.
     naming and reasoning level, vision, the KV cache type and the subscription slugs are not. The selector adapts to
     whatever the sync wrote, but the tables above are re-checked against `ollama list` and
     `ollama show` before Phase 3.
-14. **Student naming.** An `fr-` prefix would hide the tuned model from every picker
-    (item 65). A name that starts with `qwen` gives the student that family's note, which its
+14. **Student naming.** An `fr-` or `flowlang-` prefix hides the tuned model from every picker
+    (FORK.md §1). A name that starts with `qwen` gives the student that family's note, which its
     training text did not hold; a name of its own (`cad-4b`) gives it `compact` alone.
 
 ## Open decisions for the owner
@@ -562,7 +572,8 @@ packages), which is why this waits for a real second user.
 5. **The teacher's recording window.** 32,768 for strict parity with a 32K student
    (recommended for recorded runs), or `--num-ctx-cap 73728` for the same small-window
    system text with more room, at the cost of a different compaction point.
-6. **Tool parity**: remove `view_image` from `compact` design runs?
+6. **Tool parity**: remove `view_image` from `compact` design runs? Settled 2027-01-01: no
+   (Phase 5).
 7. **Collection scope.** Vendor andreahaku on its README-only MIT statement? Keep
    cadquery-llm-skill as reference? Keep all 16 text-to-cad pages, or only the three that
    feed the plan?

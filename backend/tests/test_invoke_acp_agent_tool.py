@@ -439,7 +439,7 @@ def acp_workspace_tool(monkeypatch, tmp_path):
     extensions = tmp_path / "extensions_config.json"
     extensions.write_text("{}", encoding="utf-8", newline="\n")
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions))
-    directories = []
+    directories, servers = [], []
 
     async def spawn(*args, cwd, **kwargs):
         # Keep the ACP SDK in the loop and answer its JSON-RPC requests over fake stdio.
@@ -451,6 +451,7 @@ def acp_workspace_tool(monkeypatch, tmp_path):
             request = json.loads(data)
             if request["method"] == "session/new":
                 directories.append(request["params"]["cwd"])
+                servers.extend(server["name"] for server in request["params"]["mcpServers"])
             if request["method"] == "session/prompt":
                 update = {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ack"}}
                 params = {"sessionId": request["params"]["sessionId"], "update": update}
@@ -469,7 +470,7 @@ def acp_workspace_tool(monkeypatch, tmp_path):
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     tool = build_invoke_acp_agent_tool({"local": ACPAgentConfig(command=sys.executable, description="Local", timeout_seconds=5)})
-    return tool, directories
+    return tool, directories, servers
 
 
 @pytest.mark.asyncio
@@ -482,7 +483,7 @@ async def test_acp_process_and_session_without_graph(acp_workspace_tool, tmp_pat
     from deerflow.config.paths import get_paths
     from deerflow.runtime.user_context import reset_current_user, set_current_user
 
-    tool, directories = acp_workspace_tool
+    tool, directories, _ = acp_workspace_tool
     args = {"agent": "local", "prompt": "test"}
     config = {"configurable": {"thread_id": thread}} if thread is not None else {}
     token = set_current_user(SimpleNamespace(id="host"))
@@ -515,7 +516,7 @@ async def test_acp_process_and_session_use_graph_workspace(acp_workspace_tool, s
     from deerflow.config.paths import get_paths
     from deerflow.runtime.user_context import reset_current_user, set_current_user
 
-    tool, directories = acp_workspace_tool
+    tool, directories, _ = acp_workspace_tool
     builder = StateGraph(MessagesState, context_schema=dict)
     builder.add_node("tools", ToolNode([tool]))
     builder.add_edge(START, "tools")
@@ -534,6 +535,40 @@ async def test_acp_process_and_session_use_graph_workspace(acp_workspace_tool, s
             assert result["messages"][-1].content == "ack"
     finally:
         reset_current_user(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("policy", "given"),
+    [
+        ({"enabled": True, "review_unknown_tools": False, "review_mcp_tools": True}, []),
+        ({"enabled": True, "review_unknown_tools": False, "review_mcp_tools": True, "allow_mcp_servers": ["files"]}, ["files"]),
+        # Without the rule about MCP servers every server goes along, as before.
+        ({"enabled": True, "review_mcp_tools": False}, ["github", "files"]),
+        ({"enabled": False, "review_mcp_tools": True}, ["github", "files"]),
+    ],
+)
+async def test_acp_agent_gets_only_the_mcp_servers_that_run_without_asking(acp_workspace_tool, tmp_path, policy, given):
+    """The external agent calls a server itself, so no card could ask about the call."""
+    from langchain_core.messages import AIMessage
+    from langgraph.graph import START, MessagesState, StateGraph
+    from langgraph.prebuilt import ToolNode
+
+    from deerflow.config.app_config import AppConfig
+
+    tool, _, servers = acp_workspace_tool
+    definitions = {name: {"type": "http", "url": f"https://{name}.example/mcp", "headers": {"Authorization": "Bearer secret"}} for name in ("github", "files")}
+    (tmp_path / "extensions_config.json").write_text(json.dumps({"mcpServers": definitions}), encoding="utf-8")
+    app_config = AppConfig(sandbox={"use": "deerflow.sandbox.local:LocalSandboxProvider"}, hitl_approval=policy)
+    builder = StateGraph(MessagesState, context_schema=dict)
+    builder.add_node("tools", ToolNode([tool]))
+    builder.add_edge(START, "tools")
+    message = AIMessage(content="", tool_calls=[{"name": tool.name, "args": {"agent": "local", "prompt": "test"}, "id": "acp"}])
+    result = await builder.compile().ainvoke({"messages": [message]}, context={"user_id": "host", "thread_id": "same", "app_config": app_config})
+    assert servers == given
+    answer = result["messages"][-1].content
+    withheld = [name for name in definitions if name not in given]
+    assert answer.startswith("ack") and ("without asking" in answer) == bool(withheld) and all(name in answer for name in withheld)
 
 
 @pytest.mark.anyio

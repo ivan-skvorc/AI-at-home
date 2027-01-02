@@ -6,8 +6,9 @@ import logging
 import threading
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
@@ -21,11 +22,12 @@ from pydantic import Field
 
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.middlewares.receipt_verification import verify_receipt_citations
-from deerflow.agents.middlewares.spend_budget_middleware import priced_delegate_refusal, spend_window_used_up
+from deerflow.agents.middlewares.spend_budget_middleware import priced_delegate_refusal, spend_cap_reached, spend_window_used_up
+from deerflow.agents.middlewares.tool_result_meta import APPROVAL_REFUSED_KEY
 from deerflow.authz.principal import normalize_authz_attributes
 from deerflow.community.ragflow.sources import cited_source_artifact
 from deerflow.config import get_app_config
-from deerflow.config.run_limit_overrides import UNLIMITED_SECONDS, run_limits_suspended
+from deerflow.config.run_limit_overrides import UNLIMITED_SECONDS, effective_spend_budget, run_limits_suspended
 from deerflow.extensions import resolve_run_extensions
 from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_RUNTIME_KEY, execution_scope
 from deerflow.mcp_scope import (
@@ -34,14 +36,17 @@ from deerflow.mcp_scope import (
     runtime_thread_incarnation,
 )
 from deerflow.models.selection import authorize_selected_model
+from deerflow.models.training_gate import wait_shown_by
+from deerflow.pricing import is_priced_model
 from deerflow.runtime.user_context import DEFAULT_USER_ID, bind_embedded_user, get_authenticated_user_id, get_current_user, resolve_runtime_owner
 from deerflow.sandbox.security import LOCAL_BASH_SUBAGENT_DISABLED_MESSAGE, is_host_bash_allowed
 from deerflow.sandbox.skill_view import SharedThreadSkillViewSnapshot, resolve_shared_thread_skill_view_snapshot
 from deerflow.subagents import SubagentExecutor, get_available_subagent_names, get_subagent_config
-from deerflow.subagents.acceptance_checks import check_acceptance_criteria_async, render_acceptance_section
+from deerflow.subagents.acceptance_checks import AcceptanceVerdict, check_acceptance_criteria_async, render_acceptance_section
 from deerflow.subagents.capacity import SubagentExecutionCapacity, configured_subagent_queue_timeout_seconds
 from deerflow.subagents.config import SubagentConfig, resolve_subagent_model_name, resolve_subagent_skills
 from deerflow.subagents.context_snapshot import ParentContextSnapshot
+from deerflow.subagents.escalation import failed_checks, second_attempt_choice, second_attempt_prompt, second_attempt_refusal, unfinished_attempt_choice, unfinished_attempt_note
 from deerflow.subagents.executor import (
     SubagentStatus,
     cleanup_background_task,
@@ -52,8 +57,11 @@ from deerflow.subagents.executor import (
 )
 from deerflow.subagents.local_residency import configured_local_residency_wait_seconds
 from deerflow.subagents.report_contract import MAX_ACCEPTANCE_CRITERIA, MAX_CRITERION_CHARS
-from deerflow.subagents.routing import RoutingDecision, TaskRequirements, resolve_routed_model
+from deerflow.subagents.routing import RUN_CHOICE_SOURCES, RoutingDecision, TaskRequirements, choose_subagent_model, resolve_routed_model
 from deerflow.subagents.status_contract import (
+    SUBAGENT_ERROR_KEY,
+    SUBAGENT_STATUS_KEY,
+    SUBAGENT_TOKEN_USAGE_KEY,
     SubagentStatusValue,
     SubagentStopReasonValue,
     format_subagent_result_message,
@@ -70,6 +78,7 @@ from deerflow.utils.messages import find_tool_dispatch_message_id
 
 if TYPE_CHECKING:
     from deerflow.config.app_config import AppConfig
+    from deerflow.runtime.runs.input_control import ChildInputGate
     from deerflow.skills.projection import ThreadSkillViewPin
     from deerflow.subagents.local_residency import LocalModelResidencyGate
 
@@ -806,6 +815,13 @@ def _summarize_usage(records: list[dict] | None) -> dict | None:
     return usage if any(usage.values()) else None
 
 
+def _add_usage(first: dict | None, second: dict | None) -> dict | None:
+    """One total for the card of a task that had two attempts."""
+    if first is None or second is None:
+        return first or second
+    return {key: first.get(key, 0) + second.get(key, 0) for key in ("input_tokens", "output_tokens", "total_tokens")}
+
+
 def _report_usage_records(recorder: Any, result: Any, *, final: bool = False) -> None:
     """Deliver usage records to a resolved recorder (flag-gated, never raises).
 
@@ -831,32 +847,180 @@ def _report_usage_records(recorder: Any, result: Any, *, final: bool = False) ->
         logger.warning("Failed to report subagent token usage", exc_info=True)
 
 
-def apply_routing_policy(
+async def _choose_model(
+    kind: str,
+    config: SubagentConfig,
     *,
-    effective_model: str | None,
-    explicit_override: str | None,
-    policy: Any,
-    models: list[Any],
-    requirements: TaskRequirements,
-) -> tuple[str | None, RoutingDecision]:
-    """Resolve the subagent model under the cost-aware routing policy (fork feature).
+    parent_context: dict[str, Any],
+    parent_model: str | None,
+    user_id: str | None,
+    model: str | None,
+    model_name: str | None,
+    prompt: str,
+    description: str,
+    runtime_app_config: "AppConfig | None",
+) -> tuple[RoutingDecision, list[Any], "AppConfig | None"]:
+    """Apply :func:`choose_subagent_model` to one ``task`` call.
 
-    The precedence is the whole point: an explicit per-thread subagent selection
-    is the user saying which model to use, so the policy stands down for it
-    entirely rather than "considering" it. The policy only ever fills the
-    default that would otherwise have been inherited from the lead.
-
-    Returns ``(model_name, decision)``; the decision always exists so the card
-    can explain why nothing was routed, which is the first question an operator
-    asks about a policy that appears not to be working.
+    Returns the decision, the model catalog, and the config the child runs with:
+    the caller's own, or the loaded one once a choice was checked against it.
+    Raises ``ValueError``, with a text for the model, when the call or the chat
+    names a model that does not exist or that the user may not use.
     """
-    if explicit_override:
-        return explicit_override, RoutingDecision(None, None, "explicit per-thread subagent selection wins over the routing policy")
-    decision = resolve_routed_model(requirements, policy, models, fallback_model=effective_model)
-    if decision.model_name:
-        logger.info("model routing: %s -> %s (%s)", effective_model, decision.model_name, decision.reason)
-        return decision.model_name, decision
-    return effective_model, decision
+    # A caller without a config.yaml (embedded client, tests) must still be able
+    # to delegate, so an unreadable config means no catalog and no routing.
+    app_config = runtime_app_config
+    if app_config is None:
+        try:
+            app_config = await run_assembly(get_app_config)
+        except Exception:
+            logger.debug("No readable config; the subagent model is not checked or routed", exc_info=True)
+    models = list(getattr(app_config, "models", None) or [])
+    names = [str(getattr(entry, "name", "")) for entry in models]
+    lead_model = parent_model or (names[0] if names else None)
+
+    if model:
+        _, error = resolve_requested_subagent_model(model, models)
+        if error is not None:
+            raise ValueError(error)
+
+    def route() -> RoutingDecision:
+        requirements = TaskRequirements.from_task(tool_names=config.tools, prompt=prompt or "", description=description or "")
+        return resolve_routed_model(requirements, getattr(app_config, "model_routing", None), models, fallback_model=lead_model)
+
+    choice = choose_subagent_model(
+        kind,
+        lead_model=lead_model,
+        configured=names,
+        kind_model=config.model,
+        call_model=model,
+        call_model_name=model_name,
+        thread_models=parent_context.get("subagent_models"),
+        thread_model=parent_context.get("subagent_model_name"),
+        route=route,
+    )
+    if choice.source not in RUN_CHOICE_SOURCES:
+        return choice, models, runtime_app_config
+    if model and not (models and callable(getattr(app_config, "get_model_config", None))):
+        # ``model`` was accepted without a catalog above; the same caller cannot
+        # say who may use it either.
+        return choice, models, runtime_app_config
+    if app_config is None:
+        app_config = await run_assembly(get_app_config)
+    await run_assembly(authorize_selected_model, choice.model_name, context={**parent_context, "user_id": user_id}, app_config=app_config)
+    return choice, models, app_config
+
+
+@dataclass
+class _SecondAttempt:
+    """What a first attempt whose check failed hands to the one that follows (fork, FORK.md §60)."""
+
+    choice: RoutingDecision
+    app_config: "AppConfig"
+    prompt: str
+    input_gate: "ChildInputGate | None"
+    first_model: str
+    #: The card of the task goes on counting where the first attempt stopped.
+    first_steps: int
+    first_usage: dict | None
+    #: Ends the task with the first attempt's result, for when the second does not finish.
+    finish_first: Callable[..., Awaitable[Command]]
+    #: Set once the second attempt may have changed files.
+    started: bool = False
+
+
+async def _plan_second_attempt(
+    config: SubagentConfig,
+    *,
+    first: RoutingDecision,
+    first_model: str,
+    lead_model: str | None,
+    verdict: AcceptanceVerdict | None,
+    report: str,
+    prompt: str,
+    description: str,
+    runtime: Any,
+    parent_context: dict[str, Any],
+    user_id: str | None,
+    app_config: "AppConfig | None",
+    renew_gate: "Callable[[], ChildInputGate | None] | None",
+    first_steps: int,
+    first_usage: dict | None,
+    finish_first: Callable[..., Awaitable[Command]],
+) -> _SecondAttempt | None:
+    """The second attempt of a finished task, or ``None`` when its result stands.
+
+    Nothing here may cost the first attempt's finished result, so an error means
+    no second attempt.
+    """
+    target = config.escalate_to
+    failed = failed_checks(verdict)
+    if target is None or not failed:
+        return None
+    try:
+        if app_config is None:
+            app_config = await run_assembly(get_app_config)
+        retry_prompt = second_attempt_prompt(prompt, report=report, failed=failed)
+        requirements = TaskRequirements.from_task(tool_names=config.tools, prompt=retry_prompt, description=description or "")
+        refusal = await run_assembly(second_attempt_refusal, target, first=first, lead_model=lead_model, requirements=requirements, app_config=app_config)
+        if refusal is None:
+            refusal = priced_delegate_refusal(parent_context, app_config.models, target)
+        if refusal is None and is_priced_model(app_config.models, target):
+            # No call of the lead stands between the two attempts, so its own spend cap does not look here.
+            spend_budget = await run_assembly(effective_spend_budget, app_config.spend_budget)
+            if spend_cap_reached(runtime, app_config.models, spend_budget):
+                refusal = f"the spend cap is used up, and {target} costs money"
+        if refusal is None:
+            try:
+                await run_assembly(authorize_selected_model, target, context={**parent_context, "user_id": user_id}, app_config=app_config)
+            except ValueError as exc:
+                refusal = str(exc)
+        # Last, because it gives the running task a new gate.
+        gate = renew_gate() if refusal is None and renew_gate is not None else None
+        if refusal is None and renew_gate is not None and gate is None:
+            refusal = "the user changed the request while the task ran"
+    except Exception:
+        logger.warning("Could not check whether %s may try a task again; the first result stands", target, exc_info=True)
+        return None
+    if refusal is not None:
+        logger.info("A check of a %s task failed on %s; no second attempt on %s: %s", config.name, first_model, target, refusal)
+        return None
+    choice = second_attempt_choice(target, first_model=first_model, failed=failed)
+    logger.info("A %s task is tried once more on %s: %s", config.name, target, choice.reason)
+    return _SecondAttempt(
+        choice=choice,
+        app_config=app_config,
+        prompt=retry_prompt,
+        input_gate=gate,
+        first_model=first_model,
+        first_steps=first_steps,
+        first_usage=first_usage,
+        finish_first=finish_first,
+    )
+
+
+async def _run_second_attempt(second: _SecondAttempt, delegate: Callable[..., Awaitable[Any]]) -> Any:
+    """Run a task once more; its first result stands when the second attempt does not finish."""
+    usage = second.first_usage
+    approval_refused = False
+    try:
+        command = await delegate(retry_of=second)
+        facts = command.update["messages"][0].additional_kwargs
+        if facts[SUBAGENT_STATUS_KEY] == "completed":
+            return command
+        error = facts.get(SUBAGENT_ERROR_KEY) or facts[SUBAGENT_STATUS_KEY]
+        usage = facts.get(SUBAGENT_TOKEN_USAGE_KEY) or usage
+        approval_refused = facts.get(APPROVAL_REFUSED_KEY) is True
+    except Exception as exc:
+        logger.warning("The second attempt on %s stopped with an error; the first result stands", second.choice.model_name, exc_info=True)
+        error = str(exc) or type(exc).__name__
+    finally:
+        # Normally the end of the execution closes it. One that never started has no such end.
+        if second.input_gate is not None:
+            second.input_gate.close()
+    choice = unfinished_attempt_choice(second.first_model, target=str(second.choice.model_name), error=error)
+    note = unfinished_attempt_note(choice) if second.started else None
+    return await second.finish_first(usage=usage, model_choice=choice.as_dict(), note=note, approval_refused=approval_refused)
 
 
 def resolve_requested_subagent_model(requested: str, models: list[Any]) -> tuple[str | None, str | None]:
@@ -961,18 +1125,23 @@ def _task_result_command(
     error: str | None = None,
     stop_reason: SubagentStopReasonValue | None = None,
     model_name: str | None = None,
+    model_choice: dict[str, Any] | None = None,
     usage: dict[str, int] | None = None,
     tool_receipts: list[dict] | None = None,
     source_messages: list[dict] | None = None,
     receipt_verdict: dict | None = None,
     acceptance_verdict: dict | None = None,
     knowledge_sources: list[dict] | None = None,
+    note: str | None = None,
+    approval_refused: bool = False,
 ) -> Command:
     content, metadata_error = format_subagent_result_message(status, result=result, error=error, stop_reason=stop_reason)
     if acceptance_verdict is not None:
         # RFC #4651 PR4: the rendered checklist rides the model-visible result
         # text; metadata carries the structured verdict for the ledger/judge.
         content = f"{content}\n\n{render_acceptance_section(acceptance_verdict)}"
+    if note:
+        content = f"{content}\n\n{note}"
     artifact = cited_source_artifact(source_messages or [], content, include_omissions=True)
     if knowledge_sources:
         from deerflow.knowledge.sources import forward_sources
@@ -992,21 +1161,39 @@ def _task_result_command(
                     tool_call_id=tool_call_id,
                     name="task",
                     artifact=artifact,
-                    additional_kwargs=make_subagent_additional_kwargs(
-                        status,
-                        result=result,
-                        error=metadata_error,
-                        stop_reason=stop_reason,
-                        model_name=model_name,
-                        token_usage=usage,
-                        tool_receipts=tool_receipts,
-                        receipt_verdict=receipt_verdict,
-                        acceptance_verdict=acceptance_verdict,
-                    ),
+                    additional_kwargs={
+                        **make_subagent_additional_kwargs(
+                            status,
+                            result=result,
+                            error=metadata_error,
+                            stop_reason=stop_reason,
+                            model_name=model_name,
+                            model_choice=model_choice,
+                            token_usage=usage,
+                            tool_receipts=tool_receipts,
+                            receipt_verdict=receipt_verdict,
+                            acceptance_verdict=acceptance_verdict,
+                        ),
+                        **({APPROVAL_REFUSED_KEY: True} if approval_refused else {}),
+                    },
                 )
             ]
         }
     )
+
+
+async def _finish_completed_task(
+    event: dict[str, Any],
+    *,
+    writer: Any,
+    command: Callable[..., Command],
+    usage: dict | None,
+    model_choice: dict[str, Any] | None,
+    note: str | None = None,
+    approval_refused: bool = False,
+) -> Command:
+    await aemit_custom_event({**event, "usage": usage}, writer=writer)
+    return command(usage=usage, model_choice=model_choice, note=note, approval_refused=approval_refused)
 
 
 @tool("task", parse_docstring=True)
@@ -1151,7 +1338,8 @@ async def task_tool(
     # Scope assembly and the context copied to the child loop together.
     owner = resolve_runtime_owner(runtime)
     with bind_embedded_user(get_current_user(), owner, get_authenticated_user_id()):
-        return await _delegate_task(
+        delegate = partial(
+            _delegate_task,
             runtime,
             prompt,
             subagent_type,
@@ -1163,6 +1351,8 @@ async def task_tool(
             context_mode=context_mode,
             model_name=model_name,
         )
+        outcome = await delegate()
+        return await _run_second_attempt(outcome, delegate) if isinstance(outcome, _SecondAttempt) else outcome
 
 
 async def _delegate_task(
@@ -1177,7 +1367,14 @@ async def _delegate_task(
     description: str,
     context_mode: Literal["isolated", "snapshot"],
     model_name: str | None,
-) -> str | Command:
+    retry_of: _SecondAttempt | None = None,
+) -> str | Command | _SecondAttempt:
+    """Run one attempt of a ``task`` call.
+
+    Fork: a first attempt that gets another one returns a :class:`_SecondAttempt`,
+    and the caller comes back with it as *retry_of*. That attempt never gets a
+    further one, and leaves the end of the task to its caller when it does not finish.
+    """
     from deerflow.runtime.runs.input_control import run_input_control
 
     # The declared schema bounds the criteria, but a tool call can also reach
@@ -1196,7 +1393,10 @@ async def _delegate_task(
     parent_context = getattr(runtime, "context", None)
     parent_context = parent_context if isinstance(parent_context, dict) else {}
     input_control = run_input_control(parent_context)
-    input_gate = input_control.child(tool_call_id, dispatch_message_id=dispatch_message_id) if input_control is not None else None
+    if retry_of is not None:
+        input_gate = retry_of.input_gate
+    else:
+        input_gate = input_control.child(tool_call_id, dispatch_message_id=dispatch_message_id) if input_control is not None else None
     result_command = partial(_task_result_command, message_id=input_gate.result_id) if input_gate is not None else _task_result_command
     runtime_app_config = _get_runtime_app_config(runtime)
     metadata: dict = runtime.config.get("metadata", {}) if runtime is not None else {}
@@ -1270,6 +1470,29 @@ async def _delegate_task(
         # Get or generate trace_id for distributed tracing
         trace_id = metadata.get("trace_id") or str(uuid.uuid4())[:8]
 
+    # Fork: which model this child runs on, and what chose it. Decided once, here;
+    # for a second attempt it was decided with the attempt itself.
+    if retry_of is not None:
+        choice, catalog, runtime_app_config = retry_of.choice, list(retry_of.app_config.models), retry_of.app_config
+    else:
+        try:
+            choice, catalog, runtime_app_config = await _choose_model(
+                subagent_type,
+                config,
+                parent_context=parent_context,
+                parent_model=parent_model,
+                user_id=user_id,
+                model=model,
+                model_name=model_name,
+                prompt=prompt,
+                description=description,
+                runtime_app_config=runtime_app_config,
+            )
+        except ValueError as exc:
+            return result_command(tool_call_id=tool_call_id, status="failed", error=str(exc))
+    if config.model != choice.config_model:
+        config = replace(config, model=choice.config_model)
+
     # Propagate the authenticated runtime context so delegated tool calls are
     # evaluated by GuardrailMiddleware with the same identity/attribution as
     # the lead agent. Sourced from the server-side context written by
@@ -1277,20 +1500,6 @@ async def _delegate_task(
     # None when absent (e.g. internal-auth runs) so guardrail behavior is
     # unchanged. Without this, role-aware policy silently mis-attributes any
     # tool call delegated to a subagent (user_role=None).
-    requested_model = parent_context.get("subagent_model_name")
-    if model_name is not None and requested_model is not None and model_name != requested_model:
-        return result_command(tool_call_id=tool_call_id, status="failed", error="The child model conflicts with the user's selection.")
-    selected_model = model_name if model_name is not None else requested_model
-    if selected_model is not None:
-        resolved_config = runtime_app_config or await run_assembly(get_app_config)
-        try:
-            if not isinstance(selected_model, str) or not selected_model.strip():
-                raise ValueError("A configured model name is required.")
-            await run_assembly(authorize_selected_model, selected_model, context={**parent_context, "user_id": user_id}, app_config=resolved_config)
-        except ValueError as exc:
-            return result_command(tool_call_id=tool_call_id, status="failed", error=str(exc))
-        runtime_app_config = resolved_config
-        config = replace(config, model=selected_model)
     if parent_context.get(THREAD_INCARNATION_METADATA_GUARD_KEY) is True:
         runtime_thread_incarnation(runtime)
     user_role = parent_context.get("user_role")
@@ -1348,83 +1557,22 @@ async def _delegate_task(
         # loop (issue #5172).
         resolved_app_config = await run_assembly(get_app_config)
     effective_model = resolve_subagent_model_name(config, parent_model, app_config=resolved_app_config)
-    # The user's explicit child-model choice: the Ultra-mode subagent dropdown or
-    # a scoped "ask <model> to ..." control, both delivered as the run context's
-    # ``subagent_model_name``, or this call's ``model_name`` (already checked
-    # against that selection and authorized above). It is authoritative: apply it
-    # to effective_model (used for the tool set and the task_* events here) AND
-    # pass it to the executor as model_override so the executor's own
-    # re-resolution can't discard it for a subagent that pins a specific
-    # config.model (resolve_subagent_model_name ignores parent_model then).
-    # Being an override is also what stands the cost-aware routing policy below
-    # down, so an explicit choice is never rewritten onto a cheaper model.
-    subagent_model_override: str | None = None
-    if selected_model is not None:
-        subagent_model_override = selected_model
-        effective_model = selected_model
-
-    # ── Fork: cost-aware routing policy ─────────────────────────────────────
-    # Fills the *default* only. The explicit per-thread selection above is
-    # authoritative and is passed in so the policy can stand down for it.
-    # Resolved lazily and defensively: a caller with no config.yaml (embedded
-    # client, tests) must still be able to delegate, so an unreadable config
-    # means "no policy" rather than a failed task.
-    routing_app_config = resolved_app_config
-    if routing_app_config is None:
-        try:
-            routing_app_config = await run_assembly(get_app_config)
-        except Exception:
-            routing_app_config = None
-    routing_config = getattr(routing_app_config, "model_routing", None)
-    routing_models = list(getattr(routing_app_config, "models", []) or [])
-
-    # ── Fork: explicit per-call model (Democracy panels) ────────────────────
-    # The most specific selection there is: this one delegation, this model. It
-    # therefore outranks the per-thread subagent dropdown, and — because it is
-    # written into ``subagent_model_override`` before the policy is consulted —
-    # it stands the cost-aware routing policy down entirely, exactly as an
-    # explicit per-thread selection does. Without that, a routing rule could
-    # rewrite two panelists onto the same cheap model and the panel would report
-    # two independent opinions that came from one model.
-    if model:
-        requested_model, model_error = resolve_requested_subagent_model(model, routing_models)
-        if model_error is not None:
-            return result_command(tool_call_id=tool_call_id, status="failed", error=model_error)
-        # The same model:use gate upstream applies to ``model_name``: this path
-        # outranks that choice, and a catalog check alone would let it reach a
-        # model the caller's role is denied. Skipped for a caller with no
-        # readable catalog, which cannot adjudicate the name either.
-        if routing_models and callable(getattr(routing_app_config, "get_model_config", None)):
-            try:
-                await run_assembly(authorize_selected_model, requested_model, context={**parent_context, "user_id": user_id}, app_config=routing_app_config)
-            except ValueError as exc:
-                return result_command(tool_call_id=tool_call_id, status="failed", error=str(exc))
-        subagent_model_override = requested_model
-        effective_model = requested_model
-
-    routing_requirements = TaskRequirements.from_task(
-        tool_names=[getattr(tool, "name", "") for tool in (config.tools or [])] if getattr(config, "tools", None) else None,
-        prompt=prompt or "",
-        description=description or "",
-    )
-    effective_model, routing_decision = apply_routing_policy(
-        effective_model=effective_model,
-        explicit_override=subagent_model_override,
-        policy=routing_config,
-        models=routing_models,
-        requirements=routing_requirements,
-    )
-    if routing_decision.model_name:
-        # Routing is authoritative for the executor too, or the executor's own
-        # re-resolution discards it for a subagent that pins a config.model.
-        subagent_model_override = routing_decision.model_name
+    # A choice made for this run or by the routing policy also goes to the
+    # executor as an override, which its own resolution never reconsiders. A
+    # kind's own model is already in ``config``.
+    subagent_model_override = None if choice.source in ("kind", "lead") else choice.model_name
+    # How the model was chosen, for the card: live on ``task_started``, and on
+    # the result, which is what a reload reads. Absent when the child follows
+    # the lead and nothing was skipped, so that card stays as it was.
+    model_choice = choice.for_card()
 
     # Fork: a free lead may run although the spend cap is used up, but a child on
     # a priced model would spend before the in-run cap sees it (FORK.md §10).
     # Checked here, once the choice above is final.
-    spend_refusal = priced_delegate_refusal(parent_context, routing_models, effective_model)
+    spend_refusal = priced_delegate_refusal(parent_context, catalog, effective_model)
     if spend_refusal is not None:
         return result_command(tool_call_id=tool_call_id, status="failed", error=spend_refusal)
+    result_command = partial(result_command, model_choice=model_choice)
 
     # Subagents should not have subagent tools enabled (prevent recursive
     # nesting). Ordinary task subagents receive a snapshot of the parent's
@@ -1561,7 +1709,11 @@ async def _delegate_task(
         executor = SubagentExecutor(**executor_kwargs)
         # Keep the provider tool-call ID for correlation and use the server's
         # execution ID for process-wide background task control.
-        execution_id = executor.execute_async(prompt, task_id=tool_call_id)
+        # Fork: a subagent streams to nobody, so its wait for a training is shown in this run.
+        with wait_shown_by(get_stream_writer()):
+            execution_id = executor.execute_async(prompt if retry_of is None else retry_of.prompt, task_id=tool_call_id)
+        if retry_of is not None:
+            retry_of.started = True
     except BaseException:
         try:
             await _release_task_view_pin(view_pin)
@@ -1594,6 +1746,16 @@ async def _delegate_task(
             )
         )
 
+    # A task has one card, one end and one result, also when it had two attempts: the
+    # second one starts again, so the card shows its model, and continues the numbering
+    # and the totals.
+    earlier_steps = retry_of.first_steps if retry_of is not None else 0
+    earlier_usage = retry_of.first_usage if retry_of is not None else None
+
+    async def emit_unfinished(event: dict[str, Any], *, writer: Any) -> None:
+        if retry_of is None:
+            await aemit_custom_event(event, writer=writer)
+
     try:
         if input_control is not None:
             input_control.bind_execution(tool_call_id, execution_id, dispatch_message_id=dispatch_message_id)
@@ -1608,9 +1770,7 @@ async def _delegate_task(
                 **event_identity,
                 "description": description or prompt,
                 "model_name": effective_model,
-                # Fork feature: how this model was chosen. Present only when a
-                # policy actually routed, so an unrouted card stays unchanged.
-                **({"routing": routing_decision.as_dict()} if routing_decision.model_name else {}),
+                **({"routing": model_choice} if model_choice is not None else {}),
             },
             writer=writer,
         )
@@ -1620,7 +1780,7 @@ async def _delegate_task(
 
             if result is None:
                 logger.error(f"[trace={trace_id}] Task {tool_call_id} execution {execution_id} not found in background tasks")
-                await aemit_custom_event(
+                await emit_unfinished(
                     {"type": "task_failed", **event_identity, "error": "Task disappeared from background tasks"},
                     writer=writer,
                 )
@@ -1640,7 +1800,7 @@ async def _delegate_task(
             # The collector publishes cumulative records. Reuse one snapshot for
             # both live progress and the terminal event so the frontend can
             # replace, rather than add, its per-task total.
-            usage = _summarize_usage(getattr(result, "token_usage_records", None))
+            usage = _add_usage(earlier_usage, _summarize_usage(getattr(result, "token_usage_records", None)))
 
             # Check for new AI messages and send task_running events
             ai_messages = result.ai_messages or []
@@ -1654,8 +1814,8 @@ async def _delegate_task(
                             "type": "task_running",
                             **event_identity,
                             "message": message,
-                            "message_index": i + 1,  # 1-based index for display
-                            "total_messages": current_message_count,
+                            "message_index": earlier_steps + i + 1,  # 1-based index for display
+                            "total_messages": earlier_steps + current_message_count,
                             "usage": usage,
                             "model_name": effective_model,
                         },
@@ -1667,18 +1827,6 @@ async def _delegate_task(
             # Check if task completed, failed, or timed out
             if result.status == SubagentStatus.COMPLETED:
                 _report_subagent_usage(runtime, result)
-                await aemit_custom_event(
-                    {
-                        "type": "task_completed",
-                        **event_identity,
-                        "result": result.result,
-                        "usage": usage,
-                        "model_name": effective_model,
-                    },
-                    writer=writer,
-                )
-                logger.info(f"[trace={trace_id}] Task {tool_call_id} completed after {poll_count} polls")
-                cleanup_background_task(execution_id)
                 # stop_reason carries a guardrail cap (token_capped / turn_capped)
                 # when the run was ended early but still produced a final answer
                 # — the work survives on result_brief like a clean success.
@@ -1711,22 +1859,55 @@ async def _delegate_task(
                         )
                     except Exception:
                         logger.warning(f"[trace={trace_id}] Acceptance checklist failed for task {tool_call_id}; result flows back unchecked", exc_info=True)
-                return result_command(
-                    tool_call_id=tool_call_id,
-                    status="completed",
-                    result=result.result,
-                    stop_reason=result.stop_reason,
-                    model_name=effective_model,
-                    usage=usage,
-                    tool_receipts=receipts,
-                    source_messages=getattr(result, "ai_messages", None),
-                    receipt_verdict=receipt_verdict,
-                    acceptance_verdict=acceptance_verdict,
-                    knowledge_sources=getattr(result, "knowledge_sources", None),
+                finish = partial(
+                    _finish_completed_task,
+                    {"type": "task_completed", **event_identity, "result": result.result, "model_name": effective_model},
+                    writer=writer,
+                    command=partial(
+                        result_command,
+                        tool_call_id=tool_call_id,
+                        status="completed",
+                        result=result.result,
+                        stop_reason=result.stop_reason,
+                        model_name=effective_model,
+                        tool_receipts=receipts,
+                        source_messages=getattr(result, "ai_messages", None),
+                        receipt_verdict=receipt_verdict,
+                        acceptance_verdict=acceptance_verdict,
+                        knowledge_sources=getattr(result, "knowledge_sources", None),
+                    ),
                 )
+                # Fork: one more attempt on another model when a check failed (FORK.md §60).
+                # Not after a refused approval: it would ask for the same call again.
+                if retry_of is None and not getattr(result, "approval_refused", False):
+                    second = await _plan_second_attempt(
+                        config,
+                        first=choice,
+                        first_model=effective_model,
+                        lead_model=parent_model or (catalog[0].name if catalog else None),
+                        verdict=acceptance_verdict,
+                        report=result.result or "",
+                        prompt=prompt,
+                        description=description,
+                        runtime=runtime,
+                        parent_context=parent_context,
+                        user_id=user_id,
+                        app_config=resolved_app_config,
+                        renew_gate=partial(input_control.renew_child, tool_call_id, dispatch_message_id) if input_control is not None else None,
+                        first_steps=current_message_count,
+                        first_usage=usage,
+                        finish_first=finish,
+                    )
+                    if second is not None:
+                        cleanup_background_task(execution_id)
+                        return second
+                command = await finish(usage=usage, model_choice=model_choice, approval_refused=getattr(result, "approval_refused", False))
+                logger.info(f"[trace={trace_id}] Task {tool_call_id} completed after {poll_count} polls")
+                cleanup_background_task(execution_id)
+                return command
             elif result.status == SubagentStatus.FAILED:
                 _report_subagent_usage(runtime, result)
-                await aemit_custom_event(
+                await emit_unfinished(
                     {
                         "type": "task_failed",
                         **event_identity,
@@ -1750,10 +1931,11 @@ async def _delegate_task(
                     usage=usage,
                     tool_receipts=getattr(result, "tool_receipts", None),
                     source_messages=getattr(result, "ai_messages", None),
+                    approval_refused=getattr(result, "approval_refused", False),
                 )
             elif result.status == SubagentStatus.CANCELLED:
                 _report_subagent_usage(runtime, result)
-                await aemit_custom_event(
+                await emit_unfinished(
                     {
                         "type": "task_cancelled",
                         **event_identity,
@@ -1773,10 +1955,11 @@ async def _delegate_task(
                     usage=usage,
                     tool_receipts=getattr(result, "tool_receipts", None),
                     source_messages=getattr(result, "ai_messages", None),
+                    approval_refused=getattr(result, "approval_refused", False),
                 )
             elif result.status == SubagentStatus.TIMED_OUT:
                 _report_subagent_usage(runtime, result)
-                await aemit_custom_event(
+                await emit_unfinished(
                     {
                         "type": "task_timed_out",
                         **event_identity,
@@ -1803,6 +1986,7 @@ async def _delegate_task(
                     usage=usage,
                     tool_receipts=getattr(result, "tool_receipts", None),
                     source_messages=getattr(result, "ai_messages", None),
+                    approval_refused=getattr(result, "approval_refused", False),
                 )
 
             # Still running, wait before next poll
@@ -1827,8 +2011,8 @@ async def _delegate_task(
                 request_cancel_background_task(execution_id)
                 logger.error(f"[trace={trace_id}] Task {tool_call_id} polling timed out after {poll_count} polls (should have been caught by thread pool timeout)")
                 _report_subagent_usage(runtime, result)
-                usage = _summarize_usage(getattr(result, "token_usage_records", None))
-                await aemit_custom_event(
+                usage = _add_usage(earlier_usage, _summarize_usage(getattr(result, "token_usage_records", None)))
+                await emit_unfinished(
                     {
                         "type": "task_timed_out",
                         **event_identity,
@@ -1848,6 +2032,7 @@ async def _delegate_task(
                     usage=usage,
                     tool_receipts=getattr(result, "tool_receipts", None),
                     source_messages=getattr(result, "ai_messages", None),
+                    approval_refused=getattr(result, "approval_refused", False),
                 )
     except asyncio.CancelledError:
         # Signal the background subagent thread to stop cooperatively, then

@@ -93,7 +93,7 @@ def shipped_example() -> dict[str, Any]:
     return yaml.safe_load((REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8"))
 
 
-def _config_upgrade() -> ModuleType:
+def config_upgrade_module() -> ModuleType:
     spec = importlib.util.spec_from_file_location("config_upgrade", REPO_ROOT / "scripts" / "config_upgrade.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -102,7 +102,7 @@ def _config_upgrade() -> ModuleType:
 
 def check_migration_delivers_record(name: str, version: int) -> None:
     assert shipped_example()["config_version"] >= version
-    delivered = _config_upgrade().MIGRATIONS[version]["plugins_from_example"]
+    delivered = config_upgrade_module().MIGRATIONS[version]["plugins_from_example"]
     assert delivered == (name,), delivered
 
 
@@ -114,7 +114,7 @@ def _write_config(path: Path, version: int, plugins: list[dict[str, Any]]) -> st
 
 def check_upgrade_adds_record_once(tmp_path: Path, record: dict[str, Any], version: int) -> None:
     """An install on the version before gets the record, and does not get it back after removing it."""
-    config_upgrade = _config_upgrade()
+    config_upgrade = config_upgrade_module()
     config, example = tmp_path / "config.yaml", tmp_path / "config.example.yaml"
     _write_config(example, version, [record])
     acme = {"name": "acme", "use": "acme_ext:install"}
@@ -136,7 +136,7 @@ def check_upgrade_keeps_the_operators_record(tmp_path: Path, record: dict[str, A
     _write_config(example, version, [record])
     _write_config(config, version - 1, [mine])
 
-    assert _config_upgrade().upgrade(config, example, REPO_ROOT) == 0
+    assert config_upgrade_module().upgrade(config, example, REPO_ROOT) == 0
 
     plugins = yaml.safe_load(config.read_text(encoding="utf-8"))["plugins"]
     assert plugins == [mine], plugins

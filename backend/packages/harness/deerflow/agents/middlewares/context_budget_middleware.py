@@ -65,6 +65,8 @@ class InnerBudgetProbe:
     override_budget: int | None = None
     seen: bool = False
     delivered_request: Any = None
+    # The messages before this middleware trimmed them; None when it did not.
+    untrimmed_messages: list[Any] | None = None
     effective_budget: int | None = None
     output_reserve_tokens: int | None = None
     token_counter: Callable[..., int] | None = None
@@ -96,6 +98,17 @@ def delivered_model_request(request: Any) -> Any:
     """
     probe = _ACTIVE_BUDGET_PROBE.get()
     return probe.delivered_request if probe is not None and probe.seen else request
+
+
+def inner_trim() -> tuple[list[Any], list[Any]] | None:
+    """Return the messages before and after the trim of this attempt, or ``None`` without one.
+
+    Lets the context guard, which sits outside, report these messages as not sent.
+    """
+    probe = _ACTIVE_BUDGET_PROBE.get()
+    if probe is None or probe.untrimmed_messages is None:
+        return None
+    return probe.untrimmed_messages, list(probe.delivered_request.messages)
 
 
 def _positive_int(value: Any) -> int | None:
@@ -234,6 +247,7 @@ class ContextBudgetMiddleware(AgentMiddleware[AgentState]):
             if probe is not None:
                 probe.seen = True
                 probe.delivered_request = delivered
+                probe.untrimmed_messages = None if delivered is request else messages
                 probe.effective_budget = budget
                 probe.output_reserve_tokens = output_reserve
                 probe.token_counter = self._token_counter

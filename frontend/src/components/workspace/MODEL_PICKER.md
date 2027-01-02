@@ -65,12 +65,16 @@ the composer's own mode menu, reasoning-effort menu and model pickers from
 `composer-run-controls.tsx` (`ComposerModeMenu`, `ComposerReasoningEffortMenu`,
 `ComposerModelPicker`, `ComposerSubagentModelPicker`) inside the plugin's
 element, through `plugin-composer-controls.tsx`. `InputBox` renders the same
-four components, so a change to a row, a mode or a capability rule reaches the
-chat and every plugin page at once. A plugin `<select>` of `context.models` is
-the flat list again on that one page, with no mode or effort. Pinned by
-`model-picker-sites.test.ts`, `model-selector-overflow.test.ts` and
-`plugin-composer-controls.dom.test.tsx`; the hook's contract is in
-[full-stack plugins](../../../../docs/full-stack-plugins.md).
+components, so a change to a row, a mode or a capability rule reaches the chat
+and every plugin page at once. The exception is the subagent model: the chat's
+Subagent button opens a dialog with a `ModelSelect` for all kinds and one per
+kind (`composer-subagent-models.tsx`, FORK.md §3), while a plugin page keeps
+`ComposerSubagentModelPicker`, because its contract carries one subagent model.
+A plugin `<select>` of `context.models` is the flat list again on that one page,
+with no mode or effort. Pinned by `model-picker-sites.test.ts`,
+`model-selector-overflow.test.ts` and `plugin-composer-controls.dom.test.tsx`;
+the hook's contract is in [full-stack
+plugins](../../../../docs/full-stack-plugins.md).
 
 ## Model price
 

@@ -13,6 +13,7 @@ from deerflow_extension_api.agent_runs import (
     EXTENSION_MESSAGE_ORIGIN_KEY,
     SURFACE_PRESENTED_PATHS_CONTEXT_KEY,
     SURFACE_PRESENTED_PATHS_LIMIT,
+    USER_WRITTEN_INPUT_CONTEXT_KEY,
     AgentRun,
     AgentRunError,
     AgentRuns,
@@ -123,7 +124,7 @@ from deerflow_extension_api.testing import TestRegistry
 
 #: Contract version. Before 1.0, minors may break and patches are additive.
 #: From 1.0 on, bump the major for breaking changes.
-API_VERSION = "0.2.22"
+API_VERSION = "0.2.23"
 
 __all__ = [
     "AGENT_RUNS_CONTEXT_KEY",
@@ -131,6 +132,7 @@ __all__ = [
     "EXTENSION_MESSAGE_ORIGIN_KEY",
     "SURFACE_PRESENTED_PATHS_CONTEXT_KEY",
     "SURFACE_PRESENTED_PATHS_LIMIT",
+    "USER_WRITTEN_INPUT_CONTEXT_KEY",
     "AgentRun",
     "AgentRunError",
     "AgentRuns",

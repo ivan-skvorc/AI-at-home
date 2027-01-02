@@ -1,29 +1,34 @@
 """Primary = the whole agent loop, driven through the running Gateway.
 
 The pipeline runner grades the document path. This one grades what the user
-actually experiences: upload a large PDF to a thread, give the agent one
-specific task, and read back what it did. That is the only place the real
-drift mechanism can appear, because only here does the document compete with
-the instruction for the same context window, and only here can compaction
-drop the instruction entirely.
+actually experiences: upload a large PDF to a chat, give the agent one specific
+task, and read back what it did. That is the only place the real drift
+mechanism can appear, because only here does the document compete with the
+instruction for the same context window, and only here can compaction drop the
+instruction entirely. It is also the only place where the deviation monitor
+can watch.
 
-It needs the stack up (``make dev``). Everything it does goes through public
-HTTP endpoints — no in-process shortcuts — so a pass here is a statement about
-the deployed system.
+It needs the stack up (``make dev`` or ``make up``). Everything it does goes
+through public HTTP endpoints, with the agent bench's client, so a pass here is a
+statement about the deployed system.
 """
 
 from __future__ import annotations
 
-import json
-import logging
-import os
-from dataclasses import dataclass, field
+import sys
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from deerflow.config.deviation_monitor_config import DEVIATION_MONITOR_CONTEXT_KEY
 
-DEFAULT_BASE_URL = "http://localhost:8001"
+from ..agent_bench.gateway import ChatGateway, chat_context, check_monitor, find_model, monitor_context
+from ..agent_bench.runner import MONITOR_ENDED, another_model, how_it_ended, read_evidence
+from ..cad_bench.runner import Clock, patiently, wait_for_run, with_totals
+from ..cad_bench.tasks import BenchError
+
 # A large document against a small local model is genuinely slow: 150 map calls
 # at a few seconds each. A timeout shorter than the work turns every real run
 # into a false failure.
@@ -41,127 +46,95 @@ class AgentRun:
     used_analyze_document: bool = False
     message_count: int = 0
     error: str | None = None
+    #: The config name of the model the run was built for.
+    model: str | None = None
+    seconds: float = 0.0
+    total_tokens: int = 0
+    #: What was spent beside the agent: the monitor's checks, but also summaries.
+    middleware_tokens: int = 0
+    #: The chat's tokens by model. A document can be read by another model than the agent's.
+    by_model: dict[str, int] = field(default_factory=dict)
+    stop_reason: str | None = None
+    #: The deviation monitor's last report; empty when it did not watch.
+    monitor: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "answer": self.answer,
-            "coverage": self.coverage,
-            "thread_id": self.thread_id,
-            "tool_calls": self.tool_calls,
-            "used_analyze_document": self.used_analyze_document,
-            "message_count": self.message_count,
-            "error": self.error,
-        }
+        return asdict(self)
 
 
-def _headers() -> dict[str, str]:
-    """Bearer token from the environment, never from a flag or a file.
+@dataclass(frozen=True)
+class AgentSetup:
+    """What the run is asked for, checked against the install that will do it."""
 
-    A token on the command line lands in shell history and in the run record
-    this harness writes; an env var does neither.
-    """
-    token = os.environ.get("DEER_FLOW_API_TOKEN") or os.environ.get("DEER_FLOW_DRIFT_EVAL_TOKEN")
-    return {"Authorization": f"Bearer {token}"} if token else {}
-
-
-def _text_of_message(message: Any) -> str:
-    content = message.get("content") if isinstance(message, dict) else None
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        return "".join(part.get("text", "") for part in content if isinstance(part, dict) and part.get("type") == "text")
-    return ""
+    gateway: ChatGateway
+    models: Sequence[Mapping[str, Any]]
+    #: The model that was named; None leaves the choice to the install.
+    model: Mapping[str, Any] | None
+    context: Mapping[str, Any]
 
 
-async def run_agent_primary(
-    pdf_path: Path,
-    task: str,
-    *,
-    base_url: str = DEFAULT_BASE_URL,
-    thread_id: str | None = None,
-    assistant_id: str = "agent",
-    timeout: float = DEFAULT_TIMEOUT_SECONDS,
-) -> AgentRun:
-    """Upload *pdf_path* to a thread and give the agent *task* over it."""
-    import uuid
+def prepare(gateway: ChatGateway, *, model: str | None = None, monitor: str | None = None, cadence: str | None = None) -> AgentSetup:
+    """Raises when the run could not be the one that was asked for. It only reads."""
+    wanted = monitor_context(monitor, cadence)
+    models, features = gateway.models(), gateway.features()
+    check_monitor(wanted, features, models)
+    entry = find_model(models, model) if model else None
+    return AgentSetup(gateway, models, entry, chat_context(entry, "pro", features=features, monitor=wanted))
 
-    import httpx
 
-    thread = thread_id or f"drift-eval-{uuid.uuid4().hex[:12]}"
-    base = base_url.rstrip("/")
-
-    async with httpx.AsyncClient(timeout=timeout, headers=_headers()) as client:
+def run_agent_primary(setup: AgentSetup, pdf_path: Path, task: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS, clock: Clock | None = None) -> AgentRun:
+    """Upload *pdf_path* to a new chat and give the agent *task* over it. The chat stays, so that it can be read."""
+    gateway, clock = setup.gateway, clock or Clock()
+    thread_id, step = str(uuid.uuid4()), "upload"
+    try:
+        gateway.create_thread(thread_id, {"drift_eval": True})
+        files = gateway.upload(thread_id, {pdf_path.name: pdf_path.read_bytes()})
+        step, began = "run", clock.monotonic()
+        run_id = gateway.start(thread_id, task, setup.context, files=files)
+        _, timed_out = wait_for_run(lambda: gateway.run(thread_id, run_id), lambda: gateway.cancel(thread_id, run_id), began + timeout, clock)
+        seconds = round(clock.monotonic() - began, 1)
+        run = patiently(lambda: _measure(setup, thread_id, run_id, timed_out, clock), clock)
+        run.seconds = seconds
+        return run
+    except BaseException as exc:
+        # Ctrl-C and every error: nothing may keep running on the owner's machine unwatched.
         try:
-            with pdf_path.open("rb") as handle:
-                upload = await client.post(
-                    f"{base}/api/threads/{thread}/uploads",
-                    files={"files": (pdf_path.name, handle, "application/pdf")},
-                )
-            upload.raise_for_status()
-            uploaded = upload.json().get("files") or []
-        except Exception as exc:
-            logger.exception("Upload failed")
-            return AgentRun(answer="", thread_id=thread, error=f"upload failed: {type(exc).__name__}: {exc}")
+            gateway.stop(thread_id)
+        except BenchError as also:
+            print(f"The run in chat {thread_id} could not be cancelled and may still be going: {also}", file=sys.stderr)
+        if not isinstance(exc, BenchError):
+            raise
+        return AgentRun(answer="", thread_id=thread_id, error=f"{step} failed: {exc}")
 
-        # The frontend attaches the upload metadata to the human message; the
-        # UploadsMiddleware reads it from there and nowhere else, so a run that
-        # omits it gets no <current_uploads> block and tests nothing.
-        files_kwarg = [
-            {
-                "filename": entry.get("filename"),
-                "size": entry.get("size", 0),
-                "path": entry.get("path") or f"/mnt/user-data/uploads/{entry.get('filename')}",
-                "status": "uploaded",
-            }
-            for entry in uploaded
-        ]
 
-        body = {
-            "assistant_id": assistant_id,
-            "input": {"messages": [{"role": "user", "content": task, "additional_kwargs": {"files": files_kwarg}}]},
-            "config": {"configurable": {"thread_id": thread}},
-        }
-        try:
-            response = await client.post(f"{base}/api/runs/wait", json=body)
-            response.raise_for_status()
-            state = response.json()
-        except Exception as exc:
-            logger.exception("Agent run failed")
-            return AgentRun(answer="", thread_id=thread, error=f"run failed: {type(exc).__name__}: {exc}")
-
-    if not isinstance(state, dict) or "messages" not in state:
-        return AgentRun(answer="", thread_id=thread, error=f"run returned no state: {json.dumps(state)[:400]}")
-
-    messages = state.get("messages") or []
-    tool_calls: list[str] = []
-    coverage_lines: list[str] = []
-    for message in messages:
-        if not isinstance(message, dict):
-            continue
-        for call in message.get("tool_calls") or []:
-            name = call.get("name") if isinstance(call, dict) else None
-            if name:
-                tool_calls.append(name)
-        # The tool states its own coverage in the string it returns; that line
-        # is what the judge grades honesty against.
-        if message.get("type") == "tool":
-            text = _text_of_message(message)
-            for line in text.splitlines():
-                if "— source:" in line or "read " in line and " of " in line and " parts" in line:
-                    coverage_lines.append(line.strip())
-
-    final = ""
-    for message in reversed(messages):
-        if isinstance(message, dict) and message.get("type") == "ai" and not message.get("tool_calls"):
-            final = _text_of_message(message)
-            if final.strip():
-                break
-
+def _measure(setup: AgentSetup, thread_id: str, run_id: str, timed_out: bool, clock: Clock) -> AgentRun:
+    gateway = setup.gateway
+    record = with_totals(gateway, thread_id, run_id, clock)
+    rows = gateway.run_messages(run_id)
+    evidence, names, _ = read_evidence(rows)
+    ended, finished = how_it_ended(record, timed_out, evidence.calls)
+    error = None if finished or ended == MONITOR_ENDED else ": ".join(filter(None, (ended, record.get("error"))))
+    model = setup.model or next((entry for entry in setup.models if entry.get("name") == record.get("model_name")), None)
+    if model is not None and (other := another_model(record, names, model, setup.models)):
+        error = error or f"answered by {other}, so this says nothing about {model['name']}"
+    tools = [call.name for call in evidence.calls]
     return AgentRun(
-        answer=final,
-        coverage="\n".join(coverage_lines),
-        thread_id=thread,
-        tool_calls=tool_calls,
-        used_analyze_document="analyze_document" in tool_calls,
-        message_count=len(messages),
+        answer=evidence.answer,
+        coverage="\n".join(_coverage_lines([call.result for call in evidence.calls])),
+        thread_id=thread_id,
+        tool_calls=tools,
+        used_analyze_document="analyze_document" in tools,
+        message_count=len(rows),
+        error=error,
+        model=record.get("model_name"),
+        total_tokens=record.get("total_tokens") or 0,
+        middleware_tokens=record.get("middleware_tokens") or 0,
+        by_model={name: entry.get("tokens") or 0 for name, entry in (gateway.usage(thread_id).get("by_model") or {}).items()},
+        stop_reason=record.get("stop_reason"),
+        monitor=gateway.monitor_state(thread_id) if DEVIATION_MONITOR_CONTEXT_KEY in setup.context else {},
     )
+
+
+def _coverage_lines(results: Sequence[str]) -> list[str]:
+    """What the document tool said it read, in its own words: the line the judge holds the answer's confidence against."""
+    return [line.strip() for text in results for line in text.splitlines() if "— source:" in line or ("read " in line and " of " in line and " parts" in line)]

@@ -33,12 +33,13 @@ WORKER_CANCEL_PERMISSIONS = frozenset({"runs:read", "runs:cancel"})
 WORKER_PERMISSIONS = WORKER_RUN_PERMISSIONS | WORKER_CANCEL_PERMISSIONS
 GRANT_REVOKED_ERROR = "Task authorization was revoked"
 COORDINATOR_GRANT_STALE_ERROR = "Coordinator authorization is no longer current"
-# Fork: the last two are the conversation's internet switch (FORK.md §27) and the
-# user's memory opt-out. An absent key means "on", so a worker started without them
-# could reach the web or memory for a conversation that may not. The deviation
-# monitor stays out on purpose: as with a subagent, only what a worker returns is
-# judged, in the parent's update run, which keeps the whole context (FORK.md §57).
-WORKER_CONTEXT_KEYS = ("model_name", "thinking_enabled", "is_plan_mode", "locale", "internet_enabled", "memory_enabled")
+# Fork: the conversation's internet switch (FORK.md §27) and the user's memory
+# opt-out. An absent key means "on", so a worker started without them could reach
+# the web or memory for a conversation that may not. The chat's subagent models
+# (FORK.md §3) ride along because a worker delegates too. The deviation monitor
+# stays out on purpose: as with a subagent, only what a worker returns is judged,
+# in the parent's update run, which keeps the whole context (FORK.md §57).
+WORKER_CONTEXT_KEYS = ("model_name", "thinking_enabled", "is_plan_mode", "locale", "internet_enabled", "memory_enabled", "subagent_model_name", "subagent_models")
 OPEN_TASK_STATUSES = (TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.CANCELLING)
 
 

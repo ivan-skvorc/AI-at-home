@@ -446,6 +446,56 @@ async def test_run_manager_computes_edit_replay_visibility_by_latest_attempt():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("backend", ["memory", "db"])
+async def test_hidden_runs_of_many_threads_are_those_of_each_thread(tmp_path, backend):
+    """One read for all chats of a user must hide the same runs as the two reads for one chat."""
+    from deerflow.persistence.engine import close_engine, get_session_factory, init_engine
+    from deerflow.persistence.run import RunRepository
+
+    if backend == "db":
+        await init_engine("sqlite", url=f"sqlite+aiosqlite:///{tmp_path / 'runs.db'}", sqlite_dir=str(tmp_path))
+    try:
+        store = RunRepository(get_session_factory()) if backend == "db" else MemoryRunStore()
+        edit = {"replay_kind": "edit"}
+        stored = [
+            ("plain", "alice", "success", {}),
+            ("regenerated", "alice", "success", {"regenerate_from_run_id": "a"}),
+            ("regenerated", "alice", "error", {"regenerate_from_run_id": "failed"}),
+            ("regenerated", "bob", "success", {"regenerate_from_run_id": "of-bob"}),
+            ("regenerated", "alice", "success", {"regenerate_from_run_id": 5}),
+            ("edited", "alice", "success", {**edit, "regenerate_from_run_id": "b"}),
+            ("edited", "alice", "interrupted", {**edit, "regenerate_from_run_id": "c"}),
+            ("edited", "alice", "running", {**edit, "regenerate_from_run_id": "d"}),
+            ("retried", "alice", "success", {**edit, "regenerate_from_run_id": "e"}),
+            ("retried", "alice", "error", {**edit, "regenerate_from_run_id": "e"}),
+            ("live", "alice", "success", {"regenerate_from_run_id": "f"}),
+        ]
+        for number, (thread_id, user_id, status, metadata) in enumerate(stored):
+            await store.put(f"run-{number}", thread_id=thread_id, user_id=user_id, status=status, metadata=metadata, created_at=f"2027-01-01T00:00:{number:02}+00:00")
+        await store.put("write", thread_id="edited", user_id="alice", status="success", operation_kind="checkpoint_write", metadata={"regenerate_from_run_id": "no-run"})
+        manager = RunManager(store=store)
+        # Newer in this process than in the store: the regeneration failed after all.
+        live = await manager.get("run-10", user_id="alice")
+        live.status = RunStatus.error
+        manager._runs["run-10"] = live
+        manager._index_run_locked(live)
+        threads = ["plain", "regenerated", "edited", "retried", "live", "unknown"]
+
+        for owner in ("alice", None):
+            together = await manager.list_replay_hidden_run_ids(threads, user_id=owner)
+            one_by_one = {}
+            for thread_id in threads:
+                visibility = await manager.list_edit_replay_visibility(thread_id, user_id=owner)
+                if hidden := await manager.list_successful_regenerate_sources(thread_id, user_id=owner) | visibility.hidden_source_run_ids | visibility.hidden_attempt_run_ids:
+                    one_by_one[thread_id] = hidden
+            assert together == one_by_one
+        assert together == {"regenerated": {"a", "of-bob"}, "edited": {"b", "run-6", "d"}, "retried": {"e", "run-9"}}
+    finally:
+        if backend == "db":
+            await close_engine()
+
+
+@pytest.mark.anyio
 async def test_history_durations_batch_only_runs_outside_recent_page(tmp_path):
     from datetime import UTC, datetime, timedelta
 

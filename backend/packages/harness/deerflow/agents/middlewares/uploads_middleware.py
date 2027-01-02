@@ -188,8 +188,8 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
         if file.get("document_is_large"):
             lines.append("  ⚠ This does not fit in one context window. Reading it end to end will")
             lines.append("    exhaust the window and cost you the task you were asked to do.")
-            lines.append("    Use `analyze_document(path=..., question=...)` — it reads every page in")
-            lines.append("    bounded parts and reports which pages the answer came from. Use")
+            lines.append("    Use `analyze_document(path=..., question=...)` — it reads the document in")
+            lines.append("    bounded parts and reports which pages it read. Use")
             lines.append("    `grep`/`read_file` only for a section you have already located.")
         outline = file.get("outline") or []
         if outline:

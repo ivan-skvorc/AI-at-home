@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -163,7 +164,8 @@ def test_live_child_approval_endpoint_fences_owner_run_and_answer(isolated_app):
 
             scope = client.portal.call(seed)
             base = f"/api/threads/{tid}"
-            assert client.get(base + "/tool-approvals").json()["requests"][0]["run_id"] == rid
+            listed = client.get(base + "/tool-approvals").json()
+            assert listed["requests"][0]["run_id"] == rid and listed["can_ask"] is True
             endpoint = base + f"/runs/{rid}/tool-approvals/child-review"
             headers = {"X-CSRF-Token": csrf}
             answer = {"responses": [{"request_id": "child-review", "tool_call_id": "call", "option_id": "edit", "args": {"value": "after"}}]}
@@ -285,8 +287,10 @@ def _run_tool_result_call_ids(client, tid, run_id):
     return [row["content"]["tool_call_id"] for row in rows if row.get("event_type") == "llm.tool.result"]
 
 
-def test_approval_pause_then_approve_executes(isolated_app):
+def test_approval_pause_then_approve_executes(isolated_app, monkeypatch):
     _enable_approval()
+    pushed = []
+    monkeypatch.setattr("app.gateway.web_push.notify_user", lambda user_id, payload: pushed.append((payload["title"], payload["body"])))
     with patch(_MODEL_PATCH, new=_fake_model), TestClient(isolated_app) as client:
         csrf = _register_user(client)
         tid = _create_thread(client, csrf)
@@ -301,6 +305,11 @@ def test_approval_pause_then_approve_executes(isolated_app):
         payloads = [i for group in state["interrupts"].values() for i in group]
         assert payloads and payloads[0]["value"]["kind"] == "hitl_approval"
         assert payloads[0]["value"]["pending_tool_call_ids"] == ["call_hitl_1"]
+        # The run ends with its stream; the phone is told beside it, not before it.
+        deadline = time.monotonic() + 10.0
+        while not pushed and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert pushed == [("Your approval is needed", "'write_file' waits for your answer.")]
 
         conflict = _run(client, csrf, tid, _run_body(input={"messages": [{"role": "user", "content": "other"}]}))
         assert conflict.status_code == 409
@@ -827,6 +836,99 @@ def test_disabled_resume_409_and_all_reject_escape(isolated_app, policy, resume_
         # The escape run adopts the paused call, so its denial reaches the history feed.
         assert _feed_tool_result_ids(client, tid) == [m["id"] for m in state_tools]
         assert "call_hitl_1" in _run_tool_result_call_ids(client, tid, escape.json()["run_id"])
+
+
+def test_saved_switch_reaches_features_admission_and_an_open_card(isolated_app, monkeypatch):
+    """Settings > Tool approvals wins over config.yaml wherever a request reads the policy."""
+    from deerflow.config import runtime_settings, tool_approval_overrides
+
+    monkeypatch.setattr(tool_approval_overrides, "get_runtime_setting", runtime_settings.get_runtime_setting)
+    runtime_settings.reset_cache_for_tests()
+
+    def save(enabled):
+        tool_approval_overrides.set_tool_approval_overrides(tool_approval_overrides.ToolApprovalOverrides(enabled=enabled))
+
+    _enable_approval()
+    get_app_config().hitl_approval.enabled = False
+    save(True)
+    with patch(_MODEL_PATCH, new=_fake_model), TestClient(isolated_app) as client:
+        csrf = _register_user(client)
+        assert client.get("/api/settings/tool-approvals").json()["effective"]["enabled"] is True
+        refused = client.put("/api/settings/tool-approvals", json={"enabled": False}, headers={"X-CSRF-Token": csrf})
+        assert refused.status_code == 403
+        assert client.get("/api/features").json()["tool_approval"]["enabled"] is True
+
+        tid = _create_thread(client, csrf)
+        assert _run(client, csrf, tid, _run_body(context={"tool_approval_mode": "full"})).status_code == 422
+        _run(client, csrf, tid, _run_body(input={"messages": [{"role": "user", "content": "write"}]}))
+        _wait_for_approval(client, tid)
+
+        save(False)
+        assert client.get("/api/features").json()["tool_approval"]["enabled"] is False
+        disabled = _resume(client, csrf, tid, "approve")
+        assert (disabled.status_code, disabled.json()["detail"]["code"]) == (409, "hitl_approval_disabled")
+        escape = _resume(client, csrf, tid, "reject")
+        assert escape.status_code == 200, escape.text
+        assert _wait_run_terminal(client, tid, escape.json()["run_id"])["status"] == "success"
+        tools = [m["content"] for m in client.get(f"/api/threads/{tid}").json()["values"]["messages"] if m.get("type") == "tool"]
+        assert len(tools) == 1 and "was not executed" in tools[0]
+    runtime_settings.reset_cache_for_tests()
+
+
+def _tool_results(client, tid):
+    return {m["tool_call_id"]: m["content"] for m in client.get(f"/api/threads/{tid}").json()["values"]["messages"] if m.get("type") == "tool"}
+
+
+def test_a_call_rejected_after_the_policy_was_narrowed_does_not_run(isolated_app):
+    """The policy no longer covers the tool, so only the worker's list of answered calls stops this one."""
+    _enable_approval()
+    with patch(_MODEL_PATCH, new=_fake_model), TestClient(isolated_app) as client:
+        csrf = _register_user(client)
+        tid = _create_thread(client, csrf)
+        _run(client, csrf, tid, _run_body(input={"messages": [{"role": "user", "content": "write"}]}))
+        _wait_for_approval(client, tid)
+        policy = get_app_config().hitl_approval
+        policy.tools, policy.review_unknown_tools = [], False
+        rejected = _resume(client, csrf, tid, "reject")
+        assert rejected.status_code == 200, rejected.text
+        assert _wait_run_terminal(client, tid, rejected.json()["run_id"])["status"] == "success"
+        results = _tool_results(client, tid)
+        assert set(results) == {"call_hitl_1"} and "was not executed" in results["call_hitl_1"]
+
+
+@pytest.mark.parametrize(("answers", "admission_pins"), [(["reject"], True), (["approve", "reject"], True), (["approve", "reject"], False)], ids=["rejected", "one-of-two", "one-of-two-unpinned"])
+def test_switching_off_while_the_answer_starts_does_not_run_a_rejected_call(isolated_app, monkeypatch, answers, admission_pins):
+    """Admission reads the policy, and the run it admits keeps it although Settings says off right after."""
+    from deerflow.config import tool_approval_overrides
+
+    _enable_approval()
+    get_app_config().hitl_approval.tools = []  # A rule about a named tool would outlive the switch.
+    untouched, off = tool_approval_overrides.ToolApprovalOverrides(), tool_approval_overrides.ToolApprovalOverrides(enabled=False)
+    saved = itertools.repeat(untouched)
+    monkeypatch.setattr(tool_approval_overrides, "get_tool_approval_overrides", lambda: next(saved, off))
+    with patch(_MODEL_PATCH, new=lambda *args, **kwargs: _StateAwareModel(responses=[], call_count=len(answers))), TestClient(isolated_app) as client:
+        csrf = _register_user(client)
+        tid = _create_thread(client, csrf)
+        rid = _run(client, csrf, tid, _run_body(input={"messages": [{"role": "user", "content": "write"}]})).json()["run_id"]
+        assert _wait_run_status(client, tid, rid, "waiting_for_input")["status"] == "waiting_for_input"
+        calls = [(answer, f"call_hitl_{index}") for index, answer in enumerate(answers, start=1)]
+        responses = [{"option_id": answer, "tool_call_id": call_id, "request_id": _approval_request_id(client, tid, call_id)} for answer, call_id in calls]
+        saved = iter([untouched])  # The first read finds approval on, every later one off.
+        if not admission_pins:
+            # A run that reaches the worker without a policy of its own takes the one in force there.
+            monkeypatch.setattr("app.gateway.services.pin_hitl_approval", lambda config: config)
+            saved = iter(())
+        resumed = _run(client, csrf, tid, {"command": {"resume": {"responses": responses}}})
+        assert resumed.status_code == 200, resumed.text
+        assert _wait_run_terminal(client, tid, resumed.json()["run_id"])["status"] == "success"
+        results = _tool_results(client, tid)
+    for answer, call_id in calls:
+        if answer == "reject" and admission_pins:
+            assert "rejected this operation" in results[call_id]
+        elif answer == "reject" or not admission_pins:
+            assert "was not executed" in results[call_id]
+        else:
+            assert results[call_id] == "OK"
 
 
 def test_disabled_all_reject_escape_gates_delegated_calls(isolated_app):

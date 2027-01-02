@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 PLUGIN_TOOL_METADATA_KEY = "deerflow_plugin"
 PLUGIN_TOOL_SOURCE_METADATA_KEY = "deerflow_plugin_source"
+# Fork: the tool declared the offline-safe group, so its results come from this machine.
+PLUGIN_TOOL_LOCAL_METADATA_KEY = "deerflow_plugin_local"
 DECLARED_TOOL_SOURCE_METADATA_KEY = "deerflow_tool_source"
 
 # Mirrors the host plugin-namespace registration rule
@@ -80,6 +82,7 @@ def tag_plugin_tool(
     declaration: str,
     installation: str,
     operation: str | None = None,
+    local: bool = False,
 ) -> None:
     """Record host-side plugin provenance on ``tool`` (mutates in place).
 
@@ -98,6 +101,7 @@ def tag_plugin_tool(
         **(getattr(tool, "metadata", None) or {}),
         PLUGIN_TOOL_METADATA_KEY: True,
         PLUGIN_TOOL_SOURCE_METADATA_KEY: source,
+        **({PLUGIN_TOOL_LOCAL_METADATA_KEY: True} if local else {}),
     }
 
 
@@ -105,6 +109,11 @@ def is_plugin_tool(tool: object) -> bool:
     """True when ``tool`` carries the plugin tag written by :func:`tag_plugin_tool`."""
     metadata = getattr(tool, "metadata", None)
     return isinstance(metadata, Mapping) and metadata.get(PLUGIN_TOOL_METADATA_KEY) is True
+
+
+def plugin_tool_is_local(tool: object) -> bool:
+    """True when a plugin tool declared that it works on this machine only."""
+    return is_plugin_tool(tool) and tool.metadata.get(PLUGIN_TOOL_LOCAL_METADATA_KEY) is True
 
 
 def get_plugin_source(tool: object) -> dict[str, Any] | None:

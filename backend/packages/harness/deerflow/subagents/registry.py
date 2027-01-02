@@ -7,6 +7,7 @@ from collections.abc import Hashable
 from dataclasses import replace
 from typing import Any
 
+from deerflow.config.subagent_model_settings import get_subagent_model_setting
 from deerflow.persistence.managed_subagents import ManagedSubagentDefinition, get_managed_subagent_store
 from deerflow.sandbox.security import is_host_bash_allowed
 from deerflow.subagents.builtins import BUILTIN_SUBAGENTS, YIELDING_BUILTINS
@@ -120,6 +121,8 @@ def get_subagent_config(name: str, *, app_config: Any | None = None) -> Subagent
     2. Custom subagents from config.yaml custom_agents section
     3. Enabled administrator-managed subagents
     4. Per-agent overrides from config.yaml agents section (timeout, max_turns, model, thinking_enabled, reasoning_effort, skills)
+    5. Fork: for a built-in, the model set under Settings > Subagents where
+       config.yaml leaves it open, and the model of its second attempt
 
     Args:
         name: The name of the subagent.
@@ -176,8 +179,17 @@ def get_subagent_config(name: str, *, app_config: Any | None = None) -> Subagent
         logger.debug("Subagent '%s': max_turns from global default (%s -> %s)", name, config.max_turns, subagents_config.max_turns)
         overrides["max_turns"] = subagents_config.max_turns
 
-    # Model: per-agent override only (no global default for model)
+    # Model: per-agent override, then (fork, FORK.md §3) the model an admin set
+    # for this kind in Settings. That setting names a built-in, so it must not
+    # reach an install's own agent that took the name over. The same goes for the
+    # model of a second attempt (FORK.md §60), which config.yaml cannot set.
     effective_model = subagents_config.get_model_for(name)
+    if is_builtin:
+        setting = get_subagent_model_setting(name)
+        if effective_model is None:
+            effective_model = setting.model
+        if setting.escalate_to is not None:
+            overrides["escalate_to"] = setting.escalate_to
     if effective_model is not None and effective_model != config.model:
         logger.debug("Subagent '%s': model overridden (%s -> %s)", name, config.model, effective_model)
         overrides["model"] = effective_model

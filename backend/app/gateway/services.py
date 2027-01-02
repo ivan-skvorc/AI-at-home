@@ -29,7 +29,7 @@ from langchain_core.messages.utils import convert_to_messages
 from langgraph.types import Command
 
 from app.gateway.auth.session_cookie import ACCESS_TOKEN_COOKIE_NAME
-from app.gateway.auth_disabled import AUTH_DISABLED_USER_ID, AUTH_SOURCE_INTERNAL, AUTH_SOURCE_SESSION, get_auth_disabled_user, is_auth_disabled
+from app.gateway.auth_disabled import AUTH_DISABLED_USER_ID, AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INTERNAL, AUTH_SOURCE_SESSION, get_auth_disabled_user, is_auth_disabled
 from app.gateway.authz import require_cancel_permission_if, resolve_route_permissions
 from app.gateway.checkpoint_lineage import checkpoint_configurable, checkpoint_exists, checkpoint_messages
 from app.gateway.deps import get_checkpointer, get_local_provider, get_run_context, get_run_manager, get_run_store, get_stream_bridge, is_admin_user
@@ -50,6 +50,7 @@ from deerflow.agents.human_input import HumanInputResponse, extract_unanswered_h
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.language import ui_locale
 from deerflow.agents.middlewares.context_usage_middleware import CONTEXT_USAGE_KEY
+from deerflow.agents.middlewares.context_window_guard_middleware import REQUEST_FIT_KEY
 from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONTEXT_REMINDER_KEY, _REMINDER_DATE_KEY, DYNAMIC_CONTEXT_RESPONSE_FINGERPRINTS_KEY
 from deerflow.agents.middlewares.input_sanitization_middleware import frame_untrusted_text
 from deerflow.agents.middlewares.loop_detection_middleware import LOOP_CAP_STATE_KEY
@@ -70,15 +71,19 @@ from deerflow.config.database_config import resolve_checkpoint_graph_cache_max
 from deerflow.config.deviation_monitor_config import DEVIATION_MONITOR_CONTEXT_KEY, parse_deviation_monitor_request
 from deerflow.config.lead_agent_config import positive_recursion_limit
 from deerflow.config.run_limit_overrides import UNLIMITED_STEPS, effective_max_recursion_limit, effective_recursion_limit, run_limits_suspended
+from deerflow.config.runtime_settings import may_assistant_search_conversations
 from deerflow.config.title_config import AUTO_TITLE_ENABLED_CONTEXT_KEY, AUTO_TITLE_MODEL_CONTEXT_KEY
+from deerflow.config.tool_approval_overrides import pin_hitl_approval
 from deerflow.config.user_ui_state import get_auto_title_preference
-from deerflow.constants import RECURSION_LIMIT_EXPLICIT_CONFIG_KEY, SURFACE_PRESENTED_PATHS_CONTEXT_KEY
+from deerflow.constants import CONVERSATION_SEARCH_CONTEXT_KEY, RECURSION_LIMIT_EXPLICIT_CONFIG_KEY, SURFACE_PRESENTED_PATHS_CONTEXT_KEY
 from deerflow.coordination_runtime import COORDINATION_WORKER_CONTEXT_KEY
 from deerflow.knowledge_scope import KNOWLEDGE_SCOPE_KEY, KNOWLEDGE_SCOPE_RUNTIME_KEY
 from deerflow.mcp_scope import (
     THREAD_INCARNATION_METADATA_GUARD_KEY,
     is_valid_thread_incarnation,
 )
+from deerflow.models.training_gate import names_a_training
+from deerflow.persistence.thread_meta import is_valid_subagent_models
 from deerflow.projects.context import PROJECT_CONTEXT_MESSAGE_MARKER, resolve_project_context
 from deerflow.runtime import (
     END_SENTINEL,
@@ -134,7 +139,16 @@ from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY, ensure_trace_con
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.goal_objective import normalize_goal_objective
-from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, IMPORTED_HISTORY_KEY, ORIGINAL_USER_CONTENT_KEY, UNTRUSTED_INPUT_KEY, is_synthetic_hint_metadata, message_to_text
+from deerflow.utils.messages import (
+    CONTEXT_COMPACTIONS_CHANNEL,
+    IMPORTED_HISTORY_CHANNEL,
+    IMPORTED_HISTORY_KEY,
+    ORIGINAL_USER_CONTENT_KEY,
+    OUTSIDE_CONTENT_KEY,
+    UNTRUSTED_INPUT_KEY,
+    is_synthetic_hint_metadata,
+    message_to_text,
+)
 from deerflow.utils.thread_id import validate_thread_id
 
 if TYPE_CHECKING:
@@ -237,6 +251,8 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             # Written by ContextUsageMiddleware on the response that produced
             # the snapshot; a caller-supplied copy would display forged counts.
             CONTEXT_USAGE_KEY,
+            # Fork: the context guard's figures for the same display.
+            REQUEST_FIT_KEY,
             # Attached when a values frame is serialized, for display ordering only.
             # A replayed message carrying it back would write a thread-scoped seq
             # into the checkpoint, which a fork then re-seeds and reassigns (#4380).
@@ -721,6 +737,8 @@ def _normalize_input_messages(
 #: ``SandboxMiddleware``; a caller copy could make a restricted subagent reuse
 #: the lead's thread sandbox, or forge the revision that gates that reuse.
 #: Fork: ``deviation_monitor`` is the per-chat monitor's own state (FORK.md).
+#: Fork: ``context_compactions`` says where the chat was summarized; a caller
+#: copy would draw that line over messages nobody summarized.
 SERVER_OWNED_STATE_CHANNELS = frozenset(
     {
         "sandbox",
@@ -735,6 +753,7 @@ SERVER_OWNED_STATE_CHANNELS = frozenset(
         SHARED_THREAD_SKILL_VIEW_STATE_KEY,
         SHARED_THREAD_SKILL_VIEW_REVISION_STATE_KEY,
         DEVIATION_MONITOR_CONTEXT_KEY,
+        CONTEXT_COMPACTIONS_CHANNEL,
     }
 )
 
@@ -1123,6 +1142,24 @@ def _stamp_extension_message_origin(graph_input: dict[str, Any], origin: Mapping
     return {**graph_input, "messages": stamped}
 
 
+#: Runs whose input is a report the server wrote: what a background worker or an MCP
+#: server sent back, or an event on GitHub, with the text anybody may have put there.
+_REPORTING_ORIGIN_KINDS = frozenset({"coordination_wakeup", "mcp_notification", "github"})
+
+
+def _mark_reported_messages(graph_input: dict[str, Any], origin: Mapping | None, *, written_by_extension: bool) -> dict[str, Any]:
+    """Mark run input that somebody else than the user wrote, so memory does not take it for the user's words.
+
+    That is such a report, and what an extension wrote itself, such as the task or
+    the result of a workflow.
+    """
+    messages = graph_input.get("messages")
+    if not (written_by_extension or (origin is not None and origin["kind"] in _REPORTING_ORIGIN_KINDS)) or not isinstance(messages, list):
+        return graph_input
+    marked = [message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, OUTSIDE_CONTENT_KEY: True}}) if isinstance(message, HumanMessage) else message for message in messages]
+    return {**graph_input, "messages": marked}
+
+
 def _assign_missing_run_input_message_ids(graph_input: dict[str, Any], *, thread_id: str, idempotency_key: str | None) -> dict[str, Any]:
     """Give the run record and graph the same IDs before add_messages runs.
 
@@ -1386,6 +1423,7 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: frozenset[str] = (
             "__run_guardrail_recorder",
             "__run_input_control",
             "__tool_approval_runtime",
+            "__resumed_approval_calls",
             "_legacy_approval_rejection",
             "langgraph_auth_user",
             "langgraph_auth_user_id",
@@ -1406,6 +1444,9 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: frozenset[str] = (
             # extension run handle sets it, as ``request.state`` that
             # ``start_run`` stamps back after this strip.
             SURFACE_PRESENTED_PATHS_CONTEXT_KEY,
+            # Fork: the run may search its owner's past conversations.
+            # ``start_run`` decides and stamps it after this strip.
+            CONVERSATION_SEARCH_CONTEXT_KEY,
         }
     )
     | SANDBOX_SERVER_OWNED_CONTEXT_KEYS
@@ -1430,7 +1471,8 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: frozenset[str] = (
 _CONTEXT_RUNTIME_ONLY_KEYS: frozenset[str] = frozenset({"disable_clarification", "channel_name"})
 
 # Public run-only controls are accepted through body.context, not body.config.
-_MODEL_SELECTION_CONTEXT_KEYS = frozenset({"subagent_model_name", "model_selection_requested"})
+# Fork: "subagent_models" is the chat's model per subagent kind (FORK.md §3).
+_MODEL_SELECTION_CONTEXT_KEYS = frozenset({"subagent_model_name", "subagent_models", "model_selection_requested"})
 
 # Every run-context key an external client may never supply, in either section.
 # The two sets differ only in *where* a legitimate internal caller's value lands
@@ -1512,6 +1554,30 @@ def _normalize_deviation_monitor_sections(config: dict[str, Any]) -> None:
             if request.rejected:
                 logger.info("Deviation monitor request rejected for this run: %s", request.rejected)
             section[DEVIATION_MONITOR_CONTEXT_KEY] = request.to_context()
+
+
+def model_selection_context(context: Mapping[str, Any]) -> dict[str, Any]:
+    """The run-only model choices in a request's *context*, or 400 for a malformed one.
+
+    Fork: shared by a new run and by a message queued behind a run, which stores
+    the choices and starts its run after the user may have left.
+    """
+    selection: dict[str, Any] = {}
+    for key in _MODEL_SELECTION_CONTEXT_KEYS:
+        if key not in context:
+            continue
+        value = context[key]
+        if key == "subagent_models":
+            if not is_valid_subagent_models(value):
+                raise HTTPException(status_code=400, detail="subagent_models must map at most 32 subagent kinds to model names.")
+            if not value:
+                continue
+        elif not isinstance(value, str) or not value.strip() or len(value) > 200:
+            raise HTTPException(status_code=400, detail="A configured model name is required.")
+        selection[key] = value
+    if "model_selection_requested" in selection and context.get("model_name") != selection["model_selection_requested"]:
+        raise HTTPException(status_code=400, detail="model_selection_requested must match model_name in context.")
+    return selection
 
 
 def merge_run_context_overrides(config: dict[str, Any], context: Mapping[str, Any] | None, *, internal: bool = False) -> None:
@@ -1604,14 +1670,11 @@ def merge_run_context_overrides(config: dict[str, Any], context: Mapping[str, An
     # Explicit choices belong to this run, never to checkpoint defaults. Model
     # use is authorized against the authenticated identity during assembly and
     # again at child dispatch; these fields grant no additional permissions.
-    for key in _MODEL_SELECTION_CONTEXT_KEYS:
-        if key in context:
-            value = context[key]
-            if not isinstance(value, str) or not value.strip() or len(value) > 200:
-                raise HTTPException(status_code=400, detail="A configured model name is required.")
-            if isinstance(runtime_context, dict):
-                runtime_context[key] = value
-    if "model_selection_requested" in context and (context.get("model_name") != context["model_selection_requested"] or not isinstance(runtime_context, dict) or runtime_context.get("model_name") != context["model_selection_requested"]):
+    selection = model_selection_context(context)
+    if isinstance(runtime_context, dict):
+        runtime_context.update(selection)
+    # ``body.config`` may have named another model, and that one wins above.
+    if "model_selection_requested" in selection and (not isinstance(runtime_context, dict) or runtime_context.get("model_name") != selection["model_selection_requested"]):
         raise HTTPException(status_code=400, detail="model_selection_requested must match model_name in context.")
     # Per-run plugin options are the composer's choice for this run only, like
     # the model selection above: never a checkpoint default that a later run on
@@ -1685,6 +1748,13 @@ async def resolve_trusted_internal_owner_for_attribution(request: Request, owner
     except Exception:
         logger.exception("Failed to resolve trusted internal owner %s", sanitize_log_param(owner_user_id))
         return None
+
+
+def _browser_caller_may_read_history(request: Request) -> bool:
+    """Whether a signed-in browser sent this and its user may read conversations and runs."""
+    state = getattr(request, "state", None)
+    auth = getattr(state, "auth", None)
+    return getattr(state, "auth_source", None) in {AUTH_SOURCE_SESSION, AUTH_SOURCE_AUTH_DISABLED} and auth is not None and auth.has_permission("threads", "read") and auth.has_permission("runs", "read")
 
 
 def inject_authenticated_user_context(
@@ -3028,7 +3098,11 @@ async def start_run_reporting_reuse(
     # config.yaml and reparses it after an edit, so it runs in a worker. The
     # rest of the run start reuses that snapshot.
     run_ctx = await asyncio.to_thread(get_run_context, request)
-    app_config = run_ctx.app_config
+    # The approval policy read here is the run's: the worker and the agent build
+    # get it with the config, whatever Settings saves meanwhile.
+    app_config = await asyncio.to_thread(pin_hitl_approval, run_ctx.app_config)
+    if app_config is not run_ctx.app_config:
+        run_ctx = replace(run_ctx, app_config=app_config)
     admission_run_id: str | None = None
     producer_lease_started = False
     producer_lease_handed_off = False
@@ -3187,6 +3261,7 @@ async def start_run_reporting_reuse(
         origin = resolve_request_origin(request, body.metadata)
         if isinstance(graph_input, dict):
             graph_input = _stamp_extension_message_origin(graph_input, origin)
+            graph_input = _mark_reported_messages(graph_input, origin, written_by_extension=getattr(request.state, "extension_wrote_input", False) is True)
         run_metadata = _admit_scheduler_metadata(body.metadata, trusted=scheduled_task_runtime is not None)
         run_metadata.pop(RUN_GRANT_METADATA, None)
         run_metadata.pop(WORKER_CHECKPOINT_RUN, None)
@@ -3356,6 +3431,13 @@ async def start_run_reporting_reuse(
         surface_presented_paths = getattr(getattr(request, "state", None), "extension_surface_presented_paths", None)
         if surface_presented_paths:
             config.setdefault("context", {})[SURFACE_PRESENTED_PATHS_CONTEXT_KEY] = list(surface_presented_paths)
+        # Fork: server-owned too. Only a run its owner started in the browser may
+        # search the owner's past conversations: not a messaging app, schedule,
+        # webhook or extension run, and not an API token, whose scopes can be
+        # narrower than its owner's permissions. Settings > Memory can withhold it
+        # from all of them.
+        if origin is None and admitted_origin == "interactive" and _browser_caller_may_read_history(request) and await asyncio.to_thread(may_assistant_search_conversations):
+            config.setdefault("context", {})[CONVERSATION_SEARCH_CONTEXT_KEY] = True
 
         if (
             user is not None
@@ -4365,7 +4447,8 @@ def serialize_wait_run_status(record: RunRecord) -> dict[str, Any]:
     # A run stopped at its step limit keeps the error name of its stream
     # error frame, so callers such as IM channels can show its message
     # instead of a generic failure.
-    name = "GraphRecursionError" if is_step_limit else "RunError"
+    # So does one that found the graphics card taken by a training (fork).
+    name = "GraphRecursionError" if is_step_limit else "LocalCardTrainingError" if names_a_training(error) else "RunError"
     return {"status": record.status.value, "error": error, "__error__": {"error": name, "message": error}}
 
 

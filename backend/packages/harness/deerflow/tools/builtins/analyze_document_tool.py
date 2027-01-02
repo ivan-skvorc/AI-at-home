@@ -9,9 +9,11 @@ breaks down first.
 This tool does the navigating instead. The document is split into parts sized
 for the model that will read them, each part is read on its own, and the notes
 are combined in a separate pass — so no model call ever holds more than one
-part. A PDF whose text layer is missing is routed through OCR first
-(:mod:`deerflow.documents.ocr`), which transcribes page images, and *then* the
-same summarisation pass runs over the transcript.
+part. When the document has a usable outline, the model first names the parts
+that can answer (:mod:`deerflow.documents.selection`). A PDF whose text layer is
+missing is routed through OCR first (:mod:`deerflow.documents.ocr`), which
+transcribes page images, and *then* the same summarisation pass runs over the
+transcript.
 
 The full per-part notes are always written to the thread's outputs directory:
 the answer that comes back into the agent's context is bounded, and the working
@@ -208,7 +210,7 @@ async def _analyze_document_impl(
     path: str,
     question: str,
     max_pages: int | None = None,
-    start_part: int = 1,
+    start_part: int | None = None,
     runtime: Runtime | None = None,
     *,
     _paths: Any | None = None,
@@ -285,8 +287,9 @@ async def _analyze_document_impl(
         budget=resolve_context_budget(model, app_config),
         max_chunk_chars=settings.max_chunk_chars,
         max_chunks=settings.max_chunks,
-        start_part=start_part,
+        start_part=start_part or 1,
         concurrency=settings.concurrency,
+        choose_parts=settings.choose_parts and start_part is None,
     )
 
     outputs_dir = paths.sandbox_outputs_dir(thread_id, user_id=user_id)
@@ -389,24 +392,27 @@ async def _ocr_text(
 async def analyze_document(
     runtime: Runtime,
     path: Annotated[str, "The uploaded file to analyse, e.g. '/mnt/user-data/uploads/report.pdf' or just 'report.pdf'."],
-    question: Annotated[str, "What you need to know from the document. Be specific — every part of the document is read against this question."],
+    question: Annotated[str, "What you need to know from the document. Be specific: the parts to read are chosen by it, and each is read against it."],
     max_pages: Annotated[int | None, "For scanned PDFs only: cap how many pages are transcribed. Omit to use the configured limit."] = None,
-    start_part: Annotated[int, "Resume from this 1-based part. Use the value the previous call's coverage line gave you when it stopped at the part limit; leave at 1 to start from the beginning."] = 1,
+    start_part: Annotated[
+        int | None,
+        # The first sentence is all that a small local window gets to see (FORK.md §47).
+        "Omit it to let the tool choose the parts by their headings. A number reads every part from that 1-based part on: 1 reads the whole document, and a coverage line that stopped early names the part to continue from.",
+    ] = None,
 ) -> str:
     """Answer a question about a document that is too large to read into context.
 
-    The document is split into parts sized for the model reading them; each part
-    is read separately and the findings are combined. Scanned PDFs (no text
-    layer) are transcribed from page images first, then summarised. HTML and
-    EPUB books are read as Markdown, and a .zip is read through the text and
-    HTML documents inside it.
+    The document is split into parts sized for the model reading them. When its
+    headings show where the answer can be, only those parts are read; otherwise
+    all of them. Scanned PDFs (no text layer) are transcribed from page images
+    first, then summarised. HTML and EPUB books are read as Markdown, and a .zip
+    is read through the text and HTML documents inside it.
 
-    The reply ends with a coverage line naming the pages that were actually
-    read. On a long document against a small context window the read can stop
-    at the configured part limit; when it does, the coverage line gives you a
-    ``start_part`` to call again with, and the document is only fully examined
-    once you have followed it to the end. Treat an answer that stopped early as
-    covering its stated page range and nothing more.
+    The reply ends with a coverage line naming the parts and pages that were
+    actually read, and what was skipped. An answer covers those pages and
+    nothing more. When parts were skipped and the answer is incomplete, call
+    again with ``start_part=1`` to read every part. After a stop at the part
+    limit, call again with the ``start_part`` the line names.
 
     Use this tool when:
     - the document is long (tens of pages or more) and the question spans it,

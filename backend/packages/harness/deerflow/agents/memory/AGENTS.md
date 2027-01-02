@@ -35,6 +35,10 @@ client or the real storage, because the payload shape is the contract.
 - **Tool-call intent is not memory.** Every backend excludes assistant tool-call
   content in all of its representations. A message with an attempted call is not a
   final response, even when the parsed call list is empty.
+- **Outside content is not memory (fork).** Every backend gets its messages from
+  `own_messages_for_memory`, which withholds the text of answers built on a marked
+  tool result. The answer keeps its id: backends drop a user message without an
+  answer. Add a tool that returns text from elsewhere to `OUTSIDE_CONTENT_TOOL_NAMES`.
 - **Checkpoint messages are never changed.** Locale and other capture metadata are
   stamped on the queued copies, after PII redaction.
 - **Invalid extraction output is dropped per item.** Filter a bad fact before the

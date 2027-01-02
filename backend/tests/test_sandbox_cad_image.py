@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import itertools
 import re
 import sys
 from pathlib import Path
@@ -25,6 +26,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 IMAGE_DIR = REPO_ROOT / "docker" / "sandbox-cad"
 DOCKERFILE = IMAGE_DIR / "Dockerfile"
 REQUIREMENTS = IMAGE_DIR / "requirements.txt"
+REFERENCES = REPO_ROOT / "skills" / "public" / "cad-modeling" / "references"
 CADKIT = REPO_ROOT / "skills" / "public" / "cad-modeling" / "scripts" / "cadkit.py"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "sandbox-cad-image.yml"
 
@@ -32,16 +34,17 @@ WORKFLOW = REPO_ROOT / ".github" / "workflows" / "sandbox-cad-image.yml"
 IMPORT_NAME = {"cadquery-ocp": "OCP"}
 
 # Modules trimesh loads lazily for the calls cadkit makes, found by running the
-# whole loop in the image: ray casts for wall thickness (rtree), even surface
+# whole loop in the image: ray casts for wall thickness (embreex, which trimesh does
+# without in silence at ten times the memory), closest points (rtree), even surface
 # sampling (scipy), sections (networkx, shapely), booleans (manifold3d) and the
 # 3MF writer (lxml). cadkit never imports them itself, so an AST scan misses them.
-TRIMESH_EXTRAS = {"rtree", "scipy", "networkx", "shapely", "manifold3d", "lxml"}
+TRIMESH_EXTRAS = {"embreex", "rtree", "scipy", "networkx", "shapely", "manifold3d", "lxml"}
 
 # Modules that ship inside another distribution.
 SHIPPED_WITH = {"mpl_toolkits": "matplotlib"}
 
 # Programs the Dockerfile downloads as a release archive instead of an Ubuntu package.
-DOWNLOADED_PROGRAMS = {"solidcraft-cli"}
+DOWNLOADED_PROGRAMS = {"solidcraft-cli", "openscad"}
 
 # Programs whose Ubuntu package has another name.
 PROGRAM_PACKAGE = {"ccx": "calculix-ccx"}
@@ -74,6 +77,14 @@ def _apt_packages() -> set[str]:
             after = rest.split("apt-get install", 1)[1].split("&&", 1)[0]
             packages |= {word for word in after.split() if not word.startswith("-")}
     return packages
+
+
+def _args() -> dict[str, str]:
+    return {name: value for keyword, rest in _instructions() if keyword == "ARG" for name, _, value in [rest.partition("=")]}
+
+
+def _run_with(text: str) -> str:
+    return next(rest for keyword, rest in _instructions() if keyword == "RUN" and text in rest)
 
 
 def _pins() -> dict[str, str]:
@@ -188,6 +199,8 @@ def test_the_build_imports_what_it_installs():
     pinned_modules = {IMPORT_NAME.get(name, name) for name in _pins()}
     # cadquery imports OCP, so importing cadquery checks both.
     assert pinned_modules - {"OCP"} <= checked, f"the build never imports {sorted(pinned_modules - {'OCP'} - checked)}"
+    # trimesh falls back to rtree without a word when embreex does not load, so the build asks trimesh itself.
+    assert "assert trimesh.ray.has_embree" in _run_with("import trimesh")
     # The two base packages cadkit imports by name are checked too.
     assert {"matplotlib", "lxml"} <= checked
 
@@ -229,6 +242,29 @@ def test_make_sandbox_cad_image_is_the_scripts_labelled_build():
     assert '--label "$SOURCE_LABEL=$hash"' in script and 'SOURCE_LABEL="org.deerflow.sandbox-cad.source"' in script
 
 
+def test_the_image_builds_without_buildkit():
+    """`docker build` falls back to the legacy builder on a host without the buildx plugin.
+
+    It stops at BuildKit-only syntax, at that instruction and after the downloads, so such a
+    host would keep its old image (or the stock one without CAD tools) and say so only in a log.
+    """
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    assert not re.search(r"^#\s*(syntax|check)\s*=", text, flags=re.MULTILINE)
+    for keyword, rest in _instructions():
+        flags = {word.split("=")[0] for word in itertools.takewhile(lambda word: word.startswith("--"), rest.split())}
+        assert flags <= {"--from", "--chown"}, f"{keyword} {flags} needs BuildKit"
+        assert "<<" not in rest, f"{keyword} with a heredoc needs BuildKit"
+
+
+def test_every_file_that_goes_into_the_image_moves_its_source_hash():
+    """A copied file the hash leaves out would never reach an installed server: its image would still count as current.
+
+    scripts/sandbox_cad_image.sh hashes the Dockerfile and requirements.txt (test_sandbox_cad_image_script.py).
+    """
+    copied = {word for keyword, rest in _instructions() if keyword == "COPY" for word in rest.split()[:-1] if not word.startswith("--")}
+    assert copied == {"requirements.txt"}
+
+
 def test_bosl2_is_held_to_one_commit_and_is_the_version_the_skill_names():
     """The skill's BOSL2 page quotes measured gaps from one BOSL2 release (roadmap item 80).
 
@@ -237,13 +273,13 @@ def test_bosl2_is_held_to_one_commit_and_is_the_version_the_skill_names():
     the same tag. Only OpenSCAD's built-in library folder is searched without
     OPENSCADPATH, which the agent's shell may not carry.
     """
-    args = {name: value for keyword, rest in _instructions() if keyword == "ARG" for name, _, value in [rest.partition("=")]}
+    args = _args()
     version, commit = args["BOSL2_VERSION"], args["BOSL2_COMMIT"]
     assert re.fullmatch(r"v2\.0\.\d+", version) and re.fullmatch(r"[0-9a-f]{40}", commit)
     run = next(rest for keyword, rest in _instructions() if keyword == "RUN" and "BelfrySCAD/BOSL2" in rest)
     assert '--branch "${BOSL2_VERSION}"' in run and 'rev-parse HEAD)" = "${BOSL2_COMMIT}"' in run
-    assert "/usr/share/openscad/libraries/BOSL2" in run and "LICENSE" in run
-    page = (REPO_ROOT / "skills" / "public" / "cad-modeling" / "references" / "bosl2.md").read_text(encoding="utf-8")
+    assert "/opt/openscad/usr/share/openscad/libraries/BOSL2" in run and "LICENSE" in run
+    page = (REFERENCES / "bosl2.md").read_text(encoding="utf-8")
     assert f"BOSL2 {version} (BSD-2-Clause)" in page
     # The build renders an include, so a library the image's OpenSCAD cannot read fails the build.
     check = next(rest for keyword, rest in _instructions() if keyword == "RUN" and "openscad --version" in rest)
@@ -256,13 +292,37 @@ def test_solidcraft_is_one_checked_release_and_the_version_the_skill_names():
     The archive is held to its SHA-256, the image keeps its licences, and the build
     runs the program, so a download that is not the tested one fails the build.
     """
-    args = {name: value for keyword, rest in _instructions() if keyword == "ARG" for name, _, value in [rest.partition("=")]}
+    args = _args()
     version = args["SOLIDCRAFT_VERSION"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", version) and re.fullmatch(r"[0-9a-f]{64}", args["SOLIDCRAFT_SHA256"])
     run = next(rest for keyword, rest in _instructions() if keyword == "RUN" and "tangency-labs/solidcraft" in rest)
     assert run.index('"${SOLIDCRAFT_SHA256}') < run.index("sha256sum -c") < run.index("tar -xzf"), "the archive is unpacked before it is checked"
     assert "/usr/local/bin/solidcraft-cli" in run
     assert any("solidcraft-cli --version" in rest for keyword, rest in _instructions() if keyword == "RUN")
-    page = (REPO_ROOT / "skills" / "public" / "cad-modeling" / "references" / "solidcraft.md").read_text(encoding="utf-8")
+    page = (REFERENCES / "solidcraft.md").read_text(encoding="utf-8")
     assert f"A design made in SolidCraft {version.rsplit('.', 1)[0]} keeps" in page
-    assert DOWNLOADED_PROGRAMS == {"solidcraft-cli"} and 'shutil.which("solidcraft-cli")' in CADKIT.read_text(encoding="utf-8")
+    assert "solidcraft-cli" in DOWNLOADED_PROGRAMS and 'shutil.which("solidcraft-cli")' in CADKIT.read_text(encoding="utf-8")
+
+
+def test_openscad_is_one_checked_release_and_the_version_the_skill_names():
+    """The project's own AppImage (docs/cad-parity-fixes.md, E2): held to its SHA-256 before anything in it runs.
+
+    The build renders as the agent's uid with an empty environment and fails unless the
+    Manifold backend drew the shape and trimesh reads it as closed. So a download that is
+    not the tested one, or a base image without a library it needs, leaves the old image in use.
+    """
+    version, digest = _args()["OPENSCAD_VERSION"], _args()["OPENSCAD_SHA256"]
+    assert re.fullmatch(r"20\d\d\.\d\d(-RC\d+)?", version) and re.fullmatch(r"[0-9a-f]{64}", digest)
+    run = _run_with("openscad/openscad/releases")
+    assert "curl -fsSL" in run, "without -f a page that says 404 would be taken for the program"
+    assert run.index('"${OPENSCAD_SHA256}') < run.index("sha256sum -c") < run.index("chmod +x") < run.index("--appimage-extract"), "the AppImage runs before it is checked"
+    assert "/opt/openscad" in run and "|| true" not in run
+    # A plain link: what OpenSCAD writes and what its exit status hides is judged in cadkit.py, which changes without a build.
+    assert "ln -s /opt/openscad/usr/bin/openscad /usr/local/bin/openscad" in run
+    assert "openscad" not in _apt_packages()
+    # The AppImage's Python library calls a function the base image's own libexpat1 lacks, so apt has to update it.
+    assert "libexpat1" in _apt_packages()
+    check = _run_with("openscad --version")
+    assert "--reuid=1000" in check and "env -i" in check and "--backend=manifold" in check
+    assert "grep -q '3D object (manifold)'" in check and "trimesh.load('check.stl').is_volume" in check
+    assert f"The image's OpenSCAD is {version}," in " ".join((REFERENCES / "openscad.md").read_text(encoding="utf-8").split())

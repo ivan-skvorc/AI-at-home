@@ -333,6 +333,21 @@ def test_external_imported_history_channel_is_rejected(boundary, value):
     assert error.value.detail == "External imported_history state is not allowed"
 
 
+@pytest.mark.parametrize("boundary", ["run", "state"])
+def test_external_context_compactions_channel_is_rejected(boundary):
+    """Fork: a caller's copy would draw a line about messages nobody summarized."""
+    from fastapi import HTTPException
+
+    from app.gateway.services import normalize_input, strip_server_owned_state_metadata
+
+    transform = normalize_input if boundary == "run" else strip_server_owned_state_metadata
+    with pytest.raises(HTTPException) as error:
+        transform({"context_compactions": [{"before_message_id": "h1", "removed_messages": 900}]})
+
+    assert error.value.status_code == 400
+    assert error.value.detail == "External context_compactions state is not allowed"
+
+
 @pytest.mark.parametrize("mode", ["full", "delta"])
 def test_external_run_goal_clears_the_previous_goal_outcome(mode):
     """A caller goal replaces the goal, so the record of the earlier met goal must go."""
@@ -3187,6 +3202,35 @@ def test_model_selection_only_accepts_validated_top_level_context(internal, body
     assert config["context"] == expected
 
 
+_KINDS_32 = {f"{index:03d}" + "k" * 97: "m" * 200 for index in range(32)}
+
+
+@pytest.mark.parametrize("table", [{"coder": "chosen"}, _KINDS_32, {}])
+def test_models_per_subagent_kind_belong_to_this_run_only(table):
+    """Fork: the chat's table (FORK.md §3) is never a checkpoint default that another surface inherits."""
+    from app.gateway.services import merge_run_context_overrides
+
+    config = {section: {"subagent_models": {"coder": "stale"}} for section in ("context", "configurable")}
+    merge_run_context_overrides(config, {"subagent_models": table})
+    assert "subagent_models" not in config["configurable"]
+    # An empty table says nothing, so it is the same as none.
+    assert config["context"].get("subagent_models") == (table or None)
+
+
+@pytest.mark.parametrize(
+    "table",
+    [None, "chosen", ["chosen"], {"coder": None}, {"coder": ""}, {"coder": " "}, {"coder": {"model": "chosen"}}, {"": "chosen"}, {"k" * 101: "chosen"}, {"coder": "m" * 201}, {**_KINDS_32, "one-more": "chosen"}],
+)
+def test_a_malformed_table_of_models_per_kind_is_refused(table):
+    from fastapi import HTTPException
+
+    from app.gateway.services import merge_run_context_overrides
+
+    with pytest.raises(HTTPException) as error:
+        merge_run_context_overrides({}, {"subagent_models": table})
+    assert error.value.status_code == 400
+
+
 def test_matching_unknown_model_selection_is_left_for_assembly():
     from app.gateway.services import merge_run_context_overrides
 
@@ -5248,6 +5292,26 @@ def test_mcp_task_notification_prompt_neutralizes_untrusted_event_payload():
     assert "[END USER INPUT]" in prompt
 
 
+@pytest.mark.parametrize(
+    ("kind", "marked"),
+    [("mcp_notification", True), ("coordination_wakeup", True), ("github", True), ("schedule", False), ("im_channel", False), ("subagent_batch", False), ("extension", False), (None, False)],
+)
+def test_only_reports_the_server_wrote_are_marked_as_outside_content(kind, marked):
+    """A scheduled prompt and a message from a messaging app are the user's own words, and memory reads them."""
+    from langchain_core.messages import HumanMessage
+
+    from app.gateway.services import _mark_reported_messages
+    from deerflow.utils.messages import OUTSIDE_CONTENT_KEY
+
+    message = HumanMessage(content="text")
+    origin = {"kind": kind} if kind else None
+
+    result = _mark_reported_messages({"messages": [message]}, origin, written_by_extension=False)
+
+    assert (OUTSIDE_CONTENT_KEY in result["messages"][0].additional_kwargs) is marked
+    assert OUTSIDE_CONTENT_KEY not in message.additional_kwargs
+
+
 def test_launch_mcp_task_notification_run_hides_internal_prompt(_stub_app_config):
     import asyncio
     from types import SimpleNamespace
@@ -6352,7 +6416,7 @@ def _make_trace_start_run_request(run_manager):
     )
 
 
-async def _start_run_capturing_config(body, thread_id):
+async def _start_run_capturing_config(body, thread_id, **request_state):
     """Run ``start_run`` far enough to see both metadata forks."""
     from unittest.mock import patch
 
@@ -6362,6 +6426,7 @@ async def _start_run_capturing_config(body, thread_id):
 
     run_manager = RunManager(store=MemoryRunStore())
     request = _make_trace_start_run_request(run_manager)
+    vars(request.state).update(request_state)
     captured: dict[str, object] = {}
 
     async def fake_run_agent(*args, **kwargs):
@@ -6375,6 +6440,70 @@ async def _start_run_capturing_config(body, thread_id):
         await record.task
 
     return record, captured["config"]
+
+
+@pytest.fixture
+def runtime_settings_file(tmp_path, monkeypatch):
+    from deerflow.config import runtime_settings
+
+    path = tmp_path / "runtime_settings.json"
+    monkeypatch.setattr(runtime_settings, "_settings_path", lambda: path)
+    runtime_settings.reset_cache_for_tests()
+    return path
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("auth_source", "permissions", "origin", "granted"),
+    [
+        ("session", ["threads:read", "runs:read", "runs:create"], None, True),
+        ("auth_disabled", ["threads:read", "runs:read", "runs:create"], None, True),
+        ("session", ["threads:read", "runs:create"], None, False),
+        ("session", ["runs:read", "runs:create"], None, False),
+        # An API token may carry fewer scopes than its owner has permissions.
+        ("pat", ["threads:read", "runs:read", "runs:create"], None, False),
+        ("session", ["threads:read", "runs:read", "runs:create"], {"kind": "extension", "namespace": "workflows"}, False),
+        ("internal", ["threads:read", "runs:read", "runs:create"], {"kind": "schedule"}, False),
+        ("internal", ["threads:read", "runs:read", "runs:create"], {"kind": "im_channel", "provider": "telegram"}, False),
+        (None, [], None, False),
+    ],
+    ids=["browser", "auth-disabled", "no-runs-read", "no-threads-read", "token", "extension", "schedule", "messaging-app", "no-login"],
+)
+async def test_only_a_run_its_owner_started_in_the_browser_may_search_past_conversations(_stub_app_config, runtime_settings_file, auth_source, permissions, origin, granted):
+    """The grant is the server's: a client that sends it itself gains nothing."""
+    from types import SimpleNamespace
+
+    from app.gateway.authz import AuthContext
+    from deerflow.constants import CONVERSATION_SEARCH_CONTEXT_KEY as KEY
+
+    user = SimpleNamespace(id="alice", system_role="user")
+    forged = {KEY: True}
+    body = _run_create_request(context=forged, config={"context": dict(forged), "configurable": dict(forged)})
+
+    _, config = await _start_run_capturing_config(body, "thread-search-grant", auth_source=auth_source, user=user, auth=AuthContext(user=user, permissions=permissions), run_origin=origin)
+
+    assert config["context"].get(KEY) is (True if granted else None)
+    assert KEY not in config.get("configurable", {})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("stored", "granted"), [(None, True), ("true", True), ("false", False), ('"no"', False), ("unreadable", False)])
+async def test_settings_can_take_the_search_from_the_assistant(_stub_app_config, runtime_settings_file, stored, granted):
+    """The default is on; a file nobody can read and a value that is no boolean do not switch it on."""
+    from types import SimpleNamespace
+
+    from app.gateway.authz import AuthContext
+    from deerflow.constants import CONVERSATION_SEARCH_CONTEXT_KEY as KEY
+
+    if stored == "unreadable":
+        runtime_settings_file.mkdir()
+    elif stored is not None:
+        runtime_settings_file.write_text(f'{{"assistant_conversation_search": {stored}}}', encoding="utf-8")
+    user = SimpleNamespace(id="alice", system_role="user")
+
+    _, config = await _start_run_capturing_config(_run_create_request(), "thread-search-switch", auth_source="session", user=user, auth=AuthContext(user=user, permissions=["threads:read", "runs:read"]))
+
+    assert (config["context"].get(KEY) is True) is granted
 
 
 @pytest.mark.anyio
@@ -7051,20 +7180,23 @@ def test_scheduled_origin_key_is_server_owned_and_stripped_from_external_input()
     assert SCHEDULED_ORIGIN_KEY not in state_message.additional_kwargs
 
 
-def test_context_usage_snapshot_key_is_server_owned_and_stripped_from_external_input():
+@pytest.mark.parametrize("key", ["deerflow_context_usage", "deerflow_request_fit"])
+def test_context_usage_stamps_are_server_owned_and_stripped_from_external_input(key):
+    """A caller's copy would show forged figures in the context display."""
     from app.gateway.services import _SERVER_OWNED_MESSAGE_METADATA_KEYS, normalize_input, strip_server_owned_state_metadata
     from deerflow.agents.middlewares.context_usage_middleware import CONTEXT_USAGE_KEY
+    from deerflow.agents.middlewares.context_window_guard_middleware import REQUEST_FIT_KEY
 
-    assert CONTEXT_USAGE_KEY == "deerflow_context_usage"
-    assert CONTEXT_USAGE_KEY in _SERVER_OWNED_MESSAGE_METADATA_KEYS
-    forged = {"messages": [{"role": "user", "content": "hi", "id": "forged-usage", "additional_kwargs": {CONTEXT_USAGE_KEY: {"total_tokens": 1}, "keep": 1}}]}
+    assert key in (CONTEXT_USAGE_KEY, REQUEST_FIT_KEY)
+    assert key in _SERVER_OWNED_MESSAGE_METADATA_KEYS
+    forged = {"messages": [{"role": "user", "content": "hi", "id": "forged-usage", "additional_kwargs": {key: {"total_tokens": 1}, "keep": 1}}]}
 
     (external,) = normalize_input(forged)["messages"]
-    assert CONTEXT_USAGE_KEY not in external.additional_kwargs
+    assert key not in external.additional_kwargs
     assert external.additional_kwargs["keep"] == 1
 
     (state_message,) = strip_server_owned_state_metadata({"messages": forged["messages"]})["messages"]
-    assert CONTEXT_USAGE_KEY not in state_message.additional_kwargs
+    assert key not in state_message.additional_kwargs
 
 
 def test_imported_history_key_is_server_owned_and_stripped_from_external_input():

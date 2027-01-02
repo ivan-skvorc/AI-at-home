@@ -379,6 +379,8 @@ export const enUS: Translations = {
     regenerate: "Regenerate",
     editMessage: "Edit message",
     readAloud: "Read aloud with Grok (the text is sent to xAI)",
+    readAloudLocal: "Read aloud (on your own server)",
+    readAloudService: (host) => `Read aloud (the text is sent to ${host})`,
     stopReadAloud: "Stop reading aloud",
     readAloudFailed: "Could not read this answer aloud.",
     editAnswer: "Edit answer",
@@ -391,6 +393,8 @@ export const enUS: Translations = {
     showArtifacts: "Show artifacts of this conversation",
     browser: "Browser",
     showBrowser: "Open browser panel",
+    moreActions: "More actions",
+    moreActionsActive: "something is running or waiting",
   },
 
   browserStream: {
@@ -512,6 +516,8 @@ export const enUS: Translations = {
   runDuration: {
     reasoning: "Reasoning",
     working: "Working…",
+    localModelWait: (holder, since) =>
+      `Waiting: ${holder} holds the graphics card${since ? ` (since ${since})` : ""}. The answer starts when it is done. Stop ends the wait.`,
     completedIn: (duration) => `Took ${duration}`,
     description:
       "Total task time, including model reasoning, tool calls, and waiting.",
@@ -547,6 +553,17 @@ export const enUS: Translations = {
     createYourOwnSkill: "Create Your Own Skill",
     createYourOwnSkillDescription:
       "Create your own skill to release the power of DeerFlow. With customized skills,\nDeerFlow can help you search on the web, analyze data, and generate\n artifacts like slides, web pages and do almost anything.",
+
+    companionApps: {
+      stockton: {
+        name: "Stockton",
+        title: "Opens the news app in a new tab",
+      },
+      frontalRobotomy: {
+        name: "Frontal Robotomy",
+        title: "Opens the training app in a new tab",
+      },
+    },
   },
 
   // Clipboard
@@ -861,6 +878,9 @@ export const enUS: Translations = {
     modelContextSuffix: "ctx",
     modelMetaTitle: "Model id · weights on disk · context window · image input",
     modelVisionLabel: "reads images",
+    modelWindowUnknown: "window unknown",
+    modelWindowUnknownTitle:
+      "DeerFlow does not know this model's context window, so it cannot hold back a request that is too long.",
     reasoningEffortXhigh: "Extra High",
     reasoningEffortXhighDescription:
       "Extended deduction beyond High; slowest, most thorough",
@@ -1569,6 +1589,45 @@ export const enUS: Translations = {
       completed: "Completed",
       failed: "Failed",
       cancelled: "Cancelled",
+    },
+  },
+
+  subagentModels: {
+    button: "Subagent",
+    title: "Subagent models",
+    description:
+      "The model each kind of subagent runs on in this chat. A choice for one kind comes before the choice for all kinds.",
+    allKinds: "All kinds",
+    followLead: "Follow lead",
+    followLeadHint: "Use the same model as the lead agent",
+    byKind: "By kind",
+    byKindHint: "Each kind uses its default, or the lead agent's model",
+    byKindCount: (count) => `By kind (${count})`,
+    sameAsAllKinds: "Same as all kinds",
+    kindDefault: (model) => `Default: ${model}`,
+    modelFor: (kind) => `Model for ${kind}`,
+    reset: "Reset",
+    done: "Done",
+    settingsLabel: "Model",
+    settingsNote:
+      "The model of a built-in subagent applies everywhere unless a chat chooses another: in every chat, IM channel and scheduled run, also when the lead agent runs on a local model. A paid model costs money there too.",
+    settingsMissing: (model) =>
+      `${model} is no longer configured. This kind follows the lead.`,
+    secondLabel: "If a check fails, try once more on",
+    secondNever: "Never",
+    secondNeverHint: "The first result goes back with its failed check",
+    secondModelFor: (kind) => `Second model for ${kind}`,
+    secondNote:
+      "A second model is used only when the task came with a check that a program can decide, and that check failed. The second model then reads the task and its files, and costs money if it has a price. It is not used when the model was chosen in the chat. In a chat whose lead agent runs on a local model, only a second model on the local Ollama is used.",
+    source: {
+      call: "this call",
+      chosen: "your choice",
+      kind: (kind) => `set for ${kind}`,
+      rule: (rule) => `via ${rule}`,
+      routed: "routed",
+      missing: "set model missing",
+      after: (model) => `after ${model}`,
+      unfinished: (model) => `${model} did not finish`,
     },
   },
 
@@ -2338,6 +2397,8 @@ export const enUS: Translations = {
       `The service is temporarily unavailable (HTTP ${status}). Please try again.`,
     outlineLabel: "Conversation outline",
     outlineAttachmentFallback: "Image or file message",
+    autoContinued:
+      "Stopped after announcing a step. Continued once automatically.",
   },
 
   // Chats
@@ -2936,19 +2997,39 @@ export const enUS: Translations = {
   contextUsage: {
     label: "Context",
     title: "Context window",
-    badgeAriaLabel: (percentage: string) =>
-      `Context window ${percentage}% full`,
+    badgeAriaLabel: (percentage: string) => `Context ${percentage}% full`,
     breakdownTitle: "Context composition",
     ringAriaLabel: (percentage: string) =>
-      `Context composition, ${percentage}% of the window used`,
+      `Context composition, ${percentage}% of the room for one request used`,
     ringAriaLabelNoWindow: (tokens: string) =>
       `Context composition, ${tokens} ${tokens === "1" ? "token" : "tokens"} used`,
     ringAriaLabelEmpty: "Context composition, no data yet",
-    usedOfWindow: (used: string, total: string) => `${used} of ${total} used`,
+    usedOfRoom: (used: string, room: string) => `${used} of ${room} tokens`,
+    roomNote: (room: string) =>
+      `${room} is the room for one request: the model's window minus the reply, with 10% held back.`,
+    estimateNote:
+      "Estimate from the stored messages. The system prompt and tools are counted from the next answer on.",
+    maskedNote: (count: number) =>
+      count === 1
+        ? "1 old tool result sent as a file pointer"
+        : `${count} old tool results sent as file pointers`,
+    elidedNote: (count: number) =>
+      `${count} old tool ${count === 1 ? "result" : "results"} left out`,
+    droppedNote: (count: number) =>
+      `${count} earlier ${count === 1 ? "message" : "messages"} not sent`,
+    summarizedLine: (count: number, intoAnswer: boolean) =>
+      (count === 1
+        ? "1 earlier message was summarized"
+        : `${count} earlier messages were summarized`) +
+      (intoAnswer ? ", with the first steps of the answer below." : " here.") +
+      ` The model gets the summary in ${count === 1 ? "its" : "their"} place.`,
+    notSentLine: (count: number, intoAnswer: boolean) =>
+      `Not sent with the last request: ${count} earlier ${count === 1 ? "message" : "messages"}` +
+      (intoAnswer ? ", with the first steps of the answer below." : "."),
     usedOnly: (used: string) =>
       `${used} ${used === "1" ? "token" : "tokens"} used`,
     remaining: (remaining: string) => `${remaining} remaining`,
-    shareOfWindow: "Share of the context window",
+    shareOfRoom: "Share of the room for one request",
     shareOfUsed: "Share of the tokens used",
     empty: "No composition data yet. Send a message and it will be captured.",
     categories: {
@@ -3412,6 +3493,12 @@ export const enUS: Translations = {
         "Check the API key and capability overrides. Preset models must be disabled before removing their key.",
       invalidModel:
         "Invalid model configuration. Check the provider, model ID and advanced settings.",
+      windowUnknown: {
+        managed:
+          "Context window unknown, so a request that is too long is not held back. Set the context window under Edit model.",
+        config:
+          "Context window unknown, so a request that is too long is not held back. Set context_window in config.yaml (num_ctx for Ollama). A large window also lets a chat grow to 150,000 tokens before it is compacted, instead of 32,000.",
+      },
       gpuMemory: {
         title: "Local GPU memory",
         description:
@@ -3429,6 +3516,85 @@ export const enUS: Translations = {
         usingDetection:
           "Not set: a GPU on this server is detected at launch; Ollama on another machine gets 32K windows.",
         appliesNextLaunch: "Context windows change at the next restart.",
+      },
+      specialists: {
+        title: "Specialists",
+        description:
+          "Tuned to answer one fixed prompt, such as the language tunes FrontalRobotomy makes. They call no tools, so no model list offers them.",
+        inModelList:
+          "Has its own entry in config.yaml, so the model lists offer it.",
+      },
+      ollama: {
+        title: "Ollama models",
+        description:
+          "Download a model to the PC that runs Ollama, or delete one from it.",
+        unreachable:
+          "Ollama does not answer. When it does, its models are listed here. Any that are missing from the model lists come back the next time DeerFlow starts while Ollama is on.",
+        nameLabel: "Model name, as in ollama pull",
+        check: "Check",
+        download: "Download",
+        size: (name, size) => `${name}: ${size}.`,
+        sizeUnknown: (name, limit) =>
+          `${name}: the registry did not say how large it is. The download stops if it grows past ${limit}.`,
+        fit: {
+          fits: "By its size it fits on the GPU, with some room left for its context window.",
+          tight:
+            "By its size the model alone fits on the GPU. With its context window, part of it may run on the processor, which is slower.",
+          too_large:
+            "It needs more than the GPU memory to run, so part of it runs on the processor, which is slow.",
+        },
+        pulling: {
+          starting: (name) => `Starting the download of ${name}.`,
+          downloading: (name) => `Downloading ${name}.`,
+          verifying: (name) => `Checking the files of ${name}.`,
+          finishing: (name) => `Adding ${name} to the model lists.`,
+        },
+        progress: (completed, total) => `${completed} of ${total}`,
+        keepsRunning: "You can close this page. The download goes on.",
+        cancel: "Cancel download",
+        cancelled: (name) =>
+          `The download of ${name} was cancelled. Ollama keeps what has arrived and continues from there next time.`,
+        done: (name, window) =>
+          window
+            ? `${name} is downloaded and can be selected. Its context window is ${window} tokens.`
+            : `${name} is downloaded and can be selected.`,
+        doneNextLaunch: (name) =>
+          `${name} is downloaded. It appears in the model lists after the next launch.`,
+        notDownloaded: (name, problem) =>
+          `${name} was not downloaded. ${problem}`,
+        overLimit: (limit) =>
+          `That is more than the limit of ${limit} (ollama.pull_max_gb in config.yaml), so it cannot be downloaded here.`,
+        registryNotAllowed: (host, allowed) =>
+          `Downloads from ${host} are not allowed. Allowed: ${allowed}. The list is ollama.pull_registries in config.yaml.`,
+        problems: {
+          invalid_name:
+            "That is not a model name. Write it as in ollama pull, for example qwen3.8:27b.",
+          specialist:
+            "A name like this marks a model tuned for one fixed prompt. No model list offers those, so manage it with the ollama command.",
+          not_found: "The registry has no model with this name and tag.",
+          over_limit:
+            "It is larger than the limit (ollama.pull_max_gb in config.yaml).",
+          busy: "Ollama is still downloading or deleting a model. Try again when it has finished.",
+          unreachable: "Ollama does not answer.",
+          not_installed: "Ollama does not have this model any more.",
+          managing_off:
+            "Downloading and deleting is switched off (ollama.manage_models in config.yaml).",
+          daemon_error: "Ollama reported an error. Its own log says more.",
+          disk_full: "The disk of the PC that runs Ollama is full.",
+          ollama_outdated: "This model needs a newer version of Ollama.",
+          stalled:
+            "Ollama sent nothing for five minutes. Start it again to continue from there.",
+          connection_lost:
+            "The connection to Ollama was lost. Start it again to continue from there.",
+        },
+        installed: "Installed",
+        none: "No models are installed.",
+        delete: "Delete",
+        deleteModel: (name) => `Delete ${name}`,
+        deleteTitle: (name) => `Delete ${name} from Ollama?`,
+        deleteDescription: (size) =>
+          `${size ? `This frees ${size}. ` : ""}To use the model again it has to be downloaded again. A chat that uses it opens with another model from the list, and a custom agent set to it uses the first model in the list. Either can be a paid one.`,
+        deleted: (name) => `${name} was deleted from Ollama`,
       },
     },
     users: {
@@ -3464,8 +3630,44 @@ export const enUS: Translations = {
       systemPrompt: "System prompt",
       maintenance: "Maintenance",
       runLimits: "Run limits",
+      toolApprovals: "Tool approvals",
       deviationMonitor: "Deviation monitor",
       about: "About",
+    },
+    toolApprovals: {
+      title: "Tool approvals",
+      description:
+        "Who decides before the agent acts on another system through an MCP server.",
+      adminOnly: "Only administrators can change tool approvals.",
+      loadError: "Could not load the tool approvals.",
+      retry: "Try again",
+      sourceYaml: "From config.yaml",
+      sourceSettings: "Set here",
+      useYaml: "Use config.yaml",
+      saved: "Saved. It applies from the next run.",
+      saveError: (message: string) =>
+        `Could not save the tool approvals: ${message}`,
+      askTitle: "Ask before tools act outside this server",
+      askOn:
+        "Calls to MCP servers wait for your yes. In a run nobody watches (scheduled tasks, messaging apps, designs, workflows) the call is refused instead, unless the server runs without asking.",
+      askOff:
+        "Calls to MCP servers run without asking, in chats and in runs nobody watches.",
+      otherToolsNever:
+        "Commands in the sandbox, file changes and web search never ask.",
+      otherToolsAsk:
+        "config.yaml has rules for other tools too (hitl_approval). Those about named tools stay when this is off; review_unknown_tools ends with it.",
+      serversTitle: "Runs without asking",
+      serversDescription:
+        "A server switched on here acts at once, in every chat and every run on this server.",
+      serversLoadError: "Could not load the MCP servers of this server.",
+      serversEmpty:
+        "No MCP server is switched on. Add one under Capability Center > Plugins.",
+      serverPersonal: "Your own connection. It asks again after you edit it.",
+      serverUnused:
+        "Not in use now: switched off, changed or removed, or another person's connection.",
+      serverLabel: (name: string) => `Run ${name} without asking`,
+      appliesNext:
+        "Changes apply from the next run. A call that waits for approval meanwhile is refused.",
     },
     runLimits: {
       title: "Run limits",
@@ -3554,6 +3756,15 @@ export const enUS: Translations = {
         timeout: "Timed out",
         failed: "Failed",
       },
+    },
+    conversationSearch: {
+      title: "The assistant can search your earlier chats",
+      description:
+        "What it finds is sent to the model of the chat you are in; the setting applies to every account on this server.",
+      adminOnly: "Only administrators can change this.",
+      loadError: "Could not load this setting.",
+      saved: "Saved. It applies from the next message.",
+      saveError: (message: string) => `Could not save this setting: ${message}`,
     },
     memory: {
       title: "Memory",

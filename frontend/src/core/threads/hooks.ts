@@ -62,6 +62,7 @@ import { PROJECTS_QUERY_KEY } from "../projects/api";
 import type { LocalSettings } from "../settings";
 import { copyThreadContextOverride, getLocalSettings } from "../settings/local";
 import { getThreadEffortOverride } from "../settings/store";
+import { readSubagentModels } from "../subagents/kind-models";
 import { useSubtaskContext, useUpdateSubtask } from "../tasks/context";
 import { taskEventToSubtaskUpdate } from "../tasks/lifecycle";
 import { promptInputFilePartToFile, uploadFiles } from "../uploads";
@@ -105,6 +106,7 @@ import {
   resolveEditVersionLineage,
   resolveEditVersionRootThreadId,
 } from "./edit-versions";
+import { type LocalModelWait, readLocalModelWait } from "./local-model-wait";
 import {
   dedupeMessagesByIdentity,
   groupCheckpointTaskResults,
@@ -499,6 +501,14 @@ export function buildRunContext({
     typeof extraContext?.subagent_model_name === "string"
       ? extraContext.subagent_model_name
       : settings.subagent_model_name;
+  // Fork: the model per kind. The Gateway ranks it above the key shared by the
+  // two choices above and cannot tell them apart, so it stays home on a run
+  // whose child model the user named for this one turn.
+  const subagentModels =
+    modeContext.subagent_enabled &&
+    typeof extraContext?.subagent_model_name !== "string"
+      ? readSubagentModels(settings.subagent_models)
+      : undefined;
   const explicitThinking =
     typeof extraContext?.thinking_enabled === "boolean"
       ? extraContext.thinking_enabled
@@ -529,6 +539,8 @@ export function buildRunContext({
     subagent_model_name: modeContext.subagent_enabled
       ? subagentModelName
       : undefined,
+    // Explicit, or the settings spread above would send it in every mode.
+    subagent_models: subagentModels,
     memory_enabled: getLocalSettings().memory.enabled,
     ...autoTitleRunContext(),
     // Sent explicitly rather than left to the settings spread: the switch is
@@ -2472,6 +2484,9 @@ export function useThreadStream({
   const [pendingSupersededMessageIds, setPendingSupersededMessageIds] =
     useState<ReadonlySet<string>>(() => new Set());
   const [isUploading, setIsUploading] = useState(false);
+  const [localModelWait, setLocalModelWait] = useState<LocalModelWait | null>(
+    null,
+  );
   // Track the thread ID that is currently streaming to handle thread changes during streaming
   const [onStreamThreadId, setOnStreamThreadId] = useState(() => threadId);
   // Ref to track current thread ID across async callbacks without causing re-renders,
@@ -2898,6 +2913,12 @@ export function useThreadStream({
         return;
       }
 
+      const wait = readLocalModelWait(event);
+      if (wait !== undefined) {
+        setLocalModelWait(wait);
+        return;
+      }
+
       if (eventType === "llm_retry" || eventType === "llm_model_fallback") {
         const e = event as { type: string; message?: unknown };
         if (typeof e.message === "string" && e.message.trim()) {
@@ -3009,11 +3030,22 @@ export function useThreadStream({
       !!runInputAccount &&
       !isMock,
     refetchInterval: (query) =>
-      isThreadLoading || activeRunId || query.state.data?.requests.length
+      ((isThreadLoading || activeRunId) &&
+        query.state.data?.canAsk !== false) ||
+      query.state.data?.requests.length
         ? 1000
         : false,
     retry: false,
   });
+  const runIsActive = isThreadLoading || !!activeRunId;
+  useEffect(() => {
+    // Fork: without an MCP server no card can appear and the chat does not keep
+    // looking for one. Ask anew with each run, in case a server was added.
+    if (!runIsActive || !onStreamThreadId) return;
+    void queryClient.invalidateQueries({
+      queryKey: approvalsKey(onStreamThreadId, runInputAccount),
+    });
+  }, [runIsActive, onStreamThreadId, runInputAccount, queryClient]);
   const inputCapability = useRunInputsEnabled(!!runInputAccount && !isMock);
   const inputQuery = useQuery({
     queryKey: [...runInputsKey(onStreamThreadId ?? ""), runInputAccount],
@@ -4516,9 +4548,15 @@ export function useThreadStream({
     values: hasVisibleStreamState ? thread.values : EMPTY_THREAD_VALUES,
     messages: displayMessages,
   } as typeof thread;
+  const isRunShown = mergedThread.isLoading;
+  useEffect(() => {
+    // A run that ends while its model waits does not always say so.
+    if (!isRunShown) setLocalModelWait(null);
+  }, [isRunShown]);
 
   return {
     thread: mergedThread,
+    localModelWait,
     isStreamActive: thread.isLoading,
     pendingUsageMessages,
     sendMessage,

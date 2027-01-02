@@ -72,8 +72,9 @@ that has a checker.
   most the time limit and then goes unchecked.
 
   The check needs a sandbox that offers the agent `bash`, so it does nothing
-  with the local sandbox. It stays off while `hitl_approval` or a guardrails
-  provider is on, because those judge each command and would not see this one.
+  with the local sandbox. It stays off while a guardrails provider is on or
+  `hitl_approval` covers `bash`, because those judge each command and would not see
+  this one. As shipped, `hitl_approval` covers calls to MCP servers only.
   Appended parts of a file are not checked. With the AIO sandbox it needs an
   image that has the `bash.exec` endpoint (1.9.3 or newer).
 
@@ -181,8 +182,44 @@ Both only read files; they start no processes and touch no network.
 ## Subagent kinds
 
 In Ultra and the Ultracode modes the agent can delegate to these kinds, each
-with its own tools. All of them run on the lead's model unless you set one
-(`subagents.agents.<kind>.model` in `config.yaml`).
+with its own tools. All of them run on the lead's model unless you name another:
+
+- **For one chat**, click **Subagent** beside the model picker and choose a model
+  for all kinds or for one of them.
+- **For every conversation**, an admin sets it per kind under **Settings →
+  Subagents**. It also applies in IM channels and scheduled runs, so a paid
+  model set there costs money there too.
+- **In `config.yaml`**, `subagents.agents.<kind>.model` does the same and wins
+  over Settings.
+
+The chat's choice beats the other two, and its choice for one kind beats the one
+for all kinds. It also applies to a message you queue while the agent works and to
+the background tasks the chat starts. The subagent's card names the model and what
+chose it. If the model set for a kind is no longer configured, the kind runs on the
+lead's model, and the card and Settings say so. The full order is in
+[FORK.md §3](../../FORK.md#3-per-thread-subagent-model-override-ultra-mode).
+
+**Once more on a stronger model.** Under **Settings → Subagents** an admin can give each
+built-in kind a second model, "If a check fails, try once more on". It is off ("Never")
+until you set it. When the agent hands over a task with a check that a program can decide,
+such as "`make test` passes", and that check fails, the same task runs once more on the
+second model. That model reads the task, the first report and the files it opens, and
+does what is still missing. The card names both models and adds up their tokens.
+
+- A task that passes its checks, or came with none that a program can decide, never
+  reaches the second model.
+- A test run that failed is enough, also in the container sandbox, where the agent's
+  checklist calls every test run `UNVERIFIED` because all commands share one shell.
+- A chat whose lead agent runs on a local model only uses a second model on the local
+  Ollama, never a hosted one. To go from a local `coder` to a cloud model, run the lead
+  on a hosted model.
+- A model chosen in the chat or named for the task is never replaced.
+- When you rejected a call of the first attempt, or nobody answered its card, there is no
+  second one: it would ask for the same call again.
+- A priced second model costs money, counts towards the spend caps and does not start when
+  a cap is used up. The task can take twice as long.
+- If the second attempt does not finish, you get the first result with its checklist. The
+  second model may have changed files by then, and the agent is told to check them again.
 
 | Kind | Tools | Use |
 | --- | --- | --- |

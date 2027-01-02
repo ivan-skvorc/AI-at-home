@@ -25,6 +25,7 @@ class DocumentsConfig(BaseModel):
 
     enabled: bool = Field(default=True, description="Expose the `analyze_document` tool.")
     model_name: str | None = Field(default=None, description="Model used for the map and reduce steps. Null uses the default chat model.")
+    choose_parts: bool = Field(default=True, description="Let the model choose the parts to read from the document's outline first. Every part is read when the outline does not help, or when this is false.")
     max_chunks: int = Field(default=60, ge=1, description="Maximum parts read in one call. Bounds cost on a very long document; the answer says when it applied.")
     max_chunk_chars: int = Field(default=60_000, ge=1_000, description="Ceiling on the derived chunk size, however large the model's window is.")
     concurrency: int = Field(default=2, ge=1, le=16, description="Parallel map and merge calls.")

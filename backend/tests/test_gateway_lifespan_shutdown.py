@@ -61,6 +61,48 @@ async def test_lifespan_warns_once_when_tool_approval_is_disabled(approval_confi
             assert len(warnings) == expected_warnings
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sandbox", "expected_warnings"),
+    [
+        pytest.param({"base_url": "http://localhost:8091"}, 1, id="external"),
+        pytest.param({}, 0, id="container"),
+    ],
+)
+async def test_lifespan_warns_once_when_external_mode_loses_files(sandbox, expected_warnings, caplog):
+    """The provider is built on first use, so the warning has to come from the startup itself."""
+    from app.gateway.app import lifespan
+    from deerflow.config.app_config import AppConfig
+
+    startup_config = AppConfig(
+        sandbox={"use": "deerflow.community.aio_sandbox:AioSandboxProvider", **sandbox},
+        memory={"enabled": False},
+    )
+    with ExitStack() as stack:
+        for patcher in _gateway_lifespan_patches(startup_config):
+            stack.enter_context(patcher)
+        stack.enter_context(caplog.at_level(logging.WARNING, logger="app.gateway.app"))
+        async with lifespan(FastAPI()):
+            warnings = [record.getMessage() for record in caplog.records if record.name == "app.gateway.app" and "sandbox.base_url" in record.getMessage()]
+            assert len(warnings) == expected_warnings
+            assert all("make sandbox-enable" in message for message in warnings)
+
+
+@pytest.mark.asyncio
+async def test_lifespan_ends_a_model_download_from_settings():
+    from app.gateway.app import lifespan
+    from deerflow.config.app_config import AppConfig
+
+    app, manager = FastAPI(), SimpleNamespace(stop=MagicMock())
+    with ExitStack() as stack:
+        for patcher in _gateway_lifespan_patches(AppConfig(sandbox={"use": "deerflow.sandbox.local:LocalSandboxProvider"}, memory={"enabled": False})):
+            stack.enter_context(patcher)
+        async with lifespan(app):
+            app.state.ollama_model_manager = manager
+            manager.stop.assert_not_called()
+    manager.stop.assert_called_once_with()
+
+
 def test_enabled_scheduler_start_failure_aborts_gateway_lifespan():
     """An enabled scheduler must fail lifespan before channel or request admission."""
     from app.gateway.app import lifespan

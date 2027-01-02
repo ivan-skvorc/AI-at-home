@@ -126,6 +126,7 @@ export const THREAD_EFFORT_KEY_PREFIX = "deerflow.thread-reasoning-effort.";
 export const THREAD_SCOPED_CONTEXT_KEYS = [
   "model_name",
   "subagent_model_name",
+  "subagent_models",
   // The Democracy panel is per conversation, like the model it runs on: two open
   // panels must not overwrite each other's rosters.
   "democracy_participants",
@@ -263,6 +264,7 @@ export interface LocalSettings {
     | "thinking_enabled"
     | "subagent_enabled"
     | "subagent_model_name"
+    | "subagent_models"
     | "model_name"
     | "reasoning_effort"
     | "memory_enabled"
@@ -270,6 +272,7 @@ export interface LocalSettings {
   > & {
     model_name?: string | undefined;
     subagent_model_name?: string | undefined;
+    subagent_models?: Record<string, string> | undefined;
     tool_approval_mode?: "ask" | "auto" | "full";
     mode: InputMode | undefined;
     reasoning_effort?: ReasoningEffortValue;

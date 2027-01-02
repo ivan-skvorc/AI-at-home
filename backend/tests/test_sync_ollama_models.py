@@ -1086,3 +1086,377 @@ class TestConfigThatLostItsMarkers:
         with_block = sync_ollama.sync(CLEAN_CONFIG, self.MODELS)
         stale_copy = with_block.replace("models:\n", "models:\n" + sync_ollama.render_entry("qwen3:8b", ["tools"]) + "\n", 1)
         assert sync_ollama.sync(stale_copy, self.MODELS).count("- name: qwen3:8b") == 2
+
+
+class TestSpecialists:
+    """Tunes that answer one fixed prompt stay out of every model list (FORK.md §1).
+
+    They call no tools, so as a lead, a subagent or a democracy member one fails
+    or answers nonsense. The sync writes an entry for whatever `ollama list`
+    shows, which put each tune into every picker by itself.
+    """
+
+    TAGS = [{"name": name, "size": 8_988_112_040} for name in ("fr-hetzner-bash-r1:latest", "FR-Upper:latest", "flowlang-4b-v7:latest", "qwen3:8b")]
+
+    def _run(self, monkeypatch, capsys, tmp_path, tags=None, config_text=CLEAN_CONFIG, argv=(), dry_run=True):
+        asked = []
+
+        def fetch_show(host, name, timeout=5.0):
+            asked.append(name)
+            return DEEPSEEK_R1_14B_SHOW
+
+        config = tmp_path / "config.yaml"
+        config.write_text(config_text)
+        monkeypatch.delenv("OLLAMA_HOST", raising=False)
+        monkeypatch.setattr(sync_ollama, "_load_vram_detector", lambda: lambda: None)
+        monkeypatch.setattr(sync_ollama, "fetch_tags", lambda host, timeout=2.0: self.TAGS if tags is None else tags)
+        monkeypatch.setattr(sync_ollama, "fetch_show", fetch_show)
+        monkeypatch.setattr(sync_ollama.sys, "argv", ["sync-ollama-models.py", "--config", str(config), *(["--dry-run"] if dry_run else []), *argv])
+        assert sync_ollama.main() == 0
+        captured = capsys.readouterr()
+        return (captured.out if dry_run else config.read_text()), captured.err, asked
+
+    @staticmethod
+    def _names(text):
+        import yaml
+
+        return [model["name"] for model in yaml.safe_load(text)["models"]]
+
+    def test_a_specialist_gets_no_entry_and_is_never_asked_about(self, monkeypatch, capsys, tmp_path):
+        out, err, asked = self._run(monkeypatch, capsys, tmp_path, argv=["--verbose"])
+        assert self._names(out) == ["hand-edited", "qwen3:8b"]
+        assert asked == ["qwen3:8b"]
+        assert "kept out of the model list (specialists): FR-Upper:latest, flowlang-4b-v7:latest, fr-hetzner-bash-r1:latest" in err
+
+    def test_an_entry_from_an_earlier_sync_disappears(self, monkeypatch, capsys, tmp_path):
+        before = sync_ollama.sync(CLEAN_CONFIG, [("fr-hetzner-bash-r1:latest", ["completion"]), ("qwen3:8b", ["tools"])])
+        out, _err, _asked = self._run(monkeypatch, capsys, tmp_path, config_text=before)
+        assert self._names(out) == ["hand-edited", "qwen3:8b"]
+
+    def test_an_unmarked_generated_entry_disappears_and_a_hand_written_one_stays(self, monkeypatch, capsys, tmp_path):
+        # Markers lost to an old config upgrade: the generated entry carries the
+        # sync's signature, the hand-written one is the operator's own word.
+        generated = sync_ollama.render_entry("fr-hetzner-bash-r1:latest", ["completion"])
+        text = CLEAN_CONFIG.replace("sandbox:", f"{generated}\n  - name: flowlang-4b-v7:latest\n    use: langchain_ollama:ChatOllama\n    model: flowlang-4b-v7:latest\nsandbox:")
+        out, err, _asked = self._run(monkeypatch, capsys, tmp_path, config_text=text)
+        assert self._names(out) == ["hand-edited", "flowlang-4b-v7:latest", "qwen3:8b"]
+        assert "removed 1 unmarked specialist entry: fr-hetzner-bash-r1:latest" in err
+
+    @pytest.mark.parametrize("with_markers", [True, False])
+    def test_only_specialists_leaves_a_config_without_a_block(self, monkeypatch, capsys, tmp_path, with_markers):
+        before = sync_ollama.sync(CLEAN_CONFIG, [("fr-hetzner-bash-r1:latest", ["completion"])])
+        if not with_markers:
+            before = "\n".join(line for line in before.splitlines() if "ollama-sync" not in line) + "\n"
+        out, _err, asked = self._run(monkeypatch, capsys, tmp_path, tags=self.TAGS[:3], config_text=before)
+        assert self._names(out) == ["hand-edited"]
+        assert sync_ollama.BEGIN_MARKER not in out
+        assert asked == []
+
+    def test_the_default_model_is_never_a_specialist(self, monkeypatch, capsys, tmp_path):
+        # With no cloud entry, models[0] is what every unspecified run uses, and
+        # "fr-" sorts before "qwen".
+        text, _err, _asked = self._run(monkeypatch, capsys, tmp_path, config_text="models:\nsandbox:\n  use: x\n", dry_run=False)
+        assert self._names(text) == ["qwen3:8b"]
+        assert sync_ollama.default_local_model(text) == "qwen3:8b"
+
+    def test_the_memory_warnings_leave_specialists_out(self, monkeypatch, capsys, tmp_path):
+        # Nothing runs a tune beside a chat model, so a pair of them is no contention.
+        config = CLEAN_CONFIG + "ollama:\n  vram_gb: 12\n  system_ram_gb: 1\n"
+        _out, err, _asked = self._run(monkeypatch, capsys, tmp_path, config_text=config)
+        assert "VRAM contention" not in err
+        huge = [{"name": "fr-huge:latest", "size": 90 * 1024**3}, {"name": "qwen3:8b", "size": 1024**3}]
+        _out, err, _asked = self._run(monkeypatch, capsys, tmp_path, tags=huge, config_text=config)
+        assert "Weights exceed memory" not in err
+
+    @pytest.mark.parametrize(
+        "spelling",
+        [
+            "  specialist_patterns: [\"my-tune-*\", 'other*']  # mine\n",
+            '  specialist_patterns:\n    - "my-tune-*"  # mine\n    # a note\n\n    - other*\n',
+            "  specialist_patterns:\n  - my-tune-*\n  - 'other*'\n",
+            # Brackets may run over several lines, and YAML ignores the indent inside them.
+            '  specialist_patterns: [  # mine\n    "my-tune-*",  # [7b]\n\n    "other*",\n  ]\n',
+            '  specialist_patterns: ["my-tune-*",\n    "other*"]\n',
+            '  specialist_patterns:\n    ["my-tune-*", "other*"\n]\n',
+        ],
+    )
+    def test_both_list_spellings_add_patterns(self, monkeypatch, capsys, tmp_path, spelling):
+        import yaml
+
+        from deerflow.config.ollama_config import OllamaConfig
+
+        section = f"ollama:\n  keep_alive: 30m\n{spelling}  num_parallel: 2\n"
+        settings = sync_ollama.parse_ollama_settings(section)
+        assert settings == {"keep_alive": "30m", "num_parallel": 2, "specialist_patterns": ["my-tune-*", "other*"]}
+        # The Gateway reads the same section through PyYAML.
+        assert OllamaConfig(**yaml.safe_load(section)["ollama"]).specialist_patterns == settings["specialist_patterns"]
+
+        tags = [{"name": name} for name in ("My-Tune-7b:latest", "fr-x:latest", "qwen3:8b")]
+        out, _err, _asked = self._run(monkeypatch, capsys, tmp_path, tags=tags, config_text=CLEAN_CONFIG + section)
+        assert self._names(out) == ["hand-edited", "qwen3:8b"]
+
+    def test_an_empty_or_malformed_pattern_list_changes_nothing(self):
+        for value in ("[]", "", "fr2-*", "['']", '["my-*",'):
+            assert "specialist_patterns" not in sync_ollama.parse_ollama_settings(f"ollama:\n  specialist_patterns: {value}\n")
+
+    def test_a_pattern_may_hold_brackets_and_a_hash(self):
+        section = 'ollama:\n  specialist_patterns: ["tune[12]-*", "a#b"]  # mine\n  num_parallel: 2\n'
+        assert sync_ollama.parse_ollama_settings(section) == {"num_parallel": 2, "specialist_patterns": ["tune[12]-*", "a#b"]}
+
+    def test_the_sync_and_the_gateway_agree_on_what_a_specialist_is(self):
+        # The script runs under plain python3 and cannot import deerflow, so the
+        # rule exists twice. Settings would list a model the sync does not skip.
+        from deerflow.models import local
+
+        assert sync_ollama.SPECIALIST_PATTERNS == local.SPECIALIST_PATTERNS
+        names = {
+            "fr-hetzner-bash-r1:latest": True,
+            "FR-Upper": True,
+            "flowlang-4b-v7:latest": True,
+            "Flowlang-x": True,
+            "extra-1:latest": True,
+            "french-chat:7b": False,
+            "flowlanguage:7b": False,
+            # The whole name is matched, not the part after the last slash:
+            # somebody else's upload is not this owner's tune.
+            "hf.co/me/fr-model:latest": False,
+            "someone/flowlang-4b": False,
+            "qwen3:8b": False,
+        }
+        for module in (sync_ollama, local):
+            assert {name: module.is_specialist(name, ["EXTRA-*"]) for name in names} == names
+
+
+def _own(**values) -> str:
+    """The ``parameters`` text of /api/show for a model that ships these values."""
+    lines = ['stop                           "<|im_end|>"', *(f"{name:<30} {value}" for name, value in values.items())]
+    return "\n".join(lines)
+
+
+class _VendorSettings:
+    """Runs the sync over one stand-in model and returns what it wrote for it."""
+
+    @staticmethod
+    def _sync(monkeypatch, capsys, tmp_path, name, show=None, config_text=CLEAN_CONFIG, argv=()):
+        config = tmp_path / "config.yaml"
+        config.write_text(config_text)
+        monkeypatch.delenv("OLLAMA_HOST", raising=False)
+        monkeypatch.setattr(sync_ollama, "_load_vram_detector", lambda: lambda: None)
+        monkeypatch.setattr(sync_ollama, "fetch_tags", lambda host, timeout=2.0: [{"name": name, "size": 17_000_000_000}])
+        monkeypatch.setattr(sync_ollama, "fetch_show", lambda host, asked, timeout=5.0: {"capabilities": ["tools", "thinking"], **(show or {})})
+        monkeypatch.setattr(sync_ollama.sys, "argv", ["sync-ollama-models.py", "--config", str(config), "--dry-run", *argv])
+        assert sync_ollama.main() == 0
+        return capsys.readouterr().out
+
+    def _entry(self, *args, **kwargs):
+        import yaml
+
+        return next(model for model in yaml.safe_load(self._sync(*args, **kwargs))["models"] if model["name"] != "hand-edited")
+
+
+class TestVendorSampling(_VendorSettings):
+    """Each model samples the way it was made to, not at one temperature for all.
+
+    The sync wrote temperature 0.7 over whatever a model ships with. Nothing
+    fails when that is wrong: answers only get a little worse.
+    """
+
+    @staticmethod
+    def _sampling(entry):
+        return tuple(entry.get(key) for key in ("temperature", "top_p", "top_k"))
+
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            # The names are the kinds `ollama list` shows: library tags, other
+            # people's uploads and Hugging Face files of one family.
+            ("qwen3.8:27b", (1.0, 0.95, 20)),
+            ("qwen3.8-mtp2:27b", (1.0, 0.95, 20)),
+            ("orcarouter/Qwen3.8-27B-Uncensored:q5_K_S", (1.0, 0.95, 20)),
+            ("qwen3.6:27b", (1.0, 0.95, 20)),
+            # Qwen3 with 8 billion parameters, not Qwen3.8.
+            ("qwen3:8b", (0.6, 0.95, 20)),
+            ("hf.co/Qwen/Qwen3-8B-GGUF:Q8_0", (0.6, 0.95, 20)),
+            ("qwen3:30b-a3b-thinking-2507-q4_K_M", (0.6, 0.95, 20)),
+            # A size, not a point release.
+            ("qwen3:1.7b", (0.6, 0.95, 20)),
+            ("muse-glimmer:latest", (1.0, 0.95, 64)),
+            ("muse-glimmer-1.5:26b", (1.0, 0.95, 64)),
+            ("gemma4:27b", (1.0, 0.95, 64)),
+            ("hf.co/google/gemma-4-31b-it-GGUF:Q4_K_M", (1.0, 0.95, 64)),
+            ("nemotron-3.5-lightning:30b", (1.0, 0.95, None)),
+            ("hf.co/unsloth/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF:Q4_K_M", (1.0, 0.95, None)),
+            ("gpt-oss:20b", (1.0, 1.0, None)),
+            ("gpt-oss:120b", (1.0, 1.0, None)),
+            # Some uploaders put the maker before the model.
+            ("hf.co/bartowski/Qwen_Qwen3-8B-GGUF:Q4_K_M", (0.6, 0.95, 20)),
+            ("hf.co/bartowski/google_gemma-4-31b-it-GGUF:Q4_K_M", (1.0, 0.95, 64)),
+            ("hf.co/bartowski/openai_gpt-oss-20b-GGUF:Q4_K_M", (1.0, 1.0, None)),
+            # No source for these, so they keep the old value.
+            ("qwen3.5:4b", (0.7, None, None)),
+            ("qwen3-coder:30b", (0.7, None, None)),
+            # The source is for Qwen3 that thinks; these do not, or are another line.
+            ("qwen3:30b-a3b-instruct-2507-q4_K_M", (0.7, None, None)),
+            ("hf.co/unsloth/Qwen3-235B-A22B-Instruct-2507-GGUF:Q4_K_M", (0.7, None, None)),
+            ("qwen3-vl:8b", (0.7, None, None)),
+            ("qwen3-next:80b", (0.7, None, None)),
+            ("qwen3-embedding:8b", (0.7, None, None)),
+            ("gemma3:27b", (0.7, None, None)),
+            ("nemotron-3-nano:30b", (0.7, None, None)),
+            ("qwen2.5:14b", (0.7, None, None)),
+            ("mystery:7b", (0.7, None, None)),
+        ],
+    )
+    def test_a_model_that_states_nothing_gets_its_familys_values(self, monkeypatch, capsys, tmp_path, name, expected):
+        assert self._sampling(self._entry(monkeypatch, capsys, tmp_path, name)) == expected
+
+    def test_the_setup_wizard_writes_the_same_values(self):
+        # `make setup` writes its own Ollama entry, which the sync never touches.
+        from wizard.providers import LLM_PROVIDERS
+
+        providers = [provider for provider in LLM_PROVIDERS if provider.use == "langchain_ollama:ChatOllama"]
+        assert providers
+        for provider in providers:
+            for model in provider.models:
+                wanted = sync_ollama.resolve_vendor_settings(model, {})
+                assert self._sampling(provider.extra_config) == self._sampling(wanted), model
+
+    def test_what_the_model_ships_with_wins_value_by_value(self, monkeypatch, capsys, tmp_path):
+        # Somebody re-tuned this upload; the family's page is not about it.
+        entry = self._entry(monkeypatch, capsys, tmp_path, "someone/qwen3.8:27b", {"parameters": _own(temperature="0.4")})
+        assert self._sampling(entry) == (0.4, 0.95, 20)
+        # 0 switches the top_k limit off, and a temperature of 0 is always the likeliest word.
+        entry = self._entry(monkeypatch, capsys, tmp_path, "qwen3.8:27b", {"parameters": _own(temperature="0", top_p="1", top_k="0")})
+        assert self._sampling(entry) == (0.0, 1.0, 0)
+        entry = self._entry(monkeypatch, capsys, tmp_path, "mystery:7b", {"parameters": _own(temperature="0.15")})
+        assert self._sampling(entry) == (0.15, None, None)
+
+    @pytest.mark.parametrize("parameters", [_own(temperature="9", top_p="0", top_k="2.5"), _own(temperature="nan", top_p="x", top_k="-1"), _own(temperature='"1"'), None, ["temperature 1"]])
+    def test_a_value_no_model_can_mean_is_not_written(self, monkeypatch, capsys, tmp_path, parameters):
+        assert self._sampling(self._entry(monkeypatch, capsys, tmp_path, "qwen3.8:27b", {"parameters": parameters})) == (1.0, 0.95, 20)
+
+    def test_a_second_sync_changes_nothing(self, monkeypatch, capsys, tmp_path):
+        show = {"parameters": _own(temperature="0.4"), "thinking": {"values": ["low", "medium", "high"], "default": "low"}}
+        once = self._sync(monkeypatch, capsys, tmp_path, "gpt-oss:20b", show)
+        assert self._sync(monkeypatch, capsys, tmp_path, "gpt-oss:20b", show, config_text=once) == once
+
+
+class TestVendorEffort(_VendorSettings):
+    """A local model with effort levels runs at the chosen one (roadmap item 81).
+
+    ``reasoning: true`` only says "think", so such a model always ran at its own
+    default and the composer's effort never reached it.
+    """
+
+    #: What the composer sends per mode (`core/threads/run-context.ts` with
+    #: `core/models/reasoning.ts`), and what a caller without a mode sends: a
+    #: title, a summary and a subagent without an effort of its own ask for no
+    #: thinking and name no effort. The last two are what a chat remembers from a
+    #: cloud model: Ultra on Claude stores `xhigh`, and `max` is picked by hand.
+    REQUESTS = {
+        "flash": (False, "minimal"),
+        "thinking": (True, "low"),
+        "pro": (True, "medium"),
+        "ultra": (True, "high"),
+        "no mode": (False, None),
+        "remembered xhigh": (True, "xhigh"),
+        "remembered max": (True, "max"),
+    }
+
+    def _sent(self, entry):
+        """What the real Ollama client puts in ``think`` for each request above."""
+        from ollama._types import ChatRequest
+
+        from deerflow.config.app_config import AppConfig
+        from deerflow.models.factory import create_chat_model
+
+        config = AppConfig.model_validate({"sandbox": {"use": "test"}, "models": [entry]})
+        sent = {}
+        for request, (thinking, effort) in self.REQUESTS.items():
+            model = create_chat_model(entry["name"], thinking_enabled=thinking, reasoning_effort=effort, app_config=config, attach_tracing=False)
+            # ChatRequest is where the client refuses a level it does not know,
+            # before anything reaches the daemon.
+            sent[request] = ChatRequest(**model._chat_params([])).think
+        return sent
+
+    @pytest.mark.parametrize("show", [{"thinking": {"values": ["low", "medium", "high"], "default": "medium"}}, {}], ids=["current-daemon", "older-daemon"])
+    def test_gpt_oss_runs_at_the_modes_level_and_no_mode_fails(self, monkeypatch, capsys, tmp_path, show):
+        entry = self._entry(monkeypatch, capsys, tmp_path, "gpt-oss:120b", show)
+        assert entry["reasoning"] == {
+            # Its thinking cannot be switched off, so the composer offers no Flash.
+            "thinking": "required",
+            "dialect": "ollama",
+            "effort": {"values": ["low", "medium", "high"], "default": "medium", "aliases": {"minimal": "low", "xhigh": "high", "max": "high"}, "path": "reasoning"},
+        }
+        assert entry["supports_thinking"] is True
+        # A level this model lacks must not put Ultra below Pro after a switch from Claude.
+        assert self._sent(entry) == {"flash": "low", "thinking": "low", "pro": "medium", "ultra": "high", "no mode": "medium", "remembered xhigh": "high", "remembered max": "high"}
+
+    def test_a_model_named_after_its_maker_gets_the_levels_too(self, monkeypatch, capsys, tmp_path):
+        entry = self._entry(monkeypatch, capsys, tmp_path, "hf.co/bartowski/openai_gpt-oss-20b-GGUF:Q4_K_M")
+        assert entry["reasoning"]["effort"]["values"] == ["low", "medium", "high"]
+
+    def test_muse_glimmer_runs_at_medium_unless_a_mode_says_otherwise(self, monkeypatch, capsys, tmp_path):
+        for own_default in ("xhigh", "high"):
+            show = {"thinking": {"values": ["low", "medium", "high", "xhigh"], "default": own_default}}
+            entry = self._entry(monkeypatch, capsys, tmp_path, "muse-glimmer:latest", show)
+            # xhigh would also move every mode one level up in the composer.
+            assert entry["reasoning"]["effort"]["values"] == ["low", "medium", "high"]
+            assert self._sent(entry) == {"flash": "low", "thinking": "low", "pro": "medium", "ultra": "high", "no mode": "medium", "remembered xhigh": "high", "remembered max": "high"}
+
+    def test_a_model_that_can_stop_thinking_keeps_flash(self, monkeypatch, capsys, tmp_path):
+        show = {"thinking": {"values": [False, "low", "high", "max"], "default": "high"}}
+        entry = self._entry(monkeypatch, capsys, tmp_path, "mystery:7b", show)
+        assert entry["reasoning"]["thinking"] == "optional"
+        assert self._sent(entry) == {"flash": "low", "thinking": "low", "pro": "high", "ultra": "high", "no mode": "high", "remembered xhigh": "high", "remembered max": "high"}
+
+    @pytest.mark.parametrize(
+        "thinking",
+        [
+            None,
+            "high",
+            {"values": None},
+            {"values": [True, False], "default": True},
+            # Levels the Python client refuses to send.
+            {"values": ["max", "xhigh"], "default": "max"},
+            {"values": ['low"\n    evil: 1', {"low": 1}, 3], "default": 3},
+        ],
+    )
+    def test_without_levels_that_can_be_sent_the_switch_stays(self, monkeypatch, capsys, tmp_path, thinking):
+        entry = self._entry(monkeypatch, capsys, tmp_path, "qwen3:8b", {"thinking": thinking})
+        assert entry["reasoning"] is True
+        assert set(self._sent(entry).values()) == {True}
+
+    def test_a_model_that_does_not_think_gets_no_levels(self, monkeypatch, capsys, tmp_path):
+        show = {"capabilities": ["tools"], "thinking": {"values": ["low", "high"], "default": "low"}}
+        assert "reasoning" not in self._entry(monkeypatch, capsys, tmp_path, "gpt-oss:20b", show)
+
+
+class TestVendorSettingsSwitch(_VendorSettings):
+    """``ollama.vendor_settings: false`` writes what the sync wrote before it existed."""
+
+    SHOW = {"parameters": _own(temperature="0.4", top_k="7"), "thinking": {"values": ["low", "medium", "high"], "default": "medium"}}
+    BEFORE = (
+        "  - name: gpt-oss:20b\n"
+        "    display_name: gpt-oss:20b (Ollama)\n"
+        "    use: langchain_ollama:ChatOllama\n"
+        "    model: gpt-oss:20b\n"
+        "    base_url: http://localhost:11434\n"
+        "    size_bytes: 17000000000\n"
+        "    num_predict: 8192\n"
+        "    temperature: 0.7\n"
+        "    reasoning: true\n"
+        "    supports_thinking: true\n"
+        "  # === END ollama-sync ==="
+    )
+
+    @pytest.mark.parametrize(("setting", "argv"), [("false  # compare", ()), ("no", ()), (None, ["--no-vendor-settings"]), ("true", ["--no-vendor-settings"])])
+    def test_off_writes_the_old_entry(self, monkeypatch, capsys, tmp_path, setting, argv):
+        config = CLEAN_CONFIG + (f"ollama:\n  vendor_settings: {setting}\n" if setting else "")
+        assert self.BEFORE in self._sync(monkeypatch, capsys, tmp_path, "gpt-oss:20b", self.SHOW, config_text=config, argv=argv)
+
+    def test_anything_else_leaves_them_on(self, monkeypatch, capsys, tmp_path):
+        for setting in ("true", "", "maybe"):
+            out = self._sync(monkeypatch, capsys, tmp_path, "gpt-oss:20b", self.SHOW, config_text=CLEAN_CONFIG + f"ollama:\n  vendor_settings: {setting}\n")
+            assert "temperature: 0.4" in out
+            assert "dialect: ollama" in out

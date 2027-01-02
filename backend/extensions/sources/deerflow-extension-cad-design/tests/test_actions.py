@@ -2,13 +2,14 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import action_context
-from deerflow_extension_api import SURFACE_PRESENTED_PATHS_CONTEXT_KEY, AgentRunError, ExtensionRuntimeDeps, HostPolicySnapshot
+from deerflow_extension_api import SURFACE_PRESENTED_PATHS_CONTEXT_KEY, USER_WRITTEN_INPUT_CONTEXT_KEY, AgentRunError, ExtensionRuntimeDeps, HostPolicySnapshot
 
 from deerflow_extension_cad_design.actions import ACTIONS, DESIGN_RUN_STEPS, MAX_ERROR_CHARS, MAX_MESSAGE_CHARS, MAX_SUMMARY_CHARS, MAX_TOOL_CHARS, Designs, HostSandbox, simplify_messages, summarize_args
 
 FOLDER = "/mnt/user-data/outputs/design"
 #: What every design run tells the host about the page: it shows the design folder itself.
-SHOWN = {SURFACE_PRESENTED_PATHS_CONTEXT_KEY: [FOLDER]}
+#: What every prompt tells the host: the page shows the folder, and the user typed the message.
+SHOWN = {SURFACE_PRESENTED_PATHS_CONTEXT_KEY: [FOLDER], USER_WRITTEN_INPUT_CONTEXT_KEY: True}
 
 
 async def new_design(designs, runs, user="alice", title="Bracket"):
@@ -214,7 +215,7 @@ async def test_the_run_context_keeps_only_what_the_chat_sends(designs, runs):
     }
     await designs.prompt({"design_id": design["id"], "text": "x", "context": context}, action_context("alice", runs))
     sent = runs.started[-1]["context"]
-    assert set(sent) == set(ULTRA) | {"democracy_participants", "democracy_grading", "max_total_subagents", "max_concurrent_subagents", "plugin_options", SURFACE_PRESENTED_PATHS_CONTEXT_KEY}
+    assert set(sent) == set(ULTRA) | {"democracy_participants", "democracy_grading", "max_total_subagents", "max_concurrent_subagents", "plugin_options", *SHOWN}
     # Like the chat, a subagent model rides only on a run that delegates.
     await designs.prompt({"design_id": design["id"], "text": "x", "context": {**ULTRA, "mode": "pro", "subagent_enabled": False}}, action_context("alice", runs))
     assert "subagent_model_name" not in runs.started[-1]["context"]

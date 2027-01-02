@@ -90,9 +90,9 @@ class _PreserveAIMiddleware(_FakeCompactionMiddleware):
 @pytest.mark.asyncio
 async def test_compact_thread_context_reads_materialized_state_and_overwrites_messages(monkeypatch):
     messages = [
-        HumanMessage(content="old question"),
-        AIMessage(content="old answer"),
-        HumanMessage(content="latest question"),
+        HumanMessage(id="h1", content="old question"),
+        AIMessage(id="a1", content="old answer"),
+        HumanMessage(id="h2", content="latest question"),
     ]
     accessor = _FakeAccessor(
         {
@@ -132,6 +132,10 @@ async def test_compact_thread_context_reads_materialized_state_and_overwrites_me
     assert isinstance(written_values["messages"], Overwrite)
     assert written_values["messages"].value == [messages[-1]]
     assert written_values["summary_text"] == "COMPRESSED SUMMARY"
+    # Fork: the chat draws a line where the summary took the messages' place.
+    [mark] = written_values["context_compactions"]
+    assert mark["before_message_id"] == "h2"
+    assert mark["removed_messages"] == 2
     assert as_node == "manual_compaction"
     assert middleware.prepare_calls == 1
     assert middleware.runtime_contexts == [
@@ -142,11 +146,13 @@ async def test_compact_thread_context_reads_materialized_state_and_overwrites_me
 @pytest.mark.asyncio
 async def test_compact_thread_context_clears_the_stale_context_usage_stamp(monkeypatch):
     from deerflow.agents.middlewares.context_usage_middleware import CONTEXT_USAGE_KEY
+    from deerflow.agents.middlewares.context_window_guard_middleware import REQUEST_FIT_KEY
 
     stamped = AIMessage(
         content="old answer",
         additional_kwargs={
             CONTEXT_USAGE_KEY: {"conversation_tokens": 40, "context_window": 1000},
+            REQUEST_FIT_KEY: {"total": 400, "limit": 900},
             "display": "kept",
         },
     )
@@ -329,6 +335,7 @@ async def test_compact_thread_context_real_mutation_graph_finishes_without_sched
         {
             "messages": Overwrite(messages),
             "summary_text": "OLD SUMMARY",
+            "context_compactions": [{"before_message_id": f"old-{index}", "removed_messages": 1, "at": "2026-07-06T00:00:00+00:00"} for index in range(20)],
         },
         as_node="seed",
     )
@@ -353,6 +360,8 @@ async def test_compact_thread_context_real_mutation_graph_finishes_without_sched
     assert result.compacted is True
     assert [message.id for message in snapshot.values["messages"]] == ["h2"]
     assert snapshot.values["summary_text"] == "COMPRESSED SUMMARY"
+    # Earlier marks stay, up to the newest twenty.
+    assert [mark["before_message_id"] for mark in snapshot.values["context_compactions"]] == [*(f"old-{index}" for index in range(1, 20)), "h2"]
     assert snapshot.next == ()
     assert snapshot.metadata[CHECKPOINT_AGENT_NAME_METADATA_KEY] == DEFAULT_AGENT_NAME_METADATA_VALUE
 

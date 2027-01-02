@@ -159,6 +159,100 @@ export const loadGpuMemory = (signal?: AbortSignal) =>
 export const saveGpuMemory = (vram_gb: number | null) =>
   gpuMemoryRequest("PUT", { vram_gb });
 
+/** One model the local Ollama daemon holds (FORK.md §1). */
+export type OllamaInstalledModel = {
+  name: string;
+  /** The weights on disk; null when Ollama reports no size. */
+  size_bytes: number | null;
+  /** Tuned for one fixed prompt, so the launch sync writes no entry for it. */
+  specialist: boolean;
+  /** An Ollama entry in the model list names it. */
+  configured: boolean;
+};
+
+export type OllamaModels = {
+  /** An Ollama entry or `OLLAMA_HOST` exists on the server. */
+  in_use: boolean;
+  /** False when no daemon answered; `models` is then empty. */
+  reachable: boolean;
+  /** `ollama.manage_models`: the operator allows downloads and deletions. */
+  can_manage: boolean;
+  models: OllamaInstalledModel[];
+};
+
+/** An estimate from the size; `unknown` without a size or a known GPU memory. */
+export type OllamaFit = "fits" | "tight" | "too_large" | "unknown";
+
+/** What a download would be, asked before it starts. */
+export type OllamaPullCheck = {
+  /** The name as Ollama will list it. */
+  name: string;
+  /** Null when the registry did not say. */
+  size_bytes: number | null;
+  fit: OllamaFit;
+  limit_bytes: number;
+  over_limit: boolean;
+};
+
+/** The download that runs, or how the last one ended. The Gateway keeps it. */
+export type OllamaPull = {
+  name: string;
+  status: "pulling" | "done" | "failed" | "cancelled" | "refused";
+  phase: "starting" | "downloading" | "verifying" | "finishing";
+  completed_bytes: number;
+  total_bytes: number | null;
+  /** A code the page has a text for; null unless it failed or was refused. */
+  reason: string | null;
+  /** In the model lists. False after "done" means from the next launch on. */
+  selectable: boolean;
+};
+type OllamaPullState = { pull: OllamaPull | null };
+
+async function ollamaRequest(
+  path: string,
+  method: "GET" | "POST" | "DELETE",
+  options: { name?: string; signal?: AbortSignal } = {},
+): Promise<Response> {
+  const response = await fetch(`${getBackendBaseURL()}/api/ollama/${path}`, {
+    method,
+    signal: options.signal,
+    ...(options.name === undefined
+      ? {}
+      : {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: options.name }),
+        }),
+  });
+  if (!response.ok)
+    await throwGatewayApiError(response, "Ollama model request failed");
+  return response;
+}
+
+export async function loadOllamaModels(signal?: AbortSignal) {
+  const response = await ollamaRequest("models", "GET", { signal });
+  return response.json() as Promise<OllamaModels>;
+}
+export async function checkOllamaPull(name: string) {
+  const response = await ollamaRequest("pulls/check", "POST", { name });
+  return response.json() as Promise<OllamaPullCheck>;
+}
+export async function startOllamaPull(name: string) {
+  const response = await ollamaRequest("pulls", "POST", { name });
+  return response.json() as Promise<OllamaPullState>;
+}
+export async function loadOllamaPull(signal?: AbortSignal) {
+  const response = await ollamaRequest("pulls", "GET", { signal });
+  return response.json() as Promise<OllamaPullState>;
+}
+export async function cancelOllamaPull() {
+  const response = await ollamaRequest("pulls", "DELETE");
+  return response.json() as Promise<OllamaPullState>;
+}
+/** The name travels in the body, because it can hold `/` and `:`. */
+export async function deleteOllamaModel(name: string): Promise<void> {
+  await ollamaRequest("models/delete", "POST", { name });
+}
+
 /** Parse the GiB field: "" clears (null), anything not in range is invalid. */
 export function parseGpuMemoryInput(text: string): number | null | undefined {
   const trimmed = text.trim();

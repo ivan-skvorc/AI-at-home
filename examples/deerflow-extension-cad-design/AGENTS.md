@@ -79,7 +79,7 @@ cd ../frontend && pnpm exec playwright test cad-design
   only appended system text and removed tools from `MODEL_LOGICAL`, so test the
   middleware through the host's wrapper (`tests/test_middleware.py`,
   `backend/tests/test_cad_design_end_to_end.py`), never bare.
-- **A run's system text never changes part-way.** What follows the brief
+- **A run's system text and tools never change part-way.** What follows the brief
   (`variants.py`) is chosen at the run's first call and kept: a change makes a
   local provider read everything again and splits the exported log. It never
   comes from the run options, which are client input. A note a model trained on

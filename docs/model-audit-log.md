@@ -11,6 +11,16 @@ Newest first. Append a pass; never rewrite one. A dated line is what tells the
 next person whether the roster was checked last week or last year, and _which_
 providers that pass could actually reach.
 
+- **2027-01-01 — image input of two home entries only (roadmap item 79). No price, slug, window or
+  roster was checked and none changed. No `config_version` bump.** `deepseek-v4.1-flash` and
+  `qwen-3.7-plus` now say `supports_vision: true`, in both synced sources. This settles two lines
+  of the 2026-12-31 pass below. DeepSeek's vision guide (`api-docs.deepseek.com/guides/vision.md`,
+  read that day) sends `deepseek-flash` an `image_url` block with a `data:` URL and takes JPEG,
+  PNG, GIF and WebP; its pricing page still says "Not supported" for V4 Pro, which keeps `false`.
+  Alibaba's Model Studio vision page (read that day) names Qwen3.7-Plus in its image limits, up to
+  250 images sent as base64; GIF is not among its formats. No key was at hand, so no image was sent
+  to either.
+
 - **2027-01-01 — the efforts of the two xAI entries only (roadmap item 79, F2 and B4). No price,
   slug, window or roster was checked and none changed. `config_version` 87.** Read off api.x.ai
   by `backend/scripts/cad_endpoint_checks.py` with the owner's Grok plan: `grok-4.7` takes `low`,

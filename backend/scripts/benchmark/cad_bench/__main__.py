@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .compare import MIN_DECIDED
 from .gateway import DEFAULT_BASE_URL, MODES, Gateway
-from .report import append_log, render
+from .report import LOG, append_log, log_notice, render
 from .runner import ARMS, STEPS_PER_CALL, Bench, Step, load, make_plan, new_results, preflight, remaining, revision
 from .tasks import BenchError, load_tasks
 
@@ -27,19 +27,19 @@ MEMORY_NOTE = (
 )
 
 
-def _names(text: str) -> list[str]:
+def names_of(text: str) -> list[str]:
     return [name.strip() for name in text.split(",") if name.strip()]
 
 
 def _arms(text: str) -> list[str]:
-    arms = _names(text)
+    arms = names_of(text)
     unknown = [arm for arm in arms if arm not in ARMS]
     if unknown or len(arms) < 2 or len(set(arms)) != len(arms):
         raise argparse.ArgumentTypeError(f"name two or more different arms of {', '.join(ARMS)}; the last one is the baseline")
     return arms
 
 
-def _positive(kind: type) -> object:
+def positive(kind: type) -> object:
     def parse(text: str):
         value = kind(text)
         if value <= 0:
@@ -53,13 +53,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="cad_bench", description="Compare versions of the CAD brief on one model (docs/model-aware-skills.md).")
     parser.add_argument("--model", help="the model's name in config.yaml")
     parser.add_argument("--arms", type=_arms, default=["tuned", "standard"], help=f"comma-separated, of {', '.join(ARMS)}; the last is the baseline (default tuned,standard)")
-    parser.add_argument("--tasks", type=_names, default=None, help="comma-separated task names (default all; see --list)")
-    parser.add_argument("--rounds", type=_positive(int), default=1, help="how often each arm does each task (default 1)")
+    parser.add_argument("--tasks", type=names_of, default=None, help="comma-separated task names (default all; see --list)")
+    parser.add_argument("--rounds", type=positive(int), default=1, help="how often each arm does each task (default 1)")
     parser.add_argument("--mode", choices=MODES, default="pro", help="the page's mode (default pro, the page's own)")
-    parser.add_argument("--timeout-minutes", type=_positive(float), default=60, help="a run longer than this is cancelled and counts as a hard failure (default 60)")
+    parser.add_argument("--timeout-minutes", type=positive(float), default=60, help="a run longer than this is cancelled and counts as a hard failure (default 60)")
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help=f"the running install (default {DEFAULT_BASE_URL})")
     parser.add_argument("--resume", type=Path, metavar="FILE", help="go on with an interrupted results file; its own settings apply")
-    parser.add_argument("--log", action="store_true", help="add the finished result to docs/cad-bench-log.md")
+    parser.add_argument("--log", action="store_true", help="add the finished result to results/log.md, and print the row")
     parser.add_argument("--delete", action="store_true", help="delete the designs this bench created once it is finished")
     parser.add_argument("--dry-run", action="store_true", help="print the plan and check the install; start nothing")
     parser.add_argument("--list", action="store_true", help="list the tasks")
@@ -161,8 +161,7 @@ def run(args: argparse.Namespace, gateway: Gateway) -> int:
     print()
     print(render(bench.results))
     if args.log:
-        added = append_log(bench.results)
-        print(f"\nAdded {len(added)} row(s) to docs/cad-bench-log.md." if added else "\ndocs/cad-bench-log.md has this result already.")
+        print(f"\n{log_notice(append_log(bench.results), LOG, 'docs/cad-bench-log.md')}")
     if args.delete:
         print(f"\nDeleted {bench.delete_designs()} designs of this bench.")
     return 0

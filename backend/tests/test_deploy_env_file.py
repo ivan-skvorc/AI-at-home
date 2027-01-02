@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 import test_deploy_dotenv_secrets as deploy_secret_tests
+import yaml
 from test_deploy_dotenv_secrets import BASH, _run_deploy_build, _worktree
 from test_deploy_home_writability import _run_deploy
 from test_deploy_home_writability import deploy_fixture as deploy_fixture
@@ -228,7 +229,7 @@ exit 0
 
 PATH_KEYS = ("DEER_FLOW_HOME", "DEER_FLOW_CONFIG_PATH", "DEER_FLOW_EXTENSIONS_CONFIG_PATH")
 # Values the fixtures set in .env; an exported copy in the test runner would win over them.
-DOTENV_OVERRIDE_KEYS = ("PORT", "BIND_HOST", "DEER_FLOW_DOCKER_SOCKET")
+DOTENV_OVERRIDE_KEYS = ("PORT", "BIND_HOST", "DEER_FLOW_DOCKER_SOCKET", "DEER_FLOW_TRAINING_LOCK", "DEER_FLOW_TRAINING_SIGNAL")
 
 # Only `docker compose ... config` reaches the real client: the script's own
 # probes, and the project its `up`, `down` or `logs` call would manage. Every other
@@ -505,6 +506,32 @@ def test_deploy_aio_socket_preflight_reads_the_env_file_like_compose(tmp_path, m
 
     mounts = project["services"]["gateway"]["volumes"]
     assert any(mount["source"] == str(socket_dir / "docker.sock") and mount["target"] == "/var/run/docker.sock" for mount in mounts), mounts
+
+
+def test_deploy_mounts_the_training_lock_read_only_and_only_when_the_file_exists(tmp_path):
+    """A directory in place of the lock would keep FrontalRobotomy from opening it, so Docker must not
+    make one either, when it starts the container by itself after a reboot."""
+    worktree = _worktree(tmp_path)
+    home = tmp_path / "frontal robotomy"
+    home.mkdir()
+    (worktree / ".env").write_text("DEER_FLOW_TRAINING_LOCK=${DEPLOY_TEST_TRAINING_HOME}/gpu.lock # its home\n", encoding="utf-8")
+
+    def deployed():
+        project, _, _ = _render_deploy(tmp_path, worktree, shell_env={"DEPLOY_TEST_TRAINING_HOME": str(home)})
+        gateway = project["services"]["gateway"]
+        mounts = [(mount["source"], mount["target"], mount["read_only"]) for mount in gateway["volumes"] if mount["target"] == "/run/deerflow/training.lock"]
+        return mounts, gateway["environment"].get("DEER_FLOW_TRAINING_SIGNAL")
+
+    assert deployed() == ([], None)
+    assert not (home / "gpu.lock").exists()
+    (home / "gpu.lock").mkdir()
+    assert deployed() == ([], None)
+    (home / "gpu.lock").rmdir()
+    (home / "gpu.lock").touch()
+    assert deployed() == ([(str(home / "gpu.lock"), "/run/deerflow/training.lock", True)], "/run/deerflow/training.lock")
+    # Read from the file: Compose versions print this value differently, and some leave it out.
+    overlay = yaml.safe_load((worktree / "docker" / "docker-compose.training-signal.yaml").read_text(encoding="utf-8"))
+    assert overlay["services"]["gateway"]["volumes"][0]["bind"] == {"create_host_path": False}
 
 
 def test_deploy_down_uses_selected_paths_without_preparing_missing_mounts(tmp_path):

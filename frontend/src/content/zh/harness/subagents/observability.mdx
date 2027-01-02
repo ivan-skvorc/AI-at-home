@@ -68,6 +68,7 @@ GET /api/threads/{thread_id}/runs/{run_id}/events?event_types=subagent.step&task
 | `subagent_result_brief`       | `completed` 时的结果摘要，最多 2,000 字符               |
 | `subagent_result_sha256`      | 完整结果的 SHA-256                                      |
 | `subagent_model_name`         | 实际使用的模型                                          |
+| `subagent_model_choice`       | 该模型由谁指定（本次调用、对话、该类型的设置、路由规则，或检查未通过后的第二次尝试，此时还会给出另一个模型）；跟随主智能体时不存在，除非所设模型已不在配置中 |
 | `subagent_token_usage`        | `input_tokens` / `output_tokens` / `total_tokens`       |
 | `subagent_tool_receipts`      | 子 Agent 的回执快照                                     |
 | `subagent_receipt_verdict`    | 引用核对结论                                            |

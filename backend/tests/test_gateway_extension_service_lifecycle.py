@@ -186,6 +186,8 @@ async def test_later_startup_failure_stops_same_snapshot_and_appends_diagnostics
         "bad-start:install",
         "bad-stop:install",
     ]
+    # The one that runs is not listed: search asks only a provider whose service started.
+    assert app.state.failed_extension_services == {"bad-start:install"}
 
 
 @pytest.mark.asyncio

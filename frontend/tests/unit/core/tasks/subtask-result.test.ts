@@ -6,6 +6,7 @@ import { describe, expect, it } from "@rstest/core";
 
 import {
   SUBAGENT_ERROR_KEY,
+  SUBAGENT_MODEL_CHOICE_KEY,
   SUBAGENT_MODEL_NAME_KEY,
   SUBAGENT_RESULT_BRIEF_KEY,
   SUBAGENT_STATUS_KEY,
@@ -169,6 +170,46 @@ describe("parseSubtaskResult — structured additional_kwargs (preferred path)",
         totalTokens: 120,
       },
     });
+  });
+
+  it("restores what chose the model, so the card still says it after a reload", () => {
+    const parse = (choice: unknown) =>
+      parseSubtaskResult("Task Succeeded. Result: done", {
+        [SUBAGENT_STATUS_KEY]: "completed",
+        [SUBAGENT_MODEL_NAME_KEY]: "claude-3-7-sonnet",
+        [SUBAGENT_MODEL_CHOICE_KEY]: choice,
+      });
+    expect(
+      parse({
+        model_name: "claude-3-7-sonnet",
+        source: "thread_kind",
+        rule: null,
+        reason: "the model chosen in the chat for coder",
+      }).routing,
+    ).toEqual({
+      source: "thread_kind",
+      reason: "the model chosen in the chat for coder",
+    });
+    // The lead ran because the model set for the kind left the catalog.
+    expect(
+      parse({ source: "lead", rule: null, reason: "x is gone" }).routing,
+    ).toEqual({ source: "lead", reason: "x is gone" });
+    // A task that had two attempts names both models.
+    expect(
+      parse({
+        model_name: "claude-3-7-sonnet",
+        source: "escalation",
+        rule: null,
+        reason: "qwen did not pass tests_passed:make test",
+        other_model: "qwen",
+      }).routing,
+    ).toEqual({
+      source: "escalation",
+      reason: "qwen did not pass tests_passed:make test",
+      otherModel: "qwen",
+    });
+    expect(parse("thread").routing).toBeUndefined();
+    expect(parse("thread").modelName).toBe("claude-3-7-sonnet");
   });
 
   it("collapses cancelled / timed_out / polling_timed_out to failed for the card UI", () => {

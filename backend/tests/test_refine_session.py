@@ -357,3 +357,9 @@ class TestSkillContract:
         prose = self._prose()
         assert "unreachable" in prose
         assert "cloud `image-generation` skill instead" in prose
+
+    def test_a_design_conversation_sends_the_user_to_an_ordinary_chat(self):
+        """A design run is not offered the local tools (FORK.md §58), which alone would read as "use the cloud skill"."""
+        prose = self._prose()
+        assert "Designs page" in prose
+        assert "ordinary chat, and do not use the cloud skill" in prose

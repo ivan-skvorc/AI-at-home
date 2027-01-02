@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextvars
 import json
 import threading
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -24,7 +25,7 @@ from deerflow.agents.assembly_descriptor import describe_middleware
 from deerflow.agents.memory.summarization_hook import memory_flush_hook
 from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
 from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONTEXT_REMINDER_KEY, DynamicContextMiddleware, is_dynamic_context_reminder
-from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware, SummarizationEvent, SummaryGenerationError, create_summarization_middleware
+from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware, SummarizationEvent, SummaryGenerationError, create_summarization_middleware, with_compaction_mark
 from deerflow.agents.thread_state import ThreadState
 from deerflow.config.app_config import AppConfig
 from deerflow.config.memory_config import MemoryConfig
@@ -38,6 +39,7 @@ from deerflow.models.patched_mimo import PatchedChatMiMo
 from deerflow.models.patched_minimax import PatchedChatMiniMax
 from deerflow.models.patched_stepfun import PatchedChatStepFun
 from deerflow.models.vllm_provider import VllmChatModel
+from deerflow.utils.messages import FOLLOWS_OUTSIDE_CONTENT_KEY, WITHHELD_ANSWER_TEXT, keep_outside_content_marks, own_messages_for_memory, read_context_compactions
 
 
 def _messages() -> list:
@@ -135,6 +137,78 @@ def test_before_summarization_hook_receives_the_imported_history_channel() -> No
     middleware.before_model({"messages": _messages()}, _runtime())
 
     assert [event.imported_history for event in captured] == ["share", None]
+
+
+def _numbered(*messages) -> list:
+    """Messages with the ids state gives them."""
+    return [message.model_copy(update={"id": message.id or f"m{index}"}) for index, message in enumerate(messages)]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_compaction_marks_where_the_summary_took_the_messages_place(asynchronous: bool) -> None:
+    """Fork: nothing told the reader where a chat was summarized."""
+    earlier = {"before_message_id": "m-older", "removed_messages": 6, "at": "2026-07-06T00:00:00+00:00"}
+    state = {"messages": _numbered(*_messages()), "context_compactions": [earlier]}
+    middleware = _middleware()
+
+    result = await middleware.abefore_model(state, _runtime()) if asynchronous else middleware.before_model(state, _runtime())
+
+    kept, mark = result["context_compactions"]
+    assert kept == earlier
+    assert (mark["before_message_id"], mark["removed_messages"]) == ("m2", 2)
+    assert datetime.fromisoformat(mark["at"]).tzinfo is not None
+    assert state["context_compactions"] == [earlier], "state is not changed in place"
+
+
+@pytest.mark.parametrize(
+    ("messages", "anchor"),
+    [
+        # A hidden message is drawn nowhere, so the line goes to the next one.
+        (
+            [HumanMessage("old", id="h1"), AIMessage("old", id="a1"), HumanMessage("quote", id="q", additional_kwargs={"hide_from_ui": True}), HumanMessage("now", id="h2")],
+            "h2",
+        ),
+        # A tool loop inside the current request: the question stays, its early steps go.
+        (
+            [
+                HumanMessage("read it", id="h1"),
+                AIMessage("", id="a1", tool_calls=[{"id": "c1", "name": "read_file", "args": {}}]),
+                ToolMessage("one", id="t1", tool_call_id="c1"),
+                AIMessage("", id="a2", tool_calls=[{"id": "c2", "name": "read_file", "args": {}}]),
+                ToolMessage("two", id="t2", tool_call_id="c2"),
+            ],
+            "a2",
+        ),
+        # Nothing the chat shows comes after the removed steps yet: the question stands in.
+        (
+            [
+                HumanMessage("old", id="h0"),
+                HumanMessage("read it", id="h1"),
+                AIMessage("", id="a1", tool_calls=[{"id": "c1", "name": "read_file", "args": {}}, {"id": "c2", "name": "read_file", "args": {}}]),
+                ToolMessage("one", id="t1", tool_call_id="c1"),
+            ],
+            "h1",
+        ),
+    ],
+    ids=["hidden-message", "tool-loop", "no-reply-yet"],
+)
+def test_the_compaction_mark_sits_at_a_message_the_chat_shows(messages: list, anchor: str) -> None:
+    removed = {"h2": {"h1", "a1"}, "a2": {"a1", "t1"}, "h1": {"h0", "a1", "t1"}}[anchor]
+
+    marks = with_compaction_mark({"messages": messages}, [message for message in messages if message.id in removed])
+
+    assert [(mark["before_message_id"], mark.get("in_reply", False)) for mark in marks] == [(anchor, anchor == "h1")]
+    assert read_context_compactions({"context_compactions": marks}) == marks
+
+
+def test_persisted_compaction_marks_are_read_defensively() -> None:
+    messages = [HumanMessage("old", id="h1"), HumanMessage("now", id="h2")]
+
+    marks = with_compaction_mark({"messages": messages, "context_compactions": ["broken", None]}, messages[:1])
+    assert [mark["before_message_id"] for mark in marks] == ["h2"]
+    marks = with_compaction_mark({"messages": messages, "context_compactions": "broken"}, messages[:1])
+    assert [mark["before_message_id"] for mark in marks] == ["h2"]
 
 
 @pytest.mark.anyio
@@ -335,6 +409,88 @@ def test_summary_model_preserves_existing_tags_when_adding_nostream() -> None:
     assert TAG_NOSTREAM in summary_tags
     # No duplicate TAG_NOSTREAM even if invoked when one was already present.
     assert summary_tags.count(TAG_NOSTREAM) == 1
+
+
+def _chat_with_outside_content() -> list:
+    """Three turns; the middle one reads a page between its steps and is answered twice."""
+
+    def step(tool: str, call_id: str, **marks) -> list:
+        return [
+            AIMessage(content="", id=f"s-{call_id}", tool_calls=[{"name": tool, "args": {}, "id": call_id}]),
+            ToolMessage(content=f"result {call_id}", name=tool, tool_call_id=call_id, id=f"r-{call_id}", additional_kwargs=marks),
+        ]
+
+    return [
+        HumanMessage(content="first question", id="u1"),
+        *step("bash", "b1"),
+        AIMessage(content="first answer", id="a1"),
+        HumanMessage(content="second question", id="u2"),
+        # An MCP result is known by its mark alone.
+        *step("notes_read", "m1", deerflow_outside_content=True),
+        *step("bash", "b2"),
+        *step("bash", "b3"),
+        AIMessage(content="second answer", id="a2"),
+        HumanMessage(content="go on", id="c1", additional_kwargs={"hide_from_ui": True}),
+        *step("bash", "b4"),
+        AIMessage(content="second answer, continued", id="a3"),
+        HumanMessage(content="third question", id="u3"),
+        *step("bash", "b5"),
+        AIMessage(content="third answer", id="a4"),
+    ]
+
+
+@pytest.mark.parametrize("keep", [1, 2, 3, 5])
+@pytest.mark.parametrize("length", range(7, 20))
+def test_compaction_does_not_part_an_answer_from_its_outside_content(length: int, keep: int) -> None:
+    """Wherever the cuts fall, memory withholds the same answers from both sides as from the whole chat."""
+    chat = _chat_with_outside_content()
+
+    def answers(messages) -> dict:
+        return {message.id: message.content for message in own_messages_for_memory(list(messages)) if isinstance(message, AIMessage) and not message.tool_calls}
+
+    expected = answers(chat)
+    assert {key for key, text in expected.items() if text == WITHHELD_ANSWER_TEXT} == {"a2", "a3"}
+
+    captured: list[SummarizationEvent] = []
+    middleware = _middleware(before_summarization=[captured.append], trigger=("messages", 2), keep=("messages", keep))
+    state = chat[:length]
+    for rest in (chat[length : length + 2], chat[length + 2 :]):
+        result = middleware.before_model({"messages": state}, _runtime())
+        state = [*(result["messages"][1:] if result else state), *rest]
+
+    seen: dict = {}
+    for side in (*(event.messages_to_summarize for event in captured), state):
+        seen.update(answers(side))
+    assert captured
+    assert seen == expected
+
+
+def test_outside_content_survives_a_cut_that_leaves_only_the_question() -> None:
+    """A replayed slash skill can push the cut behind the last tool result (``_reserve_cutoff_for_replay``)."""
+    question, *steps = _chat_with_outside_content()[4:7]
+    kept = keep_outside_content_marks([question, *steps], [question], continues=True)
+    answer = AIMessage(content="second answer", id="a2")
+
+    assert own_messages_for_memory([*kept, answer])[-1].content == WITHHELD_ANSWER_TEXT
+    # The next compaction removes the answer and keeps the question with its mark.
+    removed = keep_outside_content_marks([*kept, answer], [answer], continues=False)
+    assert own_messages_for_memory(removed)[-1].content == WITHHELD_ANSWER_TEXT
+    # The turn after it starts afresh.
+    later = [HumanMessage(content="third question", id="u3"), AIMessage(content="third answer", id="a4")]
+    assert own_messages_for_memory([*kept, answer, *later])[-1].content == "third answer"
+
+
+def test_compaction_copies_only_the_message_it_marks() -> None:
+    chat = _chat_with_outside_content()[:11]  # the page and the step after it, before the answer
+    captured: list[SummarizationEvent] = []
+
+    result = _middleware(before_summarization=[captured.append], keep=("messages", 2)).before_model({"messages": chat}, _runtime())
+
+    kept = result["messages"][1:]
+    assert [message.id for message in kept] == ["u2", "s-b3", "r-b3"]
+    assert [message.id for message in kept if message.additional_kwargs.get(FOLLOWS_OUTSIDE_CONTENT_KEY)] == ["s-b3"]
+    assert all(any(message is original for original in chat) for message in (kept[0], kept[2], *captured[0].messages_to_summarize))
+    assert not any(FOLLOWS_OUTSIDE_CONTENT_KEY in message.additional_kwargs for message in chat)
 
 
 def test_dynamic_context_reminder_is_preserved_across_summarization() -> None:

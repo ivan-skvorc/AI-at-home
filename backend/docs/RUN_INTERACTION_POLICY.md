@@ -39,16 +39,24 @@ to interactive behavior.
 
 ## HITL tool approval
 
-Tool permissions are independent of interaction and reasoning modes. The opt-in
+Tool permissions are independent of interaction and reasoning modes. The
 `hitl_approval` policy offers Ask, Auto and Full with mandatory deny/ask rules and
-an operator-controlled ceiling. Native tool calls pause at their execution boundary
+an operator-controlled ceiling. As shipped it reviews calls to MCP servers only;
+any other call passes the gate untouched, without a checkpointed review step.
+The policy a run follows is `config.yaml` with Settings > Tool approvals on top
+(`config/tool_approval_overrides.py`). Admission reads it once and pins it in the
+run's config, so a switch saved while an answer starts cannot take the gate away from
+a call the person has just rejected. Native tool calls pause at their execution boundary
 using LangGraph interrupts; the durable run becomes `waiting_for_input`. Resume
 consumption is compare-and-swap bound to every pending action's request ID, and
 parallel interrupts are routed by their individual graph IDs.
 
 Auto runs a separate, tool-free reviewer over the original user's intent and exact
 bound operation. Review preparation is checkpointed: resuming cannot obtain a new
-review verdict or silently replace the approved arguments. The model's result
+review verdict or silently replace the approved arguments. A call that was paused
+meets its review on resume even when the policy no longer covers its tool: the
+worker hands the gate the ids the reply answers, and the changed policy refuses the
+call instead of letting a rejected one run. The model's result
 cannot override host policy or inner authorization. Invalid/uncertain review
 requires a human, and fails closed when the run cannot collect an answer.
 
@@ -56,7 +64,9 @@ Interactive child calls wait through a parent-owned bridge with a time limit.
 They retain their original execution and use a session-authenticated, owner-scoped
 HTTP answer. Cancellation, expiry, ownership loss or worker restart invalidates
 these live requests. Unattended parent origins cannot open child approval waits.
-A child without this bridge fails closed. The legacy `non_interactive: allow`
+A child without this bridge fails closed. So do the embedded client and the TUI.
+Where nobody can answer, the refusal of an MCP call names the server to
+pre-approve. The legacy `non_interactive: allow`
 only bypasses Ask on explicitly configured unattended root runs.
 
 The resume run's journal adopts the paused calls it answers, recovered from the

@@ -24,6 +24,7 @@ from langgraph.types import Command
 
 from deerflow.config.plugin_settings import defaults
 from deerflow.runtime.user_context import resolve_runtime_owner
+from deerflow.tools.internet_access import is_offline_safe_group
 from deerflow.tools.tool_provenance import tag_plugin_tool
 
 logger = logging.getLogger(__name__)
@@ -267,7 +268,7 @@ def _build_tool(source, plugin, declaration):
 
     options = {"response_format": "content_and_artifact"} if declaration.response_format == "content_and_artifact" else {}
     tool = StructuredTool(name=name, description=declaration.description, args_schema=_model_facing_schema(schema), coroutine=invoke, handle_tool_error=True, **options)
-    tag_plugin_tool(tool, namespace=plugin.namespace, declaration=declaration.name, installation=source)
+    tag_plugin_tool(tool, namespace=plugin.namespace, declaration=declaration.name, installation=source, local=is_offline_safe_group(declaration.group))
     return tool
 
 

@@ -137,7 +137,7 @@ token_usage:
 
 记录每次模型请求的 token 构成：系统提示词、内置与 MCP 工具 schema、已加载的技能正文、记忆、任务状态、其他注入上下文、对话消息和工具结果。它只读取请求，不会修改请求。
 
-快照在 `SystemMessageCoalescingMiddleware` 之前生成，因此注入的 system message 会保留来源，而不会被并入系统提示词。之后运行的请求清理与 run 输入准入仍可能缩小实际发给 provider 的内容，因此计数描述的是该边界上的请求，而非 provider 最终收到的精确载荷。计数为近似值，保存在本次运行最后一条 `AIMessage` 上，并通过线程 token 统计接口的 `context_usage.breakdown` 暴露，由输入框的上下文圆环展示。手动压缩上下文会清除保留消息上的快照，因为它统计的消息已被删除；圆环会回到占位态，直到下一次模型调用记录新的快照。模型配置了 `context_window` 时，百分比以该窗口为分母；否则以请求自身的总 token 数为分母。
+快照在 `SystemMessageCoalescingMiddleware` 之前生成，因此注入的 system message 会保留来源，而不会被并入系统提示词。之后运行的请求清理与 run 输入准入仍可能缩小实际发给 provider 的内容，因此计数描述的是该边界上的请求，而非 provider 最终收到的精确载荷。计数为近似值，保存在本次运行最后一条 `AIMessage` 上，并通过线程 token 统计接口的 `context_usage.breakdown` 暴露，由输入框的上下文圆环展示。构成上方的总数和百分比来自更靠后的上下文守卫，它会记录实际发送的内容（`context_usage.request`）。百分比以单次请求的可用空间为分母：模型窗口减去回复，并预留 10%。窗口未知时，各项以请求自身的总 token 数为分母。手动压缩上下文会清除这两项记录，因为它们统计的消息已被删除；在下一次模型调用之前，圆环显示根据已保存消息得出的估算值。
 
 **配置**：跟随 `config.yaml` 中的 `token_usage.enabled`；关闭 token 统计时圆环隐藏。
 

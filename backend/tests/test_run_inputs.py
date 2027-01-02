@@ -633,11 +633,13 @@ async def test_http_input_admission_and_status_are_owner_scoped(input_store, mon
 
 
 @pytest.mark.asyncio
-async def test_a_queued_input_keeps_its_plugin_options(input_store, monkeypatch):
+async def test_a_queued_input_keeps_its_plugin_options_and_subagent_models(input_store, monkeypatch):
     """A message queued behind a Plus/Double Plus run must stay that mode.
 
     ``mode`` alone lifts the host's limits; the extension reads the workflow
     choice from ``plugin_options``, so dropping it ran an unlimited plain turn.
+    The chat's subagent models were dropped the same way (FORK.md §3), and the
+    run delegated to another model without a word.
     """
     from types import SimpleNamespace
 
@@ -658,24 +660,41 @@ async def test_a_queued_input_keeps_its_plugin_options(input_store, monkeypatch)
     await RunInputs(input_store, "run", USER_ID, "worker").reopen()
 
     options = {"community.workflows": {"mode": "double_ultracode", "limits": {"max_agents": 40}}}
-    context = {"mode": "double_ultracode", "plugin_options": options, "github_token": "never-stored"}
+    sent = {
+        "mode": "double_ultracode",
+        "plugin_options": options,
+        "subagent_enabled": True,
+        "model_name": "lead",
+        "model_selection_requested": "lead",
+        "subagent_model_name": "cheap",
+        "subagent_models": {"coder": "strong"},
+    }
+    context = {**sent, "github_token": "never-stored"}
     item = await run_inputs.submit_run_input("thread", "run", run_inputs.RunInputRequest(request_id="q", text="Then add tests", mode="queue", context=context), request)
-    assert item["context"] == {"mode": "double_ultracode", "plugin_options": options}
+    assert item["context"] == sent
 
     # The same boundary as a new run: a malformed value is refused, never
     # stored for a dispatch that would then fail after the user has left.
-    for malformed in ("double_ultracode", {"a:b": {}}, {"plugin": "not-an-object"}):
+    for malformed in (
+        {"plugin_options": "double_ultracode"},
+        {"plugin_options": {"a:b": {}}},
+        {"plugin_options": {"plugin": "not-an-object"}},
+        {"subagent_model_name": " "},
+        {"subagent_models": {"coder": {"model": "strong"}}},
+        {"model_name": "lead", "model_selection_requested": "another"},
+    ):
         with pytest.raises(HTTPException) as refused:
-            await run_inputs.submit_run_input("thread", "run", run_inputs.RunInputRequest(request_id="bad", text="x", mode="queue", context={"plugin_options": malformed}), request)
+            await run_inputs.submit_run_input("thread", "run", run_inputs.RunInputRequest(request_id="bad", text="x", mode="queue", context=malformed), request)
         assert refused.value.status_code == 400
 
-    # No options is not a malformed value: an explicit null is stored as absent.
-    unset = await run_inputs.submit_run_input("thread", "run", run_inputs.RunInputRequest(request_id="null", text="x", mode="queue", context={"mode": "ultracode", "plugin_options": None}), request)
+    # No choice is not a malformed value: an explicit null is stored as absent.
+    nulls = {"plugin_options": None, "subagent_model_name": None, "subagent_models": None}
+    unset = await run_inputs.submit_run_input("thread", "run", run_inputs.RunInputRequest(request_id="null", text="x", mode="queue", context={"mode": "ultracode", **nulls}), request)
     assert unset["context"] == {"mode": "ultracode"}
-    # A steer input joins the running turn and starts no run, so the key is
+    # A steer input joins the running turn and starts no run, so these keys are
     # neither validated nor stored for it.
-    steer = await run_inputs.submit_run_input("thread", "run", run_inputs.RunInputRequest(request_id="steer", text="x", mode="steer", context={"plugin_options": "double_ultracode"}), request)
-    assert "plugin_options" not in steer["context"]
+    steer = await run_inputs.submit_run_input("thread", "run", run_inputs.RunInputRequest(request_id="steer", text="x", mode="steer", context={"plugin_options": "double_ultracode", "subagent_models": "strong"}), request)
+    assert steer["context"] == {}
 
     await input_store.update_status("run", "success")
     admitted = []
@@ -690,7 +709,7 @@ async def test_a_queued_input_keeps_its_plugin_options(input_store, monkeypatch)
     monkeypatch.setattr("app.gateway.routers.thread_runs.create_run", admit)
     monkeypatch.setattr("app.gateway.services.resolve_thread_assistant_id", assistant_id)
     await run_inputs.dispatch_one_input("thread", "run", "q", request)
-    assert admitted[0].context == {"mode": "double_ultracode", "plugin_options": options}
+    assert admitted[0].context == sent
 
 
 @pytest.mark.asyncio

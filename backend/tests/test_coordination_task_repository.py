@@ -29,6 +29,7 @@ from deerflow.persistence.coordination.workers import CoordinationWorkerReposito
 from deerflow.persistence.notification_deliveries.model import NotificationDeliveryRow
 from deerflow.persistence.postgres_schema import build_asyncpg_connect_args
 from deerflow.persistence.user.im_notifications import DISABLED_BY_OWNER, ImNotificationPreferencesRepository
+from deerflow.utils.messages import OUTSIDE_CONTENT_KEY
 
 _FEISHU_ORIGIN = {"provider": "feishu", "account_id": "ou_owner", "chat_id": "oc_private"}
 # Fork: the single head is the fork's merge of its own branch with upstream's
@@ -753,6 +754,8 @@ async def test_worker_restart_replays_frozen_inputs_once_before_new_inputs(repo)
     assert retry["turn"] == 2 and retry["covered_seq"] == 2
     assert await workers.run_for_input("alice", task_id, 1) is None
     assert [message["content"] for message in retry["frozen_input"]["messages"]] == ["Report", f"Result from prerequisite task {dependency['id']} (Research):\nFindings", "Cover Q2", "Use Spanish"]
+    # Memory reads what the user wrote, not what another worker reported.
+    assert [OUTSIDE_CONTENT_KEY in message.get("additional_kwargs", {}) for message in retry["frozen_input"]["messages"]] == [False, True, False, False]
     await runs.create_thread_operation_atomic("started", **admission, idempotency_key=RUN_KEY_PREFIX + retry["id"])
     assert await runs.start_run("started")
     assert await runs.update_status("started", "interrupted", stop_reason=WORKER_SHUTDOWN)

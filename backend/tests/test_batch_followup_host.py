@@ -124,11 +124,16 @@ async def test_followup_runs_once_and_reconciles_an_unknown_admission(batch_host
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("batch_host", [{"model_name": "parent", "model_selection_requested": "parent", "subagent_model_name": "child"}], indirect=True)
+@pytest.mark.parametrize(
+    "batch_host",
+    [{"model_name": "parent", "model_selection_requested": "parent", "subagent_model_name": "child", "subagent_models": {"coder": "strong"}}],
+    indirect=True,
+)
 async def test_followup_preserves_explicit_model_controls(batch_host):
     context = batch_host[1]["continuation"]["context"]
     assert context["model_selection_requested"] == context["model_name"] == "parent"
     assert context["subagent_model_name"] == "child"
+    assert context["subagent_models"] == {"coder": "strong"}
 
 
 @pytest.mark.asyncio

@@ -8,53 +8,18 @@ import {
 } from "@testing-library/react";
 
 import { ContextUsageRing } from "@/components/workspace/context-usage-ring";
-import type { ContextUsageBreakdown } from "@/core/threads/token-usage";
+import { enUS } from "@/core/i18n/locales/en-US";
+import type {
+  ContextUsage,
+  ContextUsageBreakdown,
+} from "@/core/threads/token-usage";
 
 rs.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({
-    locale: "en-US",
-    t: {
-      contextUsage: {
-        breakdownTitle: "Context composition",
-        ringAriaLabel: (percentage: string) =>
-          `Context composition, ${percentage}% of the window used`,
-        ringAriaLabelNoWindow: (tokens: string) =>
-          `Context composition, ${tokens} ${tokens === "1" ? "token" : "tokens"} used`,
-        ringAriaLabelEmpty: "Context composition, no data yet",
-        usedOfWindow: (used: string, total: string) =>
-          `${used} of ${total} used`,
-        usedOnly: (used: string) =>
-          `${used} ${used === "1" ? "token" : "tokens"} used`,
-        remaining: (remaining: string) => `${remaining} remaining`,
-        shareOfWindow: "Share of the context window",
-        shareOfUsed: "Share of the tokens used",
-        empty:
-          "No composition data yet. Send a message and it will be captured.",
-        categories: {
-          systemPrompt: "System prompt",
-          tools: "Tools",
-          skills: "Skills",
-          memoryContext: "Memory & context",
-          conversation: "Conversation",
-        },
-        subcategories: {
-          builtinTools: "Built-in",
-          mcpTools: "MCP",
-          memory: "Memory",
-          taskState: "Task state",
-          otherInjection: "System extras",
-          conversationMessages: "Messages",
-          toolResults: "Tool results",
-        },
-      },
-    },
-  }),
+  useI18n: () => ({ locale: "en-US", t: enUS }),
 }));
 
 const BREAKDOWN: ContextUsageBreakdown = {
   totalTokens: 1000,
-  percentage: 10,
-  remainingTokens: 9000,
   systemPromptTokens: 100,
   builtinToolsTokens: 200,
   mcpToolsTokens: 50,
@@ -65,9 +30,35 @@ const BREAKDOWN: ContextUsageBreakdown = {
   conversationTokens: 500,
   toolResultTokens: 50,
   modelName: "offline",
-  contextWindow: 10000,
   capturedAt: "2026-11-12T00:00:00Z",
 };
+
+const USAGE: ContextUsage = {
+  tokenCount: 600,
+  limitTokens: 10000,
+  composedTokens: 1000,
+  request: {
+    totalTokens: 1000,
+    limitTokens: 10000,
+    maskedResults: 0,
+    elidedResults: 0,
+    droppedMessages: 0,
+    firstKeptMessageId: null,
+    model: "offline",
+  },
+  compactions: [],
+};
+
+function request(
+  changes: Partial<NonNullable<ContextUsage["request"]>>,
+): ContextUsage {
+  return { ...USAGE, request: { ...USAGE.request!, ...changes } };
+}
+
+/** A picked model with room for *promptLimit* tokens. */
+function picked(promptLimit: number | null, name = "picked") {
+  return { name, model: `provider/${name}`, prompt_limit: promptLimit };
+}
 
 afterEach(() => {
   cleanup();
@@ -114,8 +105,8 @@ describe("ContextUsageRing", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps a solid light track before a snapshot when the model declares a window", () => {
-    render(<ContextUsageRing breakdown={null} contextWindow={4000} />);
+  it("keeps a solid light track before a figure when the model's window is known", () => {
+    render(<ContextUsageRing breakdown={null} model={picked(4000)} />);
 
     expect(ringTrigger().dataset.contextUsageState).toBe("empty");
     expect(circles()).toHaveLength(1);
@@ -123,8 +114,8 @@ describe("ContextUsageRing", () => {
     expect(circles()[0]?.getAttribute("class")).toContain("text-border");
   });
 
-  it("keeps the dashed track light before a snapshot when the model declares no window", () => {
-    render(<ContextUsageRing breakdown={null} contextWindow={null} />);
+  it("keeps the dashed track light before a figure when the model declares no window", () => {
+    render(<ContextUsageRing breakdown={null} model={picked(null)} />);
 
     expect(ringTrigger().dataset.contextUsageState).toBe("empty");
     expect(circles()).toHaveLength(1);
@@ -132,13 +123,15 @@ describe("ContextUsageRing", () => {
     expect(circles()[0]?.getAttribute("class")).toContain("text-border");
   });
 
-  it("shows window-relative shares and the remaining space", async () => {
+  it("shows the shares of the room for one request and what is left of it", async () => {
     const onOpen = rs.fn();
-    render(<ContextUsageRing breakdown={BREAKDOWN} onOpen={onOpen} />);
+    render(
+      <ContextUsageRing usage={USAGE} breakdown={BREAKDOWN} onOpen={onOpen} />,
+    );
 
     expect(ringTrigger().dataset.contextUsageState).toBe("window");
     expect(ringTrigger().getAttribute("aria-label")).toBe(
-      "Context composition, 10% of the window used",
+      "Context composition, 10% of the room for one request used",
     );
     // A solid track plus the filled arc.
     expect(circles()).toHaveLength(2);
@@ -146,11 +139,19 @@ describe("ContextUsageRing", () => {
     expect(circles()[0]?.getAttribute("class")).toContain("text-border");
 
     const popover = await openPopover();
-    expect(within(popover).getByText("1.0K of 10.0K used")).toBeTruthy();
+    expect(within(popover).getByText("1.0K of 10.0K tokens")).toBeTruthy();
     expect(within(popover).getByText("10%")).toBeTruthy();
     expect(
-      within(popover).getByText("Share of the context window"),
+      within(popover).getByText("Share of the room for one request"),
     ).toBeTruthy();
+    expect(
+      within(popover).getByText(
+        "10.0K is the room for one request: the model's window minus the reply, with 10% held back.",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(popover).queryByText(/left out|not sent|Estimate/),
+    ).toBeNull();
     expect(within(popover).getByText("9.0K remaining")).toBeTruthy();
     expect(within(popover).getByText("System prompt")).toBeTruthy();
     expect(within(popover).getByText("100 · 1%")).toBeTruthy();
@@ -164,7 +165,9 @@ describe("ContextUsageRing", () => {
     const onOpen = rs.fn();
     render(
       <ContextUsageRing
-        breakdown={{ ...BREAKDOWN, contextWindow: null, percentage: null }}
+        usage={{ ...USAGE, request: null }}
+        breakdown={BREAKDOWN}
+        model={picked(null)}
         onOpen={onOpen}
       />,
     );
@@ -187,14 +190,13 @@ describe("ContextUsageRing", () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("draws no arc while a declared window is still empty", async () => {
+  it("draws no arc while a known window is still empty", async () => {
     render(
       <ContextUsageRing
+        usage={request({ totalTokens: 0 })}
         breakdown={{
           ...BREAKDOWN,
           totalTokens: 0,
-          percentage: 0,
-          remainingTokens: 10000,
           systemPromptTokens: 0,
           builtinToolsTokens: 0,
           mcpToolsTokens: 0,
@@ -210,17 +212,17 @@ describe("ContextUsageRing", () => {
 
     expect(ringTrigger().dataset.contextUsageState).toBe("window");
     expect(ringTrigger().getAttribute("aria-label")).toBe(
-      "Context composition, 0% of the window used",
+      "Context composition, 0% of the room for one request used",
     );
     expect(circles()).toHaveLength(1);
 
     const popover = await openPopover();
-    expect(within(popover).getByText("0 of 10.0K used")).toBeTruthy();
+    expect(within(popover).getByText("0 of 10.0K tokens")).toBeTruthy();
     expect(within(popover).getByText("10.0K remaining")).toBeTruthy();
   });
 
   it("expands and collapses grouped rows", async () => {
-    render(<ContextUsageRing breakdown={BREAKDOWN} />);
+    render(<ContextUsageRing usage={USAGE} breakdown={BREAKDOWN} />);
     const popover = await openPopover();
 
     const tools = within(popover).getByRole("button", { name: /Tools/ });
@@ -238,7 +240,7 @@ describe("ContextUsageRing", () => {
   });
 
   it("keeps the chevron beside the label and every number right-aligned", async () => {
-    render(<ContextUsageRing breakdown={BREAKDOWN} />);
+    render(<ContextUsageRing usage={USAGE} breakdown={BREAKDOWN} />);
     const popover = await openPopover();
 
     // A leaf row has no chevron, and its number is the last item.
@@ -260,7 +262,8 @@ describe("ContextUsageRing", () => {
   it("draws a minimum visible arc for tiny window usage", () => {
     render(
       <ContextUsageRing
-        breakdown={{ ...BREAKDOWN, totalTokens: 1, percentage: 0.01 }}
+        usage={request({ totalTokens: 1 })}
+        breakdown={{ ...BREAKDOWN, totalTokens: 1 }}
       />,
     );
 
@@ -272,19 +275,15 @@ describe("ContextUsageRing", () => {
     expect(arcLength).toBeGreaterThan(1.4);
     expect(arcLength).toBeCloseTo((12 / 360) * 2 * Math.PI * 7, 2);
     expect(ringTrigger().getAttribute("aria-label")).toBe(
-      "Context composition, <0.1% of the window used",
+      "Context composition, <0.1% of the room for one request used",
     );
   });
 
-  it("clamps a request that exceeds the window to a full arc", async () => {
+  it("draws a full arc for a request that did not fit and keeps the real figure", async () => {
     render(
       <ContextUsageRing
-        breakdown={{
-          ...BREAKDOWN,
-          totalTokens: 12_000,
-          percentage: 120,
-          remainingTokens: 0,
-        }}
+        usage={request({ totalTokens: 12_000 })}
+        breakdown={{ ...BREAKDOWN, totalTokens: 12_000 }}
       />,
     );
 
@@ -298,48 +297,83 @@ describe("ContextUsageRing", () => {
     expect(within(popover).getByText("120%")).toBeTruthy();
   });
 
-  it("follows the selected model's window without waiting for a new snapshot", () => {
-    const { rerender } = render(
-      <ContextUsageRing breakdown={BREAKDOWN} contextWindow={null} />,
+  it("follows the picked model's room without waiting for a new request", () => {
+    const ring = (promptLimit: number | null) => (
+      <ContextUsageRing
+        usage={USAGE}
+        breakdown={BREAKDOWN}
+        model={picked(promptLimit)}
+      />
     );
+    const { rerender } = render(ring(null));
     expect(ringTrigger().dataset.contextUsageState).toBe("used-only");
     expect(circles()).toHaveLength(1);
     expect(circles()[0]?.getAttribute("class")).toContain("text-primary");
 
-    rerender(<ContextUsageRing breakdown={BREAKDOWN} contextWindow={4000} />);
+    rerender(ring(4000));
     expect(ringTrigger().dataset.contextUsageState).toBe("window");
     expect(ringTrigger().getAttribute("aria-label")).toBe(
-      "Context composition, 25% of the window used",
+      "Context composition, 25% of the room for one request used",
     );
     expect(circles()).toHaveLength(2);
     expect(circles()[0]?.getAttribute("class")).toContain("text-border");
 
-    rerender(<ContextUsageRing breakdown={BREAKDOWN} contextWindow={null} />);
+    rerender(ring(null));
     expect(ringTrigger().dataset.contextUsageState).toBe("used-only");
     expect(circles()).toHaveLength(1);
   });
 
-  it("shows the window of the selected model when the snapshot has none", async () => {
+  it("says what the last request went without", async () => {
     render(
       <ContextUsageRing
-        breakdown={{ ...BREAKDOWN, contextWindow: null, percentage: null }}
-        contextWindow={10000}
+        usage={request({
+          maskedResults: 3,
+          elidedResults: 1,
+          droppedMessages: 12,
+        })}
+        // Counted before the guard left anything out.
+        breakdown={{ ...BREAKDOWN, totalTokens: 14_000 }}
+      />,
+    );
+
+    const popover = await openPopover();
+    expect(within(popover).getByText("1.0K of 10.0K tokens")).toBeTruthy();
+    expect(
+      within(popover).getByText("3 old tool results sent as file pointers"),
+    ).toBeTruthy();
+    expect(
+      within(popover).getByText("1 old tool result left out"),
+    ).toBeTruthy();
+    expect(
+      within(popover).getByText("12 earlier messages not sent"),
+    ).toBeTruthy();
+  });
+
+  it("marks a figure counted from the stored messages as an estimate", async () => {
+    // After /compact, and before the first answer, no request describes the chat.
+    render(
+      <ContextUsageRing
+        usage={{ ...USAGE, request: null, composedTokens: null }}
+        breakdown={null}
       />,
     );
 
     expect(ringTrigger().dataset.contextUsageState).toBe("window");
-    expect(ringTrigger().getAttribute("aria-label")).toBe(
-      "Context composition, 10% of the window used",
-    );
-
     const popover = await openPopover();
-    expect(within(popover).getByText("1.0K of 10.0K used")).toBeTruthy();
-    expect(within(popover).getByText("9.0K remaining")).toBeTruthy();
+    expect(within(popover).getByText("600 of 10.0K tokens")).toBeTruthy();
+    expect(
+      within(popover).getByText(/^Estimate from the stored messages/),
+    ).toBeTruthy();
+    expect(within(popover).queryByText("System prompt")).toBeNull();
   });
 
   it("labels the popover with the selected model", async () => {
     render(
-      <ContextUsageRing breakdown={BREAKDOWN} modelName="selected-model" />,
+      <ContextUsageRing
+        usage={USAGE}
+        breakdown={BREAKDOWN}
+        model={picked(4000, "selected-model")}
+      />,
     );
 
     const popover = await openPopover();

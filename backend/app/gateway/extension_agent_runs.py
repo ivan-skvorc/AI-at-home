@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from types import MappingProxyType
 from typing import Any
 
-from deerflow_extension_api.agent_runs import SURFACE_PRESENTED_PATHS_CONTEXT_KEY, AgentRun, AgentRunError, ExecutionFence, WorkspaceMerge, WorkspaceSnapshot
+from deerflow_extension_api.agent_runs import SURFACE_PRESENTED_PATHS_CONTEXT_KEY, USER_WRITTEN_INPUT_CONTEXT_KEY, AgentRun, AgentRunError, ExecutionFence, WorkspaceMerge, WorkspaceSnapshot
 from fastapi import HTTPException, Request
 from pydantic import TypeAdapter, ValidationError
 
@@ -478,7 +478,11 @@ class _BoundAgentRuns:
         # travels as host state, never as request context: admission strips the
         # key from every caller's run config and stamps this admitted copy back.
         surface_paths = admit_surface_presented_paths(run_context.pop(SURFACE_PRESENTED_PATHS_CONTEXT_KEY, None)) if run_context is not None else ()
+        user_wrote_input = run_context is not None and run_context.pop(USER_WRITTEN_INPUT_CONTEXT_KEY, None) is True
         async with self._request("runs:create", thread_id) as request:
+            # An extension writes its own text (a workflow's step or result) unless
+            # it says that it passes on what the user typed on its page (API 0.2.23).
+            request.state.extension_wrote_input = self._plugin_namespace is not None and not user_wrote_input
             if surface_paths:
                 request.state.extension_surface_presented_paths = surface_paths
             if imports:
@@ -677,16 +681,18 @@ class _BoundAgentRuns:
         from app.gateway.deps import get_run_context
         from app.gateway.hitl_approval import validate_resume_request
         from app.gateway.services import build_thread_checkpoint_state_accessor
+        from deerflow.config.tool_approval_overrides import effective_hitl_approval
 
         async with self._request("runs:create", thread_id) as request:
             accessor, config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
             run_context = await asyncio.to_thread(get_run_context, request)
+            approval_policy = await asyncio.to_thread(effective_hitl_approval, run_context.app_config)
             await validate_resume_request(
                 request=request,
                 thread_id=thread_id,
                 accessor=accessor,
                 read_config=config,
-                enabled=run_context.app_config.hitl_approval.enabled,
+                enabled=approval_policy.enabled,
                 body=SimpleNamespace(command={"resume": value}),
                 worker=True,
             )
@@ -774,6 +780,7 @@ class _BoundAgentRuns:
             wakeup_context = _json_object(context) or {}
             wakeup_context["subagent_enabled"] = False
             wakeup_context.pop("subagent_model_name", None)
+            wakeup_context.pop("subagent_models", None)
             body = RunCreateRequest(assistant_id=assistant_id, input=_json_object(input), context=wakeup_context, config=_json_object(config), on_disconnect="continue")
             record = await start_run(body, thread_id, request, idempotency_key=wakeup_run_key(task_id, event_key, attempt), require_existing_thread=True)
             return _view(record)

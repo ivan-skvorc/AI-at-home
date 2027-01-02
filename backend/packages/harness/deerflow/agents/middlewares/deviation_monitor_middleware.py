@@ -85,6 +85,7 @@ from deerflow.config.subagents_config import effective_total_subagents_per_run
 from deerflow.runtime.events.catalog import MIDDLEWARE_DEVIATION_MONITOR_TAG
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.context_budget import configured_model_budget, resolve_context_budget
+from deerflow.utils.messages import AUTO_CONTINUE_MESSAGE_NAME
 from deerflow.utils.run_scope import context_scope
 from deerflow.utils.time import now_iso
 
@@ -452,10 +453,14 @@ class DeviationMonitorMiddleware(AgentMiddleware[DeviationMonitorState]):
 
         The to-do reminder and the completion review jump to the model before
         this middleware's ``after_model`` sees the response, so the next
-        ``before_model`` finds it as the latest message, not yet counted.
+        ``before_model`` finds it as the latest message, not yet counted. The
+        automatic Continue of a local model is stored in the thread, so there
+        the response is the message before it.
         """
         messages = state.get("messages") if isinstance(state, Mapping) else None
         last = messages[-1] if messages else None
+        if isinstance(last, HumanMessage) and last.name == AUTO_CONTINUE_MESSAGE_NAME and len(messages) > 1:
+            last = messages[-2]
         if not isinstance(last, AIMessage) or _stamped(last) or ACTION_MARKER_KEY in (last.additional_kwargs or {}):
             return
         key = _response_key(last)

@@ -18,6 +18,16 @@ the real owner, so turning multi-user mode back ON cleanly restores isolation.
 **Run limits** (fork feature, FORK.md §46) live here too, under ``run_limits``;
 :mod:`deerflow.config.run_limit_overrides` owns their shape and validation.
 
+**Subagent models** (fork feature, FORK.md §3) live here as well, under
+``subagent_models``; see :mod:`deerflow.config.subagent_model_settings`.
+
+**Tool approvals** (fork feature) live under ``tool_approvals``;
+:mod:`deerflow.config.tool_approval_overrides` owns their shape and validation.
+
+**The assistant's search over past conversations** (fork feature, FORK.md §72):
+Settings → Memory switches it off for the whole server. A rebuilt ``config.yaml``
+switches the search extension on again, so the choice is kept here.
+
 Security note: with multi-user mode OFF, anyone who can reach the server sees all
 conversations. That is the intended semantics for a trusted personal/LAN setup;
 do not disable it on a shared or public deployment.
@@ -25,6 +35,7 @@ do not disable it on a shared or public deployment.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +44,7 @@ from deerflow.config.json_file_store import JsonFileStore
 _SETTINGS_FILENAME = "runtime_settings.json"
 MULTI_USER_MODE_KEY = "multi_user_mode"
 DEFAULT_MULTI_USER_MODE = True
+ASSISTANT_CONVERSATION_SEARCH_KEY = "assistant_conversation_search"
 
 # Cached, because every thread read/access check asks for the multi-user mode.
 _store = JsonFileStore("runtime_settings")
@@ -65,6 +77,19 @@ def set_multi_user_mode(enabled: bool) -> None:
     set_runtime_setting(MULTI_USER_MODE_KEY, bool(enabled))
 
 
+def may_assistant_search_conversations() -> bool:
+    """Whether the assistant may be given the search over past conversations (default ``True``).
+
+    What it finds goes to the model of the chat, so "off" is a privacy choice: a
+    file nobody can read and a value that is no boolean do not switch it on. A
+    file that is not JSON has lost every setting, this one too, and the log says so.
+    """
+    try:
+        return _store.read(_settings_path(), strict=True).get(ASSISTANT_CONVERSATION_SEARCH_KEY, True) is True
+    except OSError:
+        return False
+
+
 def get_runtime_setting(key: str) -> Any:
     """Return one stored setting, or ``None`` when it is absent."""
     return _read_settings().get(key)
@@ -72,14 +97,24 @@ def get_runtime_setting(key: str) -> Any:
 
 def set_runtime_setting(key: str, value: Any) -> None:
     """Persist one JSON-serializable setting atomically; ``None`` removes it."""
+    update_runtime_setting(key, lambda _current: value)
 
-    def change(data: dict[str, Any]) -> None:
+
+def update_runtime_setting(key: str, change: Callable[[Any], Any]) -> None:
+    """Replace one setting with ``change(stored value)``; ``None`` removes it.
+
+    *change* sees the value as it is in the file while the write holds the lock,
+    so two requests that each edit a part of one setting do not drop each other.
+    """
+
+    def apply(data: dict[str, Any]) -> None:
+        value = change(data.get(key))
         if value is None:
             data.pop(key, None)
         else:
             data[key] = value
 
-    _store.update(_settings_path(), change)
+    _store.update(_settings_path(), apply)
 
 
 def reset_cache_for_tests() -> None:

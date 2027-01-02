@@ -237,7 +237,8 @@ still initializing.
 Changing the authentication mode or the exact `env_var` name retires existing
 bindings and sessions. ACP delegation forwards ordinary MCP servers and omits
 user-authenticated stdio servers because delegated processes receive static
-connection settings.
+connection settings. While calls to MCP servers wait for approval, it forwards only
+the servers that run without asking.
 
 User-scoped stdio credentials cannot currently be combined with `task_toolsets`.
 
@@ -442,6 +443,28 @@ tasks before closing their loop. Calling `loop.close()` with pending owners
 prevents transport teardown and completion callbacks. Abandoned live-registry
 records can be removed by LRU eviction or explicit cleanup, but those operations
 cannot finish transport cleanup on a loop that has already closed.
+
+## Calls wait for approval
+
+As shipped, every call to an MCP server waits for a person's approval. In a run
+nobody watches (a scheduled task, a messaging app, a design, a workflow) the call
+is refused instead. Pre-approve a server under **Settings > Tool approvals**, or
+list its `mcpServers` name in `hitl_approval.allow_mcp_servers` in `config.yaml`. A
+server's own read-only annotation is not taken as proof. See
+[HITL Tool Approval](CONFIGURATION.md#hitl-tool-approval).
+
+## GitHub
+
+`extensions_config.example.json` holds a switched-off entry for GitHub's own
+server: `https://api.githubcopilot.com/mcp/`, with the token from `.env` and the
+header `X-MCP-Readonly: true`, which makes that server leave out every tool that
+changes something. Remove the header to let the agent write; each call still waits
+for approval.
+
+`"Authorization": "Bearer $GITHUB_TOKEN"` is the one form in which a value may hold
+a variable inside a text: exactly `Bearer `, then one `$NAME`. An unset name gives
+an empty header value. Everywhere else a value is resolved only when it starts
+with `$`.
 
 ## Server Timeouts
 

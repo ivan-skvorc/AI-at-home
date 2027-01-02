@@ -141,11 +141,10 @@ one):
   FAIL`, a print problem of the same kind on the same body). Stop, show the
   line and the three changes, and ask, or build that feature another way.
 - One `cycle` is one shell command, which the shell stops at its time limit,
-  keeping the stages that finished. Bodies render side by side, as many at once
-  as the container's CPUs allow, and a body the system killed for memory
-  (`openscad exited -9`) renders again alone; `--jobs 1` renders one at a time.
-  When bodies take minutes each, run `render`, `spec`, `check`, `views` and
-  `print` one by one.
+  keeping the stages that finished. OpenSCAD bodies render one after another,
+  each on every CPU; CadQuery bodies side by side, and one the system killed for
+  memory again alone. When bodies take minutes each, run `render`, `spec`,
+  `check`, `views` and `print` one by one.
 
 `render`
 
@@ -167,36 +166,53 @@ one):
 - `ERROR ... top level object is empty`: nothing is drawn for that `part`
   value; check the `if (part == ...)` line and the name in `BODIES`.
 - `render took longer than ...; keep the feature`: render again with a higher
-  `--timeout`; lower `$fn` only for a draft, and replace `minkowski` and large
-  `hull` calls. Dropping a fillet or a hole to get under the limit makes a
+  `--timeout`; lower `$fn` only for a draft, and replace a `minkowski`
+  (`openscad.md`). Dropping a fillet or a hole to get under the limit makes a
   different design.
+- `ERROR: Children of rotate_extrude() ...` or `ERROR: [manifold] Input mesh is
+  not closed!`: OpenSCAD left that shape out, so the body counts as failed. The
+  second is a `polyhedron` with a gap.
+- `exited -9: killed, most likely out of memory`, or a run that ends in `Killed`:
+  lower `$fn` (24 is round enough for a screw hole), or ask for a sandbox with
+  more memory. 360,000 triangles fit, 1.7 million do not.
 - `since v3: base unchanged; rest 60 x 44 x 16 mm (was 60 x 40 x 16), vol +1200
   mm3`: each body against the version before (`moved z +0.7 mm` when only its
-  place changed; `reshaped inside the same box (centre of mass x -0.32 mm)`
-  when a hole, slot or boss inside it moved). A body you did not mean to
-  change that changed, or one you changed that did not, is the next thing to
-  read. Say the volume change you expect before the render: a hole of `d`
-  through `t` removes about pi d^2 t / 4. `vol +0` means the cut missed; a cut
-  that adds volume sits in a `union()`, outside the `difference()`.
+  place changed, `moved z +0.7 mm and reshaped` when a hole in it moved too;
+  `reshaped inside the same box (centre of mass x -0.32 mm)` when a hole, slot
+  or boss inside it moved, or `(volume and centre of mass as before)` when two
+  holes or cut letters moved apart). A body you did not mean to change that
+  changed, or one you changed that did not, is the next thing to read. Say the
+  volume change you expect before the render: a hole of `d` through `t` removes
+  about pi d^2 t / 4. `vol +0` means the cut missed; a cut that adds volume sits
+  in a `union()`, outside the `difference()`.
   `rest changed at: +1200 mm3 at <box>; -40 mm3 at <box>` under it says where
   a reshaped body gained and lost material, the two largest of each over 0.5
-  mm3: a box away from the feature you edited is a change you did not mean.
+  mm3, with a body that moved compared at its new place: a box away from the
+  feature you edited is a change you did not mean.
 - `the edit did not land`: `model.scad`, the `-D` values and every body are
   the last version's. Read the file again before you edit it.
 - `DEFECT: N OpenSCAD warning(s)`, each listed under it once, `print/` for the
   print layout's: exit 1, because OpenSCAD went on without
   part of the model. `Ignoring unknown module`, `variable` or `function` is a
   name it skipped (a typo, a module defined after a typo'd brace, a Python
-  habit); `Mixing 2D and 3D` and `Ignoring 2D child object` drop a 2D shape
-  from the body; `was assigned on line N but was overwritten` lost the first
-  value of a variable set twice; `undefined operation` is an expression it
-  could not compute; `not specified as parameter` is an argument the module
-  does not take (`cylinder(diameter = 5)`).
-- A failed `assert()` is an `ERROR: Assertion ... failed` line; the body is
-  then empty, so render reports it as `top level object is empty`.
-- `DEPRECATED: Using ranges of the form [begin:end] with begin value greater
-  than the end value`: a count below 1 ran `[0 : n - 1]` backwards (-1 and 0
-  for `n = 0`). Hold counts at 1 or more (`openscad.md`).
+  habit; for `'textmetrics'`, a container that still has OpenSCAD 2021.01:
+  render the letters as a body of their own and read its size);
+  `Mixing 2D and 3D` and `Ignoring 2D child object` drop a 2D shape from the
+  body; `was assigned on line N but was overwritten` lost the first value of a
+  variable set twice; `undefined operation` is an expression it could not
+  compute; `unexpected argument` is one the module does not take
+  (`cylinder(diameter = 5)`); `but step is positive` is a range such as
+  `[5 : 0]`, which is empty: to count down, write `[5 : -1 : 0]`. `Can't open`,
+  `Can't find` and `couldn't be opened` are a file that is not there,
+  `Unable to convert`, `Problem converting`, `could not be converted` and
+  `should be a number` a value of the wrong kind, `out of bounds` and
+  `Bad range parameter` an index or a range it cannot use: it drew the body
+  without that shape or move.
+- A failed `assert()` is an `ERROR: Assertion ... failed` line: nothing after
+  it is drawn, so the body counts as failed.
+- A row of features that is gone without a warning: `[0 : n - 1]` with `n = 0`
+  is empty, and only a range of plain numbers is a `DEFECT`. Hold counts at 1 or
+  more (`openscad.md`).
 
 `spec`
 

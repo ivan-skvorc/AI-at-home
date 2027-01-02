@@ -18,9 +18,29 @@ A GPU memory saved in Settings → Models (`ollama_vram_gb` in
 `deerflow/config/ollama_config.py`. With no budget it sizes a loopback daemon from
 `wizard/steps/ollama.py::detect_dedicated_vram_gb`; never add a second
 detector. `vram_gb: 0` means off. Detection stays sync-only: the runtime
-residency gate needs a configured budget. With no `OLLAMA_HOST`/`--host` and
+residency gate needs a configured budget. The sync leaves what it detected in
+`ollama-gpu.json`, which only the sizes in Settings → Models read
+(`ollama_config.sizing_vram_gb`), and the daemon's address in `ollama-daemon.json`,
+by which that page knows that Ollama is used while it is off. With no `OLLAMA_HOST`/`--host` and
 no answer on localhost, it queries the host its managed entries point at;
 never override a host the operator named.
+`FAMILY_TUNING` goes by family and needs a source in its comment; a model's own
+values in `/api/show` win over it. Offer only effort levels the locked `ollama`
+client can send (`SENDABLE_EFFORT_LEVELS`): it refuses others before the request
+leaves, so the entry looks right and every chat on that level fails. Keep an alias
+for each higher name: a chat carries `xhigh` over from Claude, and without one it
+falls to the default, below what Pro sends.
+A specialist (`SPECIALIST_PATTERNS`, plus `ollama.specialist_patterns`) leaves the
+installed list before anything reads it. Keep the patterns and the match equal to
+`deerflow/models/local.py`, which Settings → Models reads.
+
+## Local model speed
+
+`bench_local_models.py` (`make bench-local-models`, FORK.md §1) needs PyYAML only
+and runs through `backend-python.sh`. It loads `sync-ollama-models.py` by path for
+the host rules, the tag list and the DeerFlow home, and `config_upgrade.py` for the
+config the Gateway loads, so neither rule has a second copy. Nothing starts it but
+the operator: a run loads and unloads every local model.
 
 ## Config upgrade
 
@@ -42,8 +62,8 @@ touches one that matches it (`TestBundledPluginDelivery`).
 
 ## PyYAML-only scripts
 
-Scripts that need only PyYAML (`config_upgrade.py`, `sandbox_toggle.py`) run
-through `scripts/backend-python.sh`, never a bare `uv run`: it uses
+Scripts that need only PyYAML (`config_upgrade.py`, `sandbox_toggle.py`,
+`bench_local_models.py`) run through `scripts/backend-python.sh`, never a bare `uv run`: it uses
 `uv run --no-sync` in `backend/` only when both uv and a working
 `backend/.venv` exist, else a host
 `python3`/`python` that can import yaml, else it exits naming the fix (a

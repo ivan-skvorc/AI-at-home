@@ -6,6 +6,9 @@ tasks in `mcp/tasks/`.
 See the [MCP guide](../../../../docs/MCP_SERVER.md) and
 [task control leases](../../../../docs/mcp-control-leases.md).
 
+The client speaks MCP protocol 2025-11-25 and older. Keep `mcp` below 2 while the
+adapter is used: it needs SDK 1.
+
 ## Verify
 
 ```bash
@@ -19,14 +22,14 @@ make test-blocking-io
 - **Pool stdio sessions by server, scope, event loop and domain** (`deployment`
   or `personal`). Sync wrappers use a fresh loop per call, so parallel calls
   have separate subprocesses.
-- **Drain session owners before `loop.close()`** so teardown runs.
-  `asyncio.run()` handles this for you.
+- **Drain session owners before `loop.close()`** so teardown runs;
+  `asyncio.run()` does.
 - **Wake waiters in the session owner's done callback.** A reset can cancel
   the owner before its first turn. Observe the error even if all waiters cancel.
 - **On thread deletion, call `close_thread_scope`** for all incarnations of the
   user/thread pair. Reserve `close_scope` for one exact scope key.
-- **Check the content signature of the resolved config path.** Coarse clocks
-  can hide changes from workers that rely on mtime alone.
+- **Check the content signature of the resolved config path.** A coarse
+  clock can hide a change from mtime alone.
 - **Use the `asyncio.run()` fallback in `get_cached_mcp_tools()` only for a
   missing or closed loop.** Retrying discovery would respawn stdio servers
   and fetch OAuth tokens again.
@@ -52,8 +55,8 @@ make test-blocking-io
   owner and server. Personal managers pass `owner_user_id`.
 - **OAuth refresh coordination** keeps the cached token and a loop-independent
   completion signal in shared `_OAuthState`. The thread lock protects short state
-  transitions. Waiters suspend on their own event loops, keeping executor threads
-  available for the refresh owner's DNS and token-store work. Cancelling a waiter
+  transitions. Waiters suspend on their own event loops, which leaves
+  threads free for the owner's DNS and token work. Cancelling a waiter
   leaves the shared signal intact. Owner failure or cancellation wakes waiters to
   retry.
 - **Background task calls have no request.** `McpTaskToolCaller` binds the task

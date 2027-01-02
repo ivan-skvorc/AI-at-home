@@ -507,8 +507,8 @@ def test_runtime_api_version_matches_the_installed_contract_package():
 
     # Fork: 0.2.13 to 0.2.20 are the fork's own slices; upstream used 0.2.13 to
     # 0.2.16 for others, and all of those arrive here together in 0.2.21.
-    # 0.2.22 is the fork's AgentBuildContext.model.
-    assert API_VERSION == "0.2.22"
+    # 0.2.22 is the fork's AgentBuildContext.model, 0.2.23 its USER_WRITTEN_INPUT_CONTEXT_KEY.
+    assert API_VERSION == "0.2.23"
     assert API_VERSION == version("deerflow-extension-api")
 
 

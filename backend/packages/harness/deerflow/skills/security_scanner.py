@@ -12,6 +12,7 @@ from typing import Any
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
 from deerflow.models import create_chat_model
+from deerflow.models.training_gate import without_waiting
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.skills.types import SKILL_MD_FILE
 from deerflow.tracing import inject_langfuse_metadata
@@ -155,13 +156,15 @@ async def scan_skill_content(
                 model_name=model_name,
                 environment=os.environ.get("DEER_FLOW_ENV") or os.environ.get("ENVIRONMENT"),
             )
-        response = await model.ainvoke(
-            [
-                {"role": "system", "content": rubric},
-                {"role": "user", "content": prompt},
-            ],
-            config=invoke_config,
-        )
+        # Fork: a web request that installs or saves a skill shows nobody that it waits for a training; a chat does.
+        with without_waiting(when=attach_tracing):
+            response = await model.ainvoke(
+                [
+                    {"role": "system", "content": rubric},
+                    {"role": "user", "content": prompt},
+                ],
+                config=invoke_config,
+            )
         model_responded = True
         raw = extract_response_text(getattr(response, "content", ""))
         parsed = _extract_json_object(raw)

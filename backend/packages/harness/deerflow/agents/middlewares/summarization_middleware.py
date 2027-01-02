@@ -8,8 +8,9 @@ import html
 import logging
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from functools import partial
 from time import monotonic
 from typing import Any, Protocol, override, runtime_checkable
@@ -47,7 +48,7 @@ from deerflow.models.reasoning import resolve_reasoning_contract
 from deerflow.models.vllm_provider import VllmChatModel, count_tokens_with_replayed_reasoning
 from deerflow.runtime.events.catalog import MIDDLEWARE_SUMMARIZE_TAG
 from deerflow.utils.assembly_io import run_assembly
-from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL
+from deerflow.utils.messages import CONTEXT_COMPACTIONS_CHANNEL, IMPORTED_HISTORY_CHANNEL, keep_outside_content_marks, read_context_compactions, shown_message_after_removed
 
 logger = logging.getLogger(__name__)
 _SUMMARY_TRIGGER_MESSAGE_NAME = "summary"
@@ -60,6 +61,8 @@ _MAX_SUMMARY_CHUNKS = 64
 # a summary needs about this many chunks. A pass that reaches the limit above
 # keeps the history, so without this bound a long run could never compact again.
 _MAX_MASKED_BACKLOG_CHUNKS = 16
+# Fork: compaction marks kept per thread; see ``with_compaction_mark``.
+_MAX_COMPACTION_MARKS = 20
 # Keep native Ollama detection local to compaction; the shared defaults also
 # drive tool-call suppression and project document summaries.
 _SUMMARY_LENGTH_DETECTORS = (*default_detectors(), OllamaLengthDetector())
@@ -1049,6 +1052,10 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         messages_to_summarize, preserved_messages = self._preserve_required_context(messages_to_summarize, preserved_messages, current_request_ids=current_request_ids)
         if not messages_to_summarize:
             return None
+        # Memory reads both sides, and only the whole list still shows which
+        # answers were built on outside content.
+        messages_to_summarize = keep_outside_content_marks(messages, messages_to_summarize, continues=False)
+        preserved_messages = keep_outside_content_marks(messages, preserved_messages, continues=True)
         if replayed:
             # Compaction may remove the response to the slash activation call while
             # keeping the slash message. Record that it was answered first, so the
@@ -1260,6 +1267,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
                 *result.preserved_messages,
             ],
             "summary_text": result.summary_text,
+            CONTEXT_COMPACTIONS_CHANNEL: with_compaction_mark(state, result.messages_to_summarize),
             **({"task_history": result.task_history} if result.task_history is not None else {}),
         }
 
@@ -1273,6 +1281,7 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
                 *result.preserved_messages,
             ],
             "summary_text": result.summary_text,
+            CONTEXT_COMPACTIONS_CHANNEL: with_compaction_mark(state, result.messages_to_summarize),
             **({"task_history": result.task_history} if result.task_history is not None else {}),
         }
 
@@ -1366,6 +1375,25 @@ class DeerFlowSummarizationMiddleware(SummarizationMiddleware):
         if not self._before_summarization_hooks:
             return
         await asyncio.to_thread(partial(self._fire_hooks, imported_history=imported_history), messages_to_summarize, preserved_messages, runtime)
+
+
+def with_compaction_mark(state: Mapping[str, Any], removed: Iterable[AnyMessage]) -> list[dict[str, Any]]:
+    """Return the thread's compaction marks with one for this compaction added.
+
+    Fork: the chat keeps showing every message, so nothing told the reader from
+    where on the model works from a summary. A mark holds the id of the message
+    the line is drawn in front of, how many messages were removed and when: no
+    text. ``in_reply`` says that they were steps of the reply to that message, so
+    the line goes below it. Only the newest marks are kept, because each one rides in every
+    checkpoint.
+    """
+    marks = read_context_compactions(state)
+    removed = list(removed)
+    anchor, in_reply = shown_message_after_removed(state["messages"], removed)
+    if anchor is not None:
+        mark = {"before_message_id": anchor, "removed_messages": len(removed), "at": datetime.now(UTC).isoformat(timespec="seconds")}
+        marks.append({**mark, "in_reply": True} if in_reply else mark)
+    return marks[-_MAX_COMPACTION_MARKS:]
 
 
 def _imported_history(state: object) -> str | None:
@@ -1527,7 +1555,7 @@ def _clamp_token_triggers_to_window(trigger: Any, run_model: Any, app_config: An
     is left never fires, and a long text-only chat is refused instead of
     compacted.
     """
-    from deerflow.utils.context_budget import FIXED_REQUEST_ALLOWANCE_TOKENS, REQUEST_FIT_SHARE, resolve_context_budget
+    from deerflow.utils.context_budget import FIXED_REQUEST_ALLOWANCE_TOKENS, resolve_context_budget
 
     if trigger is None:
         return trigger
@@ -1537,7 +1565,7 @@ def _clamp_token_triggers_to_window(trigger: Any, run_model: Any, app_config: An
     else:
         ceiling = int(budget.prompt_tokens * COMPACTION_TRIGGER_SHARE)
         if budget.is_small:
-            ceiling = min(ceiling, int(budget.prompt_tokens * REQUEST_FIT_SHARE) - FIXED_REQUEST_ALLOWANCE_TOKENS)
+            ceiling = min(ceiling, budget.request_limit - FIXED_REQUEST_ALLOWANCE_TOKENS)
         ceiling = max(MIN_COMPACTION_TRIGGER_TOKENS, ceiling)
 
     def clamp(clause: Any) -> Any:

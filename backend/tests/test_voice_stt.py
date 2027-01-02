@@ -18,9 +18,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.gateway.routers import voice as voice_router
-from deerflow.community.speech import SpeechToTextError, SpeechToTextUnavailableError, build_client, is_local_endpoint, resolve_base_url
+from deerflow.community.speech import SpeechToTextError, SpeechToTextUnavailableError, TextToSpeechError, TextToSpeechTimeoutError, build_client, is_local_endpoint, resolve_base_url, synthesize, tts_client
 from deerflow.community.speech.stt_client import BASE_URL_ENV_VAR, SpeechToTextClient
-from deerflow.config.voice_config import SpeechToTextConfig, VoiceConfig
+from deerflow.config.voice_config import SpeechToTextConfig, TextToSpeechConfig, VoiceConfig
 
 
 @pytest.fixture(autouse=True)
@@ -28,6 +28,8 @@ def _isolated_runtime_home(tmp_path, monkeypatch):
     # The Grok voice tier reads the subscription store; an empty runtime home
     # keeps these tests on the local tiers whatever the developer has connected.
     monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path))
+    for name in ("DEER_FLOW_TTS_BASE_URL", "DEER_FLOW_TTS_MODEL", "DEER_FLOW_TTS_VOICE"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def _app() -> FastAPI:
@@ -38,7 +40,8 @@ def _app() -> FastAPI:
 
 def _config(**overrides) -> VoiceConfig:
     stt = SpeechToTextConfig(**overrides.pop("stt", {}))
-    return VoiceConfig(stt=stt, **overrides)
+    tts = TextToSpeechConfig(**overrides.pop("tts", {}))
+    return VoiceConfig(stt=stt, tts=tts, **overrides)
 
 
 class _AppConfigStub:
@@ -73,6 +76,8 @@ def test_voice_config_reports_the_permitted_tiers(monkeypatch):
         "local_service": True,
         "transcription_provider": None,
         "read_aloud": False,
+        "read_aloud_provider": None,
+        "read_aloud_host": None,
         "read_aloud_max_chars": 12000,
     }
 
@@ -352,7 +357,7 @@ def test_speak_requires_grok_voice_and_never_echoes_the_service(monkeypatch):
     from deerflow.community.xai.client import XaiError
 
     _grok_voice(monkeypatch, False)
-    with TestClient(_app()) as client:
+    with _with_config(_config()), TestClient(_app()) as client:
         assert client.post("/api/voice/speak", json={"text": "Hello"}).status_code == 503
 
     async def synthesize(text, **kwargs):
@@ -401,3 +406,262 @@ async def test_grok_voice_wire_puts_the_file_last_and_hides_bodies(monkeypatch):
     assert "private speech" not in str(failure.value)
     with pytest.raises(XaiError):
         await grok_voice.synthesize("x" * (grok_voice.MAX_SPEAK_CHARS + 1), transport=_transport(handler))
+
+
+# --- read-aloud by a speech service of the operator's own (FORK.md §24) -------
+
+_KOKORO = "http://kokoro:8880"
+
+
+@pytest.fixture
+def _kokoro_is_on_the_docker_network(monkeypatch):
+    """A container name resolves to a private address; nothing here does a real lookup."""
+    import ipaddress
+
+    from deerflow.community import url_safety
+
+    addresses = {"kokoro": "172.20.0.9", "speech.example.com": "93.184.215.14"}
+    monkeypatch.setattr(url_safety, "resolve_host_addresses", lambda host: [ipaddress.ip_address(addresses[host])] if host in addresses else [])
+
+
+def _serve_speech(monkeypatch, handler) -> list[httpx.Request]:
+    """Every HTTP client in this process gets ``handler``, so a request to xAI would show too."""
+    seen: list[httpx.Request] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return handler(request)
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: original(**{**kwargs, "transport": _transport(record)}))
+    return seen
+
+
+def _mp3(_request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, headers={"content-type": "audio/mpeg"}, content=b"mp3-bytes")
+
+
+def test_read_aloud_is_off_until_an_address_is_set(monkeypatch):
+    assert VoiceConfig().tts.base_url == ""
+    _grok_voice(monkeypatch, False)
+    with _with_config(_config()), TestClient(_app()) as client:
+        assert client.get("/api/voice/config").json()["read_aloud"] is False
+        assert client.post("/api/voice/speak", json={"text": "Hello"}).status_code == 503
+
+
+@pytest.mark.parametrize("address", [_KOKORO, _KOKORO + "/", _KOKORO + "/v1", _KOKORO + "/v1/"])
+def test_a_speech_service_wins_over_grok_and_nothing_goes_to_xai(monkeypatch, _kokoro_is_on_the_docker_network, address):
+    _grok_voice(monkeypatch, True)
+    seen = _serve_speech(monkeypatch, _mp3)
+    with _with_config(_config(tts={"base_url": address, "voice": "bf_emma"})), TestClient(_app()) as client:
+        response = client.post("/api/voice/speak", json={"text": "Hello"})
+
+    assert response.status_code == 200 and response.content == b"mp3-bytes"
+    assert response.headers["content-type"] == "audio/mpeg" and response.headers["cache-control"] == "no-store"
+    assert [str(request.url) for request in seen] == ["http://kokoro:8880/v1/audio/speech"]
+    assert json.loads(seen[0].content) == {"model": "kokoro", "voice": "bf_emma", "input": "Hello", "response_format": "mp3"}
+
+
+def _down(_request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("connection refused while sending 'a private answer'")
+
+
+def _too_slow(_request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("timed out while sending 'a private answer'")
+
+
+@pytest.mark.parametrize(
+    ("handler", "status", "named"),
+    [
+        (_down, 502, "did not answer"),
+        (_too_slow, 504, "seconds"),
+        (lambda request: httpx.Response(500, text="could not say 'a private answer'"), 502, "HTTP 500"),
+        (lambda request: httpx.Response(307, headers={"location": "https://speech.example.com/v1/audio/speech"}), 502, "HTTP 307"),
+        (lambda request: httpx.Response(200, headers={"content-type": "text/html"}, text="<p>a private answer</p>"), 502, "no audio"),
+        (lambda request: httpx.Response(200, headers={"content-type": "audio/mpeg"}, content=b""), 502, "no audio"),
+    ],
+    ids=["down", "too slow", "refused", "redirect", "web page", "empty"],
+)
+def test_a_failing_speech_service_is_an_error_and_never_a_cloud_call(monkeypatch, caplog, _kokoro_is_on_the_docker_network, handler, status, named):
+    """The button promised that the text stays here, so a signed-in Grok is not asked instead."""
+    _grok_voice(monkeypatch, True)
+    seen = _serve_speech(monkeypatch, handler)
+    with caplog.at_level("DEBUG"), _with_config(_config(tts={"base_url": _KOKORO})), TestClient(_app()) as client:
+        response = client.post("/api/voice/speak", json={"text": "a private answer"})
+
+    assert response.status_code == status
+    detail = response.json()["detail"]
+    assert _KOKORO in detail and named in detail
+    assert "private answer" not in detail and "private answer" not in "".join(record.getMessage() for record in caplog.records)
+    assert {request.url.host for request in seen} == {"kokoro"}
+
+
+@pytest.mark.asyncio
+async def test_oversized_speech_is_dropped_while_it_arrives(monkeypatch):
+    sent = 0
+
+    async def endless():
+        nonlocal sent
+        while True:
+            sent += 1024
+            yield b"x" * 1024
+
+    monkeypatch.setattr(tts_client, "MAX_SPEECH_AUDIO_BYTES", 4096)
+    transport = _transport(lambda request: httpx.Response(200, headers={"content-type": "audio/mpeg"}, content=endless()))
+    with pytest.raises(TextToSpeechError, match="more than"):
+        await synthesize("Hello", TextToSpeechConfig(base_url="http://127.0.0.1:8880"), transport=transport)
+    assert sent <= 4096 + 2 * 1024
+
+
+@pytest.mark.asyncio
+async def test_a_service_that_sends_a_little_at_a_time_still_ends_at_the_timeout():
+    """httpx starts its timeout again at each chunk, and Kokoro streams its answer."""
+    import asyncio
+
+    async def trickle():
+        while True:
+            await asyncio.sleep(0.02)
+            yield b"x"
+
+    transport = _transport(lambda request: httpx.Response(200, headers={"content-type": "audio/mpeg"}, content=trickle()))
+    with pytest.raises(TextToSpeechTimeoutError):
+        await synthesize("Hello", TextToSpeechConfig(base_url="http://127.0.0.1:8880", request_timeout=0.1), transport=transport)
+
+
+def test_the_environment_switches_read_aloud_on_and_picks_the_model_and_voice(monkeypatch):
+    """config.yaml can be rebuilt by an update; the address, model and voice then live in .env."""
+    _grok_voice(monkeypatch, False)
+    seen = _serve_speech(monkeypatch, _mp3)
+    monkeypatch.setenv("DEER_FLOW_TTS_BASE_URL", "http://192.168.1.50:8000")
+    monkeypatch.setenv("DEER_FLOW_TTS_MODEL", "speaches-ai/Kokoro-82M-v1.0-ONNX")
+    monkeypatch.setenv("DEER_FLOW_TTS_VOICE", "am_adam")
+    with _with_config(_config()), TestClient(_app()) as client:
+        assert client.get("/api/voice/config").json()["read_aloud_provider"] == "local"
+        assert client.post("/api/voice/speak", json={"text": "Hello"}).status_code == 200
+    body = json.loads(seen[0].content)
+    assert (seen[0].url.host, body["model"], body["voice"]) == ("192.168.1.50", "speaches-ai/Kokoro-82M-v1.0-ONNX", "am_adam")
+
+
+@pytest.mark.parametrize(
+    ("tts", "grok", "expected"),
+    [
+        ({"base_url": _KOKORO}, True, (True, "local", None)),
+        ({"base_url": "http://100.101.102.103:8880"}, False, (True, "local", None)),
+        ({"base_url": "https://user:secret@speech.example.com/v1"}, False, (True, "service", "speech.example.com")),
+        ({"base_url": "http://gone:8880"}, False, (True, "service", "gone")),  # no address, so "stays here" cannot be claimed
+        ({"base_url": "http://[broken"}, False, (True, "service", None)),
+        ({}, True, (True, "xai", None)),
+        ({}, False, (False, None, None)),
+    ],
+)
+def test_the_config_says_where_the_text_goes(monkeypatch, _kokoro_is_on_the_docker_network, tts, grok, expected):
+    _grok_voice(monkeypatch, grok)
+    with _with_config(_config(tts=tts)), TestClient(_app()) as client:
+        body = client.get("/api/voice/config").json()
+    assert (body["read_aloud"], body["read_aloud_provider"], body["read_aloud_host"]) == expected
+
+
+_SPEECH_ON_A_VPS = {"base_url": "https://speech.example.com"}
+
+
+@pytest.mark.parametrize(
+    ("named", "tts", "status"),
+    [
+        ({"provider": "local"}, {}, 409),  # the address was emptied, and Grok would read
+        ({"provider": "local"}, _SPEECH_ON_A_VPS, 409),
+        ({"provider": "local"}, {"base_url": "http://gone:8880"}, 409),  # a stopped container has no address
+        ({"provider": "service", "host": "speech.example.com"}, {}, 409),
+        ({"provider": "service", "host": "other.example.com"}, _SPEECH_ON_A_VPS, 409),
+        ({"provider": "xai"}, _SPEECH_ON_A_VPS, 409),
+        ({"provider": "local"}, {"base_url": _KOKORO}, 200),
+        ({"provider": "service", "host": "speech.example.com"}, _SPEECH_ON_A_VPS, 200),
+        ({"provider": "service", "host": "kokoro"}, {"base_url": _KOKORO}, 200),  # started since the page asked
+        ({"provider": "xai"}, {}, 200),
+    ],
+)
+def test_the_text_only_goes_where_the_button_said(monkeypatch, _kokoro_is_on_the_docker_network, named, tts, status):
+    """A page keeps the label it was given, and the setting can change under it."""
+    _grok_voice(monkeypatch, True)
+    seen = _serve_speech(monkeypatch, _mp3)
+    grok = []
+
+    async def grok_reads(text, **kwargs):
+        grok.append(text)
+        return b"mp3-bytes", "audio/mpeg"
+
+    monkeypatch.setattr(voice_router.grok_voice, "synthesize", grok_reads)
+    with _with_config(_config(tts=tts)), TestClient(_app()) as client:
+        response = client.post("/api/voice/speak", json={"text": "a private answer", **named})
+    assert response.status_code == status
+    if status == 409:
+        assert "was not sent" in response.json()["detail"] and not seen and not grok
+    else:
+        assert len(seen) + len(grok) == 1
+
+
+@pytest.mark.parametrize("address", ["kokoro:8880", "ftp://kokoro", "http://[broken", "not a url"])
+def test_an_address_that_is_no_web_address_is_named_as_a_setting(monkeypatch, address):
+    _grok_voice(monkeypatch, True)
+    seen = _serve_speech(monkeypatch, _mp3)
+    with _with_config(_config(tts={"base_url": address})), TestClient(_app()) as client:
+        response = client.post("/api/voice/speak", json={"text": "Hello"})
+    assert response.status_code == 503 and "voice.tts.base_url" in response.json()["detail"] and not seen
+
+
+@pytest.mark.asyncio
+async def test_speech_errors_name_the_address_without_its_password(monkeypatch):
+    with pytest.raises(TextToSpeechError) as failure:
+        await synthesize("Hello", TextToSpeechConfig(base_url="http://reader:secret@127.0.0.1:8880"), transport=_transport(_down))
+    assert "secret" not in str(failure.value) and "127.0.0.1:8880" in str(failure.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("resolves_to", "asked"), [("100.101.102.103", False), ("93.184.215.14", True)], ids=["home server", "public"])
+async def test_a_private_service_with_a_full_name_is_not_reached_through_the_proxy(monkeypatch, resolves_to, asked):
+    """`homeserver.tailnet.ts.net` looks like a public name, and the proxy would get the whole answer."""
+    import ipaddress
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from deerflow.community import url_safety
+
+    got = []
+
+    class Proxy(BaseHTTPRequestHandler):
+        def do_POST(self):
+            got.append(self.rfile.read(int(self.headers["content-length"])))
+            self.send_error(502)
+
+        def log_message(self, *args):
+            pass
+
+    proxy = HTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    for name in ("NO_PROXY", "no_proxy", "ALL_PROXY", "all_proxy", "http_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy.server_port}")
+    monkeypatch.setattr(url_safety, "resolve_host_addresses", lambda host: [ipaddress.ip_address(resolves_to)])
+    try:
+        # .invalid never exists, so the direct request ends at once.
+        with pytest.raises(TextToSpeechError, match="HTTP 502" if asked else "did not answer"):
+            await synthesize("a private answer", TextToSpeechConfig(base_url="http://homeserver.invalid:8880", request_timeout=10))
+    finally:
+        proxy.shutdown()
+        proxy.server_close()
+    assert [b"a private answer" in body for body in got] == [True] * asked
+
+
+@pytest.mark.asyncio
+async def test_a_compressed_answer_is_refused_before_it_is_unpacked():
+    """httpx unpacks a whole chunk before the size is looked at, so a small answer could fill the memory."""
+    import gzip
+
+    seen = []
+
+    def packed(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers["accept-encoding"])
+        return httpx.Response(200, headers={"content-type": "audio/mpeg", "content-encoding": "gzip"}, stream=httpx.ByteStream(gzip.compress(b"mp3-bytes")))
+
+    with pytest.raises(TextToSpeechError, match="compressed"):
+        await synthesize("Hello", TextToSpeechConfig(base_url="http://127.0.0.1:8880"), transport=_transport(packed))
+    assert seen == ["identity"]

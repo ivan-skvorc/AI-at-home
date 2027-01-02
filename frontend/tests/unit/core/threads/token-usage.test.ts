@@ -3,8 +3,9 @@ import { QueryClient, QueryObserver } from "@tanstack/react-query";
 
 import {
   formatCost,
+  contextFill,
+  contextLimit,
   contextUsageCategories,
-  contextUsageDenominator,
   contextUsageShare,
   retainThreadTokenUsagePlaceholder,
   selectContextUsage,
@@ -13,7 +14,7 @@ import {
   threadTokenUsageToCostSummary,
   threadTokenUsageToSpendBudget,
   threadTokenUsageToTokenUsage,
-  withContextUsageWindow,
+  type ContextUsage,
   type ContextUsageBreakdown,
 } from "@/core/threads/token-usage";
 import type { ThreadTokenUsageResponse } from "@/core/threads/types";
@@ -155,6 +156,8 @@ test("formatCost keeps precision for sub-cent amounts", () => {
   expect(formatCost(12.5, "USD")).toBe("$12.50");
   expect(formatCost(0.0012, "USD")).toBe("$0.0012");
   expect(formatCost(0, "USD")).toBe("$0.00");
+  // The header pill on a phone, which has no room for the cents.
+  expect(formatCost(1234.56, "USD", { whole: true })).toBe("$1,235");
 });
 
 test("formatCost falls back to a plain code for a malformed currency", () => {
@@ -266,24 +269,53 @@ const _baseResponse = {
   by_caller: { lead_agent: 0, subagent: 0, middleware: 0 },
 } satisfies ThreadTokenUsageResponse;
 
+const _mark = {
+  before_message_id: "h2",
+  removed_messages: 4,
+  at: "2026-07-06T00:00:00+00:00",
+};
+
 test("selectContextUsage projects the backend block to UI shape", () => {
   const response: ThreadTokenUsageResponse = {
     ..._baseResponse,
     context_usage: {
       token_count: 350,
       max_context_tokens: 1000,
-      percentage: 35,
+      limit_tokens: 720,
+      percentage: 97.2,
+      request: {
+        total_tokens: 700,
+        limit_tokens: 720,
+        percentage: 97.2,
+        masked_results: 3,
+        elided_results: 2,
+        dropped_messages: 4,
+        first_kept_message_id: "h3",
+        model: "provider/model",
+      },
+      breakdown: _breakdownPayload,
+      compactions: [_mark],
     },
   };
 
   expect(selectContextUsage(response)).toEqual({
     tokenCount: 350,
-    maxContextTokens: 1000,
-    percentage: 35,
+    limitTokens: 720,
+    composedTokens: 1000,
+    request: {
+      totalTokens: 700,
+      limitTokens: 720,
+      maskedResults: 3,
+      elidedResults: 2,
+      droppedMessages: 4,
+      firstKeptMessageId: "h3",
+      model: "provider/model",
+    },
+    compactions: [_mark],
   });
 });
 
-test("selectContextUsage preserves nullable capacity and percentage", () => {
+test("selectContextUsage preserves nullable capacity", () => {
   const response: ThreadTokenUsageResponse = {
     ..._baseResponse,
     context_usage: {
@@ -295,8 +327,10 @@ test("selectContextUsage preserves nullable capacity and percentage", () => {
 
   expect(selectContextUsage(response)).toEqual({
     tokenCount: 200,
-    maxContextTokens: null,
-    percentage: null,
+    limitTokens: null,
+    composedTokens: null,
+    request: null,
+    compactions: [],
   });
 });
 
@@ -677,8 +711,6 @@ const _breakdownPayload: NonNullable<
 
 const _breakdown: ContextUsageBreakdown = {
   totalTokens: 1000,
-  percentage: 10,
-  remainingTokens: 9000,
   systemPromptTokens: 100,
   builtinToolsTokens: 200,
   mcpToolsTokens: 50,
@@ -689,7 +721,6 @@ const _breakdown: ContextUsageBreakdown = {
   conversationTokens: 500,
   toolResultTokens: 50,
   modelName: "offline",
-  contextWindow: 10000,
   capturedAt: "2026-11-12T00:00:00Z",
 };
 
@@ -753,16 +784,6 @@ test("contextUsageCategories groups the flat counts exhaustively", () => {
   ]);
 });
 
-test("contextUsageDenominator prefers a declared window and falls back to used tokens", () => {
-  expect(contextUsageDenominator(_breakdown)).toBe(10000);
-  expect(contextUsageDenominator({ ..._breakdown, contextWindow: null })).toBe(
-    1000,
-  );
-  expect(contextUsageDenominator({ ..._breakdown, contextWindow: 0 })).toBe(
-    1000,
-  );
-});
-
 test("contextUsageShare guards against a missing denominator", () => {
   expect(contextUsageShare(250, 1000)).toBe(25);
   expect(contextUsageShare(0, 1000)).toBe(0);
@@ -771,42 +792,78 @@ test("contextUsageShare guards against a missing denominator", () => {
   expect(contextUsageShare(1, Number.POSITIVE_INFINITY)).toBeNull();
 });
 
-test("withContextUsageWindow keeps the snapshot until another window is known", () => {
-  expect(withContextUsageWindow(_breakdown, undefined)).toBe(_breakdown);
-  expect(withContextUsageWindow(_breakdown, 10000)).toBe(_breakdown);
+const _usage: ContextUsage = {
+  tokenCount: 400,
+  limitTokens: 4000,
+  composedTokens: 1000,
+  request: {
+    totalTokens: 800,
+    limitTokens: 4000,
+    maskedResults: 0,
+    elidedResults: 0,
+    droppedMessages: 0,
+    firstKeptMessageId: null,
+    model: "provider/model",
+  },
+  compactions: [],
+};
+const _composed: ContextUsage = { ..._usage, request: null };
+const _estimate: ContextUsage = { ..._composed, composedTokens: null };
+
+test("contextFill shows what the guard sent, not what was counted before it", () => {
+  expect(contextFill(_usage)).toEqual({
+    usedTokens: 800,
+    limitTokens: 4000,
+    percentage: 20,
+    estimated: false,
+  });
 });
 
-test("withContextUsageWindow recomputes percentages and remaining space", () => {
-  expect(withContextUsageWindow(_breakdown, 4000)).toMatchObject({
-    contextWindow: 4000,
+test("contextFill falls back to the composition, then to the stored messages", () => {
+  expect(contextFill(_composed)).toMatchObject({
+    usedTokens: 1000,
     percentage: 25,
-    remainingTokens: 3000,
+    estimated: false,
   });
-  expect(
-    withContextUsageWindow({ ..._breakdown, totalTokens: 5000 }, 4000),
-  ).toMatchObject({
-    contextWindow: 4000,
+  expect(contextFill(_estimate)).toMatchObject({
+    usedTokens: 400,
+    percentage: 10,
+    estimated: true,
+  });
+  expect(contextFill(null)).toBeNull();
+  expect(contextFill({ ..._estimate, tokenCount: 0 })).toBeNull();
+});
+
+test("contextFill measures against the picked model's room and may pass 100", () => {
+  const small = { model: "other/small", prompt_limit: 640 };
+  expect(contextFill(_usage, small)).toMatchObject({
+    limitTokens: 640,
     percentage: 125,
-    remainingTokens: 0,
   });
-  expect(
-    withContextUsageWindow({ ..._breakdown, totalTokens: 1 }, 3).percentage,
-  ).toBeCloseTo(33.3333, 4);
+  const unknown = { model: "other/unknown", prompt_limit: null };
+  expect(contextFill(_usage, unknown)).toMatchObject({
+    usedTokens: 800,
+    limitTokens: null,
+    percentage: null,
+  });
 });
 
-test("withContextUsageWindow keeps sub-tenth precision for the formatter", () => {
-  expect(
-    withContextUsageWindow({ ..._breakdown, totalTokens: 1 }, 20_000)
-      .percentage,
-  ).toBeCloseTo(0.005, 6);
+test("contextFill keeps sub-tenth precision for the formatter", () => {
+  const large = { model: "other/large", prompt_limit: 16_000_000 };
+  expect(contextFill(_usage, large)?.percentage).toBeCloseTo(0.005, 6);
 });
 
-test("withContextUsageWindow drops window-relative fields without a window", () => {
-  for (const contextWindow of [null, 0]) {
-    expect(withContextUsageWindow(_breakdown, contextWindow)).toMatchObject({
-      contextWindow: null,
-      percentage: null,
-      remainingTokens: null,
-    });
-  }
+test("contextLimit trusts the guard for the model it was recorded for", () => {
+  // The config can know less about a window than the client the run used.
+  const same = { model: "provider/model", prompt_limit: 3000 };
+  expect(contextLimit(_usage, same)).toBe(4000);
+  expect(contextLimit(_estimate, same)).toBe(3000);
+  expect(contextLimit(_estimate)).toBe(4000);
+  expect(contextLimit(null, same)).toBe(3000);
+  // Two entries share the provider's name: the record does not say whose room it was.
+  const shared = { ..._usage, request: { ..._usage.request!, model: null } };
+  expect(contextLimit(shared, same)).toBe(3000);
+  expect(contextLimit(shared)).toBe(4000);
+  // An older Gateway sends no prompt_limit.
+  expect(contextLimit(_usage, { model: "other" })).toBeNull();
 });

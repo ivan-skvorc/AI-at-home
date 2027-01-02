@@ -24,7 +24,7 @@ import {
 import { GatewayApiError } from "@/core/api/errors";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
-import { MODELS_QUERY_KEY } from "@/core/models/hooks";
+import { MODELS_QUERY_KEY, useModels } from "@/core/models/hooks";
 import {
   loadGpuMemory,
   loadManagedModels,
@@ -43,6 +43,7 @@ import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import { ModelCatalogDialog } from "./model-catalog-dialog";
 import { ModelConnectionFields } from "./model-connection-fields";
+import { OllamaModelsSettings } from "./ollama-models-settings";
 import { SettingsSection } from "./settings-section";
 import { SubscriptionSettings } from "./subscription-settings";
 
@@ -83,6 +84,14 @@ export function ModelSettingsPage() {
     enabled: canManage,
     staleTime: Infinity,
   });
+  // The list above is what was configured; only /api/models knows whether a
+  // window could be found for it, also where the entry itself names none.
+  const { models: offered } = useModels({ enabled: canManage });
+  const windowUnknown = new Set(
+    offered
+      .filter((model) => model.context_window_known === false)
+      .map((model) => model.name),
+  );
   const [editing, setEditing] = useState<ManagedModel | "new" | null>(null);
   const [pending, setPending] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -115,6 +124,7 @@ export function ModelSettingsPage() {
         <div className="space-y-4">
           <SubscriptionSettings key={user?.id} userId={user?.id ?? ""} />
           <GpuMemorySettings key={`gpu:${user?.id}`} userId={user?.id ?? ""} />
+          <OllamaModelsSettings userId={user?.id ?? ""} />
           <div className="flex flex-wrap gap-2">
             <Button
               disabled={pending || !providers.data}
@@ -196,6 +206,11 @@ export function ModelSettingsPage() {
                   </p>
                   {model.source === "managed" && model.conflict && (
                     <p role="alert">{text.conflict}</p>
+                  )}
+                  {windowUnknown.has(model.name) && (
+                    <p className="text-muted-foreground text-sm">
+                      {text.windowUnknown[model.source]}
+                    </p>
                   )}
                 </div>
                 {model.source === "managed" && (

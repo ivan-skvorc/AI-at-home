@@ -1,11 +1,15 @@
-"""Shared model response content and termination classification."""
+"""Shared model response content, stamping and termination classification."""
 
 from __future__ import annotations
 
+import logging
+from dataclasses import replace
 from typing import Any
 
 from langchain.agents.middleware.types import ExtendedModelResponse
 from langchain_core.messages import AIMessage
+
+logger = logging.getLogger(__name__)
 
 
 def last_ai_message(response: Any) -> AIMessage | None:
@@ -18,6 +22,31 @@ def last_ai_message(response: Any) -> AIMessage | None:
     if isinstance(result, (list, tuple)):
         return next((message for message in reversed(result) if isinstance(message, AIMessage)), None)
     return None
+
+
+def stamp_last_ai_message(response: Any, key: str, value: dict[str, Any]) -> Any:
+    """Return *response* with *value* under *key* in its last AIMessage's ``additional_kwargs``.
+
+    The scan is backwards because structured-output handlers return the
+    AIMessage followed by its ToolMessage; the stamp belongs on the assistant
+    message, not on the tool result. The provider message is copied rather than
+    mutated: other middlewares may still hold the original response object.
+    What is stamped here is for display, so a response of an unexpected shape
+    goes on without it instead of failing the run.
+    """
+    try:
+        if isinstance(response, ExtendedModelResponse):
+            return replace(response, model_response=stamp_last_ai_message(response.model_response, key, value))
+        if isinstance(response, AIMessage):
+            return response.model_copy(update={"additional_kwargs": {**(response.additional_kwargs or {}), key: value}})
+        messages = list(response.result)
+        for index in range(len(messages) - 1, -1, -1):
+            if isinstance(messages[index], AIMessage):
+                messages[index] = stamp_last_ai_message(messages[index], key, value)
+                return replace(response, result=messages)
+    except Exception:
+        logger.warning("%s could not be attached to the model response; skipping this model call", key, exc_info=True)
+    return response
 
 
 def has_tool_call_intent(message: AIMessage) -> bool:

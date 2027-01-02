@@ -208,6 +208,25 @@ class RunEventStore(abc.ABC):
         user-scoped backends must apply it according to their isolation model.
         """
 
+    async def latest_message_seqs(
+        self,
+        thread_ids: Sequence[str],
+        *,
+        user_id: str | None | _AutoSentinel = AUTO,
+    ) -> dict[str, int]:
+        """Return the newest message ``seq`` of each thread; one without messages is absent.
+
+        The same answer as :meth:`list_messages` with ``limit=1`` for each thread,
+        which is also how this default gets it. A backend that can read many
+        threads at once overrides it: a search asks for every chat of its user.
+        ``user_id`` follows the same explicit-caller semantics.
+        """
+        latest: dict[str, int] = {}
+        for thread_id in thread_ids:
+            if rows := await self.list_messages(thread_id, limit=1, user_id=user_id):
+                latest[thread_id] = rows[-1]["seq"]
+        return latest
+
     async def find_latest_ai_message_run_ids(
         self,
         thread_id: str,

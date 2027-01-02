@@ -48,6 +48,7 @@ from deerflow.agents.middlewares.input_sanitization_middleware import neutralize
 from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.config.database_config import CheckpointChannelMode
 from deerflow.config.title_config import AUTO_TITLE_ENABLED_CONTEXT_KEY, apply_auto_title_preference
+from deerflow.config.tool_approval_overrides import pin_hitl_approval
 from deerflow.constants import (
     CONVERSATION_READER_CONTEXT_KEY,
     DELIVERY_PRESENTATION_TOOL_NAMES,
@@ -61,6 +62,7 @@ from deerflow.mcp_scope import (
     THREAD_INCARNATION_CONTEXT_KEY,
     THREAD_INCARNATION_METADATA_GUARD_KEY,
 )
+from deerflow.models.training_gate import without_waiting
 from deerflow.pricing import snapshot_pricing
 from deerflow.runtime.checkpoint_mode import (
     aensure_checkpoint_mode_compatible,
@@ -772,6 +774,7 @@ _SERVER_OWNED_RUNTIME_CONTEXT_KEYS: Final[frozenset[str]] = (
             MCP_BROWSER_USER_CONTEXT_KEY,
             "__run_input_control",
             "__tool_approval_runtime",
+            "__resumed_approval_calls",
             LEAD_TURN_BUDGET_CONTEXT_KEY,
             "_hitl_disabled_resume_escape",
             "_legacy_approval_rejection",
@@ -902,6 +905,9 @@ class RunContext:
     # checkpoint read. Failures are isolated from the run outcome.
     on_run_admitted: Any | None = field(default=None)
     on_run_completed: Any | None = field(default=None)
+    # Called instead of ``on_run_completed`` when the run stopped to wait for an
+    # answer. The run is not over, so nothing that closes a run belongs here.
+    on_run_paused: Any | None = field(default=None)
     # The host binds this capability to one run's authenticated reader and references.
     conversation_reader: Any | None = field(default=None)
     agent_runs: Any | None = field(default=None)
@@ -1746,17 +1752,20 @@ async def run_agent(
         # access thread-level data. langgraph-cli does this automatically; we must do it
         # manually here because we drive the graph through ``agent.astream(config=...)``
         # without passing the official ``context=`` parameter.
-        hitl_app_config = ctx.app_config
-        # The v1 node consumes its own pause. Enabling the v2 hook here would
-        # also deny new tool calls during goal continuation.
-        v2_reject_resume = not ctx.legacy_approval_rejection and _is_all_reject_hitl_resume(graph_input)
-        if hitl_app_config is None and v2_reject_resume:
-            hitl_app_config = get_app_config()
-        hitl_config = getattr(hitl_app_config, "hitl_approval", None)
-        hitl_resume_escape = hitl_config is not None and not hitl_config.enabled and v2_reject_resume
+        answered_calls = _answered_approval_calls(graph_input)
         agent_app_config = ctx.app_config
+        if agent_app_config is None and answered_calls:
+            agent_app_config = await asyncio.to_thread(get_app_config)
+        # One policy for this run. Admission pinned it already; a run that did not
+        # come through there takes the one in force now.
+        agent_app_config = await asyncio.to_thread(pin_hitl_approval, agent_app_config)
+        hitl_config = getattr(agent_app_config, "hitl_approval", None)
+        # A run that answers a card always gets its gate, or a rejected call would
+        # run. While approval is off, that gate only refuses. The v1 node consumes
+        # its own pause: the v2 hook would also deny new calls of a goal continuation.
+        hitl_resume_escape = hitl_config is not None and not hitl_config.enabled and bool(answered_calls) and not ctx.legacy_approval_rejection
         if hitl_resume_escape:
-            agent_app_config = hitl_app_config.model_copy(deep=True)
+            agent_app_config = agent_app_config.model_copy(deep=True)
             agent_app_config.hitl_approval.enabled = True
             agent_app_config.hitl_approval._reject_only = True
         runtime_ctx = _build_runtime_context(
@@ -1773,14 +1782,18 @@ async def run_agent(
             agent_mcp_authority=ctx.agent_mcp_authority,
             mcp_browser_user=ctx.mcp_browser_user,
         )
-        # A disabled all-reject escape still needs the HITL hook to consume the
-        # pending interrupt. The assembly marker makes that hook deny rather
-        # than pause again; all other runs cannot inject this internal mode.
+        # The answer to a card under a disabled policy still needs the HITL hook to
+        # consume the pending interrupt. The assembly marker makes that hook deny
+        # rather than pause again; all other runs cannot inject this internal mode.
         if ctx.legacy_approval_rejection:
             runtime_ctx["_legacy_approval_rejection"] = True
         runtime_ctx.pop("_hitl_disabled_resume_escape", None)
         if hitl_resume_escape:
             runtime_ctx["_hitl_disabled_resume_escape"] = True
+        # A policy changed while the card was open may no longer cover a call this
+        # run answers. The gate must still see it, or a rejected call would run.
+        if answered_calls:
+            runtime_ctx["__resumed_approval_calls"] = answered_calls
         register_sandbox_prewarm_cleanup(runtime_ctx)
         # Bind every checkpoint produced by this run to the effective agent
         # identity that produced its state. Manual compaction uses only this
@@ -1968,7 +1981,7 @@ async def run_agent(
                 target = config.get("configurable", {})
                 if resolve_approval := getattr(ctx, "resolve_worker_approval", None):
                     selected_id = target.get("checkpoint_id")
-                    if not selected_id or target.get("checkpoint_ns") or not v2_reject_resume:
+                    if not selected_id or target.get("checkpoint_ns") or ctx.legacy_approval_rejection or not _is_all_reject_hitl_resume(graph_input):
                         raise CheckpointResumeRejected(f"Run {run_id} cannot recover this worker approval")
                     actions = await resolve_approval(checkpointer, thread_id, selected_id, graph_input.resume)
                     if not actions:
@@ -2206,6 +2219,10 @@ async def run_agent(
                 return None
             return pre_existing_message_ids | fallback_boundary_ids
 
+        # Fork: a messaging channel is not shown that a local model waits for a training, and
+        # most of them give up after minutes. There the chat answers at once that the card is taken.
+        from_channel = origin_kind_of(record.metadata) == "im_channel"
+
         async def _stream_once(input_payload: Any, stream_config: RunnableConfig) -> None:
             nonlocal invocation_id, llm_error_fallback_message
             if input_control is not None:
@@ -2375,7 +2392,8 @@ async def run_agent(
                     final_goal_verdict.update(satisfied=False, blocker="missing_evidence", relied_on_assumption=False)
 
         evidence_execution_started = True
-        await _stream_once(graph_input, initial_runnable_config)
+        with without_waiting(when=from_channel):
+            await _stream_once(graph_input, initial_runnable_config)
         if input_control is not None:
             await input_control.confirm_checkpoint()
         await detect_pending_pause()
@@ -2407,7 +2425,8 @@ async def run_agent(
                 break
             if continuation_input is None or record.abort_event.is_set():
                 break
-            await _stream_once(continuation_input, _continuation_runnable_config())
+            with without_waiting(when=from_channel):
+                await _stream_once(continuation_input, _continuation_runnable_config())
             await detect_pending_pause()
 
         record.goal_verdict = final_goal_verdict
@@ -3021,12 +3040,13 @@ async def run_agent(
                     except Exception:
                         logger.warning("Failed to confirm terminal status for run %s before completion hook", run_id, exc_info=True)
 
-                if not record.ownership_lost and record.status != RunStatus.waiting_for_input and getattr(record, "terminal_status_persisted", True) and ctx.on_run_completed is not None:
+                run_ended_hook = ctx.on_run_paused if record.status == RunStatus.waiting_for_input else ctx.on_run_completed
+                if not record.ownership_lost and getattr(record, "terminal_status_persisted", True) and run_ended_hook is not None:
                     try:
                         # Preserve hook liveness without forwarding cancellation
                         # to the finalizer's durable writes or resource cleanup.
                         async def invoke_completion_hook() -> None:
-                            await ctx.on_run_completed(record)
+                            await run_ended_hook(record)
 
                         completion_hook_task = asyncio.create_task(invoke_completion_hook(), name=f"run-completion-hook-{run_id}")
                         if host_interrupted:
@@ -4230,6 +4250,14 @@ async def _pending_hitl_resume_actions(checkpointer: Any, checkpoint_config: dic
                 matched.extend(action for action in actions if isinstance(action, Mapping))
         return matched
     return []
+
+
+def _answered_approval_calls(graph_input: Any) -> frozenset[str]:
+    """The tool-call ids an approval reply answers; empty for every other run input."""
+    from deerflow.approvals.protocol import approval_responses
+
+    responses = approval_responses(graph_input.resume) if isinstance(graph_input, Command) else None
+    return frozenset(item["tool_call_id"] for item in responses or () if isinstance(item, Mapping) and isinstance(item.get("tool_call_id"), str))
 
 
 def _is_all_reject_hitl_resume(graph_input: Any) -> bool:

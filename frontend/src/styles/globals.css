@@ -93,6 +93,12 @@
 @source inline("border-{border,input}");
 
 @custom-variant dark (&:is(.dark *));
+/* A phone, upright or held sideways. */
+@custom-variant phone {
+  @media (width < 40rem), (height < 31.25rem) {
+    @slot;
+  }
+}
 
 @keyframes streaming-list-marker-fade-in {
   from {

@@ -193,6 +193,7 @@ def test_weight_size_never_reaches_the_provider_client(monkeypatch):
     model = _make_model("local-weights")
     model.size_bytes = 5_200_000_000
     model.kv_bytes_per_token = 98_304.0  # same terms: the sync writes it beside size_bytes
+    model.supports_tools = False  # the sync writes it too; ChatOllama ignores it, an OpenAI-compatible or Claude client sends it on
     cfg = _make_app_config([model])
     _patch_factory(monkeypatch, cfg)
 
@@ -201,6 +202,7 @@ def test_weight_size_never_reaches_the_provider_client(monkeypatch):
 
     assert "size_bytes" not in FakeChatModel.captured_kwargs
     assert "kv_bytes_per_token" not in FakeChatModel.captured_kwargs
+    assert "supports_tools" not in FakeChatModel.captured_kwargs
 
 
 def test_context_window_attaches_langchain_profile(monkeypatch):

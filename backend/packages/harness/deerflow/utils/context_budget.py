@@ -29,6 +29,8 @@ import contextlib
 from collections.abc import Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
+from functools import lru_cache
+from types import SimpleNamespace
 from typing import Any
 
 # Characters per token. Deliberately conservative for English prose (~4) — the
@@ -116,6 +118,12 @@ class ContextBudget:
         if reserve >= self.context_window:
             return max(1, self.context_window // 2)
         return self.context_window - reserve
+
+    @property
+    def request_limit(self) -> int:
+        """Tokens one whole request may fill: what the context guard enforces and
+        what the context display divides by, so a full ring means a full request."""
+        return int(self.prompt_tokens * REQUEST_FIT_SHARE)
 
     def chars(self, share: float, *, minimum: int = MIN_TOOL_CHARS) -> int:
         """Return ``share`` of the usable prompt window, in characters."""
@@ -236,10 +244,18 @@ def _profile_input_tokens(model: Any) -> int | None:
 def resolve_context_budget(model: Any, app_config: Any | None = None) -> ContextBudget | None:
     """Resolve the usable context of *model*, or ``None`` when it is unknown.
 
+    A ``fallback:`` chain has the window of its first member, the model that was
+    chosen. The smallest window of the chain would shrink a large cloud model to
+    its local backup; the chain itself keeps a request from a local backup that
+    it does not fit.
+
     Never raises: a budget that cannot be resolved must degrade to today's
     behaviour, not fail the run it was meant to protect.
     """
     try:
+        from deerflow.models.fallback import chosen_model
+
+        model = chosen_model(model)
         window = _first_positive(model, _WINDOW_ATTRS)
         reserve = _first_positive(model, _RESERVE_ATTRS)
 
@@ -274,6 +290,46 @@ def configured_model_budget(app_config: Any, model_name: str | None) -> ContextB
         return resolve_context_budget(model_config, app_config) if model_config is not None else None
     except Exception:
         return None
+
+
+@lru_cache(maxsize=256)
+def _class_profile_input_tokens(use: str, model_id: str, betas: tuple[str, ...]) -> int | None:
+    """``max_input_tokens`` of LangChain's profile for *model_id*, or ``None``.
+
+    Runs the class's own step that gives a new client its profile, on a stand-in
+    for the client, because building one searches for credentials and some classes
+    refuse without a key. The whole step, and not only the lookup inside it:
+    Google's class replaces the step and leaves the lookup empty. Both are
+    private to LangChain, so any failure reads as "no profile";
+    ``test_model_picker_metadata.py`` fails when an update moves it.
+    """
+    from deerflow.reflection import resolve_class
+
+    try:
+        model_class = resolve_class(use)
+        client = SimpleNamespace(model=model_id, model_name=model_id, deployment_name=None, betas=list(betas), profile=None)
+        client._resolve_model_profile = lambda: model_class._resolve_model_profile(client)
+        model_class._set_model_profile(client)
+        return _profile_input_tokens(client)
+    except Exception:
+        return None
+
+
+def window_is_known(model_config: Any, app_config: Any | None = None) -> bool:
+    """Whether a run on this config entry will have a context budget.
+
+    A statement for the model lists, never a number: an entry whose window only
+    its class's profile knows still resolves to ``None`` above, where the running
+    client brings the profile along. May import the provider's module, so an
+    async caller runs it in a worker thread.
+    """
+    if resolve_context_budget(model_config, app_config) is not None:
+        return True
+    use, model_id = getattr(model_config, "use", None), getattr(model_config, "model", None)
+    if not isinstance(use, str) or not isinstance(model_id, str):
+        return False
+    betas = getattr(model_config, "betas", None)
+    return _class_profile_input_tokens(use, model_id, tuple(str(beta) for beta in betas) if isinstance(betas, (list, tuple)) else ()) is not None
 
 
 # ---------------------------------------------------------------------------

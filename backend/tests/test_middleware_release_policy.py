@@ -186,6 +186,12 @@ def _make_completion_review_middleware():
     return CompletionReviewMiddleware(skill_learning=True, nudge_after_tool_calls=8, archive_unused_after_days=90)
 
 
+def _make_announced_step_middleware():
+    from deerflow.agents.middlewares.announced_step_middleware import AnnouncedStepMiddleware
+
+    return AnnouncedStepMiddleware()
+
+
 def _make_deviation_monitor_middleware():
     from deerflow.agents.middlewares.deviation_monitor_middleware import DeviationMonitorMiddleware
 
@@ -320,6 +326,8 @@ _MIDDLEWARE_DECLARATIONS = [
     ("deerflow.agents.middlewares.todo_middleware", "TodoMiddleware", _make_todo_middleware),
     # Fork (FORK.md §55): the completion review's checks and the curator window.
     ("deerflow.agents.middlewares.completion_review_middleware", "CompletionReviewMiddleware", _make_completion_review_middleware),
+    # Fork (roadmap item 81): the sentence rule of a local model's one Continue.
+    ("deerflow.agents.middlewares.announced_step_middleware", "AnnouncedStepMiddleware", _make_announced_step_middleware),
     # Fork: the deviation monitor's bounds and the stop vocabulary it skips on.
     ("deerflow.agents.middlewares.deviation_monitor_middleware", "DeviationMonitorMiddleware", _make_deviation_monitor_middleware),
     ("deerflow.agents.middlewares.token_budget_middleware", "TokenBudgetMiddleware", _make_token_budget_middleware),
@@ -463,7 +471,8 @@ def test_context_usage_policy_covers_the_persisted_snapshot_identity():
 
     assert params["model_name"] == "test-model"
     assert params["context_window"] == 1000
-    assert str(params["token_counter"]).endswith("count_tokens_approximately")
+    # Fork: the context guard's own estimate, so both figures of the display agree.
+    assert str(params["token_counter"]).endswith("context_window_guard_middleware.count_request_tokens")
 
 
 def test_overflow_retry_budget_changes_assembly_identity(monkeypatch):
@@ -631,6 +640,24 @@ def test_completion_review_declares_the_reused_stop_vocabulary_and_code_suffixes
     before = params["code_suffixes_hash"]
     monkeypatch.setattr(module, "CODE_SUFFIXES", module.CODE_SUFFIXES | {".md"})
     assert module.CompletionReviewMiddleware().release_policy_parameters()["code_suffixes_hash"] != before
+
+
+@pytest.mark.parametrize("rule", ["_ANNOUNCEMENT_RE", "_ADDRESS_RE", "_REQUEST_RE", "_LATER_RE", "_STRUCTURE_RE"])
+def test_announced_step_declares_its_sentence_rule_and_the_reused_stop_vocabulary(monkeypatch, rule):
+    import re
+
+    from deerflow.agents.middlewares import announced_step_middleware as module
+    from deerflow.agents.middlewares.completion_review_middleware import CompletionReviewMiddleware
+
+    params = module.AnnouncedStepMiddleware().release_policy_parameters()
+    assert params["run_stop_reasons"] == ["loop_capped", "token_capped", "spend_capped", "deviation_stopped"]
+    assert set(params["response_stop_markers"]) == {"safety_capped", "model_length_capped", "model_stream_interrupted"}
+    assert params["todo_terminal_statuses"] == ["blocked", "completed", "waiting"]
+    # The completion review runs it in the shipped chain, so the review declares it too.
+    assert CompletionReviewMiddleware(announced_step=module.AnnouncedStepMiddleware()).release_policy_parameters()["announced_step"] == params
+    assert CompletionReviewMiddleware().release_policy_parameters()["announced_step"] is None
+    monkeypatch.setattr(module, rule, re.compile("another"))
+    assert module.AnnouncedStepMiddleware().release_policy_parameters()["sentence_rule_hash"] != params["sentence_rule_hash"]
 
 
 def test_harness_guard_policy_is_declared_not_probed():

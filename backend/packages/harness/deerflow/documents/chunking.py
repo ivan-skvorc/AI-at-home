@@ -148,3 +148,20 @@ def chunk_document(
         )
         for position, chunk in enumerate(chunks, start=1)
     ]
+
+
+def group_by_size(items: list[str], limit: int) -> list[list[str]]:
+    """Group *items* in order so that each group stays under *limit* characters."""
+    groups: list[list[str]] = []
+    current: list[str] = []
+    size = 0
+    for item in items:
+        item_size = len(item)
+        if current and size + item_size > limit:
+            groups.append(current)
+            current, size = [], 0
+        current.append(item)
+        size += item_size
+    if current:
+        groups.append(current)
+    return groups

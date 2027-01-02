@@ -19,7 +19,8 @@ form. Pinned:
 - the fixed part stays within ``FIXED_REQUEST_ALLOWANCE_TOKENS`` in every mode;
 - the guard sends a first message in every mode instead of refusing it;
 - compaction's token trigger fires before the guard would have to refuse a long
-  chat in the heaviest mode.
+  chat in the heaviest mode;
+- all of it holds for a model with a ``fallback:`` chain as well.
 
 When this fails, make the prompt or the tools smaller (FORK.md §47); raise the
 allowance only together with what it costs a 32K model's conversation room.
@@ -141,10 +142,11 @@ def _workflow_additions(mode: str, shared_workspace: str = "off") -> tuple[list[
     return notes, tools
 
 
-def _assemble(mode: str, model_name: str = MODEL_NAME, context: dict | None = None) -> dict:
+def _assemble(mode: str, model_name: str = MODEL_NAME, context: dict | None = None, runtime_context: dict | None = None) -> dict:
     """Build the real lead agent and return what it handed ``create_agent``.
 
     The mode's flags come from *context* when given (a design run's), else from ``MODES``.
+    *runtime_context* is what the Gateway stamps on the run besides.
     """
     import deerflow.agents.lead_agent.agent as lead
 
@@ -159,7 +161,7 @@ def _assemble(mode: str, model_name: str = MODEL_NAME, context: dict | None = No
     original = lead.create_agent
     lead.create_agent = capture
     try:
-        lead.assemble_lead_agent({"configurable": {"model_name": model_name, "thread_id": f"critical-{mode}", **flags}, "metadata": {}})
+        lead.assemble_lead_agent({"configurable": {"model_name": model_name, "thread_id": f"critical-{mode}", **flags}, "metadata": {}, "context": runtime_context or {}})
     finally:
         lead.create_agent = original
     return captured
@@ -272,11 +274,12 @@ def test_the_heaviest_mode_fits_with_every_workflows_option_the_example_document
 def _cad_design_additions(container: bool = False, family: str | None = None):
     """The CAD design page's brief middleware, taken from the extension itself.
 
-    It contributes no model tool. On a design run it appends the design brief to
-    the system message, and one more line when the run cannot render in a
-    per-thread CAD container, or the detailed log's note on a logged run that can;
-    every other model call passes unchanged (FORK.md §58). The extension's other
-    contribution, the detailed log's recorder, only observes (MODEL_PHYSICAL).
+    It contributes no model tool. On a design run it takes out the media tools and
+    appends the design brief to the system message, and one more line when the run
+    cannot render in a per-thread CAD container, or the detailed log's note on a
+    logged run that can; every other model call passes unchanged (FORK.md §58). The
+    extension's other contribution, the detailed log's recorder, only observes
+    (MODEL_PHYSICAL).
 
     With *family* the agent is built for a local model of that family, so a run
     that can render also gets the compact variant and the family's note. Without
@@ -343,6 +346,18 @@ def _tool_names(request: ModelRequest) -> set:
     return {getattr(tool, "name", None) or tool.get("function", {}).get("name") for tool in request.tools}
 
 
+def _assert_only_the_media_tools_left(request: ModelRequest, sent: ModelRequest) -> None:
+    """A design run is offered every tool of *request* but the five media tools, in the same order.
+
+    The stock configuration binds all five, so a renamed one fails here instead of
+    coming back to every design run unnoticed (roadmap item 69).
+    """
+    from deerflow_extension_cad_design.constants import MEDIA_TOOLS
+
+    assert _tool_names(request) - _tool_names(sent) == MEDIA_TOOLS
+    assert sent.tools == [tool for tool in request.tools if tool in sent.tools]
+
+
 def _through(placed, request: ModelRequest, context: dict) -> ModelRequest:
     """What the contribution hands on for *request* on a run with *context*.
 
@@ -396,7 +411,7 @@ def test_a_cad_design_run_fits_in_every_mode(stock_config, mode, language):
     request = _fresh_request(mode, workflow_brief=False, context=context)
     sent = _through(placed, request, context)
     assert sent.system_message.content.endswith(brief(language) + "\n\n" + NO_CONTAINER), "the design brief did not render"
-    assert sent.tools == request.tools
+    _assert_only_the_media_tools_left(request, sent)
     # A design run never runs in plan mode (item 79 G5): no to-do tool or section rides it.
     assert "write_todos" not in _tool_names(sent) and "<todo_list_system>" not in sent.system_message.content
     fixed = _fixed_tokens(sent)
@@ -415,13 +430,9 @@ def test_a_detailed_cad_design_run_fits_in_every_mode(stock_config, mode, langua
     logged Ultracode run sends exactly what an unlogged one sends. The flags are
     the ones the extension's ``design_run_context`` sends, plan mode off.
 
-    Known gap, measured here and reported: in container mode a Double Plus
-    Ultracode design run with the workflows options is over the allowance
-    already without the note (the design brief plus bash's schema on top of the
-    Ultracode brief): 12,028 tokens on 2026-12-09. That is the brief's cost, not
-    the log's, so this test pins the log's share there (none) and the fit in
-    every other mode. Ultracode fits since design runs stopped running in plan
-    mode (item 79 G5: 12,200 to 11,903 tokens, with that day's longer brief).
+    The Ultracode modes fit because a design run is not offered the five media
+    tools and never runs in plan mode: with them a Double Plus Ultracode design
+    run was over the allowance (roadmap item 69).
     """
     from deerflow_extension_cad_design.notes import DETAIL_NOTE, NO_CONTAINER, brief
 
@@ -433,7 +444,8 @@ def test_a_detailed_cad_design_run_fits_in_every_mode(stock_config, mode, langua
     request = _with_container_bash(_fresh_request(mode, workflow_brief=ultracode, context=context))
 
     sent = _through(placed, request, context)
-    assert sent.tools == request.tools and NO_CONTAINER not in sent.system_message.content
+    _assert_only_the_media_tools_left(request, sent)
+    assert NO_CONTAINER not in sent.system_message.content
     assert "write_todos" not in _tool_names(sent) and "<todo_list_system>" not in sent.system_message.content
     if ultracode:
         plain = _through(placed, request, _design_run_context(mode, workflows=True))
@@ -441,8 +453,6 @@ def test_a_detailed_cad_design_run_fits_in_every_mode(stock_config, mode, langua
         assert sent.system_message.content == plain.system_message.content and sent.system_message.content.endswith(DESIGN_BRIEF)
     else:
         assert sent.system_message.content.endswith(DESIGN_BRIEF + "\n\n" + DETAIL_NOTE), "the detailed log's note did not render"
-    if mode == "double_ultracode":
-        return
     fixed = _fixed_tokens(sent)
     assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"{mode}: a logged CAD design run costs ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
 
@@ -453,9 +463,8 @@ def test_a_local_models_cad_design_run_fits_with_all_it_is_told(stock_config, mo
     """The most a design run can be told: the brief, the compact variant, the longest family note and the log's note.
 
     A synced 32K model is local, so it gets the compact variant (roadmap item 69).
-    An Ultracode run gets none of it: its brief leaves no room, and such a run
-    sends exactly what it sent before the variants, the known gap of
-    test_a_detailed_cad_design_run_fits_in_every_mode included.
+    An Ultracode run gets none of it: such a run is told its design brief and
+    nothing more, because the Ultracode brief leaves no room on a 32K model.
     """
     from deerflow_extension_cad_design.notes import COMPACT_READING, DETAIL_NOTE, FAMILY_NOTES, LOOP_CARD, brief
 
@@ -469,9 +478,10 @@ def test_a_local_models_cad_design_run_fits_with_all_it_is_told(stock_config, mo
     sent = _through(placed, request, context)
     if ultracode:
         assert sent.system_message.content == f"{request.system_message.content}\n\n{brief(language)}", "an Ultracode design run was told more than its brief"
-        return
-    told = [brief(language), COMPACT_READING[language], LOOP_CARD, FAMILY_NOTES[family], DETAIL_NOTE]
-    assert sent.system_message.content.endswith("\n\n".join(told)), "the compact variant or the family's note did not render"
+    else:
+        told = [brief(language), COMPACT_READING[language], LOOP_CARD, FAMILY_NOTES[family], DETAIL_NOTE]
+        assert sent.system_message.content.endswith("\n\n".join(told)), "the compact variant or the family's note did not render"
+    _assert_only_the_media_tools_left(request, sent)
     fixed = _fixed_tokens(sent)
     assert fixed <= FIXED_REQUEST_ALLOWANCE_TOKENS, f"{mode}: a local model's CAD design run costs ~{fixed:,} fixed tokens, over the {FIXED_REQUEST_ALLOWANCE_TOKENS:,} a 32K local model can spare"
 
@@ -511,6 +521,60 @@ def test_compaction_fires_before_the_guard_would_refuse_a_long_chat(stock_config
         assert keep_kind != "tokens" or keep_value < lowest, f"num_ctx {num_ctx:,}: the stock keep of {keep_value:,} tokens is not below the {lowest:,}-token trigger"
 
 
+def test_a_local_model_with_a_fallback_chain_fits_like_the_same_model_without_one(stock_config, tmp_path, monkeypatch):
+    """``fallback:`` wraps the client, and the wrapper itself declares no window.
+
+    Read as "window unknown", the chain got no guard, full tool schemas and a
+    compaction at 32,000 tokens, and Ollama dropped the start of the prompt.
+    """
+    from unittest.mock import MagicMock
+
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    from deerflow.agents.middlewares.context_window_guard_middleware import count_request_tokens
+    from deerflow.agents.middlewares.summarization_middleware import create_summarization_middleware
+    from deerflow.config.app_config import AppConfig, get_app_config
+    from deerflow.models import create_chat_model
+    from deerflow.models.fallback import FallbackChatModel
+    from deerflow.utils.context_budget import resolve_context_budget
+
+    hosted = f"  - name: hosted\n    use: langchain_openai:ChatOpenAI\n    model: hosted-1\n    api_key: none\n    context_window: 1000000\n    fallback: [{MODEL_NAME}]\n"
+    stock = (tmp_path / "config.yaml").read_text(encoding="utf-8")
+    entry = f"models:\n  - name: {MODEL_NAME}\n"
+    assert entry in stock
+    (tmp_path / "chain.yaml").write_text(stock.replace(entry, f"models:\n{hosted}  - name: {MODEL_NAME}\n    fallback: [hosted]\n", 1), encoding="utf-8")
+    config = AppConfig.from_file(str(tmp_path / "chain.yaml"))
+    chain = create_chat_model(MODEL_NAME, app_config=config)
+    assert isinstance(chain, FallbackChatModel)
+
+    request = _fresh_request("double_ultracode")
+    chat = [message for turn in range(20) for message in (HumanMessage("q" * 2_000, id=f"q{turn}"), AIMessage("a" * 4_000, id=f"a{turn}"))]
+    for messages in (request.messages, [*chat, *request.messages]):
+        sent = {}
+        for model, app_config in ((request.model, get_app_config()), (chain, config)):
+            reply = ContextWindowGuardMiddleware(app_config=app_config).wrap_model_call(request.override(model=model, messages=messages), lambda guarded, model=model: sent.setdefault(id(model), guarded) and AIMessage(content="ok"))
+            assert reply.additional_kwargs["deerflow_request_fit"]["model"] == "qwen3:8b"
+        plain, chained = sent.values()
+        assert estimate_request_tokens(chained) == estimate_request_tokens(plain) <= LIMIT
+    triggers = [create_summarization_middleware(app_config=app_config, run_model_name=MODEL_NAME).trigger for app_config in (get_app_config(), config)]
+    assert triggers[0] == triggers[1]
+
+    # The other way round the chosen model is the large one. Its local backup does not shrink it.
+    large = create_chat_model("hosted", app_config=config)
+    assert resolve_context_budget(large, config).context_window == 1_000_000
+
+    # When that model is down, the request built for it fits the backup: short tools, and the oldest messages left out.
+    monkeypatch.setattr("langchain_openai.ChatOpenAI._generate", MagicMock(side_effect=ConnectionError("down")))
+    served = MagicMock(return_value=ChatResult(generations=[ChatGeneration(message=AIMessage("ok"))]))
+    monkeypatch.setattr("langchain_ollama.ChatOllama._generate", served)
+    question = [request.system_message, *chat, *request.messages]
+    assert large.bind_tools(request.tools).invoke(question).content == "ok"
+    history, tools = served.call_args.args[0], served.call_args.kwargs["tools"]
+    assert count_request_tokens(history, tools=tools) <= LIMIT
+    assert len(tools) == len(request.tools) and history[0] == request.system_message and history[-1] == request.messages[-1]
+    assert len(request.messages) + 1 < len(history) < len(question)
+
+
 @pytest.mark.parametrize(("model_name", "small"), [(MODEL_NAME, True), (LARGE_MODEL_NAME, False)], ids=["32k", "128k"])
 def test_a_small_window_lists_skills_by_name_and_keeps_mcp_schemas_behind_tool_search(stock_config, monkeypatch, model_name, small):
     """Decided from the serving model's window, whatever the config says (FORK.md §47).
@@ -540,6 +604,37 @@ def test_a_small_window_lists_skills_by_name_and_keeps_mcp_schemas_behind_tool_s
     else:
         assert "<available_skills>" in captured["system_prompt"]
         assert "tool_search" not in names and not deferred
+
+
+@pytest.fixture
+def conversation_search_ready():
+    """What a Gateway with a running index installs, and the grant it stamps on a browser run."""
+    from deerflow.constants import CONVERSATION_SEARCH_CONTEXT_KEY
+    from deerflow.tools.conversation_search import set_conversation_searcher
+
+    set_conversation_searcher(SimpleNamespace())
+    yield {CONVERSATION_SEARCH_CONTEXT_KEY: True}
+    set_conversation_searcher(None)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_conversation_search_costs_a_32k_model_nothing(stock_config, conversation_search_ready, mode):
+    """The Gateway installs the searcher on every install; no test above has one."""
+    plain = _assemble(mode)
+    granted = _assemble(mode, runtime_context=conversation_search_ready)
+    assert [tool.name for tool in granted["tools"]] == [tool.name for tool in plain["tools"]]
+    assert granted["system_prompt"] == plain["system_prompt"]
+
+
+def test_conversation_search_is_one_short_schema_on_a_large_window(stock_config, conversation_search_ready):
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    plain = _assemble("flash", LARGE_MODEL_NAME)
+    granted = _assemble("flash", LARGE_MODEL_NAME, runtime_context=conversation_search_ready)
+    (added,) = [tool for tool in granted["tools"] if tool.name not in {other.name for other in plain["tools"]}]
+    assert added.name == "search_conversations"
+    assert granted["system_prompt"] == plain["system_prompt"]
+    assert estimate_tokens(str(convert_to_openai_tool(added))) <= 200
 
 
 # ---------------------------------------------------------------------------

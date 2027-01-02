@@ -21,6 +21,11 @@
  */
 
 import type { LocalSettings } from "@/core/settings/local";
+import {
+  readSubagentModels,
+  sameSubagentModels,
+  type SubagentModels,
+} from "@/core/subagents/kind-models";
 
 import { holdsWorkflowSelection } from "./deviation-monitor";
 import { DEERFLOW_ORIGIN_KEY } from "./origin";
@@ -31,18 +36,19 @@ export const THREAD_WORKFLOW_METADATA_KEY = "deerflow_workflow";
 /**
  * The fields recorded. Deliberately the workflow ones only: what model answered,
  * which mode it answered in, how hard it was told to think, and — in Ultra mode
- * — which model its subagents used. Not the internet switch or the Democracy
+ * — which models its subagents used. Not the internet switch or the Democracy
  * roster, which are about how the *next* turn should run rather than what this
  * conversation is.
  */
 export type ThreadWorkflow = {
   model_name?: string;
   subagent_model_name?: string;
+  subagent_models?: SubagentModels;
   mode?: string;
   reasoning_effort?: string;
 };
 
-const WORKFLOW_FIELDS = [
+const WORKFLOW_TEXT_FIELDS = [
   "model_name",
   "subagent_model_name",
   "mode",
@@ -66,14 +72,7 @@ export function readThreadWorkflow(
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;
   }
-  const source = raw as Record<string, unknown>;
-  const workflow: ThreadWorkflow = {};
-  for (const field of WORKFLOW_FIELDS) {
-    const value = source[field];
-    if (typeof value === "string" && value.length > 0) {
-      workflow[field] = value;
-    }
-  }
+  const workflow = pickWorkflow(raw as Record<string, unknown>);
   return Object.keys(workflow).length > 0 ? workflow : null;
 }
 
@@ -81,12 +80,20 @@ export function readThreadWorkflow(
 export function workflowOfContext(
   context: Partial<LocalSettings["context"]>,
 ): ThreadWorkflow {
+  return pickWorkflow(context);
+}
+
+function pickWorkflow(source: Record<string, unknown>): ThreadWorkflow {
   const workflow: ThreadWorkflow = {};
-  for (const field of WORKFLOW_FIELDS) {
-    const value = context[field];
+  for (const field of WORKFLOW_TEXT_FIELDS) {
+    const value = source[field];
     if (typeof value === "string" && value.length > 0) {
       workflow[field] = value;
     }
+  }
+  const subagentModels = readSubagentModels(source.subagent_models);
+  if (subagentModels) {
+    workflow.subagent_models = subagentModels;
   }
   return workflow;
 }
@@ -109,7 +116,10 @@ export function workflowChanged(
   if (stored === null) {
     return true;
   }
-  return WORKFLOW_FIELDS.some((field) => stored[field] !== next[field]);
+  return (
+    WORKFLOW_TEXT_FIELDS.some((field) => stored[field] !== next[field]) ||
+    !sameSubagentModels(stored.subagent_models, next.subagent_models)
+  );
 }
 
 /**

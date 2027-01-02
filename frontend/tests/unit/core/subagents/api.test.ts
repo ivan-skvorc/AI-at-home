@@ -7,6 +7,7 @@ import { fetch as fetcher } from "@/core/api/fetcher";
 import {
   createManagedSubagent,
   listSubagents,
+  setSubagentModels,
   updateManagedSubagent,
 } from "@/core/subagents/api";
 
@@ -70,6 +71,24 @@ describe("managed subagent API", () => {
     expect(JSON.parse(mockedFetch.mock.calls[1]?.[1]?.body as string)).toEqual({
       enabled: false,
     });
+  });
+
+  test("sets and clears the model of a built-in kind", async () => {
+    mockedFetch.mockImplementation(async () =>
+      jsonResponse(200, { name: "coder", source: "builtin" }),
+    );
+    await setSubagentModels("coder", { model: "opus" });
+    await setSubagentModels("coder", { model: null });
+    expect(
+      mockedFetch.mock.calls.map(([url, init]) => [
+        url,
+        init?.method,
+        JSON.parse(init?.body as string),
+      ]),
+    ).toEqual([
+      ["/api/subagents/coder/model", "PUT", { model: "opus" }],
+      ["/api/subagents/coder/model", "PUT", { model: null }],
+    ]);
   });
 
   test("surfaces backend conflict details", async () => {

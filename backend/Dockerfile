@@ -135,6 +135,10 @@ WORKDIR /app
 # Copy backend with pre-built virtualenv from builder
 COPY --from=builder /app/backend ./backend
 
+# The launch sync. It runs on the host; the Gateway calls its entry writer for a
+# model downloaded in Settings → Models (app/gateway/ollama_models.py).
+COPY scripts/sync-ollama-models.py ./scripts/sync-ollama-models.py
+
 # Camoufox's shared libraries. The browser is a full Firefox: it dlopen()s the
 # GTK/X11 stack at startup, and this runtime stage is python:3.12-slim-bookworm,
 # which has none of it. Without these the binary below is present and unable to

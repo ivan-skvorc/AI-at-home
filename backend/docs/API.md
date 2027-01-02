@@ -188,7 +188,14 @@ A denied scope answers `403` with `Permission denied: <scope>`. The user
 profile (`/api/user-profile`), agent import and export stay session-only.
 `subagents:write` is the only scope that carries admin capability, and only on
 the three managed-subagent write routes: an admin's token holding it still
-gets `403` on every other admin route.
+gets `403` on every other admin route. One of those is
+`PUT /api/subagents/{name}/model` with `{"model": "<name>" | null}`, which sets or
+clears the model of a built-in kind (`model_setting` in the catalog): it answers
+`409` when `config.yaml` sets that model or the installation replaced the kind,
+and `422` for a model that is not configured. The same body takes
+`"escalate_to": "<name>" | null`, the model that tries a task once more when one of its
+checks failed (`escalate_to` in the catalog), also when `config.yaml` sets the first
+model. A field that is left out keeps its value.
 
 ## LangGraph-compatible API
 
@@ -266,10 +273,13 @@ page starts with the first surviving older checkpoint, if any. Skip the first
 entry only when its `checkpoint_id` equals `before`.
 
 Only the newest entry carries `messages`, the `goal` while it is active,
-`goal_outcome` (the latest met goal, kept until the next goal change) and
-`deviation_monitor` (the deviation monitor's status, when the thread has one).
-Older entries carry only `title` and `thread_data`. `goal_outcome` and
-`deviation_monitor` are server-owned: state updates and run input that include
+`goal_outcome` (the latest met goal, kept until the next goal change),
+`deviation_monitor` (the deviation monitor's status, when the thread has one) and
+`context_compactions` (where the chat was summarized, when it was: a list of
+`{before_message_id, removed_messages, at}`, newest last, with `in_reply: true`
+when the steps of the reply to that message were summarized). Older entries carry
+only `title` and `thread_data`. `goal_outcome`, `deviation_monitor` and
+`context_compactions` are server-owned: state updates and run input that include
 them are rejected with 400.
 
 External state updates and run input that supply a non-null `goal` must include
@@ -1021,6 +1031,8 @@ GET /api/models
       "supports_thinking": false,
       "supports_reasoning_effort": false,
       "supports_vision": true,
+      "context_window": null,
+      "context_window_known": true,
       "reasoning": {"thinking": "unsupported", "effort": null, "history": null, "source": "legacy"}
     },
     {
@@ -1053,6 +1065,12 @@ GET /api/models
 }
 ```
 
+`context_window_known` is `false` when DeerFlow knows no context window for the
+model, neither from its entry or another entry of the same model nor from the
+provider's profile. It then cannot hold back a request that is too long.
+`context_window` shows only a window written on the entry, so it can be `null` while
+`context_window_known` is `true`.
+
 `supports_thinking` and `supports_reasoning_effort` are deprecated projections of
 `reasoning`. `reasoning.source` is `legacy` when the profile declares no
 `reasoning:` block (the booleans were normalized) and `contract` when it does.
@@ -1080,6 +1098,35 @@ GET /api/models/{model_name}
   "reasoning": {"thinking": "unsupported", "effort": null, "history": null, "source": "legacy"}
 }
 ```
+
+#### Ollama models (fork feature)
+
+What the local Ollama daemon holds, and downloading and deleting there. All routes are
+for administrators with a browser session; a personal access token is refused. All but
+the first answer 403 with the code `managing_off` when `ollama.manage_models` is
+`false`.
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/ollama/models` | | `{in_use, reachable, can_manage, models: [{name, size_bytes, specialist, configured}]}` |
+| `POST /api/ollama/pulls/check` | `{name}` | `{name, size_bytes, fit, limit_bytes, over_limit}`; downloads nothing |
+| `POST /api/ollama/pulls` | `{name}` | 202 `{pull}`; 409 `busy` while another download runs |
+| `GET /api/ollama/pulls` | | `{pull}`: the download that runs, or how the last one ended |
+| `DELETE /api/ollama/pulls` | | `{pull}` after the download has stopped |
+| `POST /api/ollama/models/delete` | `{name}` | 204 |
+
+`fit` is `fits`, `tight`, `too_large` or `unknown`, estimated from the size and the GPU
+memory setting, or without one the GPU the last launch detected; `size_bytes` is `null` when the registry does not state one. `pull` is
+`null` or `{name, status, phase, completed_bytes, total_bytes, fit, reason, selectable}`
+with a `status` of `pulling`, `done`, `failed`, `cancelled` or `refused`; `reason` is a
+fixed word such as `disk_full`, `over_limit` or `connection_lost`, never the daemon's own
+text. `selectable` is `false` after `done` when the model appears in the model lists only
+from the next launch on. The state is kept in memory by one Gateway process: it is gone
+after a restart, which also ends the download.
+
+Refusals carry `detail: {code, message, params}`: `invalid_name`, `registry_not_allowed`,
+`specialist` and `over_limit` (422), `not_found` and `not_installed` (404), `busy` (409),
+`daemon_error` (502), `unreachable` (503).
 
 ### MCP Configuration
 
@@ -1774,7 +1821,8 @@ edit versions, its Side Chats and its background workers, followed through each
 other. They are deleted before this thread's record, so after an error the same
 request finishes the job. Branches and the child conversations of a workflow are
 kept; a branch keeps its messages, but a background task that it shows and the
-deleted thread had started no longer opens.
+deleted thread had started no longer opens. The text that the message search index
+copied from a deleted thread goes with it, whether or not the index is enabled.
 
 **Error behavior:**
 - `422` for invalid thread IDs
@@ -2702,7 +2750,7 @@ conversation title before pagination, preserving the existing array response.
 
 `POST /api/search` requires `threads:read` and returns grouped title/message
 matches for the current user. Message results additionally require `runs:read`
-and an installed `workspace_search` extension provider.
+and a running `workspace_search` extension provider (this fork ships one).
 
 ```json
 {"query":"报告","types":["thread","message"],"archived":null,"limit":20,"cursor":null}
@@ -2720,7 +2768,8 @@ the caller can see it, otherwise `thread_id`. Hidden edit-version threads are no
 listed as thread hits; their message hits are. Preserve the query and
 filters with each opaque cursor; invalid cursors return 400. When `indexing` is
 true, retry the current page until historical backfill completes. Provider errors
-return 503; without a provider, title search stays available.
+return 503; without a provider, or with one that did not start, title search
+stays available.
 
 `GET /api/threads/{thread_id}/messages/around?message_id=...&seq=...&limit=20`
 requires `runs:read` and thread ownership. `seq` is an optional exact version hint;

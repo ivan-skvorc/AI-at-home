@@ -5,6 +5,9 @@ MODULE_TO_PACKAGE_HINTS = {
     "langchain_anthropic": "langchain-anthropic",
     "langchain_openai": "langchain-openai",
     "langchain_deepseek": "langchain-deepseek",
+    # Fork: a shipped extension. The name made from its module is free on PyPI,
+    # so the hint would send an operator to whoever registers it.
+    "deerflow_workspace_search": "deerflow-extension-workspace-search",
 }
 
 

@@ -87,7 +87,7 @@ import time
 import unicodedata
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
-from typing import Any, Literal, NamedTuple, TypedDict
+from typing import Any, Literal, NamedTuple, NotRequired, TypedDict
 
 from markdown_it import MarkdownIt
 
@@ -303,6 +303,9 @@ class AcceptanceLeaf(TypedDict):
     checked: bool  # a deterministic check ran
     holds: bool  # checked AND the condition holds; always False when unchecked
     detail: str  # short evidence note (bounded)
+    #: Fork (FORK.md §60): what the newest matching test run shows as failed, also where
+    #: the leaf stays unverified. Only a second attempt reads it; it is no verdict.
+    recorded_failure: NotRequired[str]
 
 
 class AcceptanceVerdict(TypedDict):
@@ -2225,6 +2228,25 @@ def summarize_test_output(output: str) -> Literal["passed", "failed", "unverifie
     return "unverified"
 
 
+def _recorded_failure(outcome: str, execution: Mapping[str, Any]) -> str | None:
+    """What a matching run shows as failed, without asking whether it is proof (fork, FORK.md §60).
+
+    The rules of the leaf below keep a pass from being claimed on weak evidence: a
+    persistent shell, a ``cd repo && make test`` that ended with an error, a pipe into
+    ``tail``. A failure read here claims nothing. It only lets the task be tried once
+    more on another model, so a wrong one costs one run.
+    """
+    summary = execution.get("test_summary")
+    if summary not in ("passed", "failed", "unverified"):
+        summary = summarize_test_output(str(execution.get("output_tail") or ""))
+    if summary == "failed":
+        return "recorded output carries a failing test summary"
+    status = str(execution.get("status") or "")
+    if outcome == "match" and status != "success":
+        return f"latest matching run recorded status={status or 'unknown'}"
+    return None
+
+
 def _check_tests_passed_leaf(command: str, bash_executions: list[dict[str, Any]] | None, thread_data: Mapping[str, Any] | None = None) -> AcceptanceLeaf:
     base: AcceptanceLeaf = {"criterion": "", "family": "tests_passed", "checked": False, "holds": False, "detail": ""}
     matches: list[tuple[str, dict[str, Any]]] = []
@@ -2248,6 +2270,9 @@ def _check_tests_passed_leaf(command: str, bash_executions: list[dict[str, Any]]
     # The latest matching run is decisive: earlier failing attempts superseded
     # by a later pass must not fail the leaf.
     latest_outcome, latest = matches[-1]
+    failure = _recorded_failure(latest_outcome, latest)
+    if failure is not None:
+        base["recorded_failure"] = failure
     if latest_outcome == "unprovable":
         base["detail"] = "recorded command is truncated; the match cannot be proven" if latest.get("command_truncated") else "matching segment cannot be proven to have executed"
         return base

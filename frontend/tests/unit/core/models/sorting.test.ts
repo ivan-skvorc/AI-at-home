@@ -612,6 +612,7 @@ describe("modelRowParts", () => {
       size: null,
       contextWindow: null,
       vision: false,
+      windowUnknown: false,
     });
   });
 
@@ -683,11 +684,22 @@ describe("modelRowParts", () => {
       size: "5.2 GiB",
       contextWindow: "32K",
       vision: false,
+      windowUnknown: false,
     });
     expect(modelRowParts(rowModel("Claude Opus 5 (Anthropic)"))).toMatchObject({
       size: null,
       contextWindow: null,
     });
+  });
+
+  it("marks a window the Gateway says nobody knows, and only then", () => {
+    const marked = (context_window_known?: boolean | null) =>
+      modelRowParts(rowModel("M", { context_window_known })).windowUnknown;
+    expect(marked(false)).toBe(true);
+    expect(marked(true)).toBe(false);
+    // An older Gateway does not say, which is not the same as unknown.
+    expect(marked(undefined)).toBe(false);
+    expect(marked(null)).toBe(false);
   });
 
   it("renders an unrecognized name verbatim rather than swallowing half of it", () => {
@@ -700,6 +712,7 @@ describe("modelRowParts", () => {
       size: null,
       contextWindow: null,
       vision: false,
+      windowUnknown: false,
     });
     // A `$` pair the group regex does not recognize is left in the name rather
     // than being lifted out and rendered twice.

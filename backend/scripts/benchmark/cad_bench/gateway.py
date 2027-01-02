@@ -32,7 +32,10 @@ MAX_FILE_BYTES = 8 * 1024 * 1024
 #: subagents, which run without the design brief the bench compares.
 MODES = ("flash", "thinking", "pro")
 CONTAINER_HINT = "This install runs no CAD container per conversation, so a design cannot render. Run `make sandbox-enable MODE=container`, restart the Gateway and see docs/guide/cad-design.md."
-SIGN_IN_HINT = f"The Gateway wants a signed-in owner. Set {TOKEN_VARIABLE} to the value of the access_token cookie of your signed-in browser. A personal access token (dfp_...) does not work: the Gateway starts no design run for one."
+SIGN_IN_HINT = (
+    f"The Gateway wants a signed-in owner. Set {TOKEN_VARIABLE} to the value of the access_token cookie of your signed-in browser. "
+    "A personal access token (dfp_...) does not work: the Gateway opens only some of the routes a bench needs to one."
+)
 
 
 class Unreachable(BenchError):
@@ -189,6 +192,14 @@ class Gateway:
 
     def run(self, thread_id: str, run_id: str) -> dict[str, Any]:
         return self._json("GET", f"/api/threads/{thread_id}/runs/{run_id}")
+
+    def busy(self, thread_id: str) -> bool:
+        """Whether the chat still counts as running, which it does until the Gateway has written all its last run left.
+
+        Only the list of chats has that status; the route of one chat derives its own from the checkpoint.
+        """
+        running = self._json("POST", "/api/threads/search", json={"status": "running", "limit": 1000})
+        return any(chat["thread_id"] == thread_id for chat in running)
 
     def versions(self, thread_id: str, folder: str) -> list[int]:
         """The numbers of the version folders in the design folder; none when the run made no folder."""

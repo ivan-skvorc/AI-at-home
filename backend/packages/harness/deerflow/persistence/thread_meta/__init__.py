@@ -14,6 +14,7 @@ from deerflow.persistence.thread_meta.base import (
     InvalidMetadataFilterError,
     ThreadMetaStore,
     ThreadOwnershipConflictError,
+    is_valid_subagent_models,
     is_valid_thread_workflow,
 )
 from deerflow.persistence.thread_meta.memory import MemoryThreadMetaStore
@@ -37,6 +38,7 @@ __all__ = [
     "ThreadMetaRow",
     "ThreadMetaStore",
     "ThreadOwnershipConflictError",
+    "is_valid_subagent_models",
     "is_valid_thread_workflow",
     "make_thread_store",
 ]

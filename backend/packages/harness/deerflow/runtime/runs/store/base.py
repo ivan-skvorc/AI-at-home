@@ -11,6 +11,7 @@ When user_id is None, no user filtering is applied (single-user mode).
 from __future__ import annotations
 
 import abc
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -370,6 +371,20 @@ class RunStore(abc.ABC):
         user_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Return all edit-regenerate attempt runs for one thread, oldest first."""
+        raise NotImplementedError
+
+    async def list_replay_runs(
+        self,
+        thread_ids: Collection[str],
+        *,
+        user_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return every run of these threads that replays another run.
+
+        One read for the runs behind :meth:`list_successful_regenerate_sources`
+        and :meth:`list_edit_regenerate_runs`, and for more: any status, any
+        operation kind. The caller applies the rules of those two.
+        """
         raise NotImplementedError
 
     async def get_many_by_thread(

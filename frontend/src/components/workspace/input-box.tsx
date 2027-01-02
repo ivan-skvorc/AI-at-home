@@ -140,6 +140,7 @@ import type { SendMessageOptions } from "@/core/threads/hooks";
 import type { RunInputMode } from "@/core/threads/run-inputs";
 import {
   threadTokenUsageQueryKey,
+  type ContextUsage,
   type ContextUsageBreakdown,
 } from "@/core/threads/token-usage";
 import {
@@ -177,8 +178,8 @@ import {
   ComposerModeMenu,
   ComposerModelPicker,
   ComposerReasoningEffortMenu,
-  ComposerSubagentModelPicker,
 } from "./composer-run-controls";
+import { ComposerSubagentModels } from "./composer-subagent-models";
 import { ContextUsageRing } from "./context-usage-ring";
 import { useMaybeWorkerPanel } from "./coordination/context";
 import { DeviationMonitorControl } from "./deviation-monitor/deviation-monitor-control";
@@ -376,6 +377,7 @@ export function InputBox({
   workerTaskId,
   agentSkillNames,
   agentSkillsLoading = false,
+  contextUsage = null,
   contextUsageBreakdown = null,
   contextUsageEnabled = false,
   onContextUsageOpen,
@@ -477,6 +479,8 @@ export function InputBox({
    * stays the enforcement point.
    */
   canCreateRuns?: boolean;
+  /** How full the context is, for the ring's figure. */
+  contextUsage?: ContextUsage | null;
   /**
    * Composition of the last model request. The ring is read-only; ``null``
    * renders the neutral placeholder used before a snapshot exists.
@@ -1493,14 +1497,6 @@ export function InputBox({
       setModelDialogOpen(false);
     },
     [disabled, onContextChange, models, polishingInput],
-  );
-  const [subagentModelDialogOpen, setSubagentModelDialogOpen] = useState(false);
-  const handleSubagentModelSelect = useCallback(
-    (model_name: string | undefined) => {
-      onContextChange?.({ subagent_model_name: model_name });
-      setSubagentModelDialogOpen(false);
-    },
-    [onContextChange],
   );
 
   // Fork: the per-conversation internet switch (FORK.md §27). `undefined` means
@@ -4030,9 +4026,9 @@ export function InputBox({
             )}
             {contextUsageEnabled && (
               <ContextUsageRing
+                usage={contextUsage}
                 breakdown={contextUsageBreakdown}
-                contextWindow={selectedModel?.context_window}
-                modelName={selectedModel?.name}
+                model={selectedModel}
                 onOpen={onContextUsageOpen}
               />
             )}
@@ -4060,12 +4056,11 @@ export function InputBox({
             {!managedWorkerMode &&
               (context.mode === "ultra" ||
                 isWorkflowScriptMode(context.mode)) && (
-                <ComposerSubagentModelPicker
+                <ComposerSubagentModels
                   models={models}
-                  selectedName={context.subagent_model_name}
-                  open={subagentModelDialogOpen}
-                  onOpenChange={setSubagentModelDialogOpen}
-                  onSelect={handleSubagentModelSelect}
+                  allKinds={context.subagent_model_name}
+                  byKind={context.subagent_models}
+                  onChange={(choice) => onContextChange?.(choice)}
                 />
               )}
             {status === "streaming" && canSendBusyInput && (

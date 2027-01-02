@@ -7,18 +7,20 @@ comments, other sections, ollama-sync markers — is left byte-for-byte intact.
 The existing ``environment:`` block is preserved across both directions.
 
 Usage:
-    python3 scripts/sandbox_toggle.py enable                    # → AIO external mode (localhost:8091)
-    python3 scripts/sandbox_toggle.py enable --mode container   # → AIO local container mode (per-thread containers)
-    python3 scripts/sandbox_toggle.py enable --mode container --image stock  # → the same, on the stock image
+    python3 scripts/sandbox_toggle.py enable                    # → AIO local container mode (per-thread containers)
+    python3 scripts/sandbox_toggle.py enable --image stock      # → the same, on the stock image
+    python3 scripts/sandbox_toggle.py enable --mode external    # → AIO external mode (localhost:8091)
     python3 scripts/sandbox_toggle.py disable                   # → LocalSandboxProvider default
 
 Modes for ``enable``:
-- ``external`` (default): one externally-managed container (`make sandbox-up`);
-  DeerFlow never creates or destroys it. `sandbox.mounts` is ignored, so files
-  written in the sandbox are not host-backed (present_files can't surface them).
-- ``container``: DeerFlow spawns one container per thread and mounts that
-  thread's user-data directories, so /mnt/user-data is host-backed — uploads,
-  outputs, and present_files all work. Best mode for clone-and-debug workflows.
+- ``container`` (default): DeerFlow spawns one container per thread and mounts
+  that thread's user-data directories, so /mnt/user-data is host-backed — uploads,
+  outputs, and present_files all work.
+- ``external``: one externally-managed container (`make sandbox-up`); DeerFlow
+  never creates or destroys it. It serves every conversation, so no conversation's
+  folders can be mounted into it: files written in the sandbox are not host-backed,
+  and present_files can't surface them. ``enable`` without ``--mode`` on a config
+  in this mode switches it to container mode and prints the way back.
 
 Images for container mode: the CAD image (``--image cad``, the default where
 Docker runs the sandboxes), built locally FROM the stock pinned tag
@@ -60,6 +62,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 AIO_PROVIDER = "deerflow.community.aio_sandbox:AioSandboxProvider"
+# The catalog's short name for the same provider; the Gateway accepts both.
+AIO_PROVIDER_ID = "aio"
+# The one address external mode writes: where `make sandbox-up` publishes its container.
+EXTERNAL_BASE_URL = "http://localhost:8091"
 LOCAL_PROVIDER = "deerflow.sandbox.local:LocalSandboxProvider"
 
 # Working AIO sandbox image, kept in lockstep with the external-mode container in
@@ -244,7 +250,7 @@ def build_enabled_section(environment: list[str] | None) -> list[str]:
         "  # Containerized AIO sandbox managed via `make sandbox-up`",
         "  # (docker/docker-compose.sandbox.yml). DeerFlow connects to it but",
         "  # never creates or destroys it.",
-        "  base_url: http://localhost:8091",
+        f"  base_url: {EXTERNAL_BASE_URL}",
         "  request_timeout: 120.0",
     ]
     lines.extend(environment if environment is not None else DEFAULT_ENVIRONMENT)
@@ -382,14 +388,21 @@ def print_image_hint(image: str, network_mode: str, *, containers_may_run: bool 
 
 def current_aio_mode(section_lines: list[str]) -> str:
     """Return "external" when the section pins a base_url, else "container"."""
+    return "external" if current_base_url(section_lines) else "container"
+
+
+def current_base_url(section_lines: list[str]) -> str | None:
+    """The address of the external container the section names, or None without one."""
     for line in section_lines:
         stripped = line.split("#", 1)[0].strip()
-        if stripped.startswith("base_url:") and stripped.split(":", 1)[1].strip():
-            return "external"
-    return "container"
+        if stripped.startswith("base_url:"):
+            value = stripped.split(":", 1)[1].strip().strip("'\"")
+            if value:
+                return value
+    return None
 
 
-def toggle(action: str, config_path: Path, mode: str = "external", image: str | None = None) -> int:
+def toggle(action: str, config_path: Path, mode: str = "container", image: str | None = None) -> int:
     """Rewrite the sandbox section; ``image`` is a key of NAMED_IMAGES, container mode only."""
     if image is not None and (action != "enable" or mode != "container"):
         print("✗ --image applies only to `enable --mode container`: external mode connects to the one")
@@ -413,7 +426,10 @@ def toggle(action: str, config_path: Path, mode: str = "external", image: str | 
     start, end = bounds
     section_lines = lines[start + 1 : end]
     provider = current_provider(section_lines)
+    if provider == AIO_PROVIDER_ID:
+        provider = AIO_PROVIDER
     environment = extract_environment_block(section_lines)
+    external_base_url = current_base_url(section_lines) if provider == AIO_PROVIDER else None
 
     target = AIO_PROVIDER if action == "enable" else LOCAL_PROVIDER
     if provider == target:
@@ -437,9 +453,14 @@ def toggle(action: str, config_path: Path, mode: str = "external", image: str | 
         new_section = build_enabled_container_section(environment, target_image)
         print("Enabling AIO sandbox in local container mode (one container per thread).")
         print("  Requires a running Docker daemon; containers start on first use.")
+        if external_base_url == EXTERNAL_BASE_URL:
+            print(f"  This replaces external mode (base_url {external_base_url}); `make sandbox-enable MODE=external` goes back.")
+        elif external_base_url:
+            # MODE=external would write its own fixed address, not this one.
+            print(f"  This replaces external mode (base_url {external_base_url}); to go back, restore the sandbox: section from config.yaml.bak.")
     elif action == "enable":
         new_section = build_enabled_section(environment)
-        print("Enabling containerized AIO sandbox (base_url: http://localhost:8091).")
+        print(f"Enabling containerized AIO sandbox (base_url: {EXTERNAL_BASE_URL}).")
         print("  Start it with: make sandbox-up")
     else:
         new_section = build_disabled_section(environment)
@@ -472,7 +493,7 @@ def main(argv: list[str]) -> int:
             return 2
         chosen[rest[0]] = rest[1]
         rest = rest[2:]
-    mode = chosen.get("--mode", "external")
+    mode = chosen.get("--mode", "container")
     image = chosen.get("--image")
     if image is not None and mode != "container":
         print(f"✗ --image {image} needs --mode container (make sandbox-enable MODE=container IMAGE={image}):", file=sys.stderr)

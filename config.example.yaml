@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 87
+config_version: 88
 
 # Optional operator-owned literal prompt extensions (see CONFIGURATION.md):
 # lead_prompt_overlay:
@@ -196,8 +196,10 @@ model_fallback:
 # decide how to save money (and make the decision non-deterministic).
 #
 # Two rules keep it safe:
-#   * An explicit per-thread subagent selection ALWAYS wins. The policy only
-#     fills the default that would otherwise be inherited from the lead.
+#   * An explicit choice ALWAYS wins: the call's, the chat's, and a model set
+#     for the subagent kind (subagents.agents.<kind>.model here, or Settings >
+#     Subagents). The policy only fills the default that would otherwise be
+#     inherited from the lead.
 #   * A model is skipped when it cannot do the job (no tool support, no vision,
 #     context window too small). Trading a cost saving for a failed turn is not
 #     a trade. Skipped candidates are named on the subagent card.
@@ -1261,7 +1263,7 @@ models:
   #   max_retries: 2
   #   max_tokens: 8192
   #   context_window: 1000000      # DeepSeek's pricing page, 2026-12-11 audit
-  #   supports_vision: false
+  #   supports_vision: true        # DeepSeek's vision guide, 2027-01-01
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
@@ -1401,7 +1403,7 @@ models:
   #   max_retries: 2
   #   max_tokens: 16000
   #   context_window: 1000000      # Alibaba's model page, 2026-12-31
-  #   supports_vision: false
+  #   supports_vision: true        # Model Studio's vision page, 2027-01-01
   #   supports_thinking: true
   #   price:                          # per 1M tokens; the single source of truth for cost display and budgets
   #     currency: USD
@@ -1884,7 +1886,9 @@ models:
   #   base_url: http://localhost:11434   # No /v1 suffix — uses native /api/chat
   #   num_ctx: 32768                     # Context window (Ollama default is only 2048)
   #   num_predict: 8192
-  #   temperature: 0.7
+  #   temperature: 0.6                   # The README of Qwen3; top_p and top_k too
+  #   top_p: 0.95
+  #   top_k: 20
   #   reasoning: true                    # Passes think:true to Ollama native API
   #   context_window: 32768              # Match the context length served by Ollama
   #   supports_thinking: true
@@ -1897,7 +1901,9 @@ models:
   #   base_url: http://localhost:11434
   #   num_ctx: 32768                     # Context window (Ollama default is only 2048)
   #   num_predict: 8192
-  #   temperature: 0.7
+  #   temperature: 1.0                   # Google's Gemma 4 model card; top_p and top_k too
+  #   top_p: 0.95
+  #   top_k: 64
   #   reasoning: true
   #   context_window: 32768
   #   supports_thinking: true
@@ -2442,11 +2448,37 @@ models:
 # models cannot co-reside; `make doctor` reports the same. It never reassigns
 # your model choice.
 #
+# vendor_settings: each synced entry gets the sampling its model states in Ollama,
+# else its vendor's advice for the family (Qwen3, Muse Glimmer, Gemma 4, Nemotron
+# 3.5, gpt-oss), else temperature 0.7; and its effort levels when Ollama lists
+# them, so the chat's effort reaches it. false writes temperature 0.7 and
+# `reasoning: true` for every model, to compare the two.
+#
+# Specialists: a model tuned to answer one fixed prompt calls no tools, so it gets
+# no entry and no model list offers it. Names that start with `fr-` or `flowlang-`
+# are always specialists; specialist_patterns adds patterns for the whole Ollama
+# name, ignoring case. Settings → Models lists the installed ones.
+#
+# Settings → Models also downloads a model to the PC that runs Ollama and deletes
+# one from it, for administrators; without login that is everyone who reaches this
+# server. manage_models: false removes both. pull_max_gb is the largest model it
+# downloads, pull_registries where from. The three defaults below apply without
+# this section.
+#
 # vram_gb and num_parallel are also read at runtime, by the subagent
 # GPU-residency gate (`subagent_runtime.local_model_capacity` above). num_parallel
 # is the ceiling on how many subagents share one resident model, so a value that
 # does not match the daemon's OLLAMA_NUM_PARALLEL makes both the sized num_ctx
 # and that ceiling wrong.
+#
+# training_signal (fork) is where to see that FrontalRobotomy trains on this
+# card: the absolute path of its gpu.lock, or an http(s) address that answers
+# JSON with `holder`. While a training holds it, every call to a local model waits
+# and the chat says so. In .env, DEER_FLOW_TRAINING_LOCK (for `make up`) or
+# DEER_FLOW_TRAINING_SIGNAL win over it and survive a rebuilt config.yaml.
+# while_training: fallback hands the call to the first model of the fallback chain
+# that is not on this card instead, which can cost money and sends the chat to
+# that provider. docs/guide/training-signal.md has the details.
 #
 # ollama:
 #   vram_gb: 16            # GPU memory budget in GiB (sum across GPUs)
@@ -2457,6 +2489,13 @@ models:
 #   system_ram_gb: 64      # RAM that offloaded layers spill into; warns when weights exceed VRAM + RAM
 #   keep_alive_overrides:  # optional, per model — wins over keep_alive above
 #     qwen3:8b: 1h
+#   vendor_settings: true  # the vendor's sampling and the model's effort levels (default)
+#   specialist_patterns: ["my-tune-*"]  # more names that get no model entry
+#   manage_models: true    # download and delete models in Settings → Models (default)
+#   pull_max_gb: 80        # largest model Settings downloads, in GiB (default)
+#   pull_registries: [registry.ollama.ai]  # add hf.co for GGUF files on Hugging Face
+#   training_signal: /home/you/frontalrobotomy-home/gpu.lock   # unset: nothing is asked
+#   while_training: wait   # wait (default) | fallback
 
 # ============================================================================
 # Local Media Generation (ComfyUI) — fork feature
@@ -2639,6 +2678,25 @@ voice:
     # Largest upload the transcribe endpoint accepts, in bytes. Rejected before
     # any byte reaches the STT service.
     max_audio_bytes: 26214400
+
+  # Answers read aloud by a speech service of your own: the speaker button under
+  # an answer. Off while `base_url` is empty. Any server with the OpenAI
+  # /v1/audio/speech endpoint works; docs/guide/read-aloud.md shows how to run one on
+  # the processor, without the graphics card.
+  #
+  # Once an address is set, only that service reads. When it fails you get an
+  # error: the text never goes to Grok instead, because the button says that it
+  # stays on your server.
+  tts:
+    # Example: http://kokoro:8880. DEER_FLOW_TTS_BASE_URL in .env overrides this
+    # and switches read-aloud on.
+    base_url: ""
+    # Passed through to the service verbatim. DEER_FLOW_TTS_MODEL and
+    # DEER_FLOW_TTS_VOICE in .env override them.
+    model: kokoro
+    voice: af_heart
+    # Seconds for one whole answer. A processor needs minutes for a long one.
+    request_timeout: 300
 # Knowledge Capability
 # ============================================================================
 # Optional knowledge capability. The feature is disabled by default. Provider
@@ -2667,6 +2725,9 @@ tool_groups:
   - name: browser
   - name: computer
   - name: knowledge
+  # Reads the user's own past conversations: search_conversations, which needs no
+  # entry under tools:, and read_conversation. Local data, so the internet switch keeps it.
+  - name: conversation
 
 # ============================================================================
 # Tools Configuration
@@ -3481,7 +3542,7 @@ tool_output:
     min_chars: 800
     # Mask only when the model's context window (num_ctx, context_window) is
     # known and smaller than this. 0 masks for no model. A model with a
-    # `fallback:` or `model_fallback` chain has no known window.
+    # fallback chain is judged by its own window.
     max_window_tokens: 200000
 
 # ============================================================================
@@ -3509,6 +3570,7 @@ tool_output:
 documents:
   enabled: true                   # Exposes the `analyze_document` tool
   model_name: null                # null = the default chat model
+  choose_parts: true              # Choose the parts to read from the headings first; false always reads every part
   max_chunks: 60                  # Ceiling on parts read per call; the answer says when it applied
   max_chunk_chars: 60000          # Ceiling on the derived chunk size, however large the window is
   concurrency: 2                  # Parallel map and merge calls
@@ -3729,13 +3791,22 @@ harness_guard:
   # ruff, ESLint, tsc or gofmt, only when the project configures it and it is
   # already installed (nothing is downloaded, nothing is fixed). Advisory. Needs
   # the bash tool, so it does nothing with the local sandbox. It also stays off
-  # while hitl_approval or a guardrails provider is on, because they judge each
-  # command and would not see this one.
+  # while a guardrails provider is on or hitl_approval reviews bash (as shipped it
+  # reviews MCP servers only), because those judge each command and would not see
+  # this one.
   check_after_edit: true
   # Time box of one checker in seconds (1-60); a TypeScript file has two, ESLint
   # and tsc. A checker that runs out of time in a project is skipped there for
   # the rest of the run.
   check_after_edit_timeout_seconds: 8
+  # When a local model (an Ollama entry with tools) ends its reply on a sentence
+  # like "Now let me run the tests:" and makes no call, send it "Continue." once
+  # per user message. The chat shows a line under that reply. The check reads
+  # English only: a reply in another language ends as before, and so does one
+  # that asks you something. Costs at most one extra model call per message, on
+  # the local model, or on its cloud fallback when that one answers. false turns
+  # it off; a reply of a hosted model is never continued.
+  continue_announced_step: true
   targeted_hints_enabled: true
   max_repeated_error_signatures: 2
   detect_alternating_loops: true
@@ -3764,6 +3835,24 @@ deviation_monitor:
   # monitor model's own window lowers it further; the user's request is never
   # cut, older steps are dropped first.
   max_evidence_chars: 24000
+
+# ============================================================================
+# Companion Apps (fork feature)
+# ============================================================================
+# Two optional buttons under the greeting of an empty chat, Stockton and
+# Frontal Robotomy. Each opens that app in a new browser tab; an empty address
+# hides its button. Write the address your browser uses, http or https, without
+# a user name or password. Everyone who can open the workspace sees it.
+# In .env, DEER_FLOW_STOCKTON_URL and DEER_FLOW_FRONTAL_ROBOTOMY_URL set the same
+# two and win over this file: use them where config.yaml is rebuilt from here.
+companion_apps:
+  # The Stockton news app, for example http://my-server:8028.
+  stockton_url: ""
+  # The Frontal Robotomy training app, for example http://127.0.0.1:8742. Its page
+  # answers only under 127.0.0.1 or localhost until that project's own roadmap
+  # item 26 is done, so its button works only in a browser on the machine that
+  # runs it.
+  frontal_robotomy_url: ""
 
 # ============================================================================
 # Projects
@@ -3947,13 +4036,16 @@ sandbox:
 # (venv, node_modules, cargo). System packages (apt) work only when the image's
 # shell runs as root: the hardened Docker container blocks sudo
 # (`no-new-privileges`), so otherwise build them into a custom `image:`.
-# Two sub-modes:
+# Two sub-modes. They differ in where /mnt/user-data is kept:
 #   - Local container mode (no base_url): DeerFlow spawns one container per thread
 #     and mounts that thread's user-data dirs, so /mnt/user-data is host-backed
-#     (uploads, outputs, and present_files all work). Best for clone-and-debug.
-#     Run `make sandbox-enable MODE=container` to write this block for you.
+#     (uploads, outputs, and present_files all work), as with the local sandbox.
+#     Run `make sandbox-enable` to write this block for you.
 #   - External mode (base_url set): connect to one shared, externally-managed
-#     container started via `make sandbox-up`. `mounts:` are ignored.
+#     container started via `make sandbox-up`. It serves every conversation, so
+#     /mnt/user-data stays inside it: files the agent writes reach neither the
+#     artifact panel nor the Files tab. `mounts:` are ignored.
+#     Run `make sandbox-enable MODE=external` to write that block.
 # On macOS: Prefers Apple Container when available, but keeps Docker while this
 # sandbox prefix still has managed Docker containers to reconcile after a mode change
 # On other platforms: Uses Docker
@@ -3964,7 +4056,8 @@ sandbox:
 #   # Optional: Connect to a single externally-managed sandbox container instead
 #   # of letting DeerFlow auto-spawn one per conversation. Start that container
 #   # with `make sandbox-up` (docker/docker-compose.sandbox.yml, published on
-#   # 127.0.0.1:8091) — or run `make sandbox-enable` to write this block for you.
+#   # 127.0.0.1:8091) — or run `make sandbox-enable MODE=external` to write this
+#   # block for you. Files the agent writes stay inside that container (see above).
 #   # In this external mode DeerFlow never creates or destroys the container,
 #   # `mounts:` are ignored (declare volumes in the compose file), and
 #   # `environment:` must be set on the container itself (the compose file passes
@@ -4524,20 +4617,41 @@ verification:
 # ============================================================================
 # HITL tool approval
 # ============================================================================
-# Pause high-risk tool calls for human approval before execution.
-# enabled=false (default) leaves all behavior unchanged.
-# The deployment policy covers writes and unknown tools, including MCP.
+# A tool call waits for a person's yes before it runs. As shipped, this covers
+# what acts outside this server: every call to an MCP server (deployment, personal
+# and platform). Commands in the sandbox, file changes, web search, memory, image
+# generation, subagents and plugin tools never ask; they run as if this were off.
+# enabled: false switches the whole policy off, deny_tools included.
+#
+# In a chat the call shows a card. A subagent of a live chat asks in that chat and
+# is refused after child_approval_timeout_seconds. A run nobody watches (scheduled
+# tasks, messaging apps, GitHub, designs, workflows, background tasks) never waits:
+# the call is refused, and the refusal names the server. To let such runs use a
+# server, switch it to "Runs without asking" under Settings > Tool approvals, or
+# name it in allow_mcp_servers below. That page also holds the on/off switch for
+# the MCP servers; its values win over this block and survive a rewrite of this
+# file. Switched off there, the rules below about named tools still apply.
+#
+# More tools that act outside this server and can be named in `tools`:
+#   schedule_task, browser_click, browser_type, grok_generate_video
+#
 # non_interactive: deny | allow is a legacy Ask-mode root-run override.
-# Auto uncertainty still denies unattended execution. Interactive children
-# wait through the parent-owned approval channel within their execution deadline.
+# Auto uncertainty still denies unattended execution.
 # Approval is not authorization: read_before_write, guardrails, and sandbox
 # authorization still apply after approval ("approve to try executing").
 hitl_approval:
-  enabled: false
+  enabled: true
   tools: []  # Extra tools to review, including otherwise trusted read tools.
   default_mode: ask  # ask | auto | full; independent of reasoning mode
   allowed_modes: [ask, auto]  # Operator ceiling for client selections.
-  review_unknown_tools: true  # Includes extension, personal and platform MCP tools.
+  # true reviews every tool that is not a known read tool: commands, file changes,
+  # plugin tools and MCP. false leaves the MCP servers (next key) and the lists.
+  review_unknown_tools: false
+  review_mcp_tools: true  # A server's own read-only hint never counts.
+  # Servers whose tools run without asking, by their name in mcpServers. A tool in
+  # always_ask_tools or deny_tools keeps its rule on such a server. An ACP agent
+  # calls MCP servers itself, so it is given only these while review_mcp_tools is on.
+  allow_mcp_servers: []
   allow_tools: []
   deny_tools: []  # Mandatory in every mode.
   always_ask_tools: []  # Cannot use automatic review or thread grants.
@@ -4547,7 +4661,7 @@ hitl_approval:
   max_payload_bytes: 524288
   child_approval_timeout_seconds: 300
   non_interactive: deny
-  # Maximum matching tool calls in one approval batch; 0 disables the count limit.
+  # Most calls that need review in one model turn; 0 disables the count limit.
   max_actions: 32
 
 # ============================================================================
@@ -4559,7 +4673,9 @@ hitl_approval:
 # hitl_approval.always_ask_tools contains computer_session_start (plus
 # computer_install when local_driver.allow_agent_install is true, and
 # computer_type_secret when secrets is not empty).
-# To avoid a prompt on every step, list these in hitl_approval.allow_tools:
+# With hitl_approval.review_unknown_tools: true every other computer tool asks as
+# well. To avoid a prompt on every step there, list these in
+# hitl_approval.allow_tools:
 #   computer_setup_status, computer_observe, computer_click, computer_type,
 #   computer_key, computer_scroll, computer_drag, computer_request_takeover,
 #   computer_session_close
@@ -4599,6 +4715,8 @@ computer_use:
 # ACP Agents Configuration
 # ============================================================================
 # Configure external ACP-compatible agents for the built-in `invoke_acp_agent` tool.
+# Such an agent is given the MCP servers that run without asking (see
+# hitl_approval.allow_mcp_servers above), not the others.
 
 # acp_agents:
 #   mcode:
@@ -6297,15 +6415,6 @@ authorization:
 # plus a model tool that writes a file into its conversation.
 #
 # plugins:
-#   - name: workspace-search
-#     package: deerflow-extension-workspace-search
-#     use: deerflow_workspace_search:install
-#     table_prefix: extension_workspace_search_
-#     enabled: true
-#     # Install from https://github.com/deer-flow/deerflow-extension-workspace-search#readme and restart Gateway.
-#     # SQLite/Postgres reuse the application database. Memory deployments use:
-#     config:
-#       path: .deer-flow/workspace-search.db
 #   - name: example                       # PEP 621 entry-point name
 #     package: deerflow-extension-example # Python distribution managed by uv
 #     use: deerflow_extension_example:install
@@ -6418,3 +6527,20 @@ plugins:
       #   pins: {}        # a model's `name:`, a version or a family -> standard | compact,
       #                   # as in {"gpt-oss:120b": standard, qwen3.8: standard, claude-opus: compact}
       #   notes: true     # false = no short note for the model's family
+  # Bundled and on by default: conversation search (FORK.md, conversation
+  # search). It indexes the visible text of your chats, so Search finds words
+  # inside messages and the agent's search_conversations tool has something to
+  # search. Upstream's package from PyPI, pinned by version and hash in
+  # backend/uv.lock. The first search reads the whole history once. The index
+  # lives in the application database and is rebuilt from the chats when it is
+  # gone. Turn it off with `make extension-disable NAME=workspace-search`, which
+  # keeps this record; Search then finds titles only and the tool goes away.
+  # Settings > Memory takes only the tool from the assistant.
+  - name: workspace-search
+    package: deerflow-extension-workspace-search
+    use: deerflow_workspace_search:install
+    enabled: true
+    required: false
+    table_prefix: extension_workspace_search_  # its tables; keeps alembic --autogenerate from proposing to drop them
+    config:
+      path: .deer-flow/workspace-search.db  # used only with an in-memory database

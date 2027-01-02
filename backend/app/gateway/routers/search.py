@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_run_event_store, get_run_manager, get_thread_store
-from app.gateway.search_corpus import GatewaySearchCorpus
+from app.gateway.search_corpus import GatewaySearchCorpus, match_span, workspace_search_provider
 from deerflow.utils.thread_id import ThreadId
 
 logger = logging.getLogger(__name__)
@@ -31,17 +31,11 @@ class WorkspaceSearchRequest(BaseModel):
 
 
 def snippet(text: str, query: str) -> list[dict]:
-    """Plain text only. Map case-fold expansions back to source characters."""
-    normalized = text.casefold()
-    position = normalized.find(query.casefold()) if query else -1
-    if position < 0:
+    """Plain text only."""
+    span = match_span(text, query)
+    if span is None:
         return [{"text": text[:200] + ("…" if len(text) > 200 else "")}]
-    offsets = []
-    for index, character in enumerate(text):
-        offsets.extend([index] * len(character.casefold()))
-        if len(offsets) >= position + len(query.casefold()):
-            break
-    start, end = offsets[position], offsets[position + len(query.casefold()) - 1] + 1
+    start, end = span
     left, right = max(0, start - 65), min(len(text), end + 110)
     return [{"text": ("…" if left else "") + text[left:start]}, {"text": text[start:end], "matched": True}, {"text": text[end:right] + ("…" if right < len(text) else "")}]
 
@@ -75,8 +69,8 @@ async def search_workspace(body: WorkspaceSearchRequest, request: Request):
     all_threads = await corpus.threads()
     threads = tuple(t for t in all_threads if (body.archived is None or t.archived == body.archived) and ("project_id" not in body.model_fields_set or t.project_id == body.project_id))
     lookup = {t.thread_id: t for t in threads}
-    providers = getattr(getattr(request.app.state, "extensions", None), "workspace_search_providers", ())
-    messages_available = bool(providers) and request.state.auth.has_permission("runs", "read")
+    provider = workspace_search_provider(request.app.state)
+    messages_available = provider is not None and request.state.auth.has_permission("runs", "read")
     response = {"items": [], "cursor": None, "indexing": False, "messages_available": messages_available}
 
     def thread_hit(thread):
@@ -113,7 +107,6 @@ async def search_workspace(body: WorkspaceSearchRequest, request: Request):
     if len(response["items"]) == body.limit:
         response["cursor"] = _encode_cursor(scope, "message", None)
         return response
-    provider = providers[0][1]
     provider_cursor = position if phase == "message" else None
     # Invalidated candidates must not consume a visible result slot. Keep a
     # bounded amount of work per HTTP page and expose continuation when needed.

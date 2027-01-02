@@ -77,6 +77,7 @@ class HostRun:
     outcome: Outcome
     status: str = "running"
     seen: int = 0
+    settled: bool = False
 
 
 @dataclass
@@ -181,10 +182,18 @@ class Install:
                 return httpx.Response(exc.status_code, json={"detail": str(exc)})
             except ValueError:
                 return httpx.Response(422, json={"detail": "Invalid plugin action input."})
+        if path == "/api/threads/search":
+            # A chat still counts as running at the first look after its run ended.
+            assert json.loads(request.content)["status"] == "running"
+            busy = [run for run in self.runs.values() if not run.settled]
+            for run in busy:
+                run.settled = run.status != "running"
+            return httpx.Response(200, json=[{"thread_id": run.thread_id, "status": "running"} for run in busy])
         if found := re.fullmatch(r"/api/threads/([^/]+)/runs/([^/]+)", path):
             run = self.runs[found[2]]
             asked = run.request["context"]["model_name"]
-            calls = run.outcome.calls
+            # Until the chat stops counting as running, the record holds a snapshot that lacks the last call.
+            calls = run.outcome.calls if run.settled else max(run.outcome.calls - 1, 0)
             return httpx.Response(200, json={"run_id": found[2], "llm_call_count": calls, "total_input_tokens": calls * 900, "total_output_tokens": calls * 100, "total_tokens": calls * 1000, "model_name": asked})
         if found := re.fullmatch(r"/api/threads/([^/]+)/files", path):
             files = self._files(found[1])
@@ -243,8 +252,6 @@ def bench_run(tmp_path, monkeypatch, capsys):
     clock = FakeClock()
     results = tmp_path / "results"
     log = tmp_path / "cad-bench-log.md"
-    # The committed file's header without its rows: the bench must fit the table people read.
-    log.write_text(re.sub(r"(?m)^\| 20\d\d-.*\n", "", report.LOG.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
     monkeypatch.setattr(cli, "RESULTS_DIR", results)
     monkeypatch.setattr(cli, "append_log", lambda result: report.append_log(result, log))
     monkeypatch.setattr(cli, "Bench", lambda *args: Bench(*args, clock=clock))
@@ -430,8 +437,10 @@ def test_a_bench_from_start_to_log(tmp_path, bench_run):
     assert "tuned is better than standard on these tasks: it won 9 of 9 decided pairs" in output
     assert re.search(r"funnel +round 1 +tuned better +checks passed", output)
 
-    header, _, *rows = [line for line in bench_run.log.read_text(encoding="utf-8").split("## Results")[1].splitlines() if line.startswith("|")]
-    assert len(rows) == 1 and rows[0].count("|") == header.count("|")
+    # The row fits the committed table, which the bench prints it for and does not change.
+    header, _, *rows = bench_run.log.read_text(encoding="utf-8").splitlines()
+    assert len(rows) == 1 and rows[0].count("|") == header.count("|") and header in report.COMMITTED_LOG.read_text(encoding="utf-8")
+    assert rows[0] in output and "paste into docs/cad-bench-log.md" in output
     assert "| 9 / 0 / 1 | 0.002 |" in rows[0]
     # Reading a finished file again needs no install and adds no second row.
     code, output, _ = bench_run(None, "--resume", str(path), "--log")

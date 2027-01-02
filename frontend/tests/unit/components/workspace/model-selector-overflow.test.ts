@@ -91,28 +91,32 @@ describe("model picker integration", () => {
 
 describe("the composer's pickers have one implementation", () => {
   // The composer and plugin pages' composer controls render the same component,
-  // so a picker change cannot reach one and miss the other.
+  // so a picker change cannot reach one and miss the other. The subagent model is
+  // the exception: the chat chooses one per kind (FORK.md §3), a plugin page one
+  // for all.
   it.each([
     {
       relativePath: "src/components/workspace/input-box.tsx",
       open: "modelDialogOpen",
       onSelect: "handleModelSelect",
+      subagent: "ComposerSubagentModels",
     },
     {
       relativePath: "src/components/workspace/plugin-composer-controls.tsx",
       open: "modelOpen",
       onSelect: "handleModelSelect",
+      subagent: "ComposerSubagentModelPicker",
     },
   ])(
     "$relativePath renders ComposerModelPicker",
-    ({ relativePath, open, onSelect }) => {
+    ({ relativePath, open, onSelect, subagent }) => {
       const contents = source(relativePath);
       expect(contents).toContain("<ComposerModelPicker");
       expect(contents).toMatch(new RegExp(`open=\\{${open}\\}`));
       expect(contents).toMatch(new RegExp(`onSelect=\\{${onSelect}\\}`));
       expect(contents).toContain("<ComposerModeMenu");
       expect(contents).toContain("<ComposerReasoningEffortMenu");
-      expect(contents).toContain("<ComposerSubagentModelPicker");
+      expect(contents).toMatch(new RegExp(`<${subagent}\\s`));
       expect(contents).not.toMatch(/<ModelSelector\s/);
     },
   );

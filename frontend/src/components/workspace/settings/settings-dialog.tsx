@@ -13,6 +13,7 @@ import {
   PencilLineIcon,
   GaugeIcon,
   ScrollTextIcon,
+  ShieldCheckIcon,
   UserCogIcon,
   UsersRoundIcon,
   UserIcon,
@@ -130,6 +131,13 @@ const RunLimitsSettingsPage = dynamic(
     ),
   { loading: SettingsPageLoading },
 );
+const ToolApprovalsSettingsPage = dynamic(
+  () =>
+    import("./tool-approvals-settings-page").then(
+      (module) => module.ToolApprovalsSettingsPage,
+    ),
+  { loading: SettingsPageLoading },
+);
 const ModelSettingsPage = dynamic(
   () =>
     import("./model-settings-page").then((module) => module.ModelSettingsPage),
@@ -161,6 +169,7 @@ export type SettingsSection =
   | "systemPrompt"
   | "maintenance"
   | "runLimits"
+  | "toolApprovals"
   | "about";
 
 type SettingsDialogProps = React.ComponentProps<typeof Dialog> & {
@@ -256,12 +265,21 @@ export function SettingsDialog(props: SettingsDialogProps) {
         label: t.settings.sections.users,
         icon: UserCogIcon,
       });
-      // Server-wide limits (FORK.md §46): writes are admin-only, so is the entry.
-      items.splice(items.length - 1, 0, {
-        id: "runLimits",
-        label: t.settings.sections.runLimits,
-        icon: GaugeIcon,
-      });
+      // Server-wide limits and approvals: writes are admin-only, so are the entries.
+      items.splice(
+        items.length - 1,
+        0,
+        {
+          id: "runLimits",
+          label: t.settings.sections.runLimits,
+          icon: GaugeIcon,
+        },
+        {
+          id: "toolApprovals",
+          label: t.settings.sections.toolApprovals,
+          icon: ShieldCheckIcon,
+        },
+      );
     }
     return items;
   }, [
@@ -278,6 +296,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
     t.settings.sections.notification,
     t.settings.sections.maintenance,
     t.settings.sections.runLimits,
+    t.settings.sections.toolApprovals,
     t.settings.sections.suggestions,
     t.settings.sections.systemPrompt,
     t.settings.sections.about,
@@ -348,6 +367,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
               {activeId === "systemPrompt" && <SystemPromptSettingsPage />}
               {activeId === "maintenance" && <MaintenanceSettingsPage />}
               {activeId === "runLimits" && <RunLimitsSettingsPage />}
+              {activeId === "toolApprovals" && <ToolApprovalsSettingsPage />}
               {activeId === "about" && <AboutSettingsPage />}
             </div>
           </ScrollArea>

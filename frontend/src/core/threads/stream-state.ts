@@ -1,5 +1,6 @@
 import { isRecord } from "@/lib/utils";
 
+import { readContextCompactions } from "./context-marks";
 import { readDeviationMonitorState } from "./deviation-monitor";
 import type { AgentThreadState, ArtifactEntry, GoalState } from "./types";
 
@@ -30,6 +31,8 @@ const RENDERED_THREAD_STATE_KEYS = [
   // Fork: the deviation monitor's status bar. A key missing here is a frame
   // the reducer never sees, and the bar would sit on "checking" all run.
   "deviation_monitor",
+  // Fork: the lines where the chat was summarized, which happens mid-run.
+  "context_compactions",
 ];
 
 export function hasRenderedThreadStateUpdate(data: unknown): boolean {
@@ -179,6 +182,14 @@ export function reduceThreadStateUpdates(
         patch.deviation_monitor = monitor;
         hasPatch = true;
       }
+    }
+
+    // The whole list each time, like the channel itself.
+    if (Array.isArray(update.context_compactions)) {
+      patch.context_compactions = readContextCompactions(
+        update.context_compactions,
+      );
+      hasPatch = true;
     }
   }
 

@@ -1498,17 +1498,19 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
             host = await _agent_runs_host_after_install(app, agent_runs_host_installed)
             return await host.restore_delegated_authority(user_id=user_id, grant=grant, validator=validator, plugin_namespace=plugin_namespace)
 
-        _record_host_extension_diagnostics(
-            await start_services(
-                extensions,
-                config,
-                sf,
-                run_evidence_reader=app.state.run_evidence_reader,
-                host_capabilities=host_capabilities.bindings,
-                attempted_services=attempted_services,
-                agent_runs_restore=restore_agent_runs_authority,
-            )
+        service_diagnostics = await start_services(
+            extensions,
+            config,
+            sf,
+            run_evidence_reader=app.state.run_evidence_reader,
+            host_capabilities=host_capabilities.bindings,
+            attempted_services=attempted_services,
+            agent_runs_restore=restore_agent_runs_authority,
         )
+        # Fork: read by workspace_search_provider(), so that a search index that
+        # did not start is not asked.
+        app.state.failed_extension_services = frozenset(item.source for item in service_diagnostics if item.level == "error")
+        _record_host_extension_diagnostics(service_diagnostics)
 
         from deerflow.persistence.thread_meta import make_thread_store
 
@@ -1886,6 +1888,7 @@ def get_run_context(request: Request) -> RunContext:
             scheduled_task_service=scheduled_task_service,
             batch_continuations=getattr(request.app.state, "batch_continuations", None),
         ),
+        on_run_paused=_announce_paused_run,
     )
 
 
@@ -1909,6 +1912,13 @@ def _build_run_completion_hook(*, scheduled_task_service: Any | None, batch_cont
         asyncio.get_running_loop().run_in_executor(None, notify_run_completed, record)
 
     return _on_run_completed
+
+
+async def _announce_paused_run(record):
+    """Tell the user's devices that a run waits for an approval; not awaited, as above."""
+    from app.gateway.run_notifications import notify_run_paused
+
+    asyncio.get_running_loop().run_in_executor(None, notify_run_paused, record)
 
 
 # ---------------------------------------------------------------------------

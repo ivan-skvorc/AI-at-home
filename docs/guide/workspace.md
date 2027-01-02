@@ -143,6 +143,13 @@ If a background worker’s authorization expires, select **Renew authorization**
 in its panel or full conversation to resume sending messages and replying to
 requests.
 
+## Companion apps on the welcome screen
+
+An empty chat can show two buttons under the greeting, **Stockton** and
+**Frontal Robotomy**. Each opens that app in a new browser tab. A button is
+there only when its address is set; see
+[the two settings](../../backend/docs/CONFIGURATION.md#companion-apps-on-the-welcome-screen).
+
 ## Customize the sidebar menu
 
 Open the **More** entry in the sidebar and choose **Customize menu**. Drag the
@@ -180,16 +187,57 @@ visible user/assistant message text, including code. Filter by conversations or
 messages and include archived chats. Results show matching excerpts; selecting a
 message opens its historical context, with earlier/later navigation and a **Return
 to latest messages** button. Type `>` for new chat, settings and keyboard commands.
-Title search is built in. Enable message search with the packaged
-[workspace search extension](https://github.com/deer-flow/deerflow-extension-workspace-search#readme).
-Install from the DeerFlow checkout root, then follow the extension's configuration
-instructions and restart Gateway.
+Title search is built in. Message search comes from upstream's
+[workspace search extension](https://github.com/deer-flow/deerflow-extension-workspace-search#readme),
+which this fork ships installed and enabled. Its first search reads the whole
+history once and shows progress while indexing, which takes minutes when there are
+thousands of chats; later searches read the text of changed chats only. The extension sends nothing anywhere: the index is in
+DeerFlow's own database. It holds your messages' text several times over and takes
+about seven times the size of that text (measured with generated chats), so the
+database and its backups grow by that much. Deleting a chat removes its text from
+the index as well, even while message search is off.
+
+To turn message search off, run this from the checkout root and restart the
+Gateway. Titles are still searched. The index of your other chats stays in the
+database.
 
 ```bash
-make extension-install SOURCE="deerflow-extension-workspace-search==0.1.0"
+make extension-disable NAME=workspace-search
 ```
 
-Its first search backfills existing history and shows progress while indexing.
+The command changes `config.yaml`. Where that file is written anew from
+`config.example.yaml`, set `enabled: false` for `workspace-search` there instead,
+or message search is on again after the next update.
+
+### What the assistant can search
+
+Ask about something from an earlier chat ("which filament did we settle on?") and
+the assistant can look it up with the `search_conversations` tool. It gives the
+tool one to five words and gets up to five conversations, newest match first when
+the matches are equally good, each with its title, date, link and up to two short
+excerpts: what was said, and how the assistant answered. It does not get whole
+conversations. Archived chats are found too. The current chat and its edited
+versions, Side Chats and other people's chats never are.
+
+The tool is there only in a chat you started in the browser, with a model whose
+window is large; a model with a small window (about 64K tokens or less) never gets
+it, because its request has no room for it. Runs from messaging apps, schedules,
+webhooks, API tokens and workflows do not have it, and neither do subagents. A
+custom agent that restricts its tool groups needs the `conversation` group.
+
+What it finds becomes part of the chat you are in, so the model provider of that
+chat receives those excerpts. If you keep private material in chats with a local
+model and talk to a cloud model in others, decide whether you want that. An
+administrator switches it off under **Settings > Memory**, "The assistant can
+search your earlier chats". The choice applies to every account on the server from
+the next message on, and updates keep it. A run that is already working keeps the
+tool until it ends, and excerpts that an earlier message brought into a chat stay
+there. The Search panel does not depend on the switch. The same value is
+available as `GET` and `PUT /api/settings/conversation-search`. Turning message
+search off as above takes the tool away as well.
+
+Conversations from before messages were stored separately are found after you
+opened or searched them once in the browser.
 
 ### PostgreSQL upgrade
 
@@ -205,7 +253,7 @@ serialized. This clears duplicate hits even for conversations that have not chan
 
 ## Chat Archive
 
-Deleting a chat from the sidebar requires confirmation showing its title. Deletion removes the conversation and its own folder (`/mnt/user-data`, with every file in it) and cannot be undone. Its edited versions, its Side Chats and the background tasks it started go with it, each with its own folder; if one of them is still working, nothing is deleted until it ends (a running background task is stopped instead). Conversations a workflow started from it and remembered facts stay. Folders it used in a writable custom mount are kept; see [Shared folders](sandbox.md#shared-folders-in-writable-mounts).
+Deleting a chat from the sidebar requires confirmation showing its title. Deletion removes the conversation, its text in the search index and its own folder (`/mnt/user-data`, with every file in it) and cannot be undone. Its edited versions, its Side Chats and the background tasks it started go with it, each with its own folder; if one of them is still working, nothing is deleted until it ends (a running background task is stopped instead). Conversations a workflow started from it and remembered facts stay. Folders it used in a writable custom mount are kept; see [Shared folders](sandbox.md#shared-folders-in-writable-mounts).
 
 Use **Archive chat** in a recent chat's sidebar menu to hide completed work while keeping its messages, files, and original link. The success message offers **Undo**. Open **Chats → Archived** to find archived conversations and restore them individually; an open archived conversation also shows a restore button in its header. Search filters the titles of loaded conversations, with **Load more** for older entries.
 

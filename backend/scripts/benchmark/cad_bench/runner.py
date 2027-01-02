@@ -42,6 +42,8 @@ POLL_SECONDS = 5
 UNREACHABLE_SECONDS = 300
 #: How long a cancelled run gets to end before the bench goes on.
 CANCEL_SECONDS = 60
+#: How long the Gateway gets to write down the calls and tokens of a run that has ended.
+TOTALS_SECONDS = 30
 NO_VERSION = "No new version:"
 #: The host's stop reason for a run that a restart of the Gateway cut off
 #: (``ORPHAN_RECOVERY_STOP_REASON`` in deerflow.runtime.runs.manager).
@@ -87,6 +89,62 @@ class Clock:
         return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def patiently(ask: Callable[[], Any], clock: Clock, seconds: float = UNREACHABLE_SECONDS) -> Any:
+    """The answer, asked for again while the Gateway is away, for that many seconds.
+
+    A restart takes a moment, and one lost answer is no reason to lose a long run.
+    """
+    lost_at = None
+    while True:
+        try:
+            return ask()
+        except Unreachable:
+            now = clock.monotonic()
+            lost_at = now if lost_at is None else lost_at
+            if now >= lost_at + seconds:
+                raise
+        clock.sleep(POLL_SECONDS)
+
+
+def wait_until_idle(gateway: Gateway, thread_id: str, clock: Clock, seconds: float) -> None:
+    """Wait until the chat no longer counts as running, for that many seconds at most."""
+    give_up = clock.monotonic() + seconds
+    while gateway.busy(thread_id) and clock.monotonic() < give_up:
+        clock.sleep(1)
+
+
+def with_totals(gateway: Gateway, thread_id: str, run_id: str, clock: Clock) -> dict[str, Any]:
+    """The record of a run that has ended, with all its calls and tokens.
+
+    The Gateway writes them a moment after the status. Until then the record holds a
+    snapshot from during the run, which looks like a total and lacks the last calls.
+    The chat counts as running until they are written, so that is waited for.
+    """
+    wait_until_idle(gateway, thread_id, clock, TOTALS_SECONDS)
+    return gateway.run(thread_id, run_id)
+
+
+def wait_for_run(look: Callable[[], dict[str, Any]], cancel: Callable[[], Any], deadline: float, clock: Clock) -> tuple[dict[str, Any], bool]:
+    """The run's last status, and whether it was cancelled here at the time limit."""
+    cancelled_at = None
+    while True:
+        status = patiently(look, clock)
+        now = clock.monotonic()
+        if status["status"] not in ACTIVE:
+            return status, cancelled_at is not None
+        if cancelled_at is None and now >= deadline:
+            try:
+                patiently(cancel, clock)
+                cancelled_at = now
+            except Refused as exc:
+                # 409: it ended by itself just now, and the next look says how.
+                if exc.status != 409:
+                    raise
+        elif cancelled_at is not None and now >= cancelled_at + CANCEL_SECONDS:
+            return status, True
+        clock.sleep(POLL_SECONDS)
+
+
 def save(path: Path, results: Results) -> None:
     """Whole or not at all: an interrupted write must not lose the finished runs."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -115,8 +173,8 @@ def revision() -> dict[str, Any]:
             return None
         return done.stdout.strip() if done.returncode == 0 else None
 
-    # The log's own rows are no change to what a run is told.
-    changes = git("status", "--porcelain", "--untracked-files=no", "--", ":(top)", ":(top,exclude)docs/cad-bench-log.md")
+    # The benches' own rows are no change to what a run is told.
+    changes = git("status", "--porcelain", "--untracked-files=no", "--", ":(top)", ":(top,exclude)docs/cad-bench-log.md", ":(top,exclude)docs/agent-bench-log.md")
     return {"commit": git("rev-parse", "HEAD"), "changed": None if changes is None else bool(changes)}
 
 
@@ -297,53 +355,18 @@ class Bench:
         began, started_at = self.clock.monotonic(), self.clock.stamp()
         current["run_id"] = self.gateway.prompt(design["id"], task.prompt, context)["run_id"]
         self.save()
-        status, timed_out = self._wait(design["id"], current["run_id"], began + settings["timeout_minutes"] * 60)
+        run = {"design_id": design["id"], "run_id": current["run_id"]}
+        status, timed_out = wait_for_run(lambda: self._status(**run), lambda: self.gateway.action("cancel", run), began + settings["timeout_minutes"] * 60, self.clock)
         seconds = round(self.clock.monotonic() - began, 1)
-        measured = self._patiently(lambda: self._measure(task, current, status, timed_out))
+        measured = patiently(lambda: self._measure(task, current, status, timed_out), self.clock)
         return {**{key: current[key] for key in ("task", "round", "arm", "title", "design_id", "thread_id", "run_id")}, "started_at": started_at, "seconds": seconds, **measured}
-
-    def _patiently(self, ask: Callable[[], Any]) -> Any:
-        """The answer, asked for again while the Gateway is away.
-
-        A restart takes a moment, and one lost answer is no reason to lose a long run.
-        """
-        lost_at = None
-        while True:
-            try:
-                return ask()
-            except Unreachable:
-                now = self.clock.monotonic()
-                lost_at = now if lost_at is None else lost_at
-                if now >= lost_at + UNREACHABLE_SECONDS:
-                    raise
-            self.clock.sleep(POLL_SECONDS)
 
     def _status(self, design_id: str, run_id: str) -> dict[str, Any]:
         return self.gateway.action("run_status", {"design_id": design_id, "run_id": run_id})
 
-    def _wait(self, design_id: str, run_id: str, deadline: float) -> tuple[dict[str, Any], bool]:
-        """The run's last status, and whether the bench cancelled it at the time limit."""
-        cancelled_at = None
-        while True:
-            status = self._patiently(lambda: self._status(design_id, run_id))
-            now = self.clock.monotonic()
-            if status["status"] not in ACTIVE:
-                return status, cancelled_at is not None
-            if cancelled_at is None and now >= deadline:
-                try:
-                    self._patiently(lambda: self.gateway.action("cancel", {"design_id": design_id, "run_id": run_id}))
-                    cancelled_at = now
-                except Refused as exc:
-                    # 409: it ended by itself just now, and the next look says how.
-                    if exc.status != 409:
-                        raise
-            elif cancelled_at is not None and now >= cancelled_at + CANCEL_SECONDS:
-                return status, True
-            self.clock.sleep(POLL_SECONDS)
-
     def _measure(self, task: Task, current: Mapping[str, Any], status: Mapping[str, Any], timed_out: bool) -> dict[str, Any]:
         thread_id, run_id = current["thread_id"], current["run_id"]
-        record = self.gateway.run(thread_id, run_id)
+        record = with_totals(self.gateway, thread_id, run_id, self.clock)
         answers = [row for row in self.gateway.conversation(current["design_id"]) if row["role"] == "assistant" and row.get("run_id") in (run_id, None)]
         names = list(dict.fromkeys(normalize_reported_model_name(row["model"]) for row in answers if row.get("model")))
         answer = next((row["text"] for row in reversed(answers) if row["text"].strip()), "")

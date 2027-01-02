@@ -27,6 +27,7 @@ const SETTINGS_SECTIONS: Record<SettingsSection, true> = {
   systemPrompt: true,
   maintenance: true,
   runLimits: true,
+  toolApprovals: true,
   about: true,
 };
 

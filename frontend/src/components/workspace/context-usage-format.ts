@@ -1,3 +1,6 @@
+import type { Translations } from "@/core/i18n";
+import type { ContextFill, ContextRequest } from "@/core/threads/token-usage";
+
 /**
  * Format a context-usage percentage for display.
  *
@@ -34,4 +37,32 @@ export function formatContextUsageTokens(tokens: number): string {
   return clamped < 1000
     ? clamped.toLocaleString()
     : `${(clamped / 1000).toFixed(1)}K`;
+}
+
+/**
+ * What a context figure means and what the last request went without, one
+ * sentence each, for every place the figure is shown.
+ */
+export function contextUsageNotes(
+  fill: ContextFill,
+  request: ContextRequest | null,
+  t: Pick<Translations, "contextUsage">,
+): string[] {
+  const notes: string[] = [];
+  if (fill.limitTokens != null) {
+    notes.push(
+      t.contextUsage.roomNote(formatContextUsageTokens(fill.limitTokens)),
+    );
+  }
+  if (fill.estimated) notes.push(t.contextUsage.estimateNote);
+  if (request?.maskedResults) {
+    notes.push(t.contextUsage.maskedNote(request.maskedResults));
+  }
+  if (request?.elidedResults) {
+    notes.push(t.contextUsage.elidedNote(request.elidedResults));
+  }
+  if (request?.droppedMessages) {
+    notes.push(t.contextUsage.droppedNote(request.droppedMessages));
+  }
+  return notes;
 }

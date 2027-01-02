@@ -94,9 +94,11 @@ const MESSAGES = [
 function view({
   isLoading,
   activeRunStartedAt,
+  localModelWait,
 }: {
   isLoading: boolean;
   activeRunStartedAt?: number | null;
+  localModelWait?: { holder: string; since: string | null } | null;
 }) {
   return (
     <I18nContext.Provider
@@ -105,6 +107,7 @@ function view({
       <MessageList
         threadId="thread-1"
         activeRunStartedAt={activeRunStartedAt}
+        localModelWait={localModelWait}
         thread={
           {
             messages: MESSAGES,
@@ -195,5 +198,19 @@ describe("MessageList live run timer", () => {
     rerender(view({ isLoading: false, activeRunStartedAt: null }));
 
     expect(screen.getByTestId("run-duration").textContent).toContain("42s");
+  });
+
+  it("says what a local model waits for, below the time and while it waits", () => {
+    const wait = { holder: "training qwen3.5-4b", since: "21:14" };
+    const { rerender } = render(
+      view({ isLoading: true, localModelWait: wait }),
+    );
+    expect(screen.getByRole("status").textContent).toBe(
+      "Waiting: training qwen3.5-4b holds the graphics card (since 21:14). The answer starts when it is done. Stop ends the wait.",
+    );
+
+    rerender(view({ isLoading: true, localModelWait: null }));
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(activity()).toContain(enUS.runDuration.working);
   });
 });

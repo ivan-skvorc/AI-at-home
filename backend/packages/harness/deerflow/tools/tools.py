@@ -11,7 +11,7 @@ from deerflow.community.xai.features import required_grok_feature
 from deerflow.config import get_app_config
 from deerflow.config.app_config import AppConfig
 from deerflow.config.tool_config import ToolConfig
-from deerflow.constants import CONVERSATION_TOOL_USE
+from deerflow.constants import CONVERSATION_SEARCH_TOOL_USE, CONVERSATION_TOOL_GROUP, CONVERSATION_TOOL_USE
 from deerflow.mcp.tasks.runtime import is_mcp_task_runtime_available
 from deerflow.mcp.user_config import McpDiscoveryStatus
 from deerflow.reflection import resolve_variable
@@ -31,6 +31,7 @@ from deerflow.tools.builtins import (
     task_tool,
     view_image_tool,
 )
+from deerflow.tools.conversation_search import get_conversation_searcher, search_conversations
 from deerflow.tools.internet_access import is_offline_safe_group
 from deerflow.tools.mcp_metadata import tag_mcp_tool
 from deerflow.tools.sync import make_sync_tool_wrapper
@@ -55,6 +56,7 @@ _HOST_GRANTED_TOOL_USES = frozenset(
     {
         "deerflow.tools.scheduled_tasks:schedule_task",
         "deerflow.tools.scheduled_tasks:stop_scheduled_task",
+        CONVERSATION_SEARCH_TOOL_USE,
     }
 )
 
@@ -188,6 +190,7 @@ def get_available_tools(
     batch_enabled: bool = True,
     include_upload_tool: bool = True,
     include_conversation_reader: bool = False,
+    include_conversation_search: bool = False,
     scheduler_capability: SchedulerRunCapability | None = None,
     app_config: AppConfig | None = None,
     internet_enabled: bool = True,
@@ -219,6 +222,11 @@ def get_available_tools(
         include_conversation_reader: Allow the configured conversation reader
             only when the host provides its authorized runtime capability.
             Defaults to false for embedded callers and subagents.
+        include_conversation_search: Fork: allow the search over the user's own
+            past conversations. Only the lead assembly of a run the Gateway
+            granted it passes true. It is bound here and never from ``tools:``,
+            because config.yaml is rewritten before the image is rebuilt, and a
+            Gateway that cannot import one entry answers no chat at all.
         internet_enabled: Fork (FORK.md §27) — the per-conversation internet
             switch. When False, every tool that reaches the internet on the
             model's behalf is left out of the returned catalog: config tools
@@ -280,6 +288,10 @@ def get_available_tools(
         from deerflow.tools.scheduled_tasks import schedule_task, stop_scheduled_task
 
         builtin_tools.append(schedule_task if scheduler_capability.mode == "interactive" else stop_scheduled_task)
+    # Only a Gateway with a running index installs a searcher. The internet switch
+    # keeps the tool: the conversations are in this server's own database.
+    if include_conversation_search and get_conversation_searcher() is not None and (groups is None or CONVERSATION_TOOL_GROUP in groups):
+        builtin_tools.append(search_conversations)
     if is_mcp_task_runtime_available():
         builtin_tools.extend((list_background_tasks, cancel_background_task))
     if include_upload_tool:

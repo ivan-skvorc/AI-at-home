@@ -35,7 +35,7 @@ checklist](FORK.md#post-sync-feature-checklist), whose heading
 - Benchmark script tests: `cd backend && make test-benchmark`. `make test` leaves out the tests marked `benchmark` (`test_bench_*.py`), so run this too when a change touches `backend/scripts/benchmark/` or those tests
 - Lint / type-check / build: `cd backend && make lint` · `cd frontend && pnpm check` (Prettier, ESLint and `tsc --noEmit`) · `cd frontend && pnpm build` · `make check-agent-guidance`
 - Related tests (optional): none
-- Live checks (only when asked; they cost money): `cd backend && DEER_FLOW_RUN_LIVE_TESTS=1 make test-live` · `make drift-eval` (needs a configured model)
+- Live checks (only when asked; they cost money): `cd backend && DEER_FLOW_RUN_LIVE_TESTS=1 make test-live` · `make drift-eval` (needs a configured model) · `make agent-bench MODEL=NAME` (five chats on the running install; `DRY_RUN=1` starts nothing)
 - Open a PR / merge it: `gh pr create --base main --title TITLE --body-file BODY.md` · `gh pr merge --squash --delete-branch` (or the equivalent GitHub tools your environment provides)
 
 Files changed since the sync point (committed, uncommitted and new; bash):

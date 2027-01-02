@@ -329,7 +329,8 @@ describe("voice capability report", () => {
       allow_cloud_fallback: true,
       local_service: false,
       transcription_provider: null,
-      read_aloud: false,
+      read_aloud_provider: null,
+      read_aloud_host: null,
       read_aloud_max_chars: 12000,
     });
   });
@@ -343,11 +344,38 @@ describe("voice capability report", () => {
         local_service: false,
         transcription_provider: "xai",
         read_aloud: "yes",
+        read_aloud_provider: "xai",
         read_aloud_max_chars: 500,
       }),
     })) as unknown as typeof fetch);
     expect(config.transcription_provider).toBe("xai");
-    expect(config.read_aloud).toBe(false);
+    expect(config.read_aloud_provider).toBeNull();
     expect(config.read_aloud_max_chars).toBe(500);
+  });
+
+  it("offers read-aloud only when it knows where the text goes", async () => {
+    const provider = async (answer: Record<string, unknown>) => {
+      const config = await fetchVoiceServerConfig((async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ read_aloud: true, ...answer }),
+      })) as unknown as typeof fetch);
+      return [config.read_aloud_provider, config.read_aloud_host];
+    };
+    expect(await provider({ read_aloud_provider: "local" })).toEqual([
+      "local",
+      null,
+    ]);
+    expect(
+      await provider({
+        read_aloud_provider: "service",
+        read_aloud_host: "speech.example.com",
+      }),
+    ).toEqual(["service", "speech.example.com"]);
+    expect(await provider({ read_aloud_provider: "another" })).toEqual([
+      null,
+      null,
+    ]);
+    expect(await provider({})).toEqual([null, null]);
   });
 });

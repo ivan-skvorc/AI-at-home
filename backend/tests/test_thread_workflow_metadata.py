@@ -59,6 +59,16 @@ class TestTheValueGuard:
         assert not is_valid_thread_workflow({"mode": 5})
         assert not is_valid_thread_workflow({"mode": None})
 
+    def test_accepts_a_model_per_subagent_kind(self) -> None:
+        assert is_valid_thread_workflow({"model_name": "x", "subagent_models": {"coder": "claude-opus-5", "reader": "ollama:llama3"}})
+        assert is_valid_thread_workflow({"subagent_models": {}})
+
+    def test_rejects_a_nested_or_oversized_table_of_kinds(self) -> None:
+        for table in ("coder", ["coder"], {"coder": {"model": "x"}}, {"coder": ""}, {"k" * 101: "x"}, {"coder": "x" * (MAX_WORKFLOW_VALUE_CHARS + 1)}, {str(index): "x" for index in range(33)}):
+            assert not is_valid_thread_workflow({"subagent_models": table})
+        # Only this key holds a table.
+        assert not is_valid_thread_workflow({"subagent_model_name": {"coder": "x"}})
+
     def test_rejects_a_non_dict(self) -> None:
         assert not is_valid_thread_workflow("claude-opus-5")
         assert not is_valid_thread_workflow(["claude-opus-5"])

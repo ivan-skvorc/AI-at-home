@@ -66,6 +66,8 @@ type VirtualMessageListProps = {
    * lines at the end of a turn), so it is measured and scrolled with it.
    */
   renderAfterGroup?: (index: number) => ReactNode;
+  /** The same in front of a group (e.g. where older messages were summarized). */
+  renderBeforeGroup?: (index: number) => ReactNode;
   onActiveGroupChange?: (groupIndex: number) => void;
   /**
    * Key of a freshly sent user group to pin to the top of the viewport
@@ -113,6 +115,7 @@ export const VirtualMessageList = forwardRef<
     isLoading,
     renderGroup,
     renderAfterGroup,
+    renderBeforeGroup,
     onActiveGroupChange,
     pinGroupKey,
     onPinSpacerHeightChange,
@@ -811,9 +814,11 @@ export const VirtualMessageList = forwardRef<
         {groups.map((group, index) => {
           const content = renderGroup(group, index);
           const after = renderAfterGroup?.(index);
-          if (content == null && after == null) return null;
+          const before = renderBeforeGroup?.(index);
+          if (content == null && after == null && before == null) return null;
           return (
             <div key={getItemKey(index)} data-message-group-index={index}>
+              {before}
               {content}
               {after}
             </div>
@@ -837,7 +842,8 @@ export const VirtualMessageList = forwardRef<
         if (!group) return null;
         const content = renderGroup(group, virtualRow.index);
         const after = renderAfterGroup?.(virtualRow.index);
-        const hasContent = content != null || after != null;
+        const before = renderBeforeGroup?.(virtualRow.index);
+        const hasContent = content != null || after != null || before != null;
         return (
           <div
             key={virtualRow.key}
@@ -851,6 +857,7 @@ export const VirtualMessageList = forwardRef<
             }
             style={{ transform: `translateY(${virtualRow.start}px)` }}
           >
+            {before}
             {content}
             {after}
           </div>

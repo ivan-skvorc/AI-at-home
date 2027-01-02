@@ -1,0 +1,1 @@
+While something the user asked for is not done, keep working in this turn: a summary that announces the next step, an offer to carry on or a question that blocks nothing does not end it. Stop when it is done or only the user can decide.

@@ -1,9 +1,11 @@
 """Core behavior tests for task tool orchestration."""
 
 import asyncio
+import dataclasses
 import gc
 import importlib
 import inspect
+import ipaddress
 import threading
 import time
 import weakref
@@ -17,6 +19,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.types import Command
 
+from deerflow.agents.middlewares.tool_result_meta import APPROVAL_REFUSED_KEY
 from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
 from deerflow.sandbox.security import LOCAL_BASH_SUBAGENT_DISABLED_MESSAGE
 from deerflow.sandbox.skill_view import (
@@ -198,6 +201,7 @@ def _make_result(
     tool_receipts: list[dict] | None = None,
     bash_executions: list[dict] | None = None,
     tool_results: list[dict] | None = None,
+    approval_refused: bool = False,
 ) -> FakeSubagentResult:
     return FakeSubagentResult(
         status=status,
@@ -210,6 +214,7 @@ def _make_result(
         tool_receipts=tool_receipts,
         bash_executions=bash_executions,
         tool_results=tool_results,
+        approval_refused=approval_refused,
     )
 
 
@@ -3504,6 +3509,7 @@ def test_execute_async_failure_leaves_no_background_residue(monkeypatch):
         ),
     )
     monkeypatch.setattr(task_tool_module, "get_subagent_config", lambda _name, **_kwargs: config)
+    monkeypatch.setattr(task_tool_module, "get_stream_writer", lambda: lambda _event: None)
     monkeypatch.setattr(task_tool_module, "cleanup_background_task", lambda execution_id_arg: cleanup_calls.append(execution_id_arg))
     monkeypatch.setattr(
         task_tool_module,
@@ -4537,6 +4543,416 @@ def test_parallel_task_choices_do_not_mutate_parent_or_shared_config(monkeypatch
     assert {entry["config"].model for entry in seen} == {"B", "C"}
     assert shared.model == "inherit"
     assert runtime.config["metadata"]["model_name"] == "ark-model"
+
+
+def _delegate_by_kind(monkeypatch, *kinds, context=None, kind_models=None, routing=None, **call):
+    """Delegate once per kind in one run on lead model ``lead``; return start event, result and executor kwargs per kind.
+
+    ``premium`` sees images and ``local-small`` cannot call tools.
+    """
+    from deerflow.config.app_config import AppConfig
+
+    capabilities = {"premium": {"supports_vision": True}, "local-small": {"supports_tools": False}}
+    app_config = AppConfig.model_validate(
+        {
+            "models": [{"name": name, "use": "x:Y", "model": name, **capabilities.get(name, {})} for name in ("lead", "premium", "cheap", "local-small")],
+            "model_routing": routing or {},
+            "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"},
+        }
+    )
+    runtime = _make_runtime(app_config=app_config)
+    runtime.context.update(context or {})
+    runtime.config["metadata"]["model_name"] = "lead"
+    captured = _capture_task_executor(monkeypatch)
+    events = []
+    monkeypatch.setattr(task_tool_module, "get_stream_writer", lambda: events.append)
+    monkeypatch.setattr(task_tool_module, "get_available_subagent_names", lambda **_kwargs: list(kinds))
+    monkeypatch.setattr(task_tool_module, "get_subagent_config", lambda name, **_kwargs: dataclasses.replace(_make_subagent_config(name), **(kind_models or {}).get(name, {})))
+    runs = []
+    for kind in kinds:
+        captured.clear()
+        events.clear()
+        message = _task_tool_message(_run_task_tool(runtime=runtime, prompt="p", subagent_type=kind, tool_call_id=f"tc-{kind}", **call))
+        runs.append(SimpleNamespace(started=next((event for event in events if event["type"] == "task_started"), None), message=message, executor=captured.get("executor_kwargs")))
+    return runs
+
+
+def test_two_kinds_run_on_their_own_models_in_one_run_and_say_why(monkeypatch):
+    """Item 66: the chat's table names one kind, Settings the other, and the card names the source of each."""
+    coder, reader = _delegate_by_kind(
+        monkeypatch,
+        "coder",
+        "reader",
+        context={"subagent_models": {"coder": "premium"}},
+        kind_models={"reader": {"model": "cheap"}, "coder": {"model": "cheap"}},
+    )
+    for run, model, source in ((coder, "premium", "thread_kind"), (reader, "cheap", "kind")):
+        assert run.executor["config"].model == model
+        assert run.executor["parent_model"] == model
+        assert run.started["model_name"] == model
+        choice = run.started["routing"]
+        assert (choice["model_name"], choice["source"], choice["rule"]) == (model, source, None)
+        # The live event is gone after a reload; the result keeps the same facts.
+        assert run.message.additional_kwargs["subagent_model_choice"] == choice
+    # The executor resolves the model again, and a person's choice must survive that.
+    assert coder.executor["model_override"] == "premium"
+    assert reader.executor["model_override"] is None
+
+
+def test_a_delegation_that_follows_the_lead_says_nothing_about_its_model(monkeypatch):
+    (run,) = _delegate_by_kind(monkeypatch, "coder")
+    assert run.started["model_name"] == run.executor["parent_model"] == "lead"
+    assert run.executor["config"].model == "inherit"
+    assert "routing" not in run.started
+    assert "subagent_model_choice" not in run.message.additional_kwargs
+
+
+def test_the_chats_model_for_all_kinds_is_named_as_the_chats_although_the_schema_fills_it_in(monkeypatch):
+    (run,) = _delegate_by_kind(monkeypatch, "coder", context={"subagent_model_name": "cheap"}, kind_models={"coder": {"model": "premium"}}, model_name="cheap")
+    assert run.executor["model_override"] == "cheap"
+    assert run.started["routing"]["source"] == "thread"
+
+
+def test_a_model_name_that_contradicts_the_chats_table_is_refused(monkeypatch):
+    (run,) = _delegate_by_kind(monkeypatch, "coder", context={"subagent_models": {"coder": "premium"}, "subagent_model_name": "cheap"}, model_name="cheap")
+    assert "conflicts with the user's selection" in run.message.content
+    assert run.executor is None
+
+
+def test_the_chats_model_for_a_kind_passes_the_model_use_gate(monkeypatch):
+    checked = []
+
+    def deny(name, **kwargs):
+        checked.append((name, kwargs["context"]["user_id"]))
+        raise ValueError("The selected model is not available for your role.")
+
+    monkeypatch.setattr(task_tool_module, "authorize_selected_model", deny)
+    (run,) = _delegate_by_kind(monkeypatch, "coder", context={"subagent_models": {"coder": "premium"}})
+    assert "not available for your role" in run.message.content
+    assert run.executor is None
+    assert checked == [("premium", "test-user-autouse")]
+
+
+def test_a_kinds_model_that_left_the_configuration_follows_the_lead_and_says_so(monkeypatch):
+    """The executor resolves ``config.model`` again, so the stale name must not stay in it."""
+    (run,) = _delegate_by_kind(monkeypatch, "coder", kind_models={"coder": {"model": "removed"}})
+    assert run.executor["config"].model == "inherit"
+    assert run.executor["parent_model"] == "lead"
+    assert run.message.additional_kwargs["subagent_model_name"] == "lead"
+    # The card tells, live and after a reload: the lead may cost more than the model that is gone.
+    choice = run.started["routing"]
+    assert (choice["model_name"], choice["source"]) == ("lead", "lead")
+    assert "removed, set for coder" in choice["reason"]
+    assert run.message.additional_kwargs["subagent_model_choice"] == choice
+
+
+def test_routing_reads_the_kinds_own_tool_list_and_never_replaces_its_model(monkeypatch):
+    """A rule used to rewrite a kind that names its model, and read every kind's tools wrong (FORK.md §15)."""
+    rules = [{"name": "tool-free", "when": {"needs_tools": False}, "prefer": ["local-small"]}, {"name": "cheap", "prefer": ["cheap"]}]
+    unrestricted, toolless, pinned = _delegate_by_kind(
+        monkeypatch,
+        "general-purpose",
+        "writer",
+        "coder",
+        kind_models={"writer": {"tools": []}, "coder": {"model": "premium", "tools": ["bash"]}},
+        routing={"enabled": True, "rules": rules},
+    )
+    assert (unrestricted.executor["model_override"], unrestricted.started["routing"]["rule"]) == ("cheap", "cheap")
+    assert (toolless.executor["model_override"], toolless.started["routing"]["rule"]) == ("local-small", "tool-free")
+    assert (pinned.executor["parent_model"], pinned.started["routing"]["source"]) == ("premium", "kind")
+
+
+def test_a_kind_that_lists_view_image_is_routed_to_a_model_that_sees(monkeypatch):
+    (run,) = _delegate_by_kind(
+        monkeypatch,
+        "looker",
+        kind_models={"looker": {"tools": ["view_image"]}},
+        routing={"enabled": True, "rules": [{"name": "cheap", "prefer": ["cheap", "premium"]}]},
+    )
+    assert run.executor["model_override"] == "premium"
+    assert "cheap (no vision support)" in run.started["routing"]["reason"]
+
+
+_SECOND_ATTEMPT_MODELS = [
+    {"name": "hosted", "use": "langchain_openai:ChatOpenAI", "model": "gpt-hosted"},
+    {"name": "premium", "use": "langchain_anthropic:ChatAnthropic", "model": "premium-1", "pricing": {"input_per_million": 10.0, "output_per_million": 50.0}},
+    {"name": "local", "use": "langchain_ollama:ChatOllama", "model": "qwen3:8b"},
+    {"name": "local-big", "use": "langchain_ollama:ChatOllama", "model": "qwen3:32b", "base_url": "http://127.0.0.1:11434"},
+    {"name": "local-then-premium", "use": "langchain_ollama:ChatOllama", "model": "qwen3:14b", "fallback": ["premium"]},
+    {"name": "local-then-premium-upstream", "use": "langchain_ollama:ChatOllama", "model": "qwen3:14b", "fallbacks": ["premium"]},
+    {"name": "ollama-cloud", "use": "langchain_ollama:ChatOllama", "model": "gpt-oss:120b-cloud"},
+    {"name": "ollama-remote", "use": "langchain_ollama:ChatOllama", "model": "gpt-oss:120b", "base_url": "https://8.8.8.8"},
+    {"name": "local-proxy", "use": "langchain_openai:ChatOpenAI", "model": "anything", "base_url": "http://127.0.0.1:4000/v1"},
+    {"name": "home-server", "use": "langchain_openai:ChatOpenAI", "model": "anything", "base_url": "http://gpu-box.lan:8000/v1"},
+    {"name": "half-home-server", "use": "langchain_openai:ChatOpenAI", "model": "anything", "base_url": "http://two-addresses.lan:8000/v1"},
+    {"name": "hosted-by-name", "use": "langchain_openai:ChatOpenAI", "model": "anything", "base_url": "https://api.hosted.test/v1"},
+    {"name": "toolless", "use": "langchain_openai:ChatOpenAI", "model": "chat-only", "supports_tools": False},
+]
+_MAKE_TEST_FAILED = [{"tool_call_id": "b1", "tool_name": "bash", "command": "make test", "output_tail": "2 failed, 1 passed", "status": "success", "shell_persistent": False}]
+_MAKE_TEST_PASSED = [{**_MAKE_TEST_FAILED[0], "output_tail": "3 passed"}]
+
+
+def _usage_record(source: str, model: str, tokens: int) -> dict:
+    return {"source_run_id": source, "caller": "subagent:coder", "model_name": model, "input_tokens": tokens, "output_tokens": 1, "total_tokens": tokens + 1}
+
+
+def _first_attempt(**overrides):
+    values = {"result": "First report", "ai_messages": [{"id": "m1"}, {"id": "m2"}], "token_usage_records": [_usage_record("first", "qwen3:8b", 100)], "bash_executions": _MAKE_TEST_FAILED, **overrides}
+    return _make_result(FakeSubagentStatus.COMPLETED, **values)
+
+
+def _second_attempt(status=FakeSubagentStatus.COMPLETED, **overrides):
+    values = {"result": "Second report", "ai_messages": [{"id": "n1"}], "token_usage_records": [_usage_record("second", "premium-1", 1000)], "bash_executions": _MAKE_TEST_PASSED, **overrides}
+    return _make_result(status, **values)
+
+
+def _delegate_twice(monkeypatch, *results, kind=None, lead="hosted", context=None, config=None, criteria=("tests_passed:make test",), journal=None, **call):
+    """Run one ``task`` call whose attempts end with *results* in turn.
+
+    The kind runs on ``local`` and names ``premium`` for a second attempt. An
+    exception in *results* is raised where the executor would start that attempt.
+    """
+    from deerflow.config.app_config import AppConfig
+
+    app_config = AppConfig.model_validate({"models": _SECOND_ATTEMPT_MODELS, "sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, **(config or {})})
+    runtime = _make_runtime(app_config=app_config)
+    runtime.context.update(context or {})
+    runtime.config["metadata"]["model_name"] = lead
+    reported = []
+    runtime.config["callbacks"] = [journal or SimpleNamespace(record_external_llm_usage_records=reported.extend)]
+    attempts, events, cleaned = [], [], []
+
+    class SequenceExecutor:
+        def __init__(self, **kwargs):
+            attempts.append(SimpleNamespace(**kwargs))
+
+        def execute_async(self, prompt, task_id=None):
+            attempts[-1].prompt = prompt
+            if isinstance(results[len(attempts) - 1], Exception):
+                raise results[len(attempts) - 1]
+            return f"execution-{len(attempts)}"
+
+    monkeypatch.setattr(task_tool_module, "SubagentStatus", FakeSubagentStatus)
+    monkeypatch.setattr(task_tool_module, "SubagentExecutor", SequenceExecutor)
+    monkeypatch.setattr(task_tool_module, "get_available_subagent_names", lambda **_kwargs: ["coder"])
+    monkeypatch.setattr(task_tool_module, "get_subagent_config", lambda name, **_kwargs: dataclasses.replace(_make_subagent_config(name), **{"model": "local", "escalate_to": "premium", **(kind or {})}))
+    monkeypatch.setattr(task_tool_module, "get_background_task_result", lambda execution_id: results[int(execution_id.rpartition("-")[2]) - 1])
+    monkeypatch.setattr(task_tool_module, "cleanup_background_task", cleaned.append)
+    monkeypatch.setattr(task_tool_module, "get_stream_writer", lambda: events.append)
+    monkeypatch.setattr(task_tool_module.asyncio, "sleep", _no_sleep)
+    monkeypatch.setattr("deerflow.tools.get_available_tools", lambda **_kwargs: [])
+    message = _task_tool_message(_run_task_tool(runtime=runtime, prompt="Fix the parser", description="Fix it", subagent_type="coder", tool_call_id="tc-twice", acceptance_criteria=list(criteria) or None, **call))
+    return SimpleNamespace(message=message, attempts=attempts, events=events, reported=reported, cleaned=cleaned, kwargs=message.additional_kwargs, app_config=app_config)
+
+
+@pytest.mark.parametrize("still_failing", [False, True], ids=["fixed", "fails again"])
+def test_a_failed_check_runs_the_task_once_more_on_the_second_model(monkeypatch, still_failing):
+    """FORK.md §60. One card, one result and one end for both attempts, and never a third one."""
+    run = _delegate_twice(monkeypatch, _first_attempt(), _second_attempt(bash_executions=_MAKE_TEST_FAILED if still_failing else _MAKE_TEST_PASSED))
+
+    first, second = run.attempts
+    assert (first.config.model, first.model_override) == ("local", None)
+    assert (second.config.model, second.parent_model, second.model_override) == ("premium", "premium", "premium")
+    assert first.prompt == "Fix the parser"
+    assert second.prompt.startswith("Fix the parser\n\n")
+    assert "- tests_passed:make test: " in second.prompt
+    assert "First report" in second.prompt
+    # Every built-in kind gets this text, also the ones that may not change a file.
+    assert "within your role" in second.prompt and "report that" in second.prompt
+    assert second.acceptance_criteria == first.acceptance_criteria == ["tests_passed:make test"]
+
+    assert [event["type"] for event in run.events] == ["task_started", "task_running", "task_running", "task_started", "task_running", "task_completed"]
+    assert {event["task_id"] for event in run.events} == {"tc-twice"}
+    assert [event["message_index"] for event in run.events if event["type"] == "task_running"] == [1, 2, 3]
+    assert [event["model_name"] for event in run.events if event["type"] == "task_started"] == ["local", "premium"]
+    choice = run.events[3]["routing"]
+    assert (choice["model_name"], choice["source"], choice["other_model"]) == ("premium", "escalation", "local")
+    assert choice["reason"] == "local did not pass tests_passed:make test"
+
+    total = {"input_tokens": 1100, "output_tokens": 2, "total_tokens": 1102}
+    assert run.events[-1]["result"] == "Second report"
+    assert run.events[-1]["usage"] == run.events[-2]["usage"] == total
+    # The card adds the attempts up. The journal gets each record once, under the model that spent it.
+    assert [(record["source_run_id"], record["model_name"]) for record in run.reported] == [("first", "qwen3:8b"), ("second", "premium-1")]
+    assert run.cleaned == ["execution-1", "execution-2"]
+
+    assert run.message.content.startswith("Task Succeeded. Result: Second report")
+    assert run.kwargs[SUBAGENT_MODEL_NAME_KEY] == "premium"
+    assert run.kwargs["subagent_model_choice"] == choice
+    assert run.kwargs[SUBAGENT_TOKEN_USAGE_KEY] == total
+    assert run.kwargs["subagent_acceptance_verdict"]["all_hold"] is not still_failing
+
+
+@pytest.mark.parametrize("command", ["make test", "cd /mnt/user-data/workspace/repo && make test"])
+def test_tests_that_fail_in_the_container_start_a_second_attempt(monkeypatch, command):
+    """The container's calls share one shell, so its runs are never proof of a pass. They are still enough to try again (FORK.md §60)."""
+    from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
+
+    failed = [{**_MAKE_TEST_FAILED[0], "command": command, "status": "error", "shell_persistent": AioSandbox.persistent_shell_sessions}]
+    run = _delegate_twice(monkeypatch, _first_attempt(bash_executions=failed), _second_attempt(bash_executions=failed))
+    assert [attempt.config.model for attempt in run.attempts] == ["local", "premium"]
+    assert "- tests_passed:make test: recorded output carries a failing test summary" in run.attempts[1].prompt
+    # The lead still reads that nothing was proven.
+    assert "- [UNVERIFIED] tests_passed:make test" in run.message.content
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param({"results": (_first_attempt(bash_executions=_MAKE_TEST_PASSED),)}, id="every check holds"),
+        pytest.param({"results": (_first_attempt(bash_executions=[]),)}, id="the check was not run"),
+        pytest.param({"results": (_first_attempt(bash_executions=[{**_MAKE_TEST_PASSED[0], "shell_persistent": True}]),)}, id="a pass that the container's shared shell cannot prove"),
+        pytest.param({"criteria": ("reads well",)}, id="a criterion no program can decide"),
+        pytest.param({"criteria": ()}, id="no criteria"),
+        pytest.param({"kind": {"escalate_to": None}}, id="no second model"),
+        pytest.param({"results": (_make_result(FakeSubagentStatus.FAILED, error="boom", bash_executions=_MAKE_TEST_FAILED),)}, id="the attempt itself failed"),
+        pytest.param({"model": "local"}, id="the call names the model"),
+        pytest.param({"context": {"subagent_models": {"coder": "local"}}}, id="the chat names the kind's model"),
+        pytest.param({"context": {"subagent_model_name": "local"}}, id="the chat names one model for all kinds"),
+        pytest.param({"context": {"subagent_models": {"coder": "a-removed-local-model"}}}, id="the chat named a model that is gone"),
+        pytest.param({"kind": {"escalate_to": "removed"}}, id="the second model is gone"),
+        pytest.param({"kind": {"escalate_to": "local"}}, id="it already ran on the second model"),
+        pytest.param({"kind": {"escalate_to": "toolless"}}, id="the second model cannot call tools"),
+        pytest.param({"context": {"__spend_budget": {"limits": [{"period": "daily", "limit": 10.0, "spent": 10.0}], "used_up": True}}, "lead": "hosted"}, id="the window is used up"),
+    ],
+)
+def test_no_second_attempt_without_a_failed_check_and_a_free_choice(monkeypatch, case):
+    """FORK.md §60. Everything else returns the first result, as it did before there was a second model."""
+    run = _delegate_twice(monkeypatch, *case.get("results", (_first_attempt(),)), **{key: value for key, value in case.items() if key != "results"})
+    assert len(run.attempts) == 1
+    assert [event["type"] for event in run.events].count("task_started") == 1
+    assert sum(event["type"] in ("task_completed", "task_failed") for event in run.events) == 1
+    assert "other_model" not in run.kwargs.get("subagent_model_choice", {})
+    assert run.cleaned == ["execution-1"]
+
+
+@pytest.mark.parametrize("status", [FakeSubagentStatus.COMPLETED, FakeSubagentStatus.FAILED])
+def test_a_refused_approval_gets_no_second_attempt_and_the_result_says_so(monkeypatch, status):
+    """FORK.md §60, §67. Another model would show the card of the rejected call again. The lead's automatic Continue reads the stamp."""
+    first = _first_attempt(approval_refused=True)
+    first.status = status
+    run = _delegate_twice(monkeypatch, first)
+    assert len(run.attempts) == 1
+    assert run.kwargs[APPROVAL_REFUSED_KEY] is True
+    assert APPROVAL_REFUSED_KEY not in _delegate_twice(monkeypatch, _first_attempt(), _second_attempt()).kwargs
+    # The second attempt had it, and the first one's result goes back.
+    refused_later = _delegate_twice(monkeypatch, _first_attempt(), _second_attempt(FakeSubagentStatus.FAILED, error="Gave up", approval_refused=True))
+    assert refused_later.message.content.startswith("Task Succeeded. Result: First report")
+    assert refused_later.kwargs[APPROVAL_REFUSED_KEY] is True
+
+
+@pytest.mark.parametrize(
+    ("lead", "target", "tried_again"),
+    [
+        ("local", "premium", False),
+        ("local", "hosted", False),
+        ("local", "local-big", True),
+        ("local", "ollama-cloud", False),
+        ("local", "ollama-remote", False),
+        ("local", "local-then-premium", False),
+        ("local", "local-then-premium-upstream", False),
+        ("local", "local-proxy", False),
+        ("local-proxy", "premium", False),
+        ("ollama-remote", "premium", False),
+        # Its address cannot be looked up at the moment.
+        ("home-server", "premium", False),
+        ("half-home-server", "premium", False),
+        ("hosted-by-name", "premium", True),
+        ("not-configured", "premium", False),
+        ("ollama-cloud", "premium", True),
+        ("hosted", "premium", True),
+    ],
+)
+def test_a_chat_on_a_local_model_never_gets_a_hosted_second_attempt(monkeypatch, lead, target, tried_again):
+    """Someone who picked a local model for a chat must not get a cloud call from a setting (FORK.md §60)."""
+    addresses = {"two-addresses.lan": ["192.168.1.20", "2606:4700::1111"], "api.hosted.test": ["8.8.8.8"], "127.0.0.1": ["127.0.0.1"], "8.8.8.8": ["8.8.8.8"]}
+    monkeypatch.setattr("deerflow.community.url_safety.resolve_host_addresses", lambda name: [ipaddress.ip_address(address) for address in addresses.get(name, [])])
+    run = _delegate_twice(monkeypatch, _first_attempt(), _second_attempt(), lead=lead, kind={"escalate_to": target})
+    assert [attempt.config.model for attempt in run.attempts] == (["local", target] if tried_again else ["local"])
+    assert run.kwargs[SUBAGENT_STATUS_KEY] == "completed"
+
+
+def test_a_shared_fallback_to_a_hosted_model_keeps_a_local_chat_from_a_second_attempt(monkeypatch):
+    run = _delegate_twice(monkeypatch, _first_attempt(), lead="local", kind={"escalate_to": "local-big"}, config={"model_fallback": {"enabled": True, "chain": ["premium"]}})
+    assert len(run.attempts) == 1
+
+
+@pytest.mark.parametrize(("error", "level"), [(ValueError("The selected model is not available for your role."), "INFO"), (RuntimeError("provider down"), "WARNING")])
+def test_a_second_model_the_user_may_not_use_leaves_the_first_result(monkeypatch, caplog, error, level):
+    checked = []
+
+    def deny(name, **kwargs):
+        checked.append((name, kwargs["context"]["user_id"]))
+        raise error
+
+    monkeypatch.setattr(task_tool_module, "authorize_selected_model", deny)
+    with caplog.at_level("INFO", logger=task_tool_module.__name__):
+        run = _delegate_twice(monkeypatch, _first_attempt())
+    assert checked == [("premium", "test-user-autouse")]
+    assert len(run.attempts) == 1
+    assert "Result: First report" in run.message.content
+    assert level in {record.levelname for record in caplog.records if "premium" in record.getMessage()}
+
+
+@pytest.mark.parametrize(("limit", "target", "tried_again"), [(0.001, "premium", False), (0.001, "hosted", True), (1.0, "premium", True)])
+def test_a_cap_the_run_used_up_itself_stops_a_priced_second_attempt(monkeypatch, limit, target, tried_again):
+    """The lead's spend cap looks after the lead's own calls, and none stands between the two attempts (FORK.md §10)."""
+    spent = {"premium-1": {"input_tokens": 1000, "output_tokens": 0}}
+    journal = SimpleNamespace(record_external_llm_usage_records=lambda records: None, current_token_usage_by_model=lambda: spent)
+    run = _delegate_twice(monkeypatch, _first_attempt(), _second_attempt(), journal=journal, kind={"escalate_to": target}, config={"spend_budget": {"enabled": True, "daily_limit": limit}})
+    assert len(run.attempts) == (2 if tried_again else 1)
+
+
+@pytest.mark.parametrize(
+    ("second", "error", "spent"),
+    [
+        (_second_attempt(FakeSubagentStatus.FAILED, error="The provider is down"), "The provider is down", 1102),
+        (_second_attempt(FakeSubagentStatus.TIMED_OUT, error="Execution timed out"), "Execution timed out", 1102),
+        (_second_attempt(FakeSubagentStatus.CANCELLED, error="Cancelled"), "Cancelled", 1102),
+        (RuntimeError("no executor"), "no executor", 101),
+    ],
+    ids=["failed", "timed out", "cancelled", "not started"],
+)
+def test_a_second_attempt_that_does_not_finish_keeps_the_first_result(monkeypatch, second, error, spent):
+    """A provider that is down must not cost the work the first model finished (FORK.md §60)."""
+    run = _delegate_twice(monkeypatch, _first_attempt(), second)
+    assert len(run.attempts) == 2
+    ends = [event for event in run.events if event["type"] not in ("task_started", "task_running")]
+    assert [(event["type"], event["result"], event["model_name"]) for event in ends] == [("task_completed", "First report", "local")]
+    assert run.message.content.startswith("Task Succeeded. Result: First report")
+    assert "- [does not hold] tests_passed:make test" in run.message.content
+    # An attempt that ran may have left other files than the report describes; one that never started has not.
+    note = f"Note: premium did not finish a second attempt: {error}. It may have changed files after this report and checklist were made, so check them again."
+    assert run.message.content.endswith(note) is (error != "no executor")
+    assert ("It may have changed files" in run.message.content) is (error != "no executor")
+    assert run.kwargs[SUBAGENT_MODEL_NAME_KEY] == "local"
+    choice = run.kwargs["subagent_model_choice"]
+    assert (choice["model_name"], choice["source"], choice["other_model"]) == ("local", "escalation_failed", "premium")
+    assert choice["reason"] == f"premium did not finish a second attempt: {error}"
+    # What the second attempt spent is part of what this task cost.
+    assert run.kwargs[SUBAGENT_TOKEN_USAGE_KEY]["total_tokens"] == ends[0]["usage"]["total_tokens"] == spent
+
+
+@pytest.mark.parametrize("steered", [False, True])
+def test_a_second_attempt_listens_on_a_gate_of_its_own_and_keeps_the_result_id(monkeypatch, steered):
+    """A pending result carries the id already, and the first execution closes its own gate late (FORK.md §60)."""
+    from deerflow.runtime.runs.input_control import RunInputControl
+    from deerflow.runtime.runs.inputs import INPUT_CONTEXT_KEY
+
+    control = RunInputControl(None, agent_runs=None, thread_id="thread-1", checkpointer=None)
+    if steered:
+        # The user's input came while the first attempt ran: the task's own text is out of date.
+        control.pending_calls.add("tc-twice")
+    run = _delegate_twice(monkeypatch, _first_attempt(), _second_attempt(), context={INPUT_CONTEXT_KEY: control})
+    assert run.message.id == run.attempts[0].input_gate.result_id
+    if steered:
+        assert len(run.attempts) == 1
+        return
+    first, second = (attempt.input_gate for attempt in run.attempts)
+    assert first is not second
+    assert first.result_id == second.result_id
+    assert first.closed and second.closed
+    assert control.children["tc-twice"] == (second, "execution-2")
 
 
 def _preflight(**overrides):

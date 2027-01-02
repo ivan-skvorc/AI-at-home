@@ -126,6 +126,10 @@ def isolated_app(isolated_deer_flow_home: Path, monkeypatch: pytest.MonkeyPatch)
     Each test gets its own sqlite DB and checkpoint store under ``tmp_path``,
     with no cross-test contamination.
     """
+    return _build_app(isolated_deer_flow_home, monkeypatch)
+
+
+def _build_app(isolated_deer_flow_home: Path, monkeypatch: pytest.MonkeyPatch):
     _reset_process_singletons(monkeypatch)
 
     # Re-resolve the config from the test-only DEER_FLOW_HOME and pin its
@@ -356,3 +360,72 @@ def test_real_http_only_an_admin_can_replace_the_default_agent_soul(
         assert status == 200, text
         assert _wait_for_file(global_soul, timeout=15.0)
         assert "the default agent" in global_soul.read_text()
+
+
+@pytest.mark.no_auto_user
+def test_real_http_an_agent_finds_what_its_user_said_in_another_conversation(
+    isolated_deer_flow_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The search tool end to end, with the shipped index package (FORK.md, Conversation search).
+
+    Two users each have a chat about the same thing. The agent of the first one
+    searches from a new chat and gets that user's words, never the other's.
+    """
+    import json
+    import uuid as _uuid
+
+    import yaml
+    from langchain_core.messages import AIMessage
+    from starlette.testclient import TestClient
+    from support.bundled_extension import shipped_example
+
+    (plugin,) = [entry for entry in shipped_example()["plugins"] if entry["name"] == "workspace-search"]
+    config = yaml.safe_load(_MINIMAL_CONFIG_YAML)
+    config |= {
+        "plugins": [{**plugin, "config": {"path": str(tmp_path / "workspace-search.db")}}],
+    }
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    replies = {"model": None}
+
+    def chat(client: Any, text: str, model: Any) -> str:
+        replies["model"] = model
+        headers = {"X-CSRF-Token": client.cookies.get("csrf_token")}
+        thread_id = str(_uuid.uuid4())
+        assert client.post("/api/threads", json={"thread_id": thread_id, "metadata": {}}, headers=headers).status_code == 200
+        body = {
+            "assistant_id": "lead_agent",
+            "input": {"messages": [{"role": "user", "content": text}]},
+            "config": {"recursion_limit": 100},
+            "context": {"mode": "flash", "thinking_enabled": False, "is_plan_mode": False, "subagent_enabled": False},
+            "stream_mode": ["values"],
+        }
+        with client.stream("POST", f"/api/threads/{thread_id}/runs/stream", json=body, headers=headers) as resp:
+            assert resp.status_code == 200, resp.read().decode()
+            transcript = _drain_stream(resp)
+        return thread_id if model.responses[0].content else transcript
+
+    def says(text: str) -> FakeToolCallingModel:
+        return FakeToolCallingModel(responses=[AIMessage(content=text)])
+
+    with (
+        patch("deerflow.agents.lead_agent.agent.create_chat_model", new=lambda *args, **kwargs: replies["model"]),
+        TestClient(_build_app(isolated_deer_flow_home, monkeypatch)) as client,
+    ):
+        password = "very-strong-password-123"
+        assert client.post("/api/v1/auth/register", json={"email": "other@example.com", "password": password}).status_code == 201
+        chat(client, "Our enclosure uses the other secret resin.", says("Noted, the other secret resin."))
+        client.cookies.clear()
+        assert client.post("/api/v1/auth/register", json={"email": "owner@example.com", "password": password}).status_code == 201
+        source = chat(client, "Which plastic for the outdoor enclosure?", says("Use PETG at 240 degrees."))
+        search = build_single_tool_call_model(tool_name="search_conversations", tool_args={"terms": ["enclosure"]}, final_text="You chose PETG.")
+        transcript = chat(client, "What did we decide about it last time?", search)
+
+    frames = [json.loads(line.removeprefix("data: ")) for line in transcript.splitlines() if line.startswith("data: {")]
+    (result,) = {message["content"] for frame in frames for message in frame.get("messages", []) if message["type"] == "tool"}
+    (conversation,) = json.loads(result)["conversations"]
+    assert conversation["link"].endswith(source)
+    assert conversation["excerpts"][0]["text"] == "Which plastic for the outdoor enclosure?"
+    assert conversation["excerpts"][0]["answer"] == "Use PETG at 240 degrees."
+    assert "other secret resin" not in transcript

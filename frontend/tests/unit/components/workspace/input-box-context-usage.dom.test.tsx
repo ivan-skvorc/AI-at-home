@@ -24,6 +24,7 @@ rs.mock("@/core/models/hooks", () => ({
         model: "model-1",
         display_name: "Model 1",
         context_window: 4000,
+        prompt_limit: 2000,
       },
     ],
     tokenUsageEnabled: true,
@@ -36,8 +37,6 @@ rs.mock("@/core/models/hooks", () => ({
 
 const BREAKDOWN: ContextUsageBreakdown = {
   totalTokens: 1000,
-  percentage: 25,
-  remainingTokens: 3000,
   systemPromptTokens: 100,
   builtinToolsTokens: 200,
   mcpToolsTokens: 50,
@@ -48,7 +47,6 @@ const BREAKDOWN: ContextUsageBreakdown = {
   conversationTokens: 500,
   toolResultTokens: 50,
   modelName: "model-1",
-  contextWindow: 4000,
   capturedAt: "2026-11-13T00:00:00Z",
 };
 
@@ -90,6 +88,15 @@ function renderComposer({
                 context={{ mode: "flash" } as never}
                 onSubmit={rs.fn()}
                 contextUsageEnabled={contextUsageEnabled}
+                contextUsage={
+                  contextUsageBreakdown && {
+                    tokenCount: 0,
+                    limitTokens: null,
+                    composedTokens: contextUsageBreakdown.totalTokens,
+                    request: null,
+                    compactions: [],
+                  }
+                }
                 contextUsageBreakdown={contextUsageBreakdown}
                 onContextUsageOpen={onContextUsageOpen}
               />
@@ -120,6 +127,9 @@ describe("InputBox context usage ring", () => {
     fireEvent.click(screen.getByTestId("context-usage-ring"));
 
     expect(onContextUsageOpen).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("context-usage-popover")).toBeTruthy();
+    // Measured against the picked model's room for one request.
+    expect(screen.getByTestId("context-usage-popover").textContent).toContain(
+      "1.0K of 2.0K tokens",
+    );
   });
 });

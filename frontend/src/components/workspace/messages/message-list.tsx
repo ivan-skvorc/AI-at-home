@@ -109,11 +109,19 @@ import { useUpdateSubtask } from "@/core/tasks/context";
 import { collectRenderedSubtasks } from "@/core/tasks/subtask-render";
 import type { AgentThreadState } from "@/core/threads";
 import {
+  latestCompactions,
+  placeContextMarks,
+  readContextCompactions,
+} from "@/core/threads/context-marks";
+import {
   editVersionGroupKey,
   type EditVersionKind,
   type EditVersionSwitcher,
 } from "@/core/threads/edit-versions";
 import { LOCAL_HUMAN_MESSAGE_ID_PREFIX } from "@/core/threads/hooks";
+import { type LocalModelWait } from "@/core/threads/local-model-wait";
+import type { ContextUsage } from "@/core/threads/token-usage";
+import { useReadAloudConfig } from "@/core/voice-input/read-aloud-context";
 import { cn } from "@/lib/utils";
 
 import { ArtifactFileList } from "../artifacts/artifact-file-list";
@@ -125,11 +133,13 @@ import {
 } from "../computer";
 import { BackgroundTaskReceiptCard } from "../coordination/background-task-receipt";
 import { CopyButton } from "../copy-button";
+import { ReadAloudButton } from "../read-aloud-button";
 import { useMaybeSidecar } from "../sidecar/context";
 import { SkillUsageMenu } from "../skill-usage/skill-usage-menu";
 import { Tooltip } from "../tooltip";
 
 import { ComputerTakeoverCard } from "./computer-takeover-card";
+import { ContextMarkLine } from "./context-mark-line";
 import { ConversationOutline } from "./conversation-outline";
 import { ExtensionMessageCard } from "./extension-message-card";
 import {
@@ -416,6 +426,7 @@ function MessageListContent({
   canRegenerate = false,
   activeRunId,
   activeRunStartedAt = null,
+  localModelWait = null,
   canEdit = false,
   editLockedByGoal = false,
   enableSidecarActions = true,
@@ -425,6 +436,7 @@ function MessageListContent({
   initialScroll = "smooth",
   resizeScroll = "smooth",
   scheduledTaskEvents,
+  contextUsage,
 }: {
   archiveDownloadsEnabled?: boolean;
   className?: string;
@@ -479,6 +491,8 @@ function MessageListContent({
   activeRunId?: string;
   /** Server start (epoch ms) of the active run, when known. */
   activeRunStartedAt?: number | null;
+  /** Fork: what the run's local model waits for, when it waits. */
+  localModelWait?: LocalModelWait | null;
   canEdit?: boolean;
   /** Edit would be allowed but for an active goal: show the pencil locked. */
   editLockedByGoal?: boolean;
@@ -490,8 +504,11 @@ function MessageListContent({
   resizeScroll?: ConversationProps["resize"];
   /** Lifecycle events of schedules created in this chat, one line each. */
   scheduledTaskEvents?: readonly ScheduledTaskEvent[];
+  /** What the model no longer gets in full, for the lines that say so. */
+  contextUsage?: Pick<ContextUsage, "request" | "compactions"> | null;
 }) {
   const { t } = useI18n();
+  const { provider: readAloudProvider } = useReadAloudConfig();
   const sidecar = useMaybeSidecar();
   const [selectionToolbar, setSelectionToolbar] =
     useState<SelectionToolbarState | null>(null);
@@ -542,6 +559,19 @@ function MessageListContent({
           })
         : null,
     [groupedMessages, scheduledTaskEvents, hasMoreHistory],
+  );
+  const contextCompactions = thread.values?.context_compactions;
+  const contextMarks = useMemo(
+    () =>
+      placeContextMarks(
+        groupedMessages,
+        latestCompactions(
+          readContextCompactions(contextCompactions),
+          contextUsage?.compactions ?? [],
+        ),
+        contextUsage?.request ?? null,
+      ),
+    [groupedMessages, contextCompactions, contextUsage],
   );
   // Stable historical groups survive streaming updates. Weak keys also release
   // cached targets when pagination or a thread change removes those groups.
@@ -1186,8 +1216,15 @@ function MessageListContent({
       }
 
       return (
-        <div className="mt-2 flex justify-start gap-1 opacity-100 transition-opacity delay-200 duration-300 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 sm:opacity-0 sm:group-hover/assistant-turn:opacity-100">
+        <div className="phone:opacity-100 mt-2 flex justify-start gap-1 opacity-100 transition-opacity delay-200 duration-300 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 sm:opacity-0 sm:group-hover/assistant-turn:opacity-100">
           {clipboardData && <CopyButton clipboardData={clipboardData} />}
+          {/* Fork: the message's own toolbar shows on hover, which a touch
+              screen does not have, so a phone finds the speaker here. */}
+          {clipboardData && !isStreaming && readAloudProvider !== null && (
+            <span className="phone:contents hidden">
+              <ReadAloudButton text={clipboardData} />
+            </span>
+          )}
           {!isStreaming && skills && <SkillUsageMenu skills={skills} />}
           {enableRegenerateForTurn &&
             actionTarget?.id &&
@@ -1240,6 +1277,7 @@ function MessageListContent({
       canRegenerate,
       isSteeredRun,
       onRegenerateMessage,
+      readAloudProvider,
       regeneratingMessageId,
       replayActionBusy,
       t.common.regenerate,
@@ -1431,6 +1469,16 @@ function MessageListContent({
             onActiveGroupChange={
               conversationOutlineEnabled ? handleActiveGroupChange : undefined
             }
+            renderBeforeGroup={(groupIndex) => {
+              const marks = contextMarks.get(groupIndex);
+              return marks ? (
+                <div className="mb-8 flex w-full flex-col gap-3">
+                  {marks.map((mark) => (
+                    <ContextMarkLine key={mark.kind} mark={mark} />
+                  ))}
+                </div>
+              ) : null;
+            }}
             renderAfterGroup={
               placedTaskEvents
                 ? (groupIndex) =>
@@ -2025,11 +2073,12 @@ function MessageListContent({
           ) : null}
           {renderTaskEventLines(placedTaskEvents?.tail)}
           <ComputerSessionPanel />
-          {thread.isLoading && !hasActiveAssistantText && (
+          {thread.isLoading && (!hasActiveAssistantText || localModelWait) && (
             <div className="w-full">
               <RunActivity
                 startTime={turnStartTime}
                 startSource={activeRunStartedAt !== null ? "server" : "local"}
+                localModelWait={localModelWait}
               />
             </div>
           )}

@@ -56,7 +56,9 @@ tests/
 # Exclude directories not needed in Docker context
 # Frontend build only needs frontend/
 # Backend build only needs backend/
-scripts/
+scripts/*
+# The Gateway image carries this one (backend/Dockerfile).
+!scripts/sync-ollama-models.py
 logs/
 docker/
 skills/

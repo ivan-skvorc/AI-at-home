@@ -371,28 +371,50 @@ def test_build_server_params_excludes_tool_call_timeout():
     }
 
 
-@pytest.mark.parametrize("env_name", ["GITHUB_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN"])
-def test_github_example_hands_the_server_the_token_under_the_name_it_reads(monkeypatch, env_name):
-    """``@modelcontextprotocol/server-github`` reads only GITHUB_PERSONAL_ACCESS_TOKEN.
+@pytest.mark.parametrize("env_name", ["GITHUB_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN", None])
+def test_github_example_sends_the_token_to_githubs_own_server_read_only(monkeypatch, env_name):
+    """Whichever name ``.env`` uses must reach the server as a bearer token.
 
-    The example used to pass the token as GITHUB_TOKEN, which that server
-    silently ignores: it then ran unauthenticated (public repos only, 60
-    requests an hour, every write refused). Whichever name ``.env`` uses must
-    reach the server under the one it reads.
+    The example once passed the token under a name its server did not read, so it
+    ran unauthenticated without a word. A header sent with the text ``$GITHUB_TOKEN``
+    in it would fail the same way.
     """
     import json
     from pathlib import Path
 
     example = json.loads((Path(__file__).parents[2] / "extensions_config.example.json").read_text())
-    assert example["mcpServers"]["github"]["args"][-1] == "@modelcontextprotocol/server-github"
+    assert example["mcpServers"]["github"]["enabled"] is False
 
     for name in ("GITHUB_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv(env_name, "github_pat_example")
+    if env_name:
+        monkeypatch.setenv(env_name, "github_pat_example")
     config = ExtensionsConfig.model_validate(ExtensionsConfig.resolve_env_variables(example))
     config.mcp_servers["github"].enabled = True
 
-    assert build_servers_config(config)["github"]["env"] == {"GITHUB_PERSONAL_ACCESS_TOKEN": "github_pat_example"}
+    server = build_servers_config(config)["github"]
+    assert (server["transport"], server["url"]) == ("http", "https://api.githubcopilot.com/mcp/")
+    assert server["headers"] == {"Authorization": "Bearer github_pat_example" if env_name else "", "X-MCP-Readonly": "true"}
+    # A key for stdio servers only: on this one it does nothing and logs a warning per tool.
+    assert config.mcp_servers["github"].tool_call_timeout is None
+
+
+@pytest.mark.parametrize(
+    ("written", "resolved"),
+    [
+        ("$API_TOKEN", "secret"),
+        ("Bearer $API_TOKEN", "Bearer secret"),
+        ("Bearer $UNSET_TOKEN", ""),
+        # Any other text is the operator's own and stays as written.
+        ("Token $API_TOKEN", "Token $API_TOKEN"),
+        ("Bearer $API_TOKEN extra", "Bearer $API_TOKEN extra"),
+        ("Bearer pa$$word", "Bearer pa$$word"),
+    ],
+)
+def test_only_a_bearer_header_may_hold_a_variable_inside_a_text(monkeypatch, written, resolved):
+    monkeypatch.setenv("API_TOKEN", "secret")
+    monkeypatch.delenv("UNSET_TOKEN", raising=False)
+    assert ExtensionsConfig.resolve_env_variables({"headers": {"Authorization": written}}) == {"headers": {"Authorization": resolved}}
 
 
 def test_parallel_search_example_is_explicitly_opt_in_and_uses_anonymous_http_transport():

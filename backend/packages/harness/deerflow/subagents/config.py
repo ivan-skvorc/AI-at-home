@@ -49,6 +49,10 @@ class SubagentConfig:
             its own skill files. Only the shipped ``reader`` sets it. No config
             or managed definition can, and a non-empty skill list or a skill
             authorization limit still gets the separate sandbox.
+        escalate_to: Fork (FORK.md §60). The model that gets one second attempt
+            when a check that came with the task failed. None, the default, means
+            never. Only Settings sets it, and only for a built-in kind; ``task``
+            reads it, ``batch_task`` does not.
     """
 
     name: str
@@ -64,6 +68,7 @@ class SubagentConfig:
     timeout_seconds: int = 900
     prompt_overlay: PromptOverlay = field(default_factory=PromptOverlay)
     keeps_parent_sandbox: bool = False
+    escalate_to: str | None = None
 
 
 def _default_model_name(app_config: "AppConfig") -> str:

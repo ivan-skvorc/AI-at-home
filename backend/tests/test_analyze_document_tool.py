@@ -30,6 +30,7 @@ from types import SimpleNamespace
 import pytest
 from support.symlinks import symlink_or_skip
 
+from deerflow.agents.middlewares.context_window_guard_middleware import short_tool_schema
 from deerflow.config.app_config import AppConfig
 from deerflow.config.documents_config import DocumentsConfig
 from deerflow.documents.ocr import RenderedPage
@@ -510,6 +511,64 @@ class TestBooksThatAreNotPdfs:
         monkeypatch.setattr("deerflow.tools.builtins.analyze_document_tool._model_for", lambda name, cfg: _Model())
         out = await _analyze_document_impl("book.zip", "q", runtime=_runtime(), _paths=uploads, _app_config=_app_config())
         assert "<system>" not in out
+
+
+class TestChoosingTheParts:
+    """Without ``start_part`` the reader model picks the parts from the headings first (roadmap item 35)."""
+
+    BODY = "word " * 720
+
+    class _Reader(_Model):
+        """Names the part of Section 7 from the outline, and finds the answer only there."""
+
+        async def ainvoke(self, messages):
+            await super().ainvoke(messages)
+            prompt = self.prompts[-1]
+            if "BEGIN OUTLINE" in prompt:
+                line = next(line for line in prompt.splitlines() if line.endswith("Section 7"))
+                return _Response(f"PARTS: {line.split()[1].rstrip(':')}")
+            return _Response("a finding" if "## Section 7" in prompt or "BEGIN NOTES" in prompt else "NOTHING RELEVANT")
+
+    async def _ask(self, uploads, monkeypatch, *, name: str = "book.md", choose_parts: bool = True, **arguments) -> tuple[str, int, int]:
+        """Returns the reply, the calls that showed the outline and the calls that read a part."""
+        if name.endswith(".html"):
+            text = "".join(f"<h2>Section {n}</h2><p>{self.BODY}</p>" for n in range(1, 13))
+        else:
+            text = "\n\n".join(f"## Section {n}\n\n{self.BODY}" for n in range(1, 13))
+        (uploads.sandbox_uploads_dir(THREAD) / name).write_text(text, encoding="utf-8")
+        model = self._Reader()
+        monkeypatch.setattr(analyze_document_tool, "_model_for", lambda _name, _config: model)
+        config = _app_config(DocumentsConfig(max_chunk_chars=4_000, choose_parts=choose_parts))
+        out = await _analyze_document_impl(name, "q", runtime=_runtime(), _paths=uploads, _app_config=config, **arguments)
+        assert "a finding" in out
+        return out, sum("BEGIN OUTLINE" in prompt for prompt in model.prompts), sum("BEGIN PART" in prompt for prompt in model.prompts)
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("name", ["book.md", "book.html"])
+    async def test_a_call_without_a_start_part_reads_what_the_outline_points_at(self, uploads, monkeypatch, name):
+        out, outline_calls, parts_read = await self._ask(uploads, monkeypatch, name=name)
+        assert (outline_calls, parts_read) == (1, 1)
+        assert "read 1 of 12 parts, chosen from the outline: part 7;" in out
+        notes = uploads.sandbox_outputs_dir(THREAD) / "document-analysis" / f"{name}.notes.md"
+        assert "not read: parts 1-6, 8-12" in notes.read_text(encoding="utf-8")
+
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("options", [{"start_part": 1}, {"choose_parts": False}], ids=["start_part=1", "switched off"])
+    async def test_every_part_is_read_when_asked_for_or_switched_off(self, uploads, monkeypatch, options):
+        out, outline_calls, parts_read = await self._ask(uploads, monkeypatch, **options)
+        assert (outline_calls, parts_read) == (0, 12)
+        assert "read 12 of 12 parts; 1 contributed" in out
+
+    def test_the_tool_leaves_the_start_part_open(self):
+        """A default of 1 in the schema would read every part on every call.
+
+        A small local window gets the short form, which has no default and only the
+        first words of a description: they have to say that the number is left out.
+        """
+        assert analyze_document_tool.analyze_document.args["start_part"]["default"] is None
+        short = short_tool_schema(analyze_document_tool.analyze_document)["function"]["parameters"]
+        assert short["properties"]["start_part"]["description"] == "Omit it to let the tool choose the parts by their headings."
+        assert "start_part" not in short["required"]
 
 
 class TestScannedDocuments:

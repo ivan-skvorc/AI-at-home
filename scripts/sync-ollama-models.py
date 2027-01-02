@@ -13,6 +13,7 @@ Usage:
                                           [--num-ctx-cap N] [--vram-gb G]
                                           [--kv-cache-type f16|q8_0|q4_0]
                                           [--num-parallel N]
+                                          [--no-vendor-settings]
 
 Environment:
     OLLAMA_HOST: override Ollama endpoint (default: http://localhost:11434)
@@ -74,11 +75,40 @@ daemon actually runs with ``ollama.num_parallel`` / ``--num-parallel``: Ollama
 allocates a KV cache per slot, so N slots divide the affordable per-chat
 ``num_ctx`` by N. The two settings must agree — the daemon owns the slot count
 (``OLLAMA_NUM_PARALLEL``), this one only tells the estimate about it.
+
+Vendor settings: each entry samples the way its model was made to. The value the
+model ships with in Ollama wins, then the advice of the vendor for its family
+(``FAMILY_TUNING``), then temperature 0.7; each of temperature, top_p and top_k
+on its own. A model with named effort levels gets them as a ``reasoning:``
+contract, so the chat's effort reaches it; every other thinking model keeps
+``reasoning: true``. ``ollama.vendor_settings: false`` or
+``--no-vendor-settings`` writes 0.7 and ``reasoning: true`` for all, as before.
+
+Specialists: a model tuned for one fixed prompt calls no tools, so it gets no
+entry and no picker, subagent or panel can choose it. The name decides
+(``SPECIALIST_PATTERNS``); ``ollama.specialist_patterns`` in config.yaml adds
+patterns. An entry an earlier run wrote for one disappears on the next run, and
+Settings → Models lists what was left out. A hand-written entry stays.
+
+Settings → Models can also download and delete models while the app runs. The
+Gateway keeps those changes in ``ollama-models.json`` beside
+``runtime_settings.json``, because config.yaml is read-only for it. This sync
+removes that file once it has written the installed models. An entry of a deleted
+model outside the markers, by hand or from ``make setup``, is then offered again:
+this sync does not touch it, so it has to be removed from config.yaml.
+
+A GPU this sync detects is left in ``ollama-gpu.json`` at the same place, so that
+the Gateway gives a model downloaded in between the window this sync will give it.
+The address of a daemon that answered is left there too, in ``ollama-daemon.json``:
+when a rebuilt config.yaml meets a daemon that is off, nothing else says that
+Ollama is used here.
 """
 
 from __future__ import annotations
 
 import argparse
+import fnmatch
+import itertools
 import json
 import math
 import os
@@ -161,6 +191,57 @@ NUM_CTX_STEP = 2048
 OFFLOAD_KV_VRAM_SHARE = 0.25
 # ...but never below MIN_AGENT_NUM_CTX: a smaller window is not a slower agent
 # but one that refuses every message.
+
+# ── Specialists ───────────────────────────────────────────────────────────────
+# Names of models that answer one fixed prompt and call no tools. FrontalRobotomy
+# names each tune `fr-<base>-<language>-<run>` and keeps the prefix for adopted
+# and downloaded files; `flowlang-*` are the tunes made before that rule. They
+# are in code because config.yaml can be rebuilt from the example at any update.
+# deerflow/models/local.py holds the same rule for the Gateway; this script
+# cannot import it. test_sync_ollama_models.py compares the two.
+SPECIALIST_PATTERNS = ("fr-*", "flowlang-*")
+
+# ── Vendor settings ───────────────────────────────────────────────────────────
+DEFAULT_TEMPERATURE = 0.7
+# (start of the normalised name, sampling the vendor advises, effort when nobody
+# chooses one), by family and not by model. First match wins, and the match ends
+# at a "-", so `qwen3:8b` is Qwen3 and not Qwen3.8. "Read" means the page itself
+# was read on 2027-01-01; "excerpt" means it was seen only as a search excerpt
+# that day, because the site is not reachable from where this was written. A
+# family without a source gets no row.
+FAMILY_TUNING: tuple[tuple[str, dict, str | None], ...] = (
+    # Excerpt: model cards of Qwen/Qwen3.6-27B and Qwen/Qwen3.8-27B, thinking mode.
+    (r"qwen3-[68]", {"temperature": 1.0, "top_p": 0.95, "top_k": 20}, None),
+    # Read: README of github.com/QwenLM/Qwen3, its llama.cpp commands for the
+    # thinking Qwen3-8B, taken for every size of that line (0.6b and 1.7b are
+    # sizes, not point releases). Not for its Instruct builds, which do not think,
+    # for the other lines that share the name, or for a point release (3.5): no
+    # source was found for them.
+    (
+        r"qwen3(?!-(?:coder|vl|next|omni|embedding|reranker)(?:-|$)|.*-instruct(?:-|$)|-(?!0-6b|1-7b)\d+(?:-|$))",
+        {"temperature": 0.6, "top_p": 0.95, "top_k": 20},
+        None,
+    ),
+    # Read: dev.meta.ai/docs/muse-glimmer/settings.md, the same for 1.5 and 1.0.
+    # Medium is its "general agentic work"; the model's own xhigh or high shares
+    # the output tokens with the answer and can leave none for it.
+    (r"muse-glimmer", {"temperature": 1.0, "top_p": 0.95, "top_k": 64}, "medium"),
+    # Excerpt: ai.google.dev/gemma/docs/core/model_card_4. Not for older Gemmas.
+    (r"gemma-?4", {"temperature": 1.0, "top_p": 0.95, "top_k": 64}, None),
+    # Excerpt: build.nvidia.com/nvidia/nemotron-3.5-lightning-30b-a3b. Nemotron 3
+    # splits its advice by task, so it has no row.
+    (r"nemotron-?3-5", {"temperature": 1.0, "top_p": 0.95}, None),
+    # Read: README of github.com/openai/gpt-oss, Recommended Sampling Parameters.
+    (r"gpt-oss", {"temperature": 1.0, "top_p": 1.0}, None),
+)
+# The levels the Python client can send, lowest first. Ollama also knows names
+# like xhigh and max, but `ollama` 0.6.1 (backend/uv.lock) refuses them while it
+# builds the request, so an entry that offered one would fail in chat.
+SENDABLE_EFFORT_LEVELS = ("low", "medium", "high")
+# What a chat may still carry from another model: picking Ultra on Claude stores
+# `xhigh`, and the stored level stays when the model changes. Without an alias it
+# fell to the default, so Ultra ran below Pro. Both mean "the most there is".
+HIGHER_EFFORT_LEVELS = ("xhigh", "max")
 
 
 def normalize_host(host: str) -> str:
@@ -278,6 +359,72 @@ def container_ollama_warning(base_url: str, *, docker=_run_docker, probe=_ollama
 def parse_capabilities(show: dict) -> list:
     """Return the list of capability strings from an /api/show payload."""
     return show.get("capabilities") or []
+
+
+def parse_parameters(show: dict) -> dict:
+    """Return the sampling values a model ships with, from ``parameters`` of /api/show.
+
+    One ``name   value`` per line, for example ``temperature   1``. A value outside
+    what the setting can mean is ignored, as if the model stated none. ``top_k 0``
+    is a value: it switches the limit off.
+    """
+    text = show.get("parameters")
+    found: dict = {}
+    for name, value in re.findall(r"^(temperature|top_p|top_k)\s+(\S+)\s*$", text if isinstance(text, str) else "", re.MULTILINE):
+        try:
+            # Four decimals, because PyYAML reads 1e-05 as text.
+            number = int(value) if name == "top_k" else round(float(value), 4)
+        except ValueError:
+            continue
+        if {"temperature": 0 <= number <= 2, "top_p": 0 < number <= 1, "top_k": 0 <= number <= 1000}[name]:
+            found[name] = number
+    return found
+
+
+def resolve_effort(show: dict, key: str, family_default: str | None) -> dict | None:
+    """Return the ``reasoning:`` contract for a model with named effort levels, else None.
+
+    The daemon lists the levels in ``thinking`` of /api/show, mixed with booleans
+    when thinking can also be switched on or off. An older daemon lists nothing;
+    gpt-oss has the same three levels on every version, all other models keep the
+    plain switch there.
+    """
+    thinking = show.get("thinking")
+    if isinstance(thinking, dict):
+        values, own_default = thinking.get("values"), thinking.get("default")
+    elif re.match(r"gpt-oss(?:-|$)", key):
+        values, own_default = list(SENDABLE_EFFORT_LEVELS), None
+    else:
+        return None
+    if not isinstance(values, list):
+        return None
+    levels = [level for level in SENDABLE_EFFORT_LEVELS if level in values]
+    if not levels:
+        return None
+    default = next((level for level in (family_default, own_default, "medium") if level in levels), levels[-1])
+    return {
+        # `any(... is False)`, because 0 == False. Required makes the composer
+        # drop Flash, the mode without thinking, and a caller that asks for no
+        # thinking gets a level instead of an error.
+        "thinking": "optional" if any(value is False for value in values) else "required",
+        "levels": levels,
+        "default": default,
+    }
+
+
+def resolve_vendor_settings(name: str, show: dict) -> dict:
+    """Return what this model's entry says instead of the same values for every model.
+
+    Keys: ``temperature``, ``top_p``, ``top_k`` and ``effort``, each only when
+    something is known. The model's own sampling wins over its family's, because a
+    re-tuned upload under a known name states what it was tuned for.
+    """
+    # The spelling `model_family_key` of deerflow_extension_api uses, without the
+    # maker some uploaders put in front (`openai_gpt-oss-20b-GGUF`).
+    key = re.sub(r"[:._\s]", "-", name.lower().rsplit("/", 1)[-1])
+    key = re.sub(r"^(?:openai|qwen|google|nvidia|meta)-", "", key)
+    sampling, family_effort = next(((values, effort) for pattern, values, effort in FAMILY_TUNING if re.match(rf"(?:{pattern})(?:-|$)", key)), ({}, None))
+    return {**sampling, **parse_parameters(show), "effort": resolve_effort(show, key, family_effort)}
 
 
 def parse_context_length(show: dict) -> int | None:
@@ -413,21 +560,40 @@ def parse_ollama_settings(text: str) -> dict:
     Recognized keys: ``vram_gb`` (a non-negative number; 0 turns GPU sizing
     off), ``system_ram_gb`` (a positive number), ``kv_cache_type`` (one of
     KV_CACHE_BYTES_PER_ELEMENT), ``num_parallel`` (positive integer),
-    ``keep_alive`` (opaque Ollama duration string), ``preload`` (bool), and the
-    nested ``keep_alive_overrides`` map of model name -> duration. Malformed
-    values are dropped. Pure-text scan on purpose — this script runs under plain
-    python3 with no PyYAML.
+    ``keep_alive`` (opaque Ollama duration string), ``preload`` (bool), the
+    nested ``keep_alive_overrides`` map of model name -> duration,
+    ``specialist_patterns`` (a list of name patterns, ``[a, b]`` on one line or
+    several, or one ``- a`` per line), and ``vendor_settings`` (bool; only an
+    explicit "no" is kept, because on is the default), and ``training_signal``
+    (a path or an address). Malformed values are dropped. Pure-text scan on
+    purpose — this script runs under plain python3 with no PyYAML.
     """
     top_key = re.compile(r"^[A-Za-z_][\w-]*:")
     entry = re.compile(r"^(\s+)([A-Za-z_][\w.:-]*):\s*([^#]*)")
+    list_item = re.compile(r"^(\s+)-\s+([^#]*)")
     raw: dict[str, str] = {}
     overrides: dict[str, str] = {}
+    patterns: list[str] = []
     in_section = False
     # Indent of the `keep_alive_overrides:` key, so its children are attributed
     # to the map rather than read as further ollama.* settings.
     overrides_indent: int | None = None
+    # The same for `specialist_patterns:`, whose items may also be flush with it.
+    patterns_indent: int | None = None
+    lines = iter(text.splitlines())
 
-    for line in text.splitlines():
+    def bracketed(opening: str) -> list[str]:
+        """The items of a ``[a, b]`` list, read on until the line that closes it."""
+        joined = ""
+        for part in itertools.chain([opening], lines):
+            # As in YAML, only a `#` at the start or after a space is a comment.
+            bare = re.sub(r"(?:^|\s)#.*", "", part).strip()
+            joined = f"{joined} {bare}".strip()
+            if joined.endswith("]"):
+                return joined[1:-1].split(",")
+        return []
+
+    for line in lines:
         if not in_section:
             if re.match(r"^ollama:\s*(#.*)?$", line):
                 in_section = True
@@ -436,9 +602,18 @@ def parse_ollama_settings(text: str) -> dict:
             if top_key.match(line):
                 break
             continue
+        if patterns_indent is not None:
+            if line.lstrip().startswith("["):
+                patterns.extend(bracketed(line))
+                continue
+            item = list_item.match(line)
+            if item and len(item.group(1)) >= patterns_indent:
+                patterns.append(item.group(2))
+                continue
         match = entry.match(line)
         if not match:
             continue
+        patterns_indent = None
         indent, key, value = len(match.group(1)), match.group(2), match.group(3).strip().strip("\"'")
 
         if overrides_indent is not None:
@@ -450,6 +625,11 @@ def parse_ollama_settings(text: str) -> dict:
 
         if key == "keep_alive_overrides":
             overrides_indent = indent
+            continue
+        if key == "specialist_patterns":
+            patterns_indent = indent
+            if value.startswith("["):
+                patterns.extend(bracketed(line.split(":", 1)[1]))
             continue
         raw[key] = value
 
@@ -482,9 +662,25 @@ def parse_ollama_settings(text: str) -> dict:
         settings["keep_alive"] = raw["keep_alive"]
     if raw.get("preload", "").lower() in {"true", "yes", "1"}:
         settings["preload"] = True
+    if raw.get("vendor_settings", "").lower() in {"false", "no", "off", "0"}:
+        settings["vendor_settings"] = False
+    if raw.get("training_signal"):
+        settings["training_signal"] = raw["training_signal"]
     if overrides:
         settings["keep_alive_overrides"] = overrides
+    patterns = [bare for bare in (pattern.strip().strip("\"'") for pattern in patterns) if bare]
+    if patterns:
+        settings["specialist_patterns"] = patterns
     return settings
+
+
+def is_specialist(name: str, extra_patterns=()) -> bool:
+    """Whether ``name`` is a tune for one fixed prompt, kept out of the model list.
+
+    The whole name is matched, ignoring case: ``hf.co/me/fr-model`` is somebody
+    else's upload, not one of this owner's tunes.
+    """
+    return any(fnmatch.fnmatchcase(name.lower(), pattern.lower()) for pattern in (*SPECIALIST_PATTERNS, *extra_patterns))
 
 
 def resolve_keep_alive(name: str, settings: dict, cli_keep_alive: str | None = None) -> str | None:
@@ -555,6 +751,71 @@ def read_settings_page_vram_gb(path) -> float | None:
         print(f"[ollama-sync] ignoring invalid {SETTINGS_VRAM_KEY} in {path}", file=sys.stderr)
         return None
     return float(value)
+
+
+# The Gateway notes here which models Settings → Models downloaded or deleted since
+# the last launch (deerflow/config/pulled_ollama_models.py::PULLED_MODELS_FILENAME).
+SETTINGS_MODELS_FILENAME = "ollama-models.json"
+
+
+def forget_settings_page_models(runtime_settings_path: Path) -> None:
+    """Remove that note, which stands beside runtime_settings.json.
+
+    Called once config.yaml says what the daemon said is installed. A note that
+    stayed would bring back a model removed with `ollama rm` since, or hide one
+    pulled again.
+    """
+    note = runtime_settings_path.with_name(SETTINGS_MODELS_FILENAME)
+    try:
+        note.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        print(f"[ollama-sync] could not remove {note} ({exc.__class__.__name__}); delete it, or the model list keeps showing what Settings changed before this launch", file=sys.stderr)
+
+
+# The GPU this sync detected, for the Gateway, which in a container sees neither the
+# card nor that the daemon runs on the same PC. It says with it how a model fits
+# (deerflow/config/ollama_config.py::DETECTED_GPU_FILENAME).
+DETECTED_GPU_FILENAME = "ollama-gpu.json"
+
+
+# The daemon that answered last, for the Gateway: Settings → Models says that Ollama
+# is off only where it is used, and no entry says so after config.yaml was rebuilt
+# (deerflow/config/ollama_config.py::LAST_DAEMON_FILENAME).
+LAST_DAEMON_FILENAME = "ollama-daemon.json"
+
+
+def _leave_note(note: Path, data: dict | None, without_it: str) -> None:
+    """Write a note for the Gateway; None removes an older one. *without_it* is what the operator is told."""
+    try:
+        if data is None:
+            note.unlink(missing_ok=True)
+            return
+        note.parent.mkdir(parents=True, exist_ok=True)
+        part = note.with_name(f"{note.name}.part")
+        part.write_text(json.dumps(data), encoding="utf-8")
+        part.replace(note)
+    except OSError as exc:
+        print(f"[ollama-sync] could not update {note} ({exc.__class__.__name__}); {without_it}", file=sys.stderr)
+
+
+def remember_detected_gpu(runtime_settings_path: Path, vram_gb: float | None) -> None:
+    """Leave the detected GPU memory beside runtime_settings.json; None removes an older one."""
+    _leave_note(
+        runtime_settings_path.with_name(DETECTED_GPU_FILENAME),
+        None if vram_gb is None else {"vram_gb": vram_gb},
+        "Settings → Models may show a wrong fit for a download",
+    )
+
+
+def remember_daemon(runtime_settings_path: Path, base_url: str) -> None:
+    """Leave the address the entries got beside runtime_settings.json."""
+    _leave_note(
+        runtime_settings_path.with_name(LAST_DAEMON_FILENAME),
+        {"base_url": base_url},
+        "Settings → Models may show nothing while Ollama is off",
+    )
 
 
 def is_loopback_host(url: str) -> bool:
@@ -848,6 +1109,30 @@ def preload_model(host: str, name: str, keep_alive: str | None = None, timeout: 
     return post(f"{normalize_host(host)}/api/generate", payload, timeout)
 
 
+def may_preload(settings: dict) -> bool:
+    """False, and a line that says so, while FrontalRobotomy trains on the card (docs/guide/training-signal.md).
+
+    Loading a model then takes the memory of a training that has run for hours.
+    Unlike the Gateway this looks only at who is named and not at the lock: a
+    name that a crashed training left behind costs a warm start, nothing else.
+    """
+    signal = (os.environ.get("DEER_FLOW_TRAINING_LOCK") or os.environ.get("DEER_FLOW_TRAINING_SIGNAL") or settings.get("training_signal") or "").strip()
+    if not signal:
+        return True
+    try:
+        if signal.startswith(("http://", "https://")):
+            with urllib.request.urlopen(signal, timeout=2.0) as response:  # noqa: S310 - the operator's own setting
+                text = json.loads(response.read())["holder"] or ""
+        else:
+            text = Path(signal).read_text(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001 - a signal that cannot be read means "no training", as in the Gateway
+        return True
+    if not text.startswith("training "):
+        return True
+    print(f"[ollama-sync] not preloading: {text.splitlines()[0][:200]}", file=sys.stderr)
+    return False
+
+
 def render_entry(
     name: str,
     caps: list,
@@ -856,6 +1141,7 @@ def render_entry(
     keep_alive: str | None = None,
     size_bytes: int | None = None,
     kv_bytes_per_token: float | None = None,
+    tuning: dict | None = None,
     indent: str = INDENT,
 ) -> str:
     """Render a single Ollama model entry as YAML at ``indent`` (2 spaces by default).
@@ -887,7 +1173,11 @@ def render_entry(
     it the runtime sees weights alone and under-counts. A model property rather
     than a plan: it does not go stale when ``num_parallel`` changes. Also never
     reaches the provider client.
+
+    ``tuning`` is :func:`resolve_vendor_settings`; None or an absent key writes
+    the same value for every model.
     """
+    tuning = tuning or {}
     num_predict = DEFAULT_NUM_PREDICT
     if num_ctx is not None:
         num_predict = max(1, min(DEFAULT_NUM_PREDICT, num_ctx // 2))
@@ -913,11 +1203,31 @@ def render_entry(
         lines.append(f"{indent}  keep_alive: {keep_alive}")
     lines += [
         f"{indent}  num_predict: {num_predict}",
-        f"{indent}  temperature: 0.7",
+        f"{indent}  temperature: {tuning.get('temperature', DEFAULT_TEMPERATURE)}",
     ]
+    lines += [f"{indent}  {key}: {tuning[key]}" for key in ("top_p", "top_k") if key in tuning]
     if "thinking" in caps:
-        # Native Ollama API toggles reasoning via reasoning:true (think:true downstream)
-        lines.append(f"{indent}  reasoning: true")
+        effort = tuning.get("effort")
+        if effort:
+            lowest, highest = effort["levels"][0], effort["levels"][-1]
+            aliases = {"minimal": lowest, **dict.fromkeys(HIGHER_EFFORT_LEVELS, highest)}
+            # ChatOllama takes the level in the field that otherwise holds true or
+            # false, so `path` is `reasoning`. That also means a level is sent when
+            # thinking is off: Flash runs at the lowest one. Quoted, because YAML
+            # reads a bare off or no as a boolean.
+            lines += [
+                f"{indent}  reasoning:",
+                f"{indent}    thinking: {effort['thinking']}",
+                f"{indent}    dialect: ollama",
+                f"{indent}    effort:",
+                f"{indent}      values: {json.dumps(effort['levels'])}",
+                f"{indent}      default: {json.dumps(effort['default'])}",
+                f"{indent}      aliases: {json.dumps(aliases)}",
+                f"{indent}      path: reasoning",
+            ]
+        else:
+            # Native Ollama API toggles reasoning via reasoning:true (think:true downstream)
+            lines.append(f"{indent}  reasoning: true")
         lines.append(f"{indent}  supports_thinking: true")
     if "vision" in caps:
         lines.append(f"{indent}  supports_vision: true")
@@ -925,6 +1235,51 @@ def render_entry(
         # Explicit false signals the UI to grey out the entry for subagent selection.
         lines.append(f"{indent}  supports_tools: false")
     return "\n".join(lines)
+
+
+def describe_model(
+    name: str,
+    show: dict,
+    size_bytes: int | None,
+    settings: dict,
+    *,
+    vram_bytes: int | None,
+    kv_cache_type: str,
+    num_parallel: int,
+    num_ctx_cap: int | None = None,
+    keep_alive: str | None = None,
+    vendor_settings: bool = True,
+) -> tuple:
+    """What the entry of one installed model says, as the tuple :func:`render_model` takes.
+
+    ``show`` is its /api/show payload and ``settings`` the ``ollama:`` section.
+    The Gateway calls this too, for a model downloaded in Settings → Models
+    (backend/app/gateway/ollama_models.py), so its entry is the one the next
+    launch writes.
+    """
+    vram_limit = vram_num_ctx_limit(show, size_bytes, vram_bytes, kv_cache_type, num_parallel)
+    return (
+        name,
+        parse_capabilities(show),
+        resolve_num_ctx(parse_context_length(show), cap=effective_num_ctx_cap(num_ctx_cap, vram_limit), vram_limit=vram_limit),
+        resolve_keep_alive(name, settings, keep_alive),
+        size_bytes,
+        # Written whether or not a VRAM budget is configured: the Gateway needs
+        # it to cost residency, and a card whose size is unknown today may be
+        # declared tomorrow without another /api/show round trip.
+        parse_kv_bytes_per_token(show, kv_cache_type),
+        resolve_vendor_settings(name, show) if vendor_settings else None,
+    )
+
+
+def render_model(entry: tuple, base_url: str = DEFAULT_HOST, indent: str = INDENT) -> str:
+    """Render one (name, caps, num_ctx, keep_alive, size_bytes, kv_bytes_per_token, tuning).
+
+    Everything after ``caps`` may be left off the end, so callers with shorter
+    tuples keep working.
+    """
+    name, caps, *tail = entry
+    return render_entry(name, caps, base_url, **dict(zip(("num_ctx", "keep_alive", "size_bytes", "kv_bytes_per_token", "tuning"), tail)), indent=indent)
 
 
 def check_duplicate_top_level_keys(text: str, path) -> None:
@@ -1032,8 +1387,13 @@ def drop_stale_generated_items(section: list, names: set, indent: str) -> tuple[
     return kept, dropped
 
 
-def sync(text: str, models: list, base_url: str = DEFAULT_HOST) -> str:
-    """Return updated config text with the managed block regenerated."""
+def sync(text: str, models: list, base_url: str = DEFAULT_HOST, removed: frozenset[str] = frozenset()) -> str:
+    """Return updated config text with the managed block regenerated.
+
+    ``removed`` names models that are installed but get no entry (specialists).
+    The block is rebuilt without them anyway; the names matter only when the
+    markers are gone and their old entries stand unmarked in the list.
+    """
     lines = text.splitlines()
     start, end = find_models_section(lines)
 
@@ -1057,12 +1417,17 @@ def sync(text: str, models: list, base_url: str = DEFAULT_HOST) -> str:
 
     # Markers gone (a re-dump that dropped comments) means the entries they
     # fenced are still here, unmarked. Replace the ones about to be written
-    # rather than duplicate them; with the markers intact, anything outside
-    # them is the operator's and is never touched.
-    if not had_markers and models:
-        new_section, dropped = drop_stale_generated_items(new_section, {entry[0] for entry in models}, indent)
-        if dropped:
-            print(f"[ollama-sync] ollama-sync markers were missing; replaced {len(dropped)} unmarked entr{'y' if len(dropped) == 1 else 'ies'} of the same name: {', '.join(dropped)}", file=sys.stderr)
+    # rather than duplicate them, and take out the ones that get no entry; with
+    # the markers intact, anything outside them is the operator's and is never
+    # touched.
+    if not had_markers and (models or removed):
+        new_section, dropped = drop_stale_generated_items(new_section, {entry[0] for entry in models} | removed, indent)
+        replaced = [name for name in dropped if name not in removed]
+        if replaced:
+            print(f"[ollama-sync] ollama-sync markers were missing; replaced {len(replaced)} unmarked entr{'y' if len(replaced) == 1 else 'ies'} of the same name: {', '.join(replaced)}", file=sys.stderr)
+        taken_out = [name for name in dropped if name in removed]
+        if taken_out:
+            print(f"[ollama-sync] ollama-sync markers were missing; removed {len(taken_out)} unmarked specialist entr{'y' if len(taken_out) == 1 else 'ies'}: {', '.join(taken_out)}", file=sys.stderr)
 
     # Trim trailing blank lines from the section
     while new_section and not new_section[-1].strip():
@@ -1072,18 +1437,7 @@ def sync(text: str, models: list, base_url: str = DEFAULT_HOST) -> str:
     if models:
         new_section.append("")
         new_section.append(f"{indent}{BEGIN_MARKER}")
-        for entry in models:
-            # Entries are (name, caps), (name, caps, num_ctx),
-            # (name, caps, num_ctx, keep_alive), (name, caps, num_ctx,
-            # keep_alive, size_bytes), or that plus kv_bytes_per_token; the tail
-            # fields are read positionally so pre-existing shorter-tuple callers
-            # keep working.
-            name, caps = entry[0], entry[1]
-            num_ctx = entry[2] if len(entry) > 2 else None
-            keep_alive = entry[3] if len(entry) > 3 else None
-            size_bytes = entry[4] if len(entry) > 4 else None
-            kv_bytes_per_token = entry[5] if len(entry) > 5 else None
-            new_section.append(render_entry(name, caps, base_url, num_ctx=num_ctx, keep_alive=keep_alive, size_bytes=size_bytes, kv_bytes_per_token=kv_bytes_per_token, indent=indent))
+        new_section.extend(render_model(entry, base_url, indent) for entry in models)
         new_section.append(f"{indent}{END_MARKER}")
 
     new_section.append("")  # blank separator before next top-level key
@@ -1122,6 +1476,11 @@ def main() -> int:
         default=None,
         help="How many requests the daemon serves per model at once, i.e. its OLLAMA_NUM_PARALLEL (default: `ollama.num_parallel` in config.yaml, else 1). Each slot gets its own KV cache, so this divides the sized num_ctx.",
     )
+    ap.add_argument(
+        "--no-vendor-settings",
+        action="store_true",
+        help=f"Write temperature {DEFAULT_TEMPERATURE} and `reasoning: true` for every model instead of the vendor's sampling and the model's effort levels (also `ollama.vendor_settings: false` in config.yaml)",
+    )
     ap.add_argument("--keep-alive", default=None, help="How long the daemon keeps each model resident (e.g. 30m, 1h, -1 for never unload). Default: `ollama.keep_alive` in config.yaml; unset leaves Ollama's own 5-minute default.")
     ap.add_argument(
         "--preload-only",
@@ -1144,9 +1503,10 @@ def main() -> int:
     original = config_path.read_text()
     check_duplicate_top_level_keys(original, config_path)
     # Settings → Models beats config.yaml; only an explicit --vram-gb beats it.
+    runtime_settings_path = Path(args.runtime_settings or default_runtime_settings_path())
     vram_source = "--vram-gb"
     if args.vram_gb is None:
-        saved_vram_gb = read_settings_page_vram_gb(args.runtime_settings or default_runtime_settings_path())
+        saved_vram_gb = read_settings_page_vram_gb(runtime_settings_path)
         if saved_vram_gb is not None:
             args.vram_gb = saved_vram_gb
             vram_source = "Settings → Models"
@@ -1168,6 +1528,8 @@ def main() -> int:
             if args.verbose:
                 print("[ollama-sync] default model is not an Ollama entry; nothing to preload", file=sys.stderr)
             return 0
+        if not may_preload(settings):
+            return 0
         keep_alive = resolve_keep_alive(name, settings, args.keep_alive)
         if preload_model(host, name, keep_alive):
             print(f"[ollama-sync] preloaded {name}" + (f" (keep_alive={keep_alive})" if keep_alive else ""), file=sys.stderr)
@@ -1188,15 +1550,22 @@ def main() -> int:
             print(f"[ollama-sync] {host} unreachable; skipping (no changes)", file=sys.stderr)
         return 0
 
+    # Before anything reads the list: a specialist is not asked about, not sized,
+    # not preloaded and not counted against the GPU next to a chat model.
+    specialists = frozenset(model["name"] for model in installed if is_specialist(model["name"], settings.get("specialist_patterns", ())))
+    installed = [model for model in installed if model["name"] not in specialists]
+    if specialists and args.verbose:
+        print(f"[ollama-sync] kept out of the model list (specialists): {', '.join(sorted(specialists))}", file=sys.stderr)
+
     # Detected only once the daemon answers, and only when no budget was named:
     # an explicit `ollama.vram_gb` (0 included) is the operator's word.
     if args.vram_gb is None:
         vram_source = "ollama.vram_gb"
-    if vram_bytes is None and not vram_budget_is_configured(args.vram_gb, settings):
-        detected = detect_local_vram_gb(host)
-        if detected:
-            vram_bytes = int(detected[0] * 1024**3)
-            vram_source = f"detected via {detected[1]}"
+    detects = vram_bytes is None and not vram_budget_is_configured(args.vram_gb, settings)
+    detected = detect_local_vram_gb(host) if detects else None
+    if detected:
+        vram_bytes = int(detected[0] * 1024**3)
+        vram_source = f"detected via {detected[1]}"
     if args.verbose:
         if vram_bytes:
             print(
@@ -1220,22 +1589,29 @@ def main() -> int:
         if warning:
             print(f"[ollama-sync] {warning}", file=sys.stderr)
 
+    use_vendor_settings = settings.get("vendor_settings", True) and not args.no_vendor_settings
     models = []
     resident = []
     for installed_model in installed:
-        name = installed_model["name"]
+        name, size_bytes = installed_model["name"], installed_model.get("size")
         show = fetch_show(host, name)
-        caps = parse_capabilities(show)
-        vram_limit = vram_num_ctx_limit(show, installed_model.get("size"), vram_bytes, kv_cache_type, num_parallel) if vram_bytes else None
-        num_ctx = resolve_num_ctx(parse_context_length(show), cap=effective_num_ctx_cap(args.num_ctx_cap, vram_limit), vram_limit=vram_limit)
-        keep_alive = resolve_keep_alive(name, settings, args.keep_alive)
-        # Written whether or not a VRAM budget is configured: the Gateway needs
-        # it to cost residency, and a card whose size is unknown today may be
-        # declared tomorrow without another /api/show round trip.
-        kv_per_token = parse_kv_bytes_per_token(show, kv_cache_type)
-        models.append((name, caps, num_ctx, keep_alive, installed_model.get("size"), kv_per_token))
-        resident.append((name, show, installed_model.get("size")))
+        entry = describe_model(
+            name,
+            show,
+            size_bytes,
+            settings,
+            vram_bytes=vram_bytes,
+            kv_cache_type=kv_cache_type,
+            num_parallel=num_parallel,
+            num_ctx_cap=args.num_ctx_cap,
+            keep_alive=args.keep_alive,
+            vendor_settings=use_vendor_settings,
+        )
+        models.append(entry)
+        resident.append((name, show, size_bytes))
         if args.verbose:
+            _, caps, num_ctx, keep_alive, *_ = entry
+            vram_limit = vram_num_ctx_limit(show, size_bytes, vram_bytes, kv_cache_type, num_parallel)
             ctx_note = num_ctx if num_ctx is not None else "unknown (Ollama default)"
             vram_note = f"  vram_limit={vram_limit}" if vram_limit is not None else ""
             keep_note = f"  keep_alive={keep_alive}" if keep_alive else ""
@@ -1258,23 +1634,29 @@ def main() -> int:
     # Tool-capable first, then alphabetical (matches dropdown order in UI)
     models.sort(key=lambda m: (0 if "tools" in m[1] else 1, m[0]))
 
-    updated = sync(original, models, base_url=base_url)
+    updated = sync(original, models, base_url=base_url, removed=specialists)
 
     if args.dry_run:
         sys.stdout.write(updated)
         return 0
 
+    remember_daemon(runtime_settings_path, base_url)
+    if detects:
+        remember_detected_gpu(runtime_settings_path, detected[0] if detected else None)
+
     if updated == original:
         if args.verbose:
             print("[ollama-sync] no changes", file=sys.stderr)
+        forget_settings_page_models(runtime_settings_path)
         return 0
 
     config_path.write_text(updated)
+    forget_settings_page_models(runtime_settings_path)
     print(f"[ollama-sync] updated {config_path} with {len(models)} Ollama model(s)", file=sys.stderr)
 
     if args.preload or settings.get("preload"):
         name = default_local_model(updated)
-        if name and preload_model(host, name, resolve_keep_alive(name, settings, args.keep_alive)):
+        if name and may_preload(settings) and preload_model(host, name, resolve_keep_alive(name, settings, args.keep_alive)):
             print(f"[ollama-sync] preloaded {name}", file=sys.stderr)
     return 0
 

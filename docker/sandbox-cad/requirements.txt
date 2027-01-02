@@ -4,10 +4,14 @@
 # networkx) are held at their versions by a constraints file at build time.
 # CadQuery stays on 2.7.0: 2.8.0 needs Python 3.11. gmsh meshes a body for
 # fea (CalculiX comes from apt); like cadquery-ocp it ships x86_64 Linux wheels only.
+# embreex casts trimesh's rays. Without it trimesh says nothing and uses rtree, which
+# gives the same answers from lists of candidates that grow with the mesh: cadkit's
+# print took 2 GB for a 40 mm bolt, and the container's memory limit killed it.
 trimesh==5.2.2
 manifold3d==3.5.5
 shapely==2.1.2
 rtree==1.4.1
+embreex==4.4.0.post1
 cadquery==2.7.0
 cadquery-ocp==7.8.1.1.post1
 gmsh==4.15.2

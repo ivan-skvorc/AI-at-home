@@ -35,6 +35,7 @@ from packaging.version import Version
 
 from deerflow.agents.middlewares.summarization_middleware import DeerFlowSummarizationMiddleware
 from deerflow.agents.middlewares.tool_receipt_middleware import ToolReceiptMiddleware
+from deerflow.agents.middlewares.tool_result_meta import APPROVAL_REFUSED_KEY
 from deerflow.config.subagent_runtime_config import SubagentRuntimeConfig
 from deerflow.runtime.journal import RunJournal
 from deerflow.sandbox.lease import SandboxLeaseManager
@@ -73,6 +74,18 @@ def test_knowledge_sources_survive_compaction_and_terminal_publication(_setup_ex
     result.try_set_terminal(classes["SubagentStatus"].COMPLETED, result=content)
     result.update_knowledge_sources([])
     assert len(result.knowledge_sources) == 1
+
+
+def test_a_refused_approval_survives_compaction(_setup_executor_classes):
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    classes = _setup_executor_classes
+    result = classes["SubagentResult"](task_id="task", trace_id="trace", status=classes["SubagentStatus"].RUNNING)
+    result.update_approval_refused([ToolMessage(content="written", tool_call_id="call")])
+    assert result.approval_refused is False
+    result.update_approval_refused([ToolMessage(content="rejected", tool_call_id="call", additional_kwargs={APPROVAL_REFUSED_KEY: True})])
+    result.update_approval_refused([AIMessage(content="compacted")])
+    assert result.approval_refused is True
 
 
 def test_knowledge_accumulator_scans_only_changed_tail(_setup_executor_classes, monkeypatch):

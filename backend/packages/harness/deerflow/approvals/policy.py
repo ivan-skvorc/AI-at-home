@@ -34,6 +34,24 @@ def resolve_mode(policy: HitlApprovalConfig, context: dict) -> str:
     return mode
 
 
+def reviews_tool_name(policy: HitlApprovalConfig, name: str) -> bool:
+    """Whether the policy has something to say about a tool of this name, wherever it came from."""
+    return policy.review_unknown_tools or name in policy.tools or name in policy.allow_tools or name in policy.deny_tools or name in policy.always_ask_tools
+
+
+def needs_review(policy: HitlApprovalConfig, name: str, tool: Any) -> bool:
+    """Whether a call goes through the approval gate at all.
+
+    Reads the MCP tag, not the server name: a tool can carry the one without the
+    other. False leaves the call exactly as it runs with approval switched off:
+    no checkpointed review step, audit row or event.
+    """
+    # Imported here: deerflow.tools loads the agents package, which reads this module.
+    from deerflow.tools.mcp_metadata import is_mcp_tool
+
+    return reviews_tool_name(policy, name) or (policy.review_mcp_tools and is_mcp_tool(tool))
+
+
 def effective_outcome(verdict: dict) -> str:
     """A bare model 'allow' never substitutes for risk and authorization evidence."""
     if verdict.get("risk") == "critical" or verdict.get("outcome") == "deny":
@@ -113,6 +131,8 @@ def is_routine_tool(descriptor: dict, tool: Any) -> bool:
         "deerflow.tools.builtins.task_tool:task_tool",
         "deerflow.tools.builtins.view_image_tool:_view_image",
         "deerflow.tools.builtins.present_file_tool:present_file_tool",
+        # Reads the user's own conversations; the Gateway grants it run by run.
+        "deerflow.tools.conversation_search:search_conversations",
     }
     function = getattr(tool, "func", None) or getattr(tool, "coroutine", None)
     if implementation in trusted:

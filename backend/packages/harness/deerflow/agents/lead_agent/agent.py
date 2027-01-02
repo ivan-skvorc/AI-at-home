@@ -199,6 +199,30 @@ def _resolve_runtime_option(cfg: dict, key: str, agent_value, default):
     return default
 
 
+def _keep_usable_subagent_models(config: RunnableConfig, table: object, *, enabled: bool, app_config: AppConfig) -> dict[str, str]:
+    """Reduce the chat's model per subagent kind to what this run can use (fork, FORK.md §3).
+
+    The Web UI stores the table with the thread and sends it on every delegating
+    run, so it may outlive a model, or meet an agent that disallows subagents.
+    Neither may fail the run: such entries go, and those kinds follow the next
+    step of ``choose_subagent_model``. Returns the entries that are left, which
+    are also what the ``task`` tool finds in the run context.
+    """
+    get_model_config = getattr(app_config, "get_model_config", None)
+    named = {kind: model for kind, model in table.items() if isinstance(model, str)} if enabled and isinstance(table, dict) else {}
+    unknown = {kind: model for kind, model in named.items() if callable(get_model_config) and get_model_config(model) is None}
+    if unknown:
+        logger.warning("Ignoring subagent_models entries whose model is not configured: %s", unknown)
+    usable = {kind: model for kind, model in named.items() if kind not in unknown}
+    for section in (config.get("context"), config.get("configurable")):
+        if isinstance(section, dict) and "subagent_models" in section:
+            if usable:
+                section["subagent_models"] = usable
+            else:
+                del section["subagent_models"]
+    return usable
+
+
 def _append_named_tools_without_conflicts(tools: list, new_tools: list, *, kind: str) -> None:
     """Append tools without dropping unrelated duplicate-named tools."""
     existing_names = {getattr(tool, "name", None) for tool in tools}
@@ -666,9 +690,19 @@ def build_middlewares(
     if deviation_monitor is not None:
         middlewares.append(deviation_monitor)
 
-    completion_review = CompletionReviewMiddleware.from_app_config(resolved_app_config)
+    # Fork (roadmap item 81): one "Continue." for a local model that announces a
+    # step and makes no call. The completion review runs it inside its own hook,
+    # since every further after_model is a graph step in each model turn. Without
+    # a review it stands here itself. Either way an open to-do list asks first,
+    # and the once-per-run review is kept for the answer that follows.
+    from deerflow.agents.middlewares.announced_step_middleware import AnnouncedStepMiddleware
+
+    announced_step = AnnouncedStepMiddleware.from_app_config(resolved_app_config, model_name)
+    completion_review = CompletionReviewMiddleware.from_app_config(resolved_app_config, announced_step=announced_step)
     if completion_review is not None:
         middlewares.append(completion_review)
+    elif announced_step is not None:
+        middlewares.append(announced_step)
 
     # Add TodoList middleware if plan mode is enabled
     cfg = _get_runtime_config(config)
@@ -997,15 +1031,23 @@ def _available_skill_names(agent_config, is_bootstrap: bool) -> set[str] | None:
     return None
 
 
+# Names already reported as missing. Every agent build reads the same policy, and
+# one name in config.yaml would otherwise write a warning per run and subagent.
+_REPORTED_UNKNOWN_APPROVAL_TOOLS: set[str] = set()
+
+
 def _insert_hitl_approval_middleware(middlewares: list, final_tools: list, app_config: AppConfig, *, supports_resume: bool, model_name: str | None = None) -> None:
-    hitl_config = getattr(app_config, "hitl_approval", None)
+    from deerflow.config.tool_approval_overrides import effective_hitl_approval
+
+    hitl_config = effective_hitl_approval(app_config)
     if hitl_config is None or hitl_config.enabled is not True:
         return
     from deerflow.approvals.middleware import ToolApprovalMiddleware
 
     known_tool_names = {tool.name for tool in final_tools}
-    unknown_names = set(hitl_config.tools) - known_tool_names
+    unknown_names = set(hitl_config.tools) - known_tool_names - _REPORTED_UNKNOWN_APPROVAL_TOOLS
     if unknown_names:
+        _REPORTED_UNKNOWN_APPROVAL_TOOLS.update(unknown_names)
         logger.warning("hitl_approval.tools contains names not present in this build's tool set: %s", sorted(unknown_names))
     logger.info(
         "hitl_approval enabled: tools=%s non_interactive=%s max_actions=%s",
@@ -1017,7 +1059,7 @@ def _insert_hitl_approval_middleware(middlewares: list, final_tools: list, app_c
     # Authorization remains inside this wrapper so edited arguments are checked
     # by the same mandatory guardrails before reaching the bound tool.
     index = next((i + 1 for i, middleware in enumerate(middlewares) if type(middleware).__name__ == "ArtifactResolutionMiddleware"), 0)
-    middlewares.insert(index, ToolApprovalMiddleware(hitl_config, app_config=app_config, supports_resume=supports_resume, model_name=model_name))
+    middlewares.insert(index, ToolApprovalMiddleware(hitl_config, app_config=app_config, supports_resume=supports_resume, model_name=model_name, tools=final_tools))
 
 
 def _load_enabled_available_skills(
@@ -1251,6 +1293,7 @@ def _assemble_lead_agent(
     from deerflow.tools.builtins.batch_task_tool import restrict_batch_continuation
     from deerflow.tools.builtins.tool_search import assemble_deferred_tools, build_mcp_routing_middleware, get_mcp_routing_hints_prompt_section
     from deerflow.tools.conversation import CONVERSATION_READER_CONTEXT_KEY
+    from deerflow.tools.conversation_search import may_search_conversations
 
     cfg = _get_runtime_config(config)
     batch_continuation_available = cfg.get(AGENT_RUNS_CONTEXT_KEY) is not None
@@ -1695,6 +1738,7 @@ def _assemble_lead_agent(
         mcp_plugins=getattr(agent_config, "mcp_plugins", None),
         subagent_enabled=subagent_enabled,
         include_conversation_reader=callable(cfg.get(CONVERSATION_READER_CONTEXT_KEY)) and not bool(cfg.get("is_subagent")),
+        **({"include_conversation_search": True} if may_search_conversations(cfg, small_window=small_window, interactive=interaction_policy.allows_clarification) else {}),
         **({"mcp_browser_user": runtime_context[MCP_BROWSER_USER_CONTEXT_KEY]} if isinstance(runtime_context, Mapping) and runtime_context.get(MCP_BROWSER_USER_CONTEXT_KEY) and not cfg.get("is_subagent") else {}),
         **({"scheduler_capability": scheduler_capability} if scheduler_capability is not None else {}),
         app_config=resolved_app_config,
@@ -1703,6 +1747,7 @@ def _assemble_lead_agent(
         include_computer_tools=(not bool(cfg.get("is_subagent")) and not is_bootstrap and interaction_policy.allows_clarification and not (config.get("context") or {}).get("_hitl_disabled_resume_escape", False)),
         **batch_options,
     )
+    child_models_by_kind = _keep_usable_subagent_models(config, cfg.get("subagent_models"), enabled=subagent_enabled, app_config=resolved_app_config)
     selected_child_model = cfg.get("subagent_model_name")
     if selected_child_model is not None and requested_subagent_enabled:
         # Fork (FORK.md §3): the Web UI sends the thread's Ultra-mode subagent
@@ -1732,7 +1777,12 @@ def _assemble_lead_agent(
         if not subagent_enabled or not isinstance(selected_child_model, str):
             raise ValueError("A child model selection requires enabled subagents and a configured model name.")
         authorize_selected_model(selected_child_model, context=cfg, app_config=resolved_app_config)
-        raw_tools = bind_selected_task_model(raw_tools, selected_child_model)
+        # Binding makes the name the default of ``model_name``, and LangChain
+        # sends a default on every call that omits the argument. A kind with a
+        # model of its own in this chat would then be called with another one,
+        # which ``task`` refuses, so a table leaves the schema as it is.
+        if not child_models_by_kind:
+            raw_tools = bind_selected_task_model(raw_tools, selected_child_model)
     background_tools = coordination_task_tools(subagent_enabled=subagent_enabled and not wakeup and not agent_name and not cfg.get("is_subagent"), context=runtime_context, thread_id=cfg.get("thread_id"))
     if background_tools:
         raw_tools = [tool for tool in raw_tools if tool.name != "cancel_background_task"]

@@ -101,42 +101,43 @@ export default function NewAgentPage() {
 
   const threadId = useMemo(() => uuid(), []);
 
-  const { thread, sendMessage, activeRunStartedAt } = useThreadStream({
-    threadId: undefined,
-    context: {
-      mode: "flash",
-      is_bootstrap: true,
-    },
-    onFinish(state) {
-      if (agent || setupAgentStatus !== "requested") {
-        return;
-      }
-      const attempt = ++saveAttempt.current;
-      const resultStatus = getToolResultStatus(state.messages, "setup_agent");
-      if (!agentName || resultStatus === "pending") {
-        setSetupAgentStatus("idle");
-        return;
-      }
-      if (resultStatus === "error") {
-        setSetupAgentStatus("idle");
-        toast.error(t.agents.agentSaveFailed);
-        return;
-      }
-      void getAgentWithRetry(agentName).then((fetched) => {
-        if (saveAttempt.current !== attempt) {
+  const { thread, sendMessage, activeRunStartedAt, localModelWait } =
+    useThreadStream({
+      threadId: undefined,
+      context: {
+        mode: "flash",
+        is_bootstrap: true,
+      },
+      onFinish(state) {
+        if (agent || setupAgentStatus !== "requested") {
           return;
         }
-        if (fetched) {
-          setSetupAgentStatus("completed");
-          setAgent(fetched);
+        const attempt = ++saveAttempt.current;
+        const resultStatus = getToolResultStatus(state.messages, "setup_agent");
+        if (!agentName || resultStatus === "pending") {
+          setSetupAgentStatus("idle");
           return;
         }
+        if (resultStatus === "error") {
+          setSetupAgentStatus("idle");
+          toast.error(t.agents.agentSaveFailed);
+          return;
+        }
+        void getAgentWithRetry(agentName).then((fetched) => {
+          if (saveAttempt.current !== attempt) {
+            return;
+          }
+          if (fetched) {
+            setSetupAgentStatus("completed");
+            setAgent(fetched);
+            return;
+          }
 
-        setSetupAgentStatus("idle");
-        toast.error(t.agents.agentCreatedPendingRefresh);
-      });
-    },
-  });
+          setSetupAgentStatus("idle");
+          toast.error(t.agents.agentCreatedPendingRefresh);
+        });
+      },
+    });
   useEffect(() => {
     if (typeof window === "undefined" || step !== "chat") {
       return;
@@ -428,6 +429,7 @@ export default function NewAgentPage() {
                 threadId={threadId}
                 thread={thread}
                 activeRunStartedAt={activeRunStartedAt}
+                localModelWait={localModelWait}
                 onSubmitHumanInput={
                   agentName ? handleSubmitHumanInput : undefined
                 }

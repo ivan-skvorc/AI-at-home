@@ -38,6 +38,7 @@ import { liveSubtaskKey } from "@/core/tasks/lifecycle";
 import {
   formatSubtaskTokenUsage,
   resolveSubtaskModelLabel,
+  resolveSubtaskModelSource,
 } from "@/core/tasks/presentation";
 import { stepsForDisplay } from "@/core/tasks/steps";
 import { resolveRenderedSubtask } from "@/core/tasks/subtask-render";
@@ -120,6 +121,12 @@ export function SubtaskCard({
   const { models, tokenUsageEnabled } = useModels();
   const updateSubtask = useUpdateSubtask();
   const modelLabel = resolveSubtaskModelLabel(task.modelName, models);
+  const modelSource = resolveSubtaskModelSource(
+    task.routing,
+    task.subagent_type,
+    t.subagentModels.source,
+    models,
+  );
   const tokenLabel = tokenUsageEnabled
     ? formatSubtaskTokenUsage(task.usage)
     : undefined;
@@ -272,25 +279,21 @@ export function SubtaskCard({
                   >
                     {modelLabel && (
                       <span
-                        className="max-w-32 truncate"
+                        className="flex min-w-0 gap-1"
                         title={
-                          // Fork feature: when a routing policy picked this
-                          // model, say which rule and why. A routing decision
-                          // nobody can inspect is a routing decision nobody
-                          // trusts.
+                          // Fork feature: say what chose this model, and why. A
+                          // choice nobody can inspect is a choice nobody trusts.
                           task.routing
                             ? `${modelLabel} — ${task.routing.reason}`
                             : modelLabel
                         }
                       >
-                        {modelLabel}
-                        {task.routing && (
-                          <span className="ml-1 opacity-70">
-                            (
-                            {task.routing.rule
-                              ? `via ${task.routing.rule}`
-                              : "routed"}
-                            )
+                        <span className="max-w-32 truncate">{modelLabel}</span>
+                        {modelSource && (
+                          // A phone has no room for it here; the open card
+                          // says it too.
+                          <span className="max-w-32 truncate opacity-70 max-sm:hidden">
+                            ({modelSource})
                           </span>
                         )}
                       </span>
@@ -327,6 +330,11 @@ export function SubtaskCard({
           </Button>
         </div>
         <ChainOfThoughtContent className="px-4 pb-4">
+          {modelLabel && modelSource && (
+            <p className="text-muted-foreground text-xs">
+              {modelLabel} ({modelSource})
+            </p>
+          )}
           {task.prompt && (
             <ChainOfThoughtStep
               label={

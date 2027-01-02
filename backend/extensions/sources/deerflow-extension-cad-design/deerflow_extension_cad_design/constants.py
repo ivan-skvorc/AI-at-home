@@ -26,6 +26,11 @@ WORKING_FILES = {OPENSCAD: WORKING_FILE, CADQUERY: "/mnt/user-data/workspace/des
 SPEC_FILE = "/mnt/user-data/workspace/design/spec.json"
 #: The tool a run needs to drive cadkit; without it the run has no container shell.
 BASH_TOOL = "bash"
+#: The host's local image and video tools, which a design run is not offered (middleware.py).
+#: A part needs no picture or clip, the five schemas cost more tokens on every call than the
+#: brief does, and a call to one can push a local model off the graphics card. The tools that
+#: search, read and show images stay: a part is often made to fit a product or a data sheet.
+MEDIA_TOOLS = frozenset({"generate_image", "generate_video", "list_media_models", "refine_start", "refine_verdict"})
 ID = re.compile(r"[0-9a-f]{32}")
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 #: The run-context keys a design remembers from its last prompt and a new design starts

@@ -358,6 +358,8 @@ export const zhCN: Translations = {
     regenerate: "重新生成",
     editMessage: "编辑消息",
     readAloud: "用 Grok 朗读（文本会发送给 xAI）",
+    readAloudLocal: "朗读（在你自己的服务器上）",
+    readAloudService: (host) => `朗读（文本会发送给 ${host}）`,
     stopReadAloud: "停止朗读",
     readAloudFailed: "无法朗读这条回答。",
     editAnswer: "编辑回答",
@@ -370,6 +372,8 @@ export const zhCN: Translations = {
     showArtifacts: "查看此对话的产物",
     browser: "浏览器",
     showBrowser: "打开浏览器面板",
+    moreActions: "更多操作",
+    moreActionsActive: "有任务正在运行或等待",
   },
 
   browserStream: {
@@ -484,6 +488,8 @@ export const zhCN: Translations = {
   runDuration: {
     reasoning: "思考过程",
     working: "执行中…",
+    localModelWait: (holder, since) =>
+      `等待中：${holder} 正在占用显卡${since ? `（自 ${since} 起）` : ""}。训练结束后开始回答，点击停止可结束等待。`,
     completedIn: (duration) => `用时 ${duration}`,
     description: "任务总耗时，包括模型推理、工具调用和等待时间。",
     lessThanSecond: "不足 1 秒",
@@ -518,6 +524,17 @@ export const zhCN: Translations = {
     createYourOwnSkill: "创建你自己的 Agent SKill",
     createYourOwnSkillDescription:
       "创建你的 Agent Skill 来释放 DeerFlow 的潜力。通过自定义技能，DeerFlow\n可以帮你搜索网络、分析数据，还能为你生成幻灯片、\n网页等作品，几乎可以做任何事情。",
+
+    companionApps: {
+      stockton: {
+        name: "Stockton",
+        title: "在新标签页中打开新闻应用",
+      },
+      frontalRobotomy: {
+        name: "Frontal Robotomy",
+        title: "在新标签页中打开训练应用",
+      },
+    },
   },
 
   // Clipboard
@@ -805,6 +822,9 @@ export const zhCN: Translations = {
     modelContextSuffix: "上下文",
     modelMetaTitle: "模型 ID · 权重占用磁盘 · 上下文窗口 · 图像输入",
     modelVisionLabel: "可读图",
+    modelWindowUnknown: "窗口未知",
+    modelWindowUnknownTitle:
+      "DeerFlow 不知道此模型的上下文窗口，因此无法拦截过长的请求。",
     reasoningEffortXhigh: "极高",
     reasoningEffortXhighDescription: "在“高”之上继续推演，最慢但最充分",
     reasoningEffortMax: "最大",
@@ -1468,6 +1488,44 @@ export const zhCN: Translations = {
       completed: "已完成",
       failed: "已失败",
       cancelled: "已取消",
+    },
+  },
+
+  subagentModels: {
+    button: "子智能体",
+    title: "子智能体模型",
+    description:
+      "本对话中每类子智能体使用的模型。为某一类型单独选择的模型优先于“所有类型”的选择。",
+    allKinds: "所有类型",
+    followLead: "跟随主智能体",
+    followLeadHint: "使用与主智能体相同的模型",
+    byKind: "按类型",
+    byKindHint: "每个类型使用各自的默认模型，没有时使用主智能体的模型",
+    byKindCount: (count) => `按类型（${count}）`,
+    sameAsAllKinds: "与所有类型相同",
+    kindDefault: (model) => `默认：${model}`,
+    modelFor: (kind) => `${kind} 的模型`,
+    reset: "重置",
+    done: "完成",
+    settingsLabel: "模型",
+    settingsNote:
+      "除非对话另行选择，内置子智能体的模型在所有地方生效：每个对话、IM 渠道和定时运行，主智能体使用本地模型时也是如此。付费模型在这些地方同样会产生费用。",
+    settingsMissing: (model) => `${model} 已不在配置中。该类型跟随主智能体。`,
+    secondLabel: "检查未通过时，改用以下模型再试一次",
+    secondNever: "从不",
+    secondNeverHint: "返回第一次的结果，并注明未通过的检查",
+    secondModelFor: (kind) => `${kind} 的第二个模型`,
+    secondNote:
+      "只有当任务附带程序可以判定的检查，且该检查未通过时，才会使用第二个模型。此时第二个模型会读取任务及其文件；如果该模型有标价，则会产生费用。在对话中选择了模型时不会使用它。主智能体使用本地模型的对话，只会使用本地 Ollama 上的第二个模型。",
+    source: {
+      call: "本次调用",
+      chosen: "你的选择",
+      kind: (kind) => `为 ${kind} 设置`,
+      rule: (rule) => `规则 ${rule}`,
+      routed: "已路由",
+      missing: "所设模型缺失",
+      after: (model) => `在 ${model} 之后`,
+      unfinished: (model) => `${model} 未完成`,
     },
   },
 
@@ -2191,6 +2249,7 @@ export const zhCN: Translations = {
       `服务暂时不可用（HTTP ${status}），请稍后重试。`,
     outlineLabel: "对话章节",
     outlineAttachmentFallback: "图片或文件消息",
+    autoContinued: "宣布下一步后停止，已自动继续一次。",
   },
 
   // Chats
@@ -2742,17 +2801,31 @@ export const zhCN: Translations = {
   contextUsage: {
     label: "上下文",
     title: "上下文窗口",
-    badgeAriaLabel: (percentage: string) => `上下文窗口已使用 ${percentage}%`,
+    badgeAriaLabel: (percentage: string) => `上下文已使用 ${percentage}%`,
     breakdownTitle: "上下文构成",
     ringAriaLabel: (percentage: string) =>
-      `上下文构成，已占用窗口 ${percentage}%`,
+      `上下文构成，已占用单次请求空间的 ${percentage}%`,
     ringAriaLabelNoWindow: (tokens: string) =>
       `上下文构成，已使用 ${tokens} tokens`,
     ringAriaLabelEmpty: "上下文构成，暂无数据",
-    usedOfWindow: (used: string, total: string) => `已使用 ${used} / ${total}`,
+    usedOfRoom: (used: string, room: string) => `${used} / ${room} tokens`,
+    roomNote: (room: string) =>
+      `${room} 是单次请求的可用空间：模型窗口减去回复，并预留 10%。`,
+    estimateNote: "根据已保存的消息估算；系统提示词和工具从下一次回答起计入。",
+    maskedNote: (count: number) => `${count} 条较早的工具结果以文件指针发送`,
+    elidedNote: (count: number) => `${count} 条较早的工具结果未发送`,
+    droppedNote: (count: number) => `${count} 条较早的消息未发送`,
+    summarizedLine: (count: number, intoAnswer: boolean) =>
+      intoAnswer
+        ? `较早的 ${count} 条消息已汇总，包括下方回答开头的步骤，模型收到的是摘要。`
+        : `较早的 ${count} 条消息已在此处汇总，模型收到的是摘要。`,
+    notSentLine: (count: number, intoAnswer: boolean) =>
+      intoAnswer
+        ? `上一次请求未发送：${count} 条较早的消息，包括下方回答开头的步骤。`
+        : `上一次请求未发送：${count} 条较早的消息。`,
     usedOnly: (used: string) => `已使用 ${used} tokens`,
     remaining: (remaining: string) => `剩余 ${remaining}`,
-    shareOfWindow: "占上下文窗口",
+    shareOfRoom: "占单次请求空间",
     shareOfUsed: "占已使用",
     empty: "暂无统计数据；发送一条消息后生成。",
     categories: {
@@ -3156,6 +3229,12 @@ export const zhCN: Translations = {
       keyOrCapabilities:
         "请检查 API Key 和能力覆盖配置。清除预设模型密钥前须先停用模型。",
       invalidModel: "模型配置无效，请检查厂商、模型 ID 和高级设置。",
+      windowUnknown: {
+        managed:
+          "上下文窗口未知，因此过长的请求不会被拦截。请在“编辑模型”中设置上下文窗口。",
+        config:
+          "上下文窗口未知，因此过长的请求不会被拦截。请在 config.yaml 中设置 context_window（Ollama 为 num_ctx）。较大的窗口还会让对话增长到 150,000 个 token 才压缩，而不是 32,000。",
+      },
       gpuMemory: {
         title: "本地 GPU 显存",
         description:
@@ -3173,6 +3252,79 @@ export const zhCN: Translations = {
         usingDetection:
           "未设置：启动时检测本服务器上的 GPU；另一台机器上的 Ollama 窗口为 32K。",
         appliesNextLaunch: "上下文窗口在下次重启后生效。",
+      },
+      specialists: {
+        title: "专用模型",
+        description:
+          "为回答一种固定提示而微调的模型，例如 FrontalRobotomy 针对单一语言的微调模型。它们不能调用工具，因此不会出现在任何模型列表中。",
+        inModelList: "config.yaml 中有它自己的条目，因此模型列表会提供它。",
+      },
+      ollama: {
+        title: "Ollama 模型",
+        description: "将模型下载到运行 Ollama 的电脑，或从中删除模型。",
+        unreachable:
+          "Ollama 没有响应。恢复响应后，这里会列出它的模型。模型列表中缺少的模型，会在 Ollama 开启时 DeerFlow 下次启动后恢复。",
+        nameLabel: "模型名称，写法与 ollama pull 相同",
+        check: "检查",
+        download: "下载",
+        size: (name, size) => `${name}：${size}。`,
+        sizeUnknown: (name, limit) =>
+          `${name}：仓库没有说明大小。下载超过 ${limit} 时会停止。`,
+        fit: {
+          fits: "按大小估计，可放入 GPU，并为上下文窗口留有一些空间。",
+          tight:
+            "按大小估计，模型本身可放入 GPU。加上上下文窗口后，一部分可能在处理器上运行，速度较慢。",
+          too_large:
+            "运行所需的内存超过 GPU 显存，因此一部分在处理器上运行，速度较慢。",
+        },
+        pulling: {
+          starting: (name) => `正在开始下载 ${name}。`,
+          downloading: (name) => `正在下载 ${name}。`,
+          verifying: (name) => `正在检查 ${name} 的文件。`,
+          finishing: (name) => `正在将 ${name} 加入模型列表。`,
+        },
+        progress: (completed, total) => `${completed} / ${total}`,
+        keepsRunning: "可以关闭此页面，下载会继续。",
+        cancel: "取消下载",
+        cancelled: (name) =>
+          `已取消下载 ${name}。Ollama 会保留已下载的部分，下次从该处继续。`,
+        done: (name, window) =>
+          window
+            ? `${name} 已下载，可以选择。上下文窗口为 ${window} 个 token。`
+            : `${name} 已下载，可以选择。`,
+        doneNextLaunch: (name) =>
+          `${name} 已下载。下次启动后会出现在模型列表中。`,
+        notDownloaded: (name, problem) => `${name} 未下载。${problem}`,
+        overLimit: (limit) =>
+          `超过上限 ${limit}（config.yaml 中的 ollama.pull_max_gb），因此不能在此下载。`,
+        registryNotAllowed: (host, allowed) =>
+          `不允许从 ${host} 下载。允许：${allowed}。该列表是 config.yaml 中的 ollama.pull_registries。`,
+        problems: {
+          invalid_name:
+            "这不是模型名称。请按 ollama pull 的写法输入，例如 qwen3.8:27b。",
+          specialist:
+            "这种名称表示为一种固定提示而微调的模型。模型列表不会提供它，请用 ollama 命令管理。",
+          not_found: "仓库中没有该名称和标签的模型。",
+          over_limit: "超过上限（config.yaml 中的 ollama.pull_max_gb）。",
+          busy: "Ollama 仍在下载或删除模型。请在完成后重试。",
+          unreachable: "Ollama 没有响应。",
+          not_installed: "Ollama 中已没有该模型。",
+          managing_off:
+            "下载和删除已关闭（config.yaml 中的 ollama.manage_models）。",
+          daemon_error: "Ollama 报告了错误。详情见它自己的日志。",
+          disk_full: "运行 Ollama 的电脑磁盘已满。",
+          ollama_outdated: "该模型需要更新版本的 Ollama。",
+          stalled: "Ollama 已五分钟没有发送数据。重新开始即可从该处继续。",
+          connection_lost: "与 Ollama 的连接已断开。重新开始即可从该处继续。",
+        },
+        installed: "已安装",
+        none: "没有已安装的模型。",
+        delete: "删除",
+        deleteModel: (name) => `删除 ${name}`,
+        deleteTitle: (name) => `从 Ollama 删除 ${name}？`,
+        deleteDescription: (size) =>
+          `${size ? `将释放 ${size}。` : ""}再次使用该模型需要重新下载。使用它的对话会改用列表中的另一个模型，设为使用它的自定义智能体会改用列表中的第一个模型。这些模型可能收费。`,
+        deleted: (name) => `已从 Ollama 删除 ${name}`,
       },
     },
     users: {
@@ -3207,8 +3359,38 @@ export const zhCN: Translations = {
       systemPrompt: "系统提示词",
       maintenance: "维护",
       runLimits: "运行限制",
+      toolApprovals: "工具审批",
       deviationMonitor: "偏离监控",
       about: "关于",
+    },
+    toolApprovals: {
+      title: "工具审批",
+      description: "智能体通过 MCP 服务器操作其他系统之前，由谁决定。",
+      adminOnly: "只有管理员可以修改工具审批。",
+      loadError: "无法加载工具审批设置。",
+      retry: "重试",
+      sourceYaml: "来自 config.yaml",
+      sourceSettings: "在此设置",
+      useYaml: "使用 config.yaml",
+      saved: "已保存，从下一次运行开始生效。",
+      saveError: (message: string) => `无法保存工具审批设置：${message}`,
+      askTitle: "工具在本服务器之外操作前先询问",
+      askOn:
+        "对 MCP 服务器的调用会等待你同意。在无人值守的运行（定时任务、消息应用、设计、工作流）中，调用会被拒绝，除非该服务器设为无需询问。",
+      askOff: "对 MCP 服务器的调用无需询问即可执行，包括无人值守的运行。",
+      otherToolsNever: "沙盒中的命令、文件修改和网页搜索从不询问。",
+      otherToolsAsk:
+        "config.yaml 还有针对其他工具的规则（hitl_approval）。关闭此项后，按名称列出的工具规则仍然有效；review_unknown_tools 会随之停用。",
+      serversTitle: "无需询问",
+      serversDescription:
+        "在此开启的服务器会立即执行，作用于本服务器上的所有会话和运行。",
+      serversLoadError: "无法加载本服务器的 MCP 服务器。",
+      serversEmpty: "没有已启用的 MCP 服务器。可在“能力中心 > 插件”中添加。",
+      serverPersonal: "你自己的连接。编辑后会重新询问。",
+      serverUnused:
+        "当前未使用：已停用、已更改或已移除，或属于其他用户的连接。",
+      serverLabel: (name: string) => `${name} 无需询问`,
+      appliesNext: "修改从下一次运行开始生效。期间等待审批的调用会被拒绝。",
     },
     runLimits: {
       title: "运行限制",
@@ -3293,6 +3475,15 @@ export const zhCN: Translations = {
         timeout: "超时",
         failed: "失败",
       },
+    },
+    conversationSearch: {
+      title: "助手可以搜索你以前的对话",
+      description:
+        "搜索到的内容会发送给当前对话所用的模型；此设置对本服务器上的所有账户生效。",
+      adminOnly: "只有管理员可以更改此设置。",
+      loadError: "无法加载此设置。",
+      saved: "已保存，从下一条消息起生效。",
+      saveError: (message: string) => `无法保存此设置：${message}`,
     },
     memory: {
       title: "记忆",

@@ -77,12 +77,20 @@ flowchart LR
 ```
 
 ### Auto-populated Ollama models
-What: config.yaml syncs from your ollama pull list on every launch, with capabilities detected and each model's context window sized to your GPU (or the GPU memory entered in Settings: Models).
-Entry points: make dev / make start / make up (launch-time sync), python3 scripts/sync-ollama-models.py
-Files: scripts/sync-ollama-models.py, backend/packages/harness/deerflow/config/ollama_config.py, backend/packages/harness/deerflow/models/factory.py, frontend/src/components/workspace/settings/model-settings-page.tsx
-Data: writes the models: block of config.yaml
-External: Ollama daemon (/api/tags, /api/show)
-Tests: backend/tests/test_sync_ollama_models.py, backend/tests/test_ollama_lifecycle.py, backend/tests/test_docker_ollama_sync.py, backend/tests/test_context_fit_critical.py
+What: config.yaml syncs from your ollama pull list on every launch, with capabilities detected and each model's context window sized to your GPU (or the GPU memory entered in Settings: Models). Each entry carries the sampling of the model or its vendor, and the model's effort levels. Models tuned for one fixed prompt (`fr-*`, `flowlang-*`) get no entry and are listed in Settings: Models, which also downloads and deletes models on the PC that runs Ollama; a note beside runtime_settings.json offers them until the next launch. `make bench-local-models` measures how fast each of them answers. A local model that announces a step and makes no call is continued once, with a line in the chat.
+Entry points: make dev / make start / make up (launch-time sync), python3 scripts/sync-ollama-models.py, make bench-local-models, GET /api/ollama/models, POST /api/ollama/models/delete, POST /api/ollama/pulls/check, POST/GET/DELETE /api/ollama/pulls
+Files: scripts/sync-ollama-models.py, backend/packages/harness/deerflow/config/ollama_config.py, backend/packages/harness/deerflow/models/factory.py, frontend/src/components/workspace/settings/model-settings-page.tsx, scripts/bench_local_models.py, backend/app/gateway/routers/ollama_models.py, backend/app/gateway/ollama_models.py, backend/packages/harness/deerflow/config/pulled_ollama_models.py, backend/packages/harness/deerflow/models/local.py, backend/packages/harness/deerflow/agents/middlewares/announced_step_middleware.py, frontend/src/components/workspace/settings/ollama-models-settings.tsx, frontend/src/core/models/management.ts
+Data: writes the models: block of config.yaml; ollama-models.json, ollama-gpu.json, ollama-daemon.json and local-model-speed.jsonl in the DeerFlow home
+External: Ollama daemon (/api/tags, /api/show; downloads and the bench also /api/pull, /api/delete, /api/version, /api/ps, /api/generate, /api/chat), registry.ollama.ai (the size of a model before its download)
+Tests: backend/tests/test_sync_ollama_models.py, backend/tests/test_ollama_lifecycle.py, backend/tests/test_docker_ollama_sync.py, backend/tests/test_context_fit_critical.py, backend/tests/test_local_model_speed.py, backend/tests/test_ollama_models_router.py, backend/tests/test_ollama_model_management.py, backend/tests/blocking_io/test_ollama_model_management.py, backend/tests/test_announced_step_middleware.py, frontend/tests/unit/components/workspace/settings/model-settings-page.dom.test.tsx, frontend/tests/unit/components/workspace/settings/ollama-models-settings.dom.test.tsx
+
+### Local models wait for a training
+What: while FrontalRobotomy holds its gpu.lock for a training, calls to Ollama models wait and the chat says so, or go to a fallback model.
+Entry points: DEER_FLOW_TRAINING_LOCK (make up), DEER_FLOW_TRAINING_SIGNAL, ollama.training_signal and ollama.while_training in config.yaml, make doctor
+Files: backend/packages/harness/deerflow/models/training_gate.py, backend/packages/harness/deerflow/config/ollama_config.py, backend/packages/harness/deerflow/models/factory.py, backend/packages/harness/deerflow/models/fallback.py, backend/packages/harness/deerflow/runtime/runs/worker.py, backend/app/channels/manager.py, docker/docker-compose.training-signal.yaml, scripts/deploy.sh, scripts/sync-ollama-models.py, scripts/doctor.py, frontend/src/core/threads/local-model-wait.ts, frontend/src/components/workspace/messages/run-duration.tsx
+Data: none (reads the lock file, never writes)
+External: FrontalRobotomy's gpu.lock, or an address that answers its holder
+Tests: backend/tests/test_training_gate.py, backend/tests/test_channels.py, backend/tests/test_ollama_lifecycle.py, backend/tests/test_deploy_env_file.py, backend/tests/test_doctor.py
 
 ### API-key model auto-config
 What: a cloud API key in .env uncomments the matching model block in config.yaml on the next launch, one flagship per lab plus a routed OpenRouter set; a block declares `context_window` only where a source gives it, identically in both synced sources, and the direct Claude and GPT-6 blocks declare the effort contract that sends the mode's effort.
@@ -117,7 +125,7 @@ External: none
 Tests: frontend/tests/unit/core/models/sorting.test.ts, frontend/tests/unit/components/workspace/model-select.dom.test.tsx, frontend/tests/unit/components/workspace/model-picker-sites.test.ts, backend/tests/test_model_picker_metadata.py, frontend/tests/e2e/model-catalog.spec.ts
 
 ### Model fallback chains
-What: a retryable failure (daemon down, context overflow, no tool support, provider 5xx) degrades to the next model listed under fallback (upstream's `fallbacks` list is read too, and `fallback` wins when both are set); cancels, spend caps and guardrail refusals never fall back.
+What: a retryable failure (daemon down, context overflow, no tool support, provider 5xx) degrades to the next model listed under fallback (upstream's `fallbacks` list is read too, and `fallback` wins when both are set); cancels, spend caps and guardrail refusals never fall back. Each member is sent the tools, and a text-only member a note in place of a picture; a member without tools passes the call on, or answers in words when it is the last resort. The chain counts with the window of the model that was chosen, and a request too long for a local member goes to the next one.
 Entry points: fallback: (or fallbacks:) on a model entry in config.yaml
 Files: backend/packages/harness/deerflow/models/fallback.py, backend/packages/harness/deerflow/models/foreign_content.py, backend/packages/harness/deerflow/config/model_fallback_config.py, backend/packages/harness/deerflow/models/factory.py, backend/packages/harness/deerflow/agents/middlewares/llm_error_handling_middleware.py, backend/packages/harness/deerflow/models/fallbacks.py
 Data: none
@@ -125,7 +133,7 @@ External: LLM providers
 Tests: backend/tests/test_model_fallback.py, backend/tests/test_llm_error_handling_middleware.py, backend/tests/test_model_fallbacks.py
 
 ### Cost-aware subagent routing
-What: a policy sends delegated subtasks to the cheapest model that can do them, never one lacking the tools, vision or context window; off until you write a policy.
+What: a policy sends delegated subtasks to the cheapest model that can do them, never one lacking the tools, vision or context window; off until you write a policy. A model the call, the chat or the kind names always wins.
 Entry points: model_routing: in config.yaml, task tool
 Files: backend/packages/harness/deerflow/subagents/routing.py, backend/packages/harness/deerflow/config/model_routing_config.py, backend/packages/harness/deerflow/tools/builtins/task_tool.py, frontend/src/components/workspace/messages/subtask-card.tsx, frontend/src/core/tasks/lifecycle.ts
 Data: none
@@ -138,10 +146,10 @@ Entry points: chat header cost button, GET /api/threads/{thread_id}/token-usage
 Files: frontend/src/components/workspace/token-usage-indicator.tsx, frontend/src/components/workspace/cost-per-step-chart.tsx, frontend/src/core/threads/token-usage.ts, frontend/src/core/threads/cost-chart.ts, backend/app/gateway/pricing.py, backend/packages/harness/deerflow/pricing.py, backend/packages/harness/deerflow/runtime/aux_usage.py, backend/packages/harness/deerflow/runtime/aux_usage_store.py, backend/packages/harness/deerflow/agents/middlewares/token_usage_middleware.py, backend/app/gateway/edit_version_family.py
 Data: runs table (token usage and pricing_snapshot), auxiliary usage counters
 External: none
-Tests: backend/tests/test_pricing.py, backend/tests/test_thread_token_usage.py, backend/tests/test_thread_step_costs.py, backend/tests/test_run_pricing_snapshot.py, backend/tests/test_thread_cost_robustness.py, backend/tests/test_model_price_fields.py, backend/tests/test_aux_usage.py, frontend/tests/unit/core/threads/token-usage.test.ts, frontend/tests/unit/components/workspace/cost-per-step-chart.dom.test.tsx
+Tests: backend/tests/test_pricing.py, backend/tests/test_thread_token_usage.py, backend/tests/test_thread_step_costs.py, backend/tests/test_run_pricing_snapshot.py, backend/tests/test_thread_cost_robustness.py, backend/tests/test_model_price_fields.py, backend/tests/test_aux_usage.py, frontend/tests/unit/core/threads/token-usage.test.ts, frontend/tests/unit/components/workspace/cost-per-step-chart.dom.test.tsx, frontend/tests/e2e/phone-layout.spec.ts
 
 ### Spend caps and run limits
-What: a daily, weekly or monthly spend cap in your currency (warn, then refuse), plus the tool-call loop limits, token budgets, background step limit and the step ceiling every run is clamped to (which also bounds the Designs page's step limits), all editable under Settings: Run limits. `lead_agent.max_turns` in config.yaml can count model turns instead of steps and is unset here.
+What: a daily, weekly or monthly spend cap in your currency (warn, then refuse), plus the tool-call loop limits, token budgets, background step limit and the step ceiling every run is clamped to (which also bounds the Designs page's step limits), all editable under Settings: Run limits. `lead_agent.max_turns` in config.yaml can count model turns instead of steps and is unset here. A second attempt of a subagent on a priced model is checked against the cap before it starts.
 Entry points: Settings: Run limits, spend_budget: in config.yaml, HTTP 402 at run admission
 Files: backend/packages/harness/deerflow/agents/middlewares/spend_budget_middleware.py, backend/packages/harness/deerflow/config/spend_budget_config.py, backend/packages/harness/deerflow/config/run_limit_overrides.py, backend/packages/harness/deerflow/runtime/spend_window.py, backend/app/gateway/spend_budget.py, backend/packages/harness/deerflow/agents/middlewares/loop_detection_middleware.py, backend/packages/harness/deerflow/agents/middlewares/token_budget_middleware.py, frontend/src/components/workspace/settings/run-limits-settings-page.tsx, frontend/src/core/settings/run-limits.ts, backend/packages/harness/deerflow/agents/middlewares/turn_budget_middleware.py, backend/packages/harness/deerflow/config/lead_agent_config.py
 Data: runs table and auxiliary counters (window aggregation), run limit overrides file

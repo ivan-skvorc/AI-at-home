@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from deerflow.uploads.companions import resolve_companion
@@ -100,15 +101,15 @@ def _truncate_outline_text(text: str, max_chars: int) -> str:
     return text[: max_chars - len(_TRUNCATION_MARKER)].rstrip() + _TRUNCATION_MARKER
 
 
-def extract_outline(md_path: Path) -> list[dict]:
-    """Extract document outline (headings) from a Markdown file.
+def iter_headings(lines: Iterable[str]) -> Iterator[tuple[str, int, int]]:
+    """Yield ``(title, line, level)`` for every heading in Markdown *lines*.
 
     Recognises three heading styles produced by pymupdf4llm:
 
     1. Standard ATX headings: up to three spaces, then 1-6 '#' characters
        followed by a space/tab or end of line. Optional closing hashes are removed.
        Inline ``**...**`` wrappers and adjacent bold spans (``** **``) are
-       cleaned so the title is plain text.
+       cleaned so the title is plain text. The level is the number of hashes.
 
     2. Bold-only structural headings: ``**ITEM 1. BUSINESS**``, ``**PART II**``,
        etc.  SEC filings use bold+caps for section headings with the same font
@@ -117,6 +118,67 @@ def extract_outline(md_path: Path) -> list[dict]:
     3. Split-bold headings: ``**1** **Introduction**``, ``**3.2** **Attention**``.
        pymupdf4llm emits these when the section number and title text are
        separate spans in the underlying PDF (common in academic papers).
+
+    Bold headings carry no level of their own and count as level 2.
+    """
+    fence_char = ""
+    fence_length = 0
+    in_html_comment = False
+    for lineno, line in enumerate(lines, 1):
+        if in_html_comment:
+            in_html_comment = "-->" not in line
+            continue
+
+        fence = _CODE_FENCE_RE.match(line.rstrip("\r\n"))
+        if fence_char:
+            if fence:
+                marker, suffix = fence.groups()
+                if marker[0] == fence_char and len(marker) >= fence_length and not suffix.strip(" \t"):
+                    fence_char = ""
+            continue
+        if _HTML_COMMENT_START_RE.match(line):
+            in_html_comment = "-->" not in line
+            continue
+        if fence:
+            marker, info = fence.groups()
+            # Backtick info strings cannot contain backticks; tilde
+            # info strings have no such restriction.
+            if marker[0] == "~" or "`" not in info:
+                fence_char = marker[0]
+                fence_length = len(marker)
+                continue
+
+        if _INDENTED_CODE_RE.match(line):
+            continue
+
+        stripped = line.strip()
+        if not stripped:
+            continue
+
+        title = ""
+        level = 2
+        # Style 1: standard Markdown heading
+        if m := _ATX_HEADING_RE.fullmatch(line.rstrip("\r\n")):
+            title = _clean_bold_title(_strip_atx_closing_hashes(m.group(1) or "").strip())
+            level = len(stripped) - len(stripped.lstrip("#"))
+
+        # Style 2: single bold block with SEC structural keyword
+        elif m := _BOLD_HEADING_RE.match(stripped):
+            title = m.group(1).strip()
+
+        # Style 3: split-bold heading — **<num>** **<title>**
+        # Regex enforces max 4 blocks and rejects numeric columns after the number.
+        elif _SPLIT_BOLD_HEADING_RE.match(stripped):
+            title = " ".join(re.findall(r"\*\*([^*]+)\*\*", stripped))
+
+        if title:
+            yield title, lineno, level
+
+
+def extract_outline(md_path: Path) -> list[dict]:
+    """Extract document outline (headings) from a Markdown file.
+
+    What counts as a heading is decided by :func:`iter_headings`.
 
     Args:
         md_path: Path to the .md file.
@@ -129,65 +191,13 @@ def extract_outline(md_path: Path) -> list[dict]:
         Returns an empty list if the file cannot be read or has no headings.
     """
     outline: list[dict] = []
-    fence_char = ""
-    fence_length = 0
-    in_html_comment = False
     try:
         with md_path.open(encoding="utf-8-sig") as f:
-            for lineno, line in enumerate(f, 1):
-                if in_html_comment:
-                    in_html_comment = "-->" not in line
-                    continue
-
-                fence = _CODE_FENCE_RE.match(line.rstrip("\r\n"))
-                if fence_char:
-                    if fence:
-                        marker, suffix = fence.groups()
-                        if marker[0] == fence_char and len(marker) >= fence_length and not suffix.strip(" \t"):
-                            fence_char = ""
-                    continue
-                if _HTML_COMMENT_START_RE.match(line):
-                    in_html_comment = "-->" not in line
-                    continue
-                if fence:
-                    marker, info = fence.groups()
-                    # Backtick info strings cannot contain backticks; tilde
-                    # info strings have no such restriction.
-                    if marker[0] == "~" or "`" not in info:
-                        fence_char = marker[0]
-                        fence_length = len(marker)
-                        continue
-
-                if _INDENTED_CODE_RE.match(line):
-                    continue
-
-                stripped = line.strip()
-                if not stripped:
-                    continue
-
-                # Style 1: standard Markdown heading
-                if m := _ATX_HEADING_RE.fullmatch(line.rstrip("\r\n")):
-                    title = _clean_bold_title(_strip_atx_closing_hashes(m.group(1) or "").strip())
-                    if title:
-                        outline.append({"title": _truncate_outline_text(title, _OUTLINE_TITLE_MAX_CHARS), "line": lineno})
-
-                # Style 2: single bold block with SEC structural keyword
-                elif m := _BOLD_HEADING_RE.match(stripped):
-                    title = m.group(1).strip()
-                    if title:
-                        outline.append({"title": _truncate_outline_text(title, _OUTLINE_TITLE_MAX_CHARS), "line": lineno})
-
-                # Style 3: split-bold heading — **<num>** **<title>**
-                # Regex enforces max 4 blocks and rejects numeric columns after the number.
-                elif _SPLIT_BOLD_HEADING_RE.match(stripped):
-                    title = " ".join(re.findall(r"\*\*([^*]+)\*\*", stripped))
-                    if title:
-                        outline.append({"title": _truncate_outline_text(title, _OUTLINE_TITLE_MAX_CHARS), "line": lineno})
-
-                if len(outline) > MAX_OUTLINE_ENTRIES:
-                    outline.pop()
+            for title, lineno, _level in iter_headings(f):
+                if len(outline) == MAX_OUTLINE_ENTRIES:
                     outline.append({"truncated": True})
                     break
+                outline.append({"title": _truncate_outline_text(title, _OUTLINE_TITLE_MAX_CHARS), "line": lineno})
     except Exception:
         return []
 

@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from blockbuster import BlockingError
 from fastapi import HTTPException
@@ -33,11 +34,15 @@ from fastapi import HTTPException
 import deerflow.authz.sandbox_authz as sandbox_authz
 import deerflow.community.browser_automation  # noqa: F401  (imported lazily by browser_stream)
 import deerflow.config as deerflow_config
+from app.gateway import ollama_models as ollama_service
 from app.gateway import stream_auth
 from app.gateway.authz import Permissions
-from app.gateway.routers import agents, artifacts, browser, channel_connections, computer, console, memory, projects, scheduled_tasks
+from app.gateway.routers import agents, artifacts, browser, channel_connections, computer, console, features, memory, ollama_models, projects, scheduled_tasks, settings
+from deerflow.config import runtime_settings, tool_approval_overrides
 from deerflow.config.agents_api_config import load_agents_api_config_from_dict
+from deerflow.config.app_config import AppConfig
 from deerflow.config.channel_connections_config import ChannelConnectionsConfig
+from deerflow.config.hitl_approval_config import HitlApprovalConfig
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.config.paths import get_paths
 from deerflow.config.projects_config import ProjectsConfig
@@ -325,6 +330,22 @@ async def test_scheduled_task_writes_read_the_config_off_the_loop(call, monkeypa
     assert reads.on_loop == [False]
 
 
+async def test_tool_approval_settings_are_read_and_written_off_the_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fork: they live in ``runtime_settings.json``, so the gate must see that read, not only config.yaml's."""
+    config = AppConfig(sandbox={"use": "deerflow.sandbox.local:LocalSandboxProvider"}, hitl_approval=HitlApprovalConfig(enabled=True))
+    reads = _ConfigRead(config)
+    monkeypatch.setattr(deerflow_config, "get_app_config", reads)
+    monkeypatch.setattr(runtime_settings, "_settings_path", lambda: tmp_path / "runtime_settings.json")
+    monkeypatch.setattr(tool_approval_overrides, "get_runtime_setting", runtime_settings.get_runtime_setting)
+    monkeypatch.setattr(settings, "require_admin_user", AsyncMock())
+
+    assert (await settings.get_tool_approval_setting()).effective.enabled is True
+    saved = await settings.update_tool_approval_setting(tool_approval_overrides.ToolApprovalOverrides(enabled=False), _request())
+    assert saved.effective.enabled is False
+    assert (await features.list_features(_request(), config)).tool_approval.enabled is False
+    assert reads.on_loop == [False, False]
+
+
 async def test_memory_config_endpoint_reads_the_config_off_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     reads = _ConfigRead(MemoryConfig(enabled=False, injection_enabled=False))
     monkeypatch.setattr(memory, "get_memory_config", reads)
@@ -391,3 +412,22 @@ async def test_config_read_recorder_trips_the_gate_on_the_loop(monkeypatch: pyte
         projects._projects_config()
 
     assert reads.on_loop == [True]
+
+
+async def test_the_ollama_model_list_reads_config_and_tls_trust_off_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = SimpleNamespace(models=[SimpleNamespace(use="langchain_ollama:ChatOllama", model="qwen3:8b", base_url="http://pc.test:11434")], ollama=SimpleNamespace(specialist_patterns=[], manage_models=True))
+    reads, trust = _ConfigRead(config), _ConfigRead(False)
+    monkeypatch.setattr(ollama_models, "get_app_config", reads)
+    monkeypatch.setattr(ollama_service.httpx, "create_ssl_context", trust)
+
+    async def send(_client, request, **_kwargs):
+        return httpx.Response(200, request=request, json={"models": [{"name": "qwen3:8b"}]})
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    request = _request()
+    request.state.user = SimpleNamespace(system_role="admin")
+
+    result = await ollama_models.list_ollama_models(request)
+
+    assert [model.name for model in result.models] == ["qwen3:8b"]
+    assert (reads.on_loop, trust.on_loop) == ([False], [False])

@@ -189,6 +189,38 @@ whatever a browser chose, and reload open chat pages. Existing `max_suggestions`
 ignored. The suggestions endpoint still returns an array with zero or one
 entry. The configuration endpoint returns only `enabled`.
 
+### Companion apps on the welcome screen
+
+```yaml
+companion_apps:
+  stockton_url: http://my-server:8028
+  frontal_robotomy_url: ""
+```
+
+A fork feature: an empty chat shows a button for each app that has an address,
+**Stockton** (news) and **Frontal Robotomy** (training). The button opens the
+app in a new browser tab. Both addresses are empty by default, and then the
+welcome screen has no buttons.
+
+Write the address that your browser uses, not the one the Gateway would use. It
+must be `http` or `https`, without a user name or password. Another address is
+an error when `config.yaml` is read. So is a host that no browser opens, such as
+`192.168.1.300`. An edit shows the next time an empty chat is opened.
+
+Frontal Robotomy's page answers only under `127.0.0.1` or `localhost` until that
+project's own roadmap item 26 is done. Until then its address is
+`http://127.0.0.1:8742`, and the button works only in a browser on the machine
+that runs it.
+
+`DEER_FLOW_STOCKTON_URL` and `DEER_FLOW_FRONTAL_ROBOTOMY_URL` win over the
+file. Use them in `.env` when your `config.yaml` is rebuilt from the example,
+and restart the Gateway (`make up-start` for the Docker stack). A bad address
+there hides its button and is logged once under the variable's name.
+
+`GET /api/features` returns the addresses to everyone who can open the
+workspace. The apps keep their own sign-in: nothing is proxied, and no
+credential is passed on.
+
 ### Extensions
 
 MCP servers and skill enabled states live in `extensions_config.json`, separate
@@ -472,8 +504,10 @@ This fork has two fallback keys, and one model never gets both:
 - `fallback:` (singular, this fork's) retries a single call on the next model as
   soon as it fails with a connection error, a context-length or tool-call
   rejection, or a provider 5xx. It wins when a model sets both keys. The shared
-  `model_fallback:` chain covers models that set neither. See the *Model Fallback
-  Chains* block in `config.example.yaml`.
+  `model_fallback:` chain covers models that set neither. A model marked
+  `supports_tools: false` passes an agent's call on to the next model that has
+  tools, also to a billed one, and answers in words when none is left. See the
+  *Model Fallback Chains* block in `config.example.yaml`.
 - `fallbacks:` (plural, from upstream) moves the whole run to another model once
   the primary's retries are used up. The rest of this section is about it.
 
@@ -883,6 +917,39 @@ models:
 ```
 
 `PatchedChatMiMo` preserves MiMo's `choices[].message.reasoning_content`, streaming `delta.reasoning_content`, and request-history assistant `reasoning_content` fields. It does not reuse the DeepSeek provider.
+
+### Local models during a training
+
+Fork feature, off by default. FrontalRobotomy trains on the graphics card that serves the local
+models and holds a file lock while it does. Name that signal, and every call to an Ollama model
+waits for the training to end:
+
+```yaml
+ollama:
+  training_signal: /home/you/frontalrobotomy-home/gpu.lock   # or an http(s) address that answers {"holder": ...}
+  while_training: wait                                       # wait (default) | fallback
+```
+
+- Unset, nothing is asked and the models are built as before. Any value that is neither an absolute
+  path nor an `http(s)` address is a configuration error. `DEER_FLOW_TRAINING_SIGNAL` overrides the
+  key, and a wrong value there is logged and ignored.
+- The wait emits a `local_model_wait` custom stream event with `state` (`waiting` or `done`),
+  `holder`, `since` and `message`. It is sent when the wait starts, every five minutes, and when it
+  ends. Cancelling the run ends the wait, and after 12 hours the call fails with a message.
+- `fallback` raises an error that only the fallback chain acts on: no retry on the same model, and no
+  entry in the circuit breaker. A model without a successor that is off this card waits. A model with
+  only `fallbacks:` fails at once where the LLM error middleware is not in the way, as in an automatic
+  summary, because nothing else could hand that call over.
+- Titles, follow-up suggestions, the other one-shot helpers, manual compaction, the goal check after an
+  answer and the scan of a skill that is saved or installed outside a chat fail at once instead of
+  waiting, and use the same way out as for any failed call.
+- A run that came from a messaging channel does not wait either, and its error names the training. Over
+  `/wait` that error is called `LocalCardTrainingError`.
+- A signal that cannot be read counts as "no training". It is logged once and asked again after a
+  minute. For five minutes after an answer that named a training, that answer still counts.
+
+Setup with and without Docker, and what to expect during a training:
+[docs/guide/training-signal.md](../../docs/guide/training-signal.md).
 
 ### RAGFlow Knowledge Retrieval
 
@@ -2037,6 +2104,15 @@ externalized to `.tool-results`. To allow larger pages, raise
 `tool_output.tool_overrides.read_conversation`; a page still holds at most
 20,000 text characters.
 
+### Searching Past Conversations
+
+`search_conversations` is the other tool of the `conversation` group. It needs no
+entry under `tools:`, and one there is ignored: it is there while the
+`workspace-search` plugin is enabled. It has no options. The Gateway grants it run
+by run, to chats their owner started in the browser, unless **Settings > Memory**
+switched it off (`assistant_conversation_search` in `runtime_settings.json`); see
+[what the assistant can search](../../docs/guide/workspace.md#what-the-assistant-can-search).
+
 ### Sandbox
 
 DeerFlow supports multiple sandbox execution modes. Configure your preferred mode in `config.yaml`:
@@ -2814,11 +2890,11 @@ sandbox:
 
 #### The shipped example: the CAD image
 
-`docker/sandbox-cad/` is a custom image this repository ships for the CAD design page and the `cad-modeling` skill (FORK.md §58). It extends `ghcr.io/agent-infra/sandbox:1.11.0`, the stock tag `make sandbox-enable MODE=container IMAGE=stock` pins, rather than the mirror's `:latest`, which lacks the `/v1/bash/*` routes. It adds OpenSCAD with the BOSL2 library, PrusaSlicer, the DejaVu and Liberation fonts, the Python mesh and CAD libraries (trimesh, manifold3d, shapely, rtree, CadQuery) and `solidcraft-cli` that the skill's `cadkit.py` runs. BOSL2 is cloned from github.com at a tag and the build fails unless the clone is the pinned commit, so a build needs that host as well as the apt mirrors and PyPI. It follows the rules above and adds three of its own:
+`docker/sandbox-cad/` is a custom image this repository ships for the CAD design page and the `cad-modeling` skill (FORK.md §58). It extends `ghcr.io/agent-infra/sandbox:1.11.0`, the stock tag `make sandbox-enable MODE=container IMAGE=stock` pins, rather than the mirror's `:latest`, which lacks the `/v1/bash/*` routes. It adds OpenSCAD with the BOSL2 library, PrusaSlicer, the DejaVu and Liberation fonts, the Python mesh and CAD libraries (trimesh, manifold3d, shapely, rtree, embreex, CadQuery) and `solidcraft-cli` that the skill's `cadkit.py` runs. OpenSCAD is a release candidate, 2026.12-RC2: the project's AppImage from its GitHub release, which the build holds to a pinned SHA-256 and unpacks to `/opt/openscad`. BOSL2 is cloned from github.com at a tag and the build fails unless the clone is the pinned commit, so a build needs that host as well as the apt mirrors and PyPI. It follows the rules above and adds three of its own:
 
 - It installs into the image's own `python3` and holds every package the base image already ships at its version with a constraints file, so the CAD wheels cannot move numpy or matplotlib under the image's Jupyter.
 - Every requirement is an exact pin, so a rebuild gives the image that was tested.
-- The build imports each library once, so a broken wheel fails the build instead of the first conversation.
+- The build imports each library and draws one OpenSCAD body, so a broken wheel or a program that does not start fails the build instead of the first conversation.
 
 It is per-thread container mode's default image: `make sandbox-enable MODE=container`, `make config`'s container offer and `make setup` write `image: deerflow-sandbox-cad:local`, and `IMAGE=stock` writes the stock tag instead (`IMAGE=cad` is also accepted). Where Apple Container runs the sandboxes the default is the stock tag, because Apple Container keeps its own image store and cannot see a local Docker tag. The provider of a host-run Gateway picks it on macOS with the `container` CLI on PATH and `sandbox.network.mode` open, which is also what an absent `network:` means; the restricted modes (`allowlist`, `isolated`) need Docker's networks, so they run on Docker on a Mac too, and there the CAD image is the default and is built as on any other host. The toggle, the setup wizard, config migration 80 and the launch scripts all read the network mode of the section they act on. When the CAD tag is configured but Apple Container runs the sandboxes (a restricted section got the tag, then its mode went open), `make dev` and `make start` warn and name `IMAGE=stock`; a `network:` the launch scripts cannot read (an alias, a merge key, a mapping over several lines) is named in a warning too, together with the runtime they assumed. The Gateway of `make up` and `make docker-start` runs in a Linux container and uses Docker even on a Mac, so an explicit `IMAGE=cad` works under those two; their launchers run `ensure --docker`, which skips the Apple Container check. When the sandbox section is already in container mode, `IMAGE=` changes only its `image:` line, so `devices:`, `expose_ports:` and other keys you set stay; without `IMAGE` the line goes to the default, also over an image you set by hand.
 
@@ -2832,13 +2908,13 @@ Nothing publishes the tag. `scripts/sandbox_cad_image.sh` builds it on the host 
 
 `make dev`, `make start` and `make setup-sandbox` read the image from the config file the Gateway loads (see [Configuration Priority](#configuration-priority)): with both a root `config.yaml` and a `backend/config.yaml`, the root one. They read the layouts the Gateway's loader accepts, CRLF line endings, a comment on the `sandbox:` line and a one-line `network: {mode: ...}` included.
 
-The source hash (`bash scripts/sandbox_cad_image.sh source-hash`) is the sha256 of the base tag and the sha256 of `docker/sandbox-cad/Dockerfile` and `requirements.txt`, and every build carries it as the label `org.deerflow.sandbox-cad.source`, so an update that changes any of them rebuilds on the next launch. The background build runs in its own process group, outlives the launcher, logs to `logs/sandbox-cad-build.log` and moves the tag only when it succeeds. A lock (`logs/.sandbox-cad-build.lock`) keeps two launches from building at once; when `logs/` or the build log cannot be written (root-owned after a `sudo make dev` or `sudo make up`), `ensure` names the file and starts no build, and `make sandbox-cad-image` builds without the lock; killing the pid a build reports (in its log, or when a second `make sandbox-cad-image` refuses to start) stops its `docker build` before the lock is released; a failed build writes `logs/.sandbox-cad-build.failed`, and the same sources are retried automatically once per 24 hours. `make sandbox-cad-image` runs the same labelled build in the foreground. A launch never fails because of the CAD layer: `ensure` reports a failure only when no image carries the tag and none could be provided (no Docker, an unreachable daemon, a failed pull of the stock tag), which `make dev` treats like any failed sandbox image pull and the Docker launchers report as a warning.
+The source hash (`bash scripts/sandbox_cad_image.sh source-hash`) is the sha256 of the base tag and the sha256 of `docker/sandbox-cad/Dockerfile` and `requirements.txt`, and every build carries it as the label `org.deerflow.sandbox-cad.source`, so an update that changes any of them rebuilds on the next launch. The background build runs in its own process group, outlives the launcher, logs to `logs/sandbox-cad-build.log` and moves the tag only when it succeeds. A lock (`logs/.sandbox-cad-build.lock`) keeps two launches from building at once; when `logs/` or the build log cannot be written (root-owned after a `sudo make dev` or `sudo make up`), `ensure` names the file and starts no build, and `make sandbox-cad-image` builds without the lock; killing the pid a build reports (in its log, or when a second `make sandbox-cad-image` refuses to start) stops its `docker build` before the lock is released; a failed build (a download that is gone or does not match its hash included) writes `logs/.sandbox-cad-build.failed`, and the same sources are retried automatically once per 24 hours. `make sandbox-cad-image` runs the same labelled build in the foreground. A launch never fails because of the CAD layer: `ensure` reports a failure only when no image carries the tag and none could be provided (no Docker, an unreachable daemon, a failed pull of the stock tag), which `make dev` treats like any failed sandbox image pull and the Docker launchers report as a warning.
 
 A new image reaches new containers only: the provider adopts a running, labelled sandbox container whatever its image, so a container that was running when a build finished keeps its old image until it idles out or the Gateway restarts (`make stop`, `make docker-stop` and a clean Gateway shutdown remove them; otherwise run `scripts/cleanup-containers.sh`). `ensure` never removes containers itself, and says how many still run an older image. A rebuild leaves the replaced image behind as a dangling image; `docker image prune` removes it.
 
 Config migration 80 moves an existing install: when the sandbox is the AIO provider in local container mode (no `base_url`, no `provisioner_url`) and its own `image:` is exactly `ghcr.io/agent-infra/sandbox:1.11.0`, that one line's value becomes `deerflow-sandbox-cad:local`, quotes and an inline comment kept. A `config.yaml` at version 79 that has every field the example ships, including a sandbox section written by `make sandbox-enable`, `make sandbox-disable` or `make config`, changes in that line and the `config_version` line only and keeps its comments: the upgrade gives the keys of the example's live sandbox block, which all have defaults, only to a config with no `sandbox:` section. An upgrade that also adds a missing field or runs an older structural migration (an install before version 79) rewrites the whole file without its comments, as every such upgrade does, and keeps the original as `config.yaml.bak`. A custom image, external or provisioner mode, the local sandbox and a section that Apple Container runs (a Mac with the `container` CLI, in the open network mode) are left alone; `make sandbox-enable MODE=container IMAGE=stock` goes back.
 
-The 2 GiB default memory cap (`DEER_FLOW_SANDBOX_MEMORY`, above) suits drafts. `cadkit.py render` renders bodies side by side, as many at once as the container's CPU quota allows (`DEER_FLOW_SANDBOX_CPUS`, at most 4), so those renders share the cap; a body the cap kills (`openscad exited -9`) is rendered again alone, and `render --jobs 1` renders one body at a time from the start. A STEP export of a large body, or a body that runs out of memory even alone, needs more: set `DEER_FLOW_SANDBOX_MEMORY=4g` in the Gateway's environment.
+The 2 GiB default memory cap (`DEER_FLOW_SANDBOX_MEMORY`, above) suits renders: the image's own services take about 0.55 GB of it, and the heaviest of nine test bodies that fit took 0.69 GB (a plate of 362,000 triangles 0.47 GB). OpenSCAD bodies render one at a time, each on all the container's CPUs, and more than 2 CPUs (`DEER_FLOW_SANDBOX_CPUS`) did not make it faster; CadQuery bodies are built side by side, as many at once as the container's CPU quota allows (at most 4), and one the cap kills is built again alone. A whole `cycle` (render, checks, pictures, print check) of that plate takes 0.66 GB, and of a ball of 187,000 triangles 0.70 GB. Two steps can need more: a STEP export near its limit of 60,000 triangles (1.3 GB for 52,000), and a second version of a finely curved body, which is compared with the one before (1.1 GB for that ball). Set `DEER_FLOW_SANDBOX_MEMORY=4g` in the Gateway's environment when one is killed.
 
 `docker/sandbox-cad/smoke.sh [IMAGE] [REPO_ROOT]` runs `cadkit.py` through its whole loop (render, check, views, print with the slicer, STEP and 3MF export read back, a test piece, the guide PDF, the delivery zip, a two-value study, compare and one `cycle`) on a two-body model inside the image, as uid 1000 without capabilities, under the default memory and CPU caps and with no network. The `sandbox-cad-image` workflow builds the image with `make sandbox-cad-image` and runs it whenever the image, the skill, `scripts/sandbox_toggle.py` or `scripts/sandbox_cad_image.sh` changes.
 
@@ -3042,6 +3118,9 @@ models:
 - `DEER_FLOW_HOME` - Runtime state directory (defaults to `.deer-flow` under the project root)
 - `DEER_FLOW_CREDENTIALS_KEY` - At-rest encryption key(s) for stored credentials; comma-separate to rotate. See [Credentials encryption key](#credentials-encryption-key-deer_flow_credentials_key)
 - `DEER_FLOW_SKILLS_PATH` - Skills directory when `skills.path` is omitted
+- `DEER_FLOW_TRAINING_SIGNAL` - Overrides `ollama.training_signal`. See [Local models during a training](#local-models-during-a-training)
+- `DEER_FLOW_TRAINING_LOCK` - Host path of FrontalRobotomy's `gpu.lock`. `make up` mounts it read-only when it exists and sets `DEER_FLOW_TRAINING_SIGNAL` in the Gateway; the Gateway itself never reads this one
+- `DEER_FLOW_STOCKTON_URL`, `DEER_FLOW_FRONTAL_ROBOTOMY_URL` - Addresses behind the two buttons on the welcome screen. See [Companion apps](#companion-apps-on-the-welcome-screen)
 - `GATEWAY_ENABLE_DOCS` - Set to `false` to disable Swagger UI (`/docs`), ReDoc (`/redoc`), and OpenAPI schema (`/openapi.json`) endpoints (default: `true`)
 
 Search, fetch and capture providers treat an example value that `.env.example` ships (such as `your-jina-api-key`, matched exactly) as unset, in `config.yaml` and in the environment alike: a keyless provider such as the Jina Reader uses its free tier, and a provider that needs a key reports it missing. Any other value is sent as written, so a self-hosted token you chose keeps working. Browserless reads `BROWSERLESS_TOKEN` only when its `token` field is omitted, so a blank or placeholder `token` is not replaced by the variable. `make doctor` applies the same rules and names the variable or field that still holds a placeholder, including `JINA_API_KEY` and `YDC_API_KEY` for the keyless providers.
@@ -3283,18 +3362,21 @@ without fetching it during an invocation.
 
 ## HITL Tool Approval
 
-Set `hitl_approval.enabled: true` to gate bound tools immediately before execution.
-The default is disabled for existing installations. When enabled, unknown tools,
-file writes, shell commands, and both personal and deployment MCP tools are
-reviewed. Concrete host read/navigation tools can run directly; an MCP server's
-read-only annotation never grants permission.
+`hitl_approval` holds a tool call until a person approves it, immediately before
+it runs. As shipped it covers the calls that act outside this server: every call
+to an MCP server, whether deployment, personal or platform. Commands in the
+sandbox, file changes, web search, memory, image generation, subagents and plugin
+tools run exactly as with the policy switched off, without a review step or an
+audit record.
 
 ```yaml
 hitl_approval:
   enabled: true
   default_mode: ask
   allowed_modes: [ask, auto]
-  review_unknown_tools: true
+  review_unknown_tools: false
+  review_mcp_tools: true
+  allow_mcp_servers: []
   tools: []
   allow_tools: []
   deny_tools: []
@@ -3308,6 +3390,37 @@ hitl_approval:
   max_actions: 32
 ```
 
+| Key | What it covers |
+| --- | --- |
+| `review_mcp_tools` | Every call to an MCP server. The server's own read-only annotation never grants permission. |
+| `allow_mcp_servers` | Servers whose calls run without asking, by their name in `mcpServers`. The calls keep their audit record. A tool in `deny_tools` or `always_ask_tools` keeps that rule. An ACP agent is given only these servers while `review_mcp_tools` is on. It calls them itself, so no rule about a tool reaches its calls. |
+| `review_unknown_tools` | Every tool that is not a known host read or navigation tool: commands, file changes, plugin tools and MCP. |
+| `tools` | Single tools, by name. Candidates that act outside this server are `schedule_task`, `browser_click`, `browser_type` and `grok_generate_video`. |
+
+The code defaults differ from the shipped file: a `hitl_approval` block that leaves
+keys out has `enabled: false`, `review_unknown_tools: true` and
+`review_mcp_tools: false`. Migration 88 of `make config-upgrade` turns an untouched
+older block into the shipped one and writes these defaults into an edited block,
+so that block keeps covering what it covered.
+
+**Settings > Tool approvals** (administrators) holds the switch and the list of
+servers that run without asking. A value saved there wins over `enabled` and
+`allow_mcp_servers` here, is kept in `runtime_settings.json`, and applies to the
+next run. A run reads the policy once, when it is admitted, and its worker, tools and
+subagents keep to that. Saving the switch as on also turns `review_mcp_tools` on. Saving
+it as off ends the review of MCP calls and, with it, `review_unknown_tools`; what
+`tools`, `deny_tools` and `always_ask_tools` say about named tools stays. A personal MCP
+connection is saved by an id that belongs to its owner and its exact settings:
+another person's connection of the same name asks, and so does this one after an
+edit. The same values are available as `GET` and `PUT /api/settings/tool-approvals`.
+
+A run that nobody watches cannot wait: scheduled tasks, IM channels, GitHub, CAD
+designs, workflows and background tasks. There a call that needs approval is
+refused, the run goes on, and the refusal names the MCP server to pre-approve. The
+embedded `DeerFlowClient` and the TUI cannot answer a card either and refuse the
+same way. A paused run sends a push notification that names the tool and its
+server, never the arguments, to devices that turned notifications on.
+
 | Mode | Behavior |
 | --- | --- |
 | `ask` | Present an approval card for operations requiring review. |
@@ -3320,7 +3433,7 @@ to that operator-owned list; the client selection is not persisted server-side
 and cannot extend the ceiling. While the gate is enabled, a mode outside
 `allowed_modes` is rejected with 422 `invalid_approval_mode`; while it is disabled,
 such a mode is ignored. All paused calls can still be rejected while the gate is
-disabled. The run that processes the rejection uses Ask for later calls, whatever
+disabled; a run that answers a card always gets its gate. The run that processes the rejection uses Ask for later calls, whatever
 the selected or default mode, and denies the ones that need approval. The web
 composer remembers the last selection per browser. If the policy no longer allows
 it, the composer shows and sends `default_mode`, or the strictest allowed mode when
@@ -3356,14 +3469,18 @@ parallel interrupts resume by their individual IDs; decisions cannot approve a
 stale proposal. Root pauses have no time expiry; policy/tool changes fail closed,
 and disabling the feature still permits the existing all-reject escape hatch.
 The full card must fit `max_payload_bytes`; oversized cards deny execution rather
-than hiding part of the operation. `max_actions` bounds calls in a model turn;
-zero removes that count limit.
+than hiding part of the operation. `max_actions` bounds the calls of a model turn
+that need review; zero removes that count limit. Changing the policy, here or in
+Settings, while a card is open refuses that call and ends the chat's grants,
+because both are bound to the policy they were given under.
 
 Delegated calls use an owner-scoped live approval endpoint and suspend the original
 child invocation. The wait expires after `child_approval_timeout_seconds`, or the
 child's execution deadline if earlier. Cancellation, lost run ownership and worker
 restart invalidate pending child approvals; they do not replay the delegated task.
-The UI polls pending child cards while the parent is active. Authenticated session
+The UI polls pending child cards while the parent is active, unless the Gateway
+answers that none can appear (`can_ask`: no MCP server is on and no other tool is
+reviewed). Authenticated session
 ownership is required to answer these cards. Requests and audit records are deleted
 with their thread. Scheduled, webhook and other unattended origins cannot open a
 human wait. The legacy `non_interactive: allow` explicitly bypasses Ask for those

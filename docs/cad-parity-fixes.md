@@ -95,9 +95,10 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | G2 | The loop detector counts a bash edit as progress | Middleware or brief text | Landed (#199: the brief line; the detector unchanged) |
 | G3 | The read-before-write gate stops blocking the model's own writes | Middleware | Landed (#193) |
 | E6 | The skill shows how to round an edge | Skill text | Landed (#195) |
-| E2 | A current OpenSCAD with the Manifold backend | Image | Waits for a stable OpenSCAD after 2021.01 (or the owner's pick of a release candidate) and a host with Docker; the download no longer needs files.openscad.org (2026-12-31) |
+| E2 | A current OpenSCAD with the Manifold backend | Image | Landed (2027-01-01: the release candidate 2026.12-RC2, the owner's pick) |
 | G1 | The step budget counts turns | Config or runtime | Landed (#199: the docs; 2026-12-12: each design's own step limit, chosen on New design and shown in turns) |
 | E1 | A B-rep body where OpenSCAD cannot make the shape | Owner's decision | Decided 2026-12-11: moved to item 80, CadQuery as a design language of its own |
+| E8 | A rounded CadQuery body is a closed solid | `cadkit.py` | Landed (2027-01-01) |
 | A3 | More than ten messages kept | Config and a migration | Landed (#191) |
 | A4 | The summary is not cut in the middle | Middleware | Landed (#191) |
 | F2 | A higher mode buys more reasoning | Mode table and config | Landed (#201: ChatGPT; #202: Claude; 2027-01-01: Grok, on a key and on the plan) |
@@ -110,7 +111,7 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | C3 | The section numbers go to every model | Skill text | Landed (#195) |
 | F7 | The direct OpenAI key block sends no effort | Config | Landed (#202) |
 | F6 | A Claude model added in Settings → Models gets `max_tokens` 4096 and no thinking | Managed presets | Landed (#202) |
-| G4 | Room to render | `cadkit.py`, then image limits | Landed in part (#194: bodies side by side); the image's limits wait for E2 and a measured render |
+| G4 | Room to render | `cadkit.py`, then image limits | Landed (#194: bodies side by side); limits of the image's own declined on 2027-01-01, after measuring, with two memory faults of `print` and `views` mended |
 | A6 | The first requirements message is kept word for word | Brief text | Landed (#199: the brief names `spec.json`; the first message is not pinned) |
 | H1 | A question shows as a question | Page | Landed (#197) |
 | H2 | A question is a valid place to stop | Reminder text | Landed (#197) |
@@ -124,7 +125,7 @@ smaller ones in the same order. The order is a judgement, not a measurement.
 | F5 | "None" picked by hand is not turned into "medium" | Model factory | Landed (#201) |
 | C6 | A sketch or photo can be attached to a design | A host hook and the page | Landed (2026-12-12: `threadUploads`, after the owner removed FORK.md §58's outputs-only line) |
 | H3 | Attachments | See C6 | Landed with C6 (2026-12-12) |
-| A7 | History search for design runs | Config, then a hook | Moved to item 69 (2026-12-08) |
+| A7 | History search for design runs | Config, then a hook | Declined (2027-01-01) |
 | E3 | Threads, gears and hardware | cadkit modules | Landed: hardware and coupons in item 77, threads and gears in item 80's BOSL2 (2026-12-11) |
 
 ## Where item 79 stands (2026-12-09)
@@ -155,29 +156,22 @@ What is not fully landed, and what each part waits on:
   owner ran [the live checks](#the-live-checks-in-one-command) on 2027-01-01 with a ChatGPT and
   a Grok plan, which settled C1, A2, B3, B4, F2 and Grok's part of C2.
 - **A source.** Nothing: the six windows A1 still missed got one on 2026-12-31.
-- **A release and an image build.** E2, a current OpenSCAD, waits for the first stable
-  OpenSCAD release after 2021.01, or the owner's choice to pin a release candidate, and for a
-  host with Docker: to regenerate `example.md`'s quoted lines in the built image and measure
-  its size. E2's 2026-12-31 status has the download, its hash and what the image changes. The
-  pull request's own *Sandbox CAD Image* check builds the image and runs `smoke.sh`, which
-  checks exit statuses and the files each step writes, not `example.md`'s quoted lines or the
-  image's size. G4's memory and CPU limits for the CAD image wait for E2 and a render measured
-  in the image.
-- **Moved, on 2026-12-08.** A7 to item 69, whose bench evaluates history search. E3 to item
-  77. E7's "Think concisely" to item 37, whose Scope names it. E4's parse pass
-  to item 78, which put it inside `render` on 2026-12-11, so `cycle` runs it too.
+- **A release and an image build.** Nothing: on 2027-01-01 the owner chose the release
+  candidate, which landed E2, and the renders measured in its image closed G4's limits half.
+  When the final OpenSCAD release is out, the pin moves to it and E2's comparison is run again.
+- **Moved, on 2026-12-08.** E3 to item 77. E7's "Think concisely" to item 37, whose Scope names
+  it. E4's parse pass to item 78, which put it inside `render` on 2026-12-11, so `cycle` runs
+  it too. A7 went to item 69 and was declined there on 2027-01-01.
 - **Declined.** C4's subagent half, because the lead cannot tell which subagent models read
   images (FORK.md §61; revisit once the brief or `task` names them), now under the
   roadmap's *Deliberately not*. The alternatives not taken where another fix
   landed stay with their entries, among them B1's two proposed layouts, A5's kept pages,
   A6's pinned first message (FORK.md §58) and G2's detector change (FORK.md §42).
 
-B2, though landed, leaves two questions: whether its four-image cap rises waits for item
-69's bench, and a fallback chain's non-vision model now gets images on more calls, which
-its Status line leaves open. No fix has been measured: item 79 stays on the roadmap until
-every entry above is landed, declined or moved, item 69's bench shows the gain, and the
-owner's own comparison prompts come out as well here as in Claude's app on the Claude API
-route (the roadmap's *Done when*).
+B2's two open questions were settled on 2027-01-01 (its last Status line). No fix has been
+measured: item 79 stays on the roadmap until every entry above is landed, declined or moved,
+item 69's bench shows the gain, and the owner's own comparison prompts come out as well here as
+in Claude's app on the Claude API route (the roadmap's *Done when*).
 
 ## The live checks, in one command
 
@@ -389,6 +383,10 @@ first critical check (a fresh Double Plus Ultracode request goes past
 runs alone need an extension hook that adds tools to one run, which does not exist; and
 whether it helps needs item 69's bench. It is revisited there after A1, A3 and A4.
 
+**Status (2027-01-01):** declined with item 69's other extras, under the roadmap's *Deliberately
+not*. Since A1 and A4 a large window compacts at 150,000 tokens and the summary is shown whole,
+and since A6 `spec.json` is the record the brief names. Revisit if a run forgets what was asked.
+
 Roadmap item 70 (old tool results masked, not summarised) is written for 32K local models
 and is off above a configured window, so it helps a cloud design run only if that window
 is set to include it; it is not repeated in this list.
@@ -481,6 +479,13 @@ one-call message. Shown offline through the guarded Anthropic client (both earli
 thinking sent after a look; before, none); no live run. The cap stays four (whether to raise
 it waits for item 69's bench), and a fallback chain's non-vision model now gets images on more
 calls (open). The skill's step 5 sentence, the cheaper half, landed in #195. FORK.md §62.
+
+**Status (2027-01-01):** both questions are closed. The cap stays four: that is both pictures of
+the newest two versions, which is what comparing a fix needs. Older pictures stay on disk, more of
+them would be billed on every later call, and item 69's bench cannot test it, because its arms
+change only the brief. A text-only model of a fallback chain gets a note in place of each picture:
+upstream's `fallbacks:` did that already, and the fork's `fallback:` chain does now. That chain
+also sends the tools, which it never did, so a design run can use it at all. FORK.md §14.
 
 **B3. Grok on the CLI proxy is sent its own reasoning back.** *Checked; the fix needs a
 live check.* A Grok subscription has two routes. The CLI-proxy route keeps
@@ -650,6 +655,11 @@ that the list describes in two ways stays blind. No picture has gone to `api.x.a
 yet; the form sent is the one xAI documents, and a GIF, which it does not read, goes as a note. Kimi was not connected, so its two names stay
 unconfirmed. FORK.md §43.
 
+**Status (2027-01-01, later):** two stock entries on a key were blind as well, and their vendors'
+pages settle it without a request: DeepSeek V4.1 Flash and Qwen3.7 Plus now say
+`supports_vision: true`, and DeepSeek V4 Pro keeps `false` (`docs/model-audit-log.md`). Kimi's key
+is what is left of C2.
+
 **C3. The section numbers go to every model.** *Checked.* `cadkit.py section --at` prints
 each cut's area, holes and centres as text that stays in the thread, but in the
 check-by-eye step the skill offers it only "Without `view_image`" (`S/SKILL.md:137-139`);
@@ -810,6 +820,34 @@ The risk is in designs that exist already. RC1's own notes list changed results:
 error, and new names (`object`, `fill`, `textmetrics`) are built in. A saved design rendered
 again can therefore change, and a release candidate can still change under the pin.
 
+**Status (2027-01-01):** landed. The owner chose the release candidate, and its files for
+2026.12-RC2 were out. The image installs that AppImage as planned above, held to its SHA-256,
+without the Python and the headers it carries (147 MB that no render opens). The plan missed
+one library: the base image's own `libexpat1` is too old for the AppImage, so the apt list
+names it, which updates it. Old and new image were built and compared with 2 GiB and 2 CPUs:
+
+| | OpenSCAD 2021.01 | 2026.12-RC2 |
+|---|---|---|
+| Image, as `docker images` counts it | 15.55 GB | 15.81 GB |
+| `smoke.sh` | 85 s | 70 s |
+| A plate of 247 holes | 38.3 s, 272 MB | 0.19 s, 111 MB |
+| A chain of 36 hulls of spheres | 45.2 s, 401 MB | 0.37 s, 113 MB |
+| Twelve spheres cut from a sphere, `$fn = 100` | 128 s, 1577 MB | 0.46 s, 171 MB |
+| A BOSL2 herringbone gear, 24 teeth | 5.5 s, 292 MB | 0.34 s, 127 MB |
+| A BOSL2 thread, M40 x 100 mm | 18.7 s, 859 MB | 0.78 s, 260 MB |
+| 60 hulls of spheres, `$fn = 100` | killed at 1.9 GB after 45 s | 3.5 s, 542 MB |
+| The ten bodies of `make cad-bench` | 22.0 s | 1.5 s |
+| 160 documented BOSL2 examples: closed solids, time | 136, 1169 s | 152, 214 s |
+
+Volumes, sizes and shells agree except where a meaning changed. Three things needed a change in
+`cadkit.py` as well (FORK.md §61): the Manifold backend leaves triangles that enclose nothing
+where surfaces meet, which made cadkit call 141 of 150 sound plates open (E8); the warning for a
+misspelt argument has new words (the 2026-12-31 status was wrong that every warning is the same);
+and OpenSCAD, the old one too, leaves out a shape it cannot build and exits 0, which now fails the
+render. Still slow is a `minkowski` of a body with round holes or a curved hollow, from 16 s to
+over 110 s. Every OpenSCAD statement and quoted line of the skill was run again in the new image.
+FORK.md §58 lists what changes when a saved design is rendered again.
+
 **E3. Threads, gears and hardware.** Covered by roadmap item 77; no library is allowed
 (`S/SKILL.md:84-85`), so they are hand-built from formulas today.
 
@@ -894,6 +932,28 @@ relative-path lines. "Think concisely" moves to roadmap item 37 (model-aware pro
 parallel calls were G3's (#193: a same-turn edit it blocks goes through next turn without
 a read); "no closing recap" is not a conflict, because the brief's end-of-turn report,
 appended last, asks for a status, not a recap of the answer.
+
+**E8. A rounded CadQuery body is a closed solid.** *Checked; found on 2027-01-01, not in the
+review.* `render` called a correct CadQuery body `NOT A CLOSED SOLID` when three fillets meet at
+a corner (`box(30, 20, 10).edges().fillet(2)`), and the same for a sphere, a cone and a domed
+cut. `render` then exited 1, `check --stability` had no weight for the body and `export` failed
+its exact STEP, which tells the model to rebuild a part that is right, or to drop the fillet. In 12
+random sizes each of an all-edge fillet, a top fillet, a filleted shell, a sphere, a half sphere, a cone
+and a revolved dome, all 84 were refused; so were 10 of 12 boxes with a round pocket.
+
+The cause is in the STL. OpenCASCADE writes triangles at the pole of a sphere patch or the tip of
+a cone whose two corners become one point in the file's 32-bit numbers, and a reader that joins
+equal points counts each as an open shell. OpenSCAD's Manifold backend (E2) has the same fault
+where a hole cut in 2D meets its chamfer cut in 3D, and adds pairs of equal flat triangles that
+face each other.
+
+**Status (2027-01-01):** landed. `render` takes such triangles out of each STL it makes, and every
+later command reads the file without them. In the same 144 CadQuery bodies none is open any more.
+Of 169 OpenSCAD models whose STL was open on 2026.12-RC2, 166 are closed; the other three have
+surfaces that share an edge. OpenSCAD 2021.01's files stay as they were. Two facing
+triangles that cover an area are a wall of no thickness, a fault of the model, so they stay and
+`render` still reports them. A version rendered earlier keeps its old message until the next
+render. FORK.md §61.
 
 ## F. How hard the model thinks, and how much it may write
 
@@ -1160,6 +1220,42 @@ and `cycle` prints and flushes each stage, so a shell timeout keeps what finishe
 CAD image's own memory and CPU limits wait for E2 and a render measured in the image
 (FORK.md §61).
 
+**Status (2027-01-01):** the limits half is declined; the image keeps the 2 GiB and 2 CPUs of
+every sandbox. Measured in the image, the services that start with the container take
+0.55 GB of the 2, and OpenSCAD 2026.12-RC2 needs little of the rest:
+
+| Body | Triangles | 2 GB, 2 CPUs | 4 GB, 4 CPUs |
+|---|---|---|---|
+| 60 hulls of spheres, `$fn = 100` | 49,500 | 5.6 s, 549 MB | 11.3 s, 552 MB |
+| Twelve spheres cut from a sphere, `$fn = 180` | 182,600 | 3.7 s, 455 MB | 4.7 s, 429 MB |
+| A plate of 897 holes, `$fn = 100` | 362,400 | 8.7 s, 468 MB | 8.3 s, 464 MB |
+| A `minkowski` of an open box with 28 holes | 86,200 | 29 s, 686 MB | 27 s, 641 MB |
+| A knurl of 144 twisted cuts, `$fn = 180` | 1,746,000 | killed after 30 s | 106 s, 2738 MB |
+
+The host was busy, so seconds vary; the processor time was the same with 2 and 4 CPUs, which is
+why more CPUs buy nothing. Only the knurl needs more memory, and a lower `$fn` is its way out.
+The old program was worse off with more: the hulls were not done after 240 s with 6 GB, at
+5.6 GB. Two other steps come closer to the cap. A STEP export of a
+52,000-triangle body took 1.3 GB and 364 s, so one near its limit of 60,000 needs
+`DEER_FLOW_SANDBOX_MEMORY=4g`, as the guide says. The other was `print`.
+
+`print` casts 3,000 rays to find thin walls, and trimesh did that through `rtree`, with lists of
+candidates that grow with the mesh. With the services on it was killed for a 40 mm M8 bolt at
+`$fn = 48` (12,700 triangles), a ball at `$fn = 128` (16,400), a ball with twelve dents at
+`$fn = 48` (15,000) and a plate of 380 holes (74,500); the old OpenSCAD's meshes need the same.
+That is no reason for a higher limit: the twelve spheres took over 5 GB. The image now
+installs `embreex`, trimesh's own binding to a ray tracer, which trimesh picks by itself: the same
+checks took 0.14 to 0.17 GB, with the same figures on 126 bodies, and cadkit is unchanged. A whole
+`cycle` with the services on now passes for an M8 x 60 bolt at `$fn = 64`, for the ball with twelve
+dents at `$fn = 180` (186,000 triangles, 460 MB) and for a plate of 700 holes (137,000 triangles, 1.3 GB).
+
+`views` of a plate with more holes than that took 1.4 GB at 176,000 triangles, and `cycle` was
+killed. The cause was one matplotlib line for each segment of a section, and cadkit now draws a cut as
+one collection: the same pictures in 0.40 GB and 8 s instead of 62. In 2 GiB with the services
+on a whole `cycle` passes for plates of 900 holes at `$fn = 48`, 72 and 100 (176,000, 263,000 and
+362,000 triangles; 0.40, 0.51 and 0.66 GB). What is left is a STEP near its limit, and comparing a
+finely curved body with a version drawn with another `$fn`: 1.1 GB for a ball of 187,000 triangles.
+
 **G5. Plan mode on a design run.** *Checked in part.* Pro and Ultra (and Democracy and
 both Ultracode modes) run in plan mode (`frontend/src/core/threads/run-context.ts:92-93`),
 which adds `write_todos` (`H/agents/lead_agent/agent.py:384-419`, `606-607`) and two
@@ -1176,6 +1272,10 @@ on every design run, so Pro, Ultra and the Ultracode modes lose `write_todos` an
 reminders there (335 tokens a request and 2 steps a turn fewer); a Plus Ultracode design
 run in container mode now fits the 12,000 allowance (11,903), and Double Plus is still 28
 over (12,028). H2 then concerns chats only.
+
+**Status (2027-01-01):** Double Plus Ultracode fits too. A design run is no longer offered the
+five local media tools (roadmap item 69), 1,455 tokens less on every call: 10,546 to 10,589
+fixed tokens in that mode, by CAD language, where it was 12,001 to 12,044 just before.
 
 ## H. Asking the user
 

@@ -19,6 +19,8 @@ The properties under test:
   refusal (FORK.md §47);
 - a long chat whose older turns are what does not fit goes on without the oldest
   of them, in the request view only;
+- what the guard did rides on the answer as numbers (``deerflow_request_fit``),
+  the one record of it the context display can show;
 - a request that still cannot fit is never sent: the run ends with a visible
   error naming the model, the room it really has, and — when the system prompt
   and tools are what fills it — the fix that applies, not "start a new chat";
@@ -34,15 +36,21 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from langchain.agents.middleware.types import ModelRequest
+from langchain.agents.middleware.types import ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
+from deerflow.agents.middlewares.context_budget_middleware import ContextBudgetMiddleware
 from deerflow.agents.middlewares.context_window_guard_middleware import (
     ELIDED_TOOL_RESULT_PREFIX,
+    REQUEST_FIT_KEY,
     ContextWindowGuardMiddleware,
     estimate_request_tokens,
     short_tool_schema,
 )
+from deerflow.agents.middlewares.llm_error_handling_middleware import LLMErrorHandlingMiddleware
+from deerflow.agents.middlewares.tool_transform_meta import MASKED_TRANSFORM_KIND, append_tool_transform
+from deerflow.config.app_config import AppConfig
+from deerflow.config.sandbox_config import SandboxConfig
 from deerflow.utils.context_budget import estimate_tokens
 
 # A synced Ollama entry: 32,768 total with 8,192 reserved for the answer leaves
@@ -432,3 +440,156 @@ class TestWiring:
         stack = build_subagent_runtime_middlewares(app_config=self._sandbox_config(), model_name="gpt-4o")
         guard = next(i for i, m in enumerate(stack) if isinstance(m, ContextWindowGuardMiddleware))
         assert isinstance(stack[guard - 1], ModelContentCompatibilityMiddleware)
+
+
+def _fit(result) -> dict | None:
+    message = result if isinstance(result, AIMessage) else result.result[-1]
+    return message.additional_kwargs.get(REQUEST_FIT_KEY)
+
+
+@pytest.mark.anyio
+@ASYNC
+async def test_the_answer_records_what_its_request_cost_and_had_room_for(asynchronous):
+    request = _request([HumanMessage("find easy recipes"), *_read(1, 4_000)], tools=[ANALYZE_DOCUMENT])
+
+    sent, result = await _send(request, asynchronous)
+
+    assert _fit(result) == {
+        "total": estimate_request_tokens(sent),
+        "limit": LIMIT,
+        "masked_results": 0,
+        "elided_results": 0,
+        "dropped_messages": 0,
+        "first_kept_message_id": None,
+        "model": "qwen3:8b",
+    }
+
+
+@pytest.mark.anyio
+@ASYNC
+async def test_an_unknown_window_records_nothing(asynchronous):
+    _, result = await _send(_request([HumanMessage("hi")], model=SimpleNamespace(model="mystery-model")), asynchronous)
+    assert _fit(result) is None
+
+
+@pytest.mark.anyio
+@ASYNC
+async def test_the_record_counts_the_results_sent_as_pointers_and_the_ones_left_out(asynchronous):
+    masked = _read(1, 400)
+    append_tool_transform(masked[1].additional_kwargs, MASKED_TRANSFORM_KIND, by="ToolResultMaskingMiddleware")
+    request = _request([HumanMessage("find a few recipes"), *masked, *_read(2, 60_000), *_read(3, 60_000), *_read(4, 40_000)])
+
+    sent, result = await _send(request, asynchronous)
+
+    fit = _fit(result)
+    assert fit["total"] == estimate_request_tokens(sent) <= fit["limit"]
+    assert (fit["masked_results"], fit["elided_results"], fit["dropped_messages"]) == (1, 2, 0)
+
+
+@pytest.mark.anyio
+@ASYNC
+async def test_the_record_names_the_first_message_of_the_conversation_that_was_sent(asynchronous):
+    turn = LIMIT // 5 * 4
+    history = [message for index in range(6) for message in (HumanMessage(f"SECRET question {index}", id=f"h{index}"), AIMessage(content=f"{index}" * turn, id=f"a{index}"))]
+    memory = SystemMessage("SECRET memory", id="memory", additional_kwargs={"hide_from_ui": True})
+    request = _request([memory, *history, HumanMessage("and what did you conclude?", id="now")])
+
+    sent, result = await _send(request, asynchronous)
+
+    fit = _fit(result)
+    kept = [message.id for message in sent.messages if message.id != "memory"]
+    assert fit["dropped_messages"] == len(request.messages) - len(sent.messages) > 0
+    assert fit["first_kept_message_id"] == kept[0]
+    assert fit["total"] == estimate_request_tokens(sent)
+    # Numbers, one message id and the model name: never any of the conversation.
+    assert "SECRET" not in repr(fit)
+
+
+@pytest.mark.anyio
+@ASYNC
+@pytest.mark.parametrize("cause", ["reported usage", "refused request"])
+async def test_the_record_includes_what_the_budget_behind_the_guard_left_out(asynchronous, cause):
+    """``ContextBudgetMiddleware`` trims by the provider's own counts, and once more
+    after the provider refused a request. The chat then said nothing was left out."""
+    turn = "word " * 860
+    history = [message for index in range(10) for message in (HumanMessage(turn, id=f"h{index}"), AIMessage(turn, id=f"a{index}"))]
+    if cause == "reported usage":
+        history[-1].usage_metadata = {"input_tokens": 26_000, "output_tokens": 900, "total_tokens": 26_900}
+        history[-1].response_metadata = {"model_provider": "openai"}
+    request = _request([*history, HumanMessage("and now?", id="now")])
+    assert estimate_request_tokens(request) <= LIMIT, "the guard itself has nothing to leave out"
+    delivered: list[ModelRequest] = []
+
+    def provider(final):
+        delivered.append(final)
+        if cause == "refused request" and len(delivered) == 1:
+            error = RuntimeError("Error code: 400 - This model's maximum context length is 16000 tokens. However, your messages resulted in 21000 tokens.")
+            error.status_code = 400
+            raise error
+        return ModelResponse(result=[AIMessage(content="ok", id="reply")])
+
+    async def aprovider(final):
+        return provider(final)
+
+    handler = LLMErrorHandlingMiddleware(app_config=AppConfig(sandbox=SandboxConfig(use="test")))
+    budget = ContextBudgetMiddleware(32_768, output_reserve_tokens=8_192)
+    guard = _guard()
+    if asynchronous:
+
+        async def inner(outer):
+            return await guard.awrap_model_call(outer, lambda guarded: budget.awrap_model_call(guarded, aprovider))
+
+        result = await handler.awrap_model_call(request, inner)
+    else:
+        result = handler.wrap_model_call(request, lambda outer: guard.wrap_model_call(outer, lambda guarded: budget.wrap_model_call(guarded, provider)))
+
+    sent = delivered[-1].messages
+    fit = _fit(result)
+    assert fit["dropped_messages"] == len(request.messages) - len(sent) > 0
+    assert fit["first_kept_message_id"] == sent[0].id
+    assert fit["total"] == estimate_request_tokens(delivered[-1])
+
+
+@pytest.mark.anyio
+@ASYNC
+async def test_a_dropped_internal_notice_is_not_a_message_of_the_conversation(asynchronous):
+    # The step-limit notice is worth less than the results next to it, so it goes
+    # first. Nobody wrote it, so the chat must not say a message was left out.
+    notice = HumanMessage("n" * 4_000, name="final_turn_notice", additional_kwargs={"hide_from_ui": True})
+    question = HumanMessage("q" * int((LIMIT - 400) * 4), id="now")
+
+    sent, result = await _send(_request([question, notice]), asynchronous)
+
+    assert [message.id for message in sent.messages] == ["now"]
+    assert _fit(result)["dropped_messages"] == 0
+    assert _fit(result)["first_kept_message_id"] is None
+
+
+@pytest.mark.anyio
+@ASYNC
+async def test_a_refusal_records_the_size_that_did_not_fit(asynchronous):
+    sent, result = await _send(_request([HumanMessage("summarise this: " + "y" * 120_000)]), asynchronous)
+
+    assert sent is None
+    fit = _fit(result)
+    assert fit["total"] > fit["limit"] == LIMIT
+    assert f"{fit['total']:,}" in result.content, "the message and the figure say the same number"
+    assert fit["dropped_messages"] == 0
+
+
+@pytest.mark.anyio
+@ASYNC
+async def test_the_record_lands_on_a_copy_of_the_models_own_message(asynchronous):
+    original = AIMessage(content="done", id="a1", additional_kwargs={"refusal": None})
+    response = ModelResponse(result=[original, ToolMessage("structured", tool_call_id="s1")])
+    request = _request([HumanMessage("hi")])
+
+    async def ahandler(_request):
+        return response
+
+    returned = await _guard().awrap_model_call(request, ahandler) if asynchronous else _guard().wrap_model_call(request, lambda _request: response)
+
+    assert returned.result[0].additional_kwargs["refusal"] is None
+    assert REQUEST_FIT_KEY in returned.result[0].additional_kwargs
+    assert REQUEST_FIT_KEY not in returned.result[1].additional_kwargs
+    assert REQUEST_FIT_KEY not in original.additional_kwargs

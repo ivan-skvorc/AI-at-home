@@ -5,20 +5,86 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from itertools import islice
 
 from deerflow_extension_api.search import SearchMessage, SearchMessagePage, SearchThread
+from sqlalchemy import column, delete, inspect, select, table
 
 from app.gateway.conversation_access import _visible_text
-from app.gateway.conversation_reader import default_history_hidden_run_ids, read_visible_message_page
+from app.gateway.conversation_reader import read_visible_message_page
+from app.gateway.edit_version_family import EDIT_ROOT_THREAD_ID_KEY
+from deerflow.persistence.engine import get_session_factory
 from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.run_origin import is_coordination_worker_thread
 from deerflow.runtime.user_context import DEFAULT_USER_ID
 from deerflow.utils.messages import SUMMARY_MESSAGE_NAME, SYNTHETIC_HINT_MESSAGE_NAMES
 from deerflow.utils.time import coerce_iso
 
+# The shipped index package's tables. Named here, because their rows outlive the
+# package: an install that disabled or removed it still has them.
+_INDEX_REVISIONS = table("extension_workspace_search_revisions", column("thread_id"))
+_INDEX_DOCUMENTS = table("extension_workspace_search_documents", column("id"), column("thread_id"))
+_INDEX_FTS = table("extension_workspace_search_fts", column("docid"))
+# Chats whose state one revision read covers; their ids are SQL parameters.
+REVISION_BATCH = 200
 _HIDDEN_BLOCK_OPENING = re.compile(r"<(current_uploads|uploaded_files|slash_skill_activation)>")
 # Transcript rows that are framework control/plumbing, not chat content.
 _HIDDEN_MESSAGE_NAMES = frozenset({SUMMARY_MESSAGE_NAME, "todo_reminder", "todo_completion_reminder"}) | SYNTHETIC_HINT_MESSAGE_NAMES
+
+
+def workspace_search_provider(state):
+    """The provider that can answer a message search, or ``None``.
+
+    Fork: an extension whose service did not start stays registered, but its
+    index has no tables. Asking it would fail the whole search, titles included.
+    """
+    providers = getattr(getattr(state, "extensions", None), "workspace_search_providers", ())
+    if not providers or providers[0][0] in getattr(state, "failed_extension_services", ()):
+        return None
+    return providers[0][1]
+
+
+async def delete_indexed_thread(thread_id: str) -> None:
+    """Take a deleted chat out of the search index, also when the index is switched off.
+
+    The index itself drops a chat only at its owner's next search, which may
+    never come. The rows of every owner go: with multi-user mode off, each login
+    that searched has some. With an in-memory database the index is a file of
+    its own, which this does not reach.
+    """
+    session_factory = get_session_factory()
+    if session_factory is None:
+        return
+    indexed = select(_INDEX_DOCUMENTS.c.id).where(_INDEX_DOCUMENTS.c.thread_id == thread_id)
+    async with session_factory() as session, session.begin():
+        connection = await session.connection()
+        # The index writes the revision first as well, so the two never wait for
+        # each other. The full-text rows are found through the documents.
+        for target, condition in (
+            (_INDEX_REVISIONS, _INDEX_REVISIONS.c.thread_id == thread_id),
+            (_INDEX_FTS, _INDEX_FTS.c.docid.in_(indexed)),
+            (_INDEX_DOCUMENTS, _INDEX_DOCUMENTS.c.thread_id == thread_id),
+        ):
+            if await connection.run_sync(lambda sync, name=target.name: inspect(sync).has_table(name)):
+                await connection.execute(delete(target).where(condition))
+
+
+def match_span(text: str, query: str) -> tuple[int, int] | None:
+    """Where ``query`` first occurs in ``text``, case ignored, as positions in ``text``.
+
+    Case folding can lengthen a text ("ß" becomes "ss"), so a position in the
+    folded text is mapped back to the character it came from.
+    """
+    needle = query.casefold()
+    position = text.casefold().find(needle) if needle else -1
+    if position < 0:
+        return None
+    offsets = []
+    for index, character in enumerate(text):
+        offsets.extend([index] * len(character.casefold()))
+        if len(offsets) >= position + len(needle):
+            break
+    return offsets[position], offsets[position + len(needle) - 1] + 1
 
 
 def _strip_hidden_blocks(text: str) -> str:
@@ -69,11 +135,22 @@ class GatewaySearchCorpus:
         # conversation once, as its root, which opens the active version.
         self.edit_version_ids: set[str] = set()
         self.active_edit_versions: dict[str, str] = {}
+        # Fork: what the agent's search needs besides. The corpus lists every
+        # login's chats when multi-user mode is off, as the sidebar does, but the
+        # agent reads only those of the run's owner; and a conversation and its
+        # edit versions are one result, not several copies of it.
+        self.own_thread_ids: set[str] = set()
+        self.edit_roots: dict[str, str] = {}
+        # Chats of the last listing whose state has not been read yet, and states
+        # read ahead for the provider, which asks for every chat on every search.
+        self._unread: dict[SearchThread, None] = {}
+        self._states: dict[SearchThread, tuple[int, list[str]]] = {}
 
     async def threads(self) -> tuple[SearchThread, ...]:
         result = []
         offset = 0
         edit_versions, active_versions = set(), {}
+        own_threads, edit_roots = set(), {}
         while True:
             rows = await self.thread_store.search(user_id=self.user_id, limit=200, offset=offset, exclude_managed_workers=True)
             for row in rows:
@@ -82,8 +159,12 @@ class GatewaySearchCorpus:
                 metadata = row.get("metadata") or {}
                 # Fork (§18): metadata is client-writable, so only a non-empty
                 # string is a candidate for the active version.
+                if row.get("user_id") == self.user_id:
+                    own_threads.add(row["thread_id"])
                 if metadata.get("deerflow_edit_version") is True:
                     edit_versions.add(row["thread_id"])
+                    if isinstance(root := metadata.get(EDIT_ROOT_THREAD_ID_KEY), str) and root:
+                        edit_roots[row["thread_id"]] = root
                 elif isinstance(active := metadata.get("deerflow_edit_active_version"), str) and active:
                     active_versions[row["thread_id"]] = active
                 result.append(self.project_thread(row))
@@ -93,7 +174,9 @@ class GatewaySearchCorpus:
                 # version may sit on a later page than its root.
                 visible = {thread.thread_id for thread in result}
                 self.edit_version_ids = edit_versions
+                self.own_thread_ids, self.edit_roots = own_threads, edit_roots
                 self.active_edit_versions = {root: active for root, active in active_versions.items() if active in visible}
+                self._unread, self._states = dict.fromkeys(result), {}
                 return tuple(result)
 
     @staticmethod
@@ -145,13 +228,37 @@ class GatewaySearchCorpus:
         return bool(row and str(row.get("incarnation") or row.get("created_at") or "") == thread.incarnation and not self._hidden(row))
 
     async def revision(self, thread: SearchThread) -> str | None:
-        if not await self.owns(thread):
-            return None
-        await self.seed_legacy_history(thread)
-        latest = await self.event_store.list_messages(thread.thread_id, limit=1, user_id=self.user_id)
-        hidden = await default_history_hidden_run_ids(self.run_manager, thread.thread_id, user_id=self.user_id)
-        revision = [thread.incarnation, thread.updated_at, latest[-1]["seq"] if latest else 0, sorted(hidden)]
-        return hashlib.sha256(json.dumps(revision).encode()).hexdigest()
+        """What changes when the visible text of ``thread`` does, or ``None`` when it is gone.
+
+        The first question after a listing is answered from a read of many chats
+        at once; the listing itself has just said that the chat is there. Every
+        later question reads the chat again, so a provider that asks before and
+        after it reads the text still notices a change in between.
+        """
+        state = await self._state_read_ahead(thread)
+        # A chat without messages can be one from before the run-event feed.
+        if state is None or (not state[0] and self.request is not None):
+            if not await self.owns(thread):
+                return None
+            await self.seed_legacy_history(thread)
+            (state,) = await self._read_states([thread])
+        return hashlib.sha256(json.dumps([thread.incarnation, thread.updated_at, *state]).encode()).hexdigest()
+
+    async def _state_read_ahead(self, thread: SearchThread) -> tuple[int, list[str]] | None:
+        if thread in self._unread:
+            # The next chats of the listing come along: providers walk it in order.
+            batch = [thread, *islice((other for other in self._unread if other != thread), REVISION_BATCH - 1)]
+            for listed in batch:
+                del self._unread[listed]
+            self._states.update(zip(batch, await self._read_states(batch), strict=True))
+        return self._states.pop(thread, None)
+
+    async def _read_states(self, threads: list[SearchThread]) -> list[tuple[int, list[str]]]:
+        """Newest message and hidden runs of each chat, in two reads for all of them."""
+        ids = [thread.thread_id for thread in threads]
+        latest = await self.event_store.latest_message_seqs(ids, user_id=self.user_id)
+        hidden = await self.run_manager.list_replay_hidden_run_ids(ids, user_id=self.user_id)
+        return [(latest.get(thread_id, 0), sorted(hidden.get(thread_id, ()))) for thread_id in ids]
 
     @staticmethod
     def project(thread: SearchThread, row: dict) -> SearchMessage | None:

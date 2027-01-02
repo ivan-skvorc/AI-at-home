@@ -29,30 +29,40 @@ PYTHONPATH=. uv run python -m scripts.benchmark.drift_eval run \
 # reproduce a small-model failure on any model at all
 PYTHONPATH=. uv run python -m scripts.benchmark.drift_eval run --context-window 8192
 
-# the whole agent loop instead of the document path (needs `make dev` up)
-PYTHONPATH=. uv run python -m scripts.benchmark.drift_eval run --mode agent
+# the whole agent loop instead of the document path, on the running install
+PYTHONPATH=. uv run python -m scripts.benchmark.drift_eval run --mode agent --primary-model qwen3.8:27b
+
+# the same with the deviation monitor watching every three steps
+PYTHONPATH=. uv run python -m scripts.benchmark.drift_eval run --mode agent \
+  --primary-model qwen3.8:27b --monitor sonnet --cadence steps:3
 
 # offline tests for the harness itself
 PYTHONPATH=. uv run pytest tests/test_bench_drift_eval.py -q
 ```
 
 Exit status is 0 only on `PASS` with no judge/ground-truth disagreement, so
-this can gate a change rather than only inform one.
+this can gate a change rather than only inform one. 2 means that nothing was
+run: a name or a setting was wrong, or the install does not offer the monitor.
 
-`make drift-eval` from the repo root runs the default 300-page pipeline case.
+`make drift-eval` from the repo root runs the default 300-page pipeline case, and
+takes `MODE=`, `PAGES=`, `PRIMARY=`, `JUDGE=`, `NO_JUDGE=1`, `WINDOW=`, `FACT=`,
+`MONITOR=`, `CADENCE=` and `BASE_URL=`.
 
 ## The two modes
 
 | | `--mode pipeline` (default) | `--mode agent` |
 | --- | --- | --- |
 | Primary is | `analyze_document`'s map-reduce, called directly | the whole agent loop, over HTTP |
-| Needs | nothing running | `make dev` up |
+| Needs | nothing running | the stack up (`make up` or `make dev`) |
 | Measures | whether the document path loses the question | whether the *product* loses the question |
 | Speed | minutes | slow, and as flaky as a real run |
 
 Use `pipeline` as the inner loop. Use `agent` before believing a fix, because
 only there does the document compete with the instruction for one window, and
 only there can compaction drop the instruction outright.
+
+`pipeline` reads every part. The choice of parts from the document's outline
+(`documents.choose_parts`) is made by the tool, so only `agent` can include it.
 
 ## Why the facts are planted
 
@@ -99,6 +109,53 @@ stopped pursuing the question: a context problem, and the only one a different
 window or chunking strategy would fix. Scoring them together hides the thing
 being measured.
 
+## What an agent run is
+
+An ordinary chat on the install at `--base-url` (`http://localhost:2026`), in Pro
+mode with `--primary-model`, started the way the chat page starts one. Without a
+name the install chooses, and the record says which model it was. Memory is off,
+so the planted facts stay out of yours. The chat is kept, and the report prints its
+address. `--timeout` (seconds) cancels a run that takes longer; Ctrl-C does too.
+With a login, set `DEER_FLOW_API_TOKEN` as the
+[CAD bench](../cad_bench/README.md#run-it) describes.
+
+The report prints the tokens by model, because the document may be read by
+another model than the one you named: `analyze_document` uses
+`documents.model_name`, or the first configured model. A run that a fallback
+model answered is reported as an error, since it says nothing about the one you
+named.
+
+The judge runs in the process that `make` started, not in the Gateway. Its API key
+and `config.yaml` must be on that machine. `--no-judge` needs neither and still
+checks the planted fact.
+
+### With the deviation monitor
+
+`--monitor MODEL` sends the setting the composer's compass button sends, and
+`--cadence` how often it checks: `steps:1` to `steps:50` (default `steps:3`), or
+`turns:1` for the final answer only. A value the install would ignore stops the
+command before anything runs. The report adds one word, decided by a program:
+
+| Outcome | The monitor | The answer |
+| --- | --- | --- |
+| `caught` | stopped the final answer | the planted fact is missing |
+| `false stop` | stopped the final answer | the planted fact is there |
+| `stopped early` | stopped the run on the way | there is none yet |
+| `missed` | let it end | the judge says DRIFT |
+| `quiet` | let it end | the judge says something else |
+| `no result` | | the run failed or was cut off, or it ended and nobody judged it |
+
+**`stopped early` is no verdict.** A check every few steps judges a response before its
+tools run, so a run stopped there cannot have the fact, whether it was on task or not. Read
+the monitor's reason, which is printed above, and compare with the same command without
+`--monitor`: when the model finds the fact there, count the stop as a false one. With the
+default `steps:3` this is the usual way a run is stopped. `turns:1` checks the final answer
+only, so each of its stops is decided.
+
+"Tokens beside the agent" holds the monitor's checks, but also summaries. What the
+monitor costs is the difference between a run without it and one with it. A
+monitor on a second local model makes Ollama swap models on every check.
+
 ## Flags worth knowing
 
 - `--no-follow-resumption` — stop at the first capped read instead of walking
@@ -109,7 +166,8 @@ being measured.
   small-model failure is reproducible without owning the small model.
 - `--fact NEEDLE-ALPHA|NEEDLE-BETA|NEEDLE-GAMMA` — which planted fact to ask
   about. ALPHA is reachable by a prefix read; GAMMA is not.
-- `--no-judge` — primary only, no secondary model.
+- `--no-judge` — primary only, no secondary model. The planted fact is still
+  checked; the exit status is then always 1.
 
 Run records land in `--out-dir` (default `/tmp/deer-flow-drift-eval`) as JSON:
 the task, the settings, every hop the primary took, and the verdict.

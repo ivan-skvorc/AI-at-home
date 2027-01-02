@@ -573,7 +573,9 @@ export function ComposerModelPicker({
 }
 
 /**
- * The subagent model picker of Ultra and both Ultracode modes. Deliberately not
+ * The subagent model picker of a plugin page in Ultra and both Ultracode modes:
+ * one model for all kinds. The chat composer's button opens a dialog with one
+ * per kind instead (`composer-subagent-models.tsx`). Deliberately not
  * rendered for Democracy: a panel names its model per `task` call, and a
  * thread-wide subagent override would be outranked by every one of them (see
  * FORK.md §22 precedence).
