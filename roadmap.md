@@ -660,7 +660,8 @@ tests, some of them weak. A text that does not help still costs tokens on every 
 
 **Depends on** — the owner's server and GPU: the bench starts real runs. Start it after the
 shorter tool list, item 79's cadkit fix (E8) and the new OpenSCAD (E2) are on that server,
-because a changed tool list, skill or image makes older results a different experiment.
+because a changed tool list, skill or image makes older results a different experiment. Item 82's
+third step says how one run on a local model serves both items.
 
 **Scope** — bench rounds, started by the owner: `ARMS=compact,standard` on `gpt-oss:120b` and
 `qwen3.8:27b`, then `ARMS=tuned,standard` on Grok 4.7, the cheapest hosted model with a note.
@@ -835,7 +836,9 @@ competing tool. Both used CadQuery 2.8.0, and the image has 2.7.0.
 2. *CadQuery says how far a fillet may go.* Built.
 3. *The owner's rounds.* OpenSCAD against CadQuery on `qwen3.8:27b`, `gpt-oss:120b` and one hosted
    model, in `docs/cad-bench-log.md`:
-   `make cad-bench MODEL=<config name> ARMS=cadquery,openscad LOG=1`, 28 design runs each.
+   `make cad-bench MODEL=<config name> ARMS=cadquery,openscad LOG=1`, 28 design runs each. On a
+   local model one run with `ARMS=cadquery,standard,openscad` answers item 69's question too, with 42
+   design runs instead of 56: `openscad` gets the text the extension chooses, which is `compact` there.
 4. *New design says which language suits the chosen model*, where a round was decided. The owner
    still picks, and a model without a round gets no hint.
 5. *build123d, only for a reason*: CadQuery wins on a model the owner uses, so that exact solids
