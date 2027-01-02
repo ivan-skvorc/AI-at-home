@@ -10,13 +10,15 @@ Computer Use requires three deployment prerequisites before any desktop action o
 2. Keep `hitl_approval.enabled: true` (the shipped value) and list `computer_session_start` in `hitl_approval.always_ask_tools` (and `computer_install` as well when `computer_use.local_driver.allow_agent_install: true`, and `computer_type_secret` when `computer_use.secrets` is not empty).
 3. Run a single Gateway process (`GATEWAY_WORKERS=1`, `WEB_CONCURRENCY` unset or `1`, and `deployment.multi_instance: false`). Desktop sessions and consent leases are process-local.
 
-As shipped, tool approval asks about MCP servers only, so the other computer tools run without a prompt once a session is approved. With `hitl_approval.review_unknown_tools: true` they ask at every observation and input step; add them to `hitl_approval.allow_tools` to avoid that while still requiring explicit human consent to start a session:
+As shipped, tool approval asks about MCP servers and an agent's changes to itself only, so the other computer tools run without a prompt once a session is approved. With `hitl_approval.review_unknown_tools: true` they ask at every observation and input step; add them to `hitl_approval.allow_tools` to avoid that while still requiring explicit human consent to start a session:
 
 ```yaml
 hitl_approval:
   enabled: true
   review_unknown_tools: true
   always_ask_tools:
+    - update_agent   # shipped; keep both
+    - skill_manage
     - computer_session_start
     # Add computer_install too when local_driver.allow_agent_install is true.
     # Add computer_type_secret too when computer_use.secrets is not empty.
@@ -224,6 +226,8 @@ Issue one `computer_*` tool call at a time; concurrent calls in the same turn re
 ```yaml
 hitl_approval:
   always_ask_tools:
+    - update_agent   # shipped; keep both
+    - skill_manage
     - computer_session_start
     - computer_type_secret
 

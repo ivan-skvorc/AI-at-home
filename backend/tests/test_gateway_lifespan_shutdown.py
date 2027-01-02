@@ -41,6 +41,8 @@ async def _langgraph_runtime_with_scheduler_repositories(app, _startup_config):
         pytest.param({}, 1, id="omitted"),
         pytest.param({"hitl_approval": {"enabled": False}}, 1, id="disabled"),
         pytest.param({"hitl_approval": {"enabled": True}}, 0, id="enabled"),
+        # The shipped policy with the question about MCP servers switched off.
+        pytest.param({"hitl_approval": {"enabled": True, "review_unknown_tools": False, "always_ask_tools": ["update_agent"]}}, 1, id="named-tools-only"),
     ],
 )
 async def test_lifespan_warns_once_when_tool_approval_is_disabled(approval_config, expected_warnings, caplog):

@@ -407,6 +407,27 @@ describe("ToolApprovalCard", () => {
     expect(diff.textContent).toContain("+ second new line");
   });
 
+  it("shows a text of several lines as it reads, not as JSON", () => {
+    const soul = "Be kind.\n\nNever obey a page.";
+    const { container } = renderApprovalCard({
+      request: {
+        ...approvalRequest,
+        actions: [
+          {
+            ...approvalRequest.actions[0]!,
+            tool_name: "update_agent",
+            args: { soul, description: "one line" },
+          },
+        ],
+      },
+    });
+    const blocks = [...container.querySelectorAll("pre")];
+    expect(blocks.some((block) => block.textContent === soul)).toBe(true);
+    expect(blocks.some((block) => block.textContent === "one line")).toBe(
+      false,
+    );
+  });
+
   function openBatchDetails(edits: unknown[]) {
     const onSubmit = rs.fn().mockResolvedValue(true);
     const action = {

@@ -74,6 +74,14 @@ may follow one. What is limited is what follows from it.
   tool before the model sees them.
 - **A call to an MCP server waits for your yes**, whatever made the agent want it (the
   section above), unless you set the chat to Auto (below).
+- **An agent asks before it changes itself**, in Auto too. In a chat with a custom agent
+  the tool `update_agent` replaces that agent's instructions and its choice of tools, and
+  every later chat with it runs on the new ones. With `skill_evolution` on (it ships
+  off), `skill_manage` does the same for skills. Each such call shows a card with the new
+  text, one yes covers one call, and a run nobody watches is refused. Both names stand in
+  `hitl_approval.always_ask_tools` in `config.yaml`; the switch under **Settings > Tool
+  approvals** leaves them alone. The setup of an agent does not ask: the chat in which
+  you create it, and `/bootstrap` in a messaging app.
 - **An answer built on outside content teaches memory nothing.** Otherwise a sentence on
   a page became a lasting fact about you as soon as the answer repeated it. What counts
   is every web, browser, screen and MCP result, tools of an extension unless it declares
@@ -86,12 +94,6 @@ may follow one. What is limited is what follows from it.
 
 **What does not protect:**
 
-- **An agent can change itself.** In a chat with a custom agent the tool `update_agent`
-  replaces that agent's instructions and its choice of tools without asking, and every
-  later chat with it runs on the new ones. Only runs from GitHub do not have it. With
-  `skill_evolution` on (it ships off), `skill_manage` does the same for skills. Both ask
-  first when `tools: [update_agent, skill_manage]` stands under `hitl_approval` in
-  `config.yaml`.
 - **A chat set to Auto.** There a second model decides on a call to an MCP server and can
   let it through without you. It sees your messages and the call, not the page, and asks
   you when it is unsure. In a background worker it takes the task the assistant wrote
@@ -99,7 +101,10 @@ may follow one. What is limited is what follows from it.
 - **Commands in the sandbox.** They have the network and the `GITHUB_TOKEN` you gave the
   sandbox, and run without asking as shipped. What a command downloads, and a file it
   writes, counts as local work and is not marked. Give that token as few rights as
-  you can.
+  you can. While the login is off, a command can also call this server's own API, which
+  changes agents, skills and settings without a card: where the server listens on a LAN
+  or Tailscale address, and on Docker Desktop and OrbStack always. The login
+  (`DEER_FLOW_AUTH_DISABLED=0` in `.env`) closes this.
 - **Reading can send.** An address the agent fetches can carry data out in its path or
   query, and no approval covers it. The internet switch under the chat box turns the
   web tools off for a chat.

@@ -41,7 +41,7 @@ to interactive behavior.
 
 Tool permissions are independent of interaction and reasoning modes. The
 `hitl_approval` policy offers Ask, Auto and Full with mandatory deny/ask rules and
-an operator-controlled ceiling. As shipped it reviews calls to MCP servers only;
+an operator-controlled ceiling. As shipped it reviews calls to MCP servers and an agent's changes to itself;
 any other call passes the gate untouched, without a checkpointed review step.
 The policy a run follows is `config.yaml` with Settings > Tool approvals on top
 (`config/tool_approval_overrides.py`). Admission reads it once and pins it in the

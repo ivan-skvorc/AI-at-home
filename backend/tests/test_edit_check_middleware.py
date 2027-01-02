@@ -352,7 +352,7 @@ class TestCheckAfterEditGate:
             assert edit_check_roots(off) == ()
             assert position(build_lead_runtime_middlewares(app_config=off), EditCheckMiddleware) is None
 
-        # Approval judges commands only when its policy covers bash; as shipped it asks about MCP servers.
+        # Approval judges commands only when its policy covers bash; as shipped it does not.
         shipped = yaml.safe_load((Path(__file__).resolve().parents[2] / "config.example.yaml").read_text(encoding="utf-8"))["hitl_approval"]
         assert shipped["enabled"] is True
         for policy, checks in (

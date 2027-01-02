@@ -29,23 +29,25 @@ rs.mock("@/core/api/fetcher", () => ({
 rs.mock("sonner", () => ({ toast: { success: rs.fn(), error: rs.fn() } }));
 
 const copy = enUS.settings.toolApprovals;
-const CONFIG = { enabled: true, allow_mcp_servers: [] as string[] };
 const MINE = { id: "personal_1a2b", name: "notes" };
 
 const server = { deployment: {} as Record<string, { enabled: boolean }> };
+let config: ToolApprovalResponse["config"];
 let stored: ToolApprovalOverrides;
 let reviewsOtherTools: boolean;
+let asksBeforeAgentChanges: boolean;
 let sent: ToolApprovalOverrides[];
 let featureRequests: number;
 
 const answer = (): ToolApprovalResponse => ({
   overrides: stored,
   effective: {
-    enabled: stored.enabled ?? CONFIG.enabled,
-    allow_mcp_servers: stored.allow_mcp_servers ?? CONFIG.allow_mcp_servers,
+    enabled: stored.enabled ?? config.enabled,
+    allow_mcp_servers: stored.allow_mcp_servers ?? config.allow_mcp_servers,
+    asks_before_agent_changes: asksBeforeAgentChanges,
     reviews_other_tools: reviewsOtherTools,
   },
-  config: CONFIG,
+  config,
   personal_servers: [MINE],
 });
 
@@ -75,8 +77,10 @@ const findServer = (name: string) =>
   screen.findByRole("switch", { name: copy.serverLabel(name) });
 
 beforeEach(() => {
+  config = { enabled: true, allow_mcp_servers: [] };
   stored = { enabled: null, allow_mcp_servers: null };
   reviewsOtherTools = false;
+  asksBeforeAgentChanges = true;
   sent = [];
   featureRequests = 0;
   server.deployment = { github: { enabled: true }, files: { enabled: false } };
@@ -130,6 +134,11 @@ test("the switch saves at once, keeps the list, and refreshes what the composer 
     expect(sent).toEqual([{ enabled: false, allow_mcp_servers: ["github"] }]),
   );
   expect(await screen.findByText(copy.askOff, { exact: false })).toBeTruthy();
+  // An agent's changes to itself ask with the switch off too, and the page says so.
+  expect(screen.getByText(copy.agentChangesAsk, { exact: false })).toBeTruthy();
+  expect(
+    screen.getByText(copy.agentChangesStay, { exact: false }),
+  ).toBeTruthy();
   // With approval off there is nothing to exempt a server from.
   expect(screen.queryByText(copy.serversTitle)).toBeNull();
   await waitFor(() => expect(featureRequests).toBe(2));
@@ -166,6 +175,25 @@ test("the page never claims that other tools do not ask when config.yaml makes t
     await screen.findByText(copy.otherToolsAsk, { exact: false }),
   ).toBeTruthy();
   expect(screen.queryByText(copy.otherToolsNever, { exact: false })).toBeNull();
+});
+
+test("the page does not say that the question stays when config.yaml has approval off", async () => {
+  stored = { enabled: true, allow_mcp_servers: null };
+  config = { ...config, enabled: false };
+  renderPage();
+  expect(
+    await screen.findByText(copy.agentChangesAsk, { exact: false }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByText(copy.agentChangesStay, { exact: false }),
+  ).toBeNull();
+});
+
+test("the page does not promise a question config.yaml took away", async () => {
+  asksBeforeAgentChanges = false;
+  renderPage();
+  expect(await screen.findByText(copy.askOn, { exact: false })).toBeTruthy();
+  expect(screen.queryByText(copy.agentChangesAsk, { exact: false })).toBeNull();
 });
 
 test("non-admins never load the settings", () => {

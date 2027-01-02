@@ -38,7 +38,8 @@ export function ToolApprovalMode({
   const { t } = useI18n();
   const [revoking, setRevoking] = useState(false);
   const copy = t.humanInput.approval;
-  if (!feature.data?.enabled) return null;
+  // Without uses_modes only rules are left that no mode changes.
+  if (!feature.data?.enabled || feature.data.uses_modes === false) return null;
   const mode = effectiveApprovalMode(value, feature.data);
   const labels = {
     ask: copy.modeAsk,

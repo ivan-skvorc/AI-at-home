@@ -203,6 +203,16 @@ class TestGate:
     def test_subagents_are_not_gated(self) -> None:
         assert _middleware_with_tools().after_model({"messages": EDITED}, _runtime(is_subagent=True)) is None
 
+    @pytest.mark.parametrize(("bridge", "reminded"), [(True, True), (False, False), (None, False)])
+    def test_no_skill_reminder_when_the_change_would_be_refused(self, bridge: bool | None, reminded: bool) -> None:
+        """Nobody can approve skill_manage in an unattended run or in the embedded client, which has no bridge."""
+        long_turn = _turn(*[("read_file", {"path": f"/w/f{i}.txt"}, "text") for i in range(9)])
+        runtime = _runtime(__tool_approval_runtime=None if bridge is None else SimpleNamespace(interactive=bridge))
+        mw = _middleware_with_tools(skill_learning=True, skill_changes_ask=True)
+        assert (mw.after_model({"messages": long_turn}, runtime) is not None) is reminded
+        # The other check still applies there.
+        assert _middleware_with_tools(skill_learning=True, skill_changes_ask=True).after_model({"messages": EDITED}, runtime) == {"jump_to": "model"}
+
     def test_the_reminder_rides_the_next_request_hidden_and_survives_a_retry(self) -> None:
         mw = _middleware_with_tools()
         mw.after_model({"messages": EDITED}, _runtime())
@@ -255,6 +265,21 @@ class TestFromAppConfig:
     def test_learning_alone_builds_it_with_the_curator(self) -> None:
         mw = CompletionReviewMiddleware.from_app_config(self._config(verify=False, learning=True))
         assert mw is not None and not mw.verify_code_edits and mw.skill_learning and mw.archive_unused_after_days == 90
+
+    @pytest.mark.parametrize(
+        ("policy", "asks"),
+        [
+            ({"enabled": True, "always_ask_tools": ["skill_manage"]}, True),
+            ({"enabled": False, "always_ask_tools": ["skill_manage"]}, False),
+            ({"enabled": True}, False),
+        ],
+    )
+    def test_learning_knows_whether_a_person_decides_on_skills(self, policy: dict, asks: bool) -> None:
+        from deerflow.config.hitl_approval_config import HitlApprovalConfig
+
+        config = self._config(learning=True)
+        config.hitl_approval = HitlApprovalConfig(**policy)
+        assert CompletionReviewMiddleware.from_app_config(config).skill_changes_ask is asks
 
     def test_the_shipped_example_turns_verification_on(self) -> None:
         from deerflow.config.harness_guard_config import HarnessGuardConfig

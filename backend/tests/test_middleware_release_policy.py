@@ -619,6 +619,7 @@ def test_equivalent_durable_context_configuration_has_identical_identity():
     [
         {"verify_code_edits": False},
         {"skill_learning": False},
+        {"skill_changes_ask": True},
         {"nudge_after_tool_calls": 30},
         {"archive_unused_after_days": 7},
     ],

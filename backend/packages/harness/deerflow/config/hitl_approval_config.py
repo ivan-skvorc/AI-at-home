@@ -4,6 +4,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, PrivateAttr, field_validator, model_validator
 
+# Tools with which an agent changes itself for every later chat: its instructions
+# and choice of tools, and its skills. config.example.yaml lists them under
+# always_ask_tools.
+AGENT_CHANGE_TOOLS = frozenset({"update_agent", "skill_manage"})
+
 
 class HitlApprovalConfig(BaseModel):
     """Operator-owned policy for runtime tool approval and independent review."""
@@ -60,6 +65,11 @@ class HitlApprovalConfig(BaseModel):
         if set(self.allow_tools) & (set(self.deny_tools) | set(self.always_ask_tools)):
             raise ValueError("hitl_approval allow rules conflict with mandatory deny/ask rules")
         return self
+
+    @property
+    def uses_modes(self) -> bool:
+        """Whether Ask, Auto or Full changes anything. Denied and always asked tools are the same in each."""
+        return self.enabled and bool(self.review_unknown_tools or self.review_mcp_tools or self.tools)
 
     @field_validator("tools")
     @classmethod

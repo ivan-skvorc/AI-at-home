@@ -2270,7 +2270,7 @@ class TestRaiseStockSubagentFanout:
 
 
 class TestApprovalForMcpServers:
-    """Migration 88: the untouched approval block becomes the shipped one; any other keeps its meaning (FORK.md, roadmap item 36)."""
+    """Migrations 88 and 89: the untouched approval block becomes the shipped one; any other keeps its meaning (FORK.md, roadmap item 36)."""
 
     SHIPPED_V87 = {
         **{"enabled": False, "tools": [], "default_mode": "ask", "allowed_modes": ["ask", "auto"], "review_unknown_tools": True},
@@ -2278,17 +2278,24 @@ class TestApprovalForMcpServers:
         **{"reviewer_max_input_bytes": 65536, "max_payload_bytes": 524288, "child_approval_timeout_seconds": 300, "non_interactive": "deny", "max_actions": 32},
     }
 
-    def _upgrade(self, tmp_path: Path, **sections) -> dict:
+    SHIPPED_V88 = {**SHIPPED_V87, "enabled": True, "review_unknown_tools": False, "review_mcp_tools": True, "allow_mcp_servers": []}
+
+    def _upgrade(self, tmp_path: Path, version: int = 87, **sections) -> dict:
         config = tmp_path / "config.yaml"
-        config.write_text(yaml.safe_dump({"config_version": 87, "log_level": "info", **sections}), encoding="utf-8")
+        config.write_text(yaml.safe_dump({"config_version": version, "log_level": "info", **sections}), encoding="utf-8")
         assert config_upgrade.upgrade(config, REPO_ROOT / "config.example.yaml", REPO_ROOT) == 0
         return yaml.safe_load(config.read_text(encoding="utf-8"))["hitl_approval"]
 
     def test_an_untouched_or_absent_block_takes_the_shipped_values(self, tmp_path):
         shipped = yaml.safe_load((REPO_ROOT / "config.example.yaml").read_text(encoding="utf-8"))["hitl_approval"]
         assert (shipped["enabled"], shipped["review_mcp_tools"], shipped["review_unknown_tools"], shipped["allow_mcp_servers"]) == (True, True, False, [])
+        assert shipped["always_ask_tools"] == ["update_agent", "skill_manage"]
         assert self._upgrade(tmp_path, hitl_approval=self.SHIPPED_V87) == shipped
+        assert self._upgrade(tmp_path, 88, hitl_approval=self.SHIPPED_V88) == shipped
         assert self._upgrade(tmp_path) == shipped
+        # Servers approved in the file say nothing about other tools.
+        approved = {"allow_mcp_servers": ["github"]}
+        assert self._upgrade(tmp_path, 88, hitl_approval={**self.SHIPPED_V88, **approved}) == {**shipped, **approved}
 
     @pytest.mark.parametrize(
         "block",
@@ -2300,10 +2307,21 @@ class TestApprovalForMcpServers:
             {**SHIPPED_V87, "enabled": True},
             {**SHIPPED_V87, "max_actions": 8},
             {**SHIPPED_V87, "deny_tools": ["bash"]},
+            {"enabled": True, "allow_tools": ["update_agent"]},
+            {**SHIPPED_V87, "enabled": True, "always_ask_tools": ["bash"]},
         ],
     )
-    def test_an_edited_block_means_what_it_meant(self, tmp_path, block):
+    @pytest.mark.parametrize("version", [87, 88])
+    def test_an_edited_block_means_what_it_meant(self, tmp_path, block, version):
         """The merge adds the keys a block leaves out with the example's values, which no longer equal the defaults."""
         from deerflow.config.hitl_approval_config import HitlApprovalConfig
 
-        assert HitlApprovalConfig.model_validate(self._upgrade(tmp_path, hitl_approval=block)) == HitlApprovalConfig.model_validate(block)
+        assert HitlApprovalConfig.model_validate(self._upgrade(tmp_path, version, hitl_approval=block)) == HitlApprovalConfig.model_validate(block)
+
+    def test_an_edited_block_is_told_what_does_not_ask(self, tmp_path, capsys):
+        computer_use = {**self.SHIPPED_V88, "always_ask_tools": ["computer_session_start"]}
+        assert self._upgrade(tmp_path, 88, hitl_approval=computer_use) == computer_use
+        assert "add skill_manage, update_agent to hitl_approval.always_ask_tools" in capsys.readouterr().out
+        self._upgrade(tmp_path, 88, hitl_approval={**computer_use, "enabled": False})
+        self._upgrade(tmp_path, 88, hitl_approval=self.SHIPPED_V88)
+        assert "NOTE" not in capsys.readouterr().out

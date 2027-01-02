@@ -2,7 +2,7 @@
 
 DeerFlow supports receiving tasks from messaging apps. Channels auto-start when configured — no public IP required for any of them.
 
-A run from a messaging app cannot show an approval card. A call to an MCP server is therefore refused there, and the agent is told which server it was. An administrator can let a server run without asking under **Settings > Tool approvals**.
+A run from a messaging app cannot show an approval card. A call to an MCP server is therefore refused there, and the agent is told which server it was. An administrator can let a server run without asking under **Settings > Tool approvals**. A custom agent that wants to change its own instructions or a skill is refused there too: ask for that in a chat of the web interface, or use `/bootstrap`.
 
 Generated-file replies explain when a channel cannot send attachments. If some or all uploads fail, DeerFlow sends one combined notice naming the unsent files when the platform still accepts replies. Successful uploads add no duplicate confirmation. Files remain in the DeerFlow conversation; an expired reply window is logged without switching to proactive messaging.
 

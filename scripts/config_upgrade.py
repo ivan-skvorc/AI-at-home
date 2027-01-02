@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import json
 import os
 import platform
 import re
@@ -215,13 +216,26 @@ _HITL_APPROVAL_V87 = {
 }
 
 
-def switch_on_approval_for_mcp_servers(user: dict) -> list[str]:
-    """Turn the untouched v87 approval block into the shipped one: only MCP servers ask.
+def _write_out_approval_defaults(block: dict) -> list[str]:
+    """Keep the meaning of an edited approval block.
 
-    Any other block is the operator's and keeps its meaning. The key merge that
-    follows would fill what it leaves out from the new example, whose values no
-    longer equal the code's defaults: a block that says ``enabled: true`` alone
-    reviews every tool, and would stop doing so. Those defaults are written out first.
+    The key merge that follows would fill what the block leaves out from the
+    example, whose values do not equal the code's defaults: a block that says
+    ``enabled: true`` alone reviews every tool, and would stop doing so. And
+    ``always_ask_tools`` filled next to the same name in ``allow_tools`` would stop
+    the config from loading.
+    """
+    defaults = {"enabled": False, "review_unknown_tools": True, "review_mcp_tools": False, "always_ask_tools": []}
+    missing = [key for key in defaults if key not in block]
+    for key in missing:
+        block[key] = defaults[key]
+    return [f"hitl_approval.{key}: {json.dumps(defaults[key])} (written out to keep what this block does today)" for key in missing]
+
+
+def switch_on_approval_for_mcp_servers(user: dict) -> list[str]:
+    """Turn the untouched v87 approval block into the v88 one: only MCP servers ask.
+
+    Any other block is the operator's and keeps its meaning.
     """
     block = user.get("hitl_approval")
     if not isinstance(block, dict):
@@ -229,11 +243,31 @@ def switch_on_approval_for_mcp_servers(user: dict) -> list[str]:
     if block == _HITL_APPROVAL_V87:
         block.update(enabled=True, review_unknown_tools=False, review_mcp_tools=True, allow_mcp_servers=[])
         return ["hitl_approval: calls to MCP servers wait for your approval (enabled: true, review_mcp_tools: true, review_unknown_tools: false)"]
-    defaults = {"enabled": False, "review_unknown_tools": True, "review_mcp_tools": False}
-    missing = [key for key in defaults if key not in block]
-    for key in missing:
-        block[key] = defaults[key]
-    return [f"hitl_approval.{key}: {str(defaults[key]).lower()} (written out to keep what this block does today)" for key in missing]
+    return _write_out_approval_defaults(block)
+
+
+# The approval block as version 88 shipped it.
+_HITL_APPROVAL_V88 = {**_HITL_APPROVAL_V87, "enabled": True, "review_unknown_tools": False, "review_mcp_tools": True, "allow_mcp_servers": []}
+
+
+def ask_before_an_agent_changes_itself(user: dict) -> list[str]:
+    """Give the v88 approval block the two tools that now always ask.
+
+    A list of pre-approved MCP servers does not make a block an edited one: it says
+    nothing about other tools. Every other block keeps its meaning.
+    """
+    block = user.get("hitl_approval")
+    if not isinstance(block, dict):
+        return []  # No block: the key merge adds the shipped one.
+    if {**block, "allow_mcp_servers": []} == _HITL_APPROVAL_V88:
+        block["always_ask_tools"] = ["update_agent", "skill_manage"]
+        return ["hitl_approval.always_ask_tools: an agent asks before it changes its own instructions or a skill (update_agent, skill_manage)"]
+    changes = _write_out_approval_defaults(block)
+    unasked = {"update_agent", "skill_manage"} - {*(block["always_ask_tools"] or []), *(block.get("deny_tools") or [])}
+    if block["enabled"] and unasked:
+        # Not a change, so not returned: the file may need its version line only.
+        print(f"NOTE the hitl_approval block was edited and keeps its rules. To be asked before an agent changes itself, add {', '.join(sorted(unasked))} to hitl_approval.always_ask_tools.")
+    return changes
 
 
 # The CAD module (``cad_build``, package ``deerflow-extension-cad``) was retired
@@ -1147,6 +1181,12 @@ MIGRATIONS = {
         "description": "Ask before calls to MCP servers where the approval block is untouched; search past conversations",
         "data_transform": switch_on_approval_for_mcp_servers,
         "plugins_from_example": ("workspace-search",),
+    },
+    89: {
+        # An agent could rewrite its own instructions or a skill for every later
+        # chat without asking, also because a page it read said so.
+        "description": "Ask before an agent changes its own instructions or a skill, where the approval block is untouched",
+        "data_transform": ask_before_an_agent_changes_itself,
     },
     # Future migrations go here:
     # 60: {

@@ -144,7 +144,7 @@ configuration changes take effect on the thread's next run.
 
 ## Skill evolution
 
-DeerFlow includes an optional **skill evolution** feature that allows the agent to autonomously create and improve skills in the `skills/custom/` directory:
+DeerFlow includes an optional **skill evolution** feature that allows the agent to create and improve skills in the `skills/custom/` directory. Each write waits for your approval, and a run nobody watches is refused, unless you take `skill_manage` out of `hitl_approval.always_ask_tools`:
 
 ```yaml
 skill_evolution:

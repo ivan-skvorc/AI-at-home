@@ -117,6 +117,8 @@ class ToolApprovalFeature(BaseModel):
     enabled: bool = False
     default_mode: Literal["ask", "auto", "full"] = "ask"
     allowed_modes: list[Literal["ask", "auto", "full"]] = Field(default_factory=list)
+    #: False: only rules are left that no mode changes, so there is nothing to choose.
+    uses_modes: bool = True
 
 
 class VoiceInputFeature(BaseModel):
@@ -159,7 +161,7 @@ async def list_features(request: Request, config: AppConfig = Depends(get_config
     subagent_batch_worker_running = bool(getattr(request.app.state, "subagent_batches_available", False))
     return FeaturesResponse(
         voice_input=VoiceInputFeature(enabled=True, max_audio_bytes=voice.max_audio_bytes, max_duration_seconds=voice.max_duration_seconds) if voice is not None else VoiceInputFeature(),
-        tool_approval=ToolApprovalFeature(enabled=approval.enabled, default_mode=approval.default_mode, allowed_modes=approval.allowed_modes) if approval is not None else ToolApprovalFeature(),
+        tool_approval=ToolApprovalFeature(enabled=approval.enabled, default_mode=approval.default_mode, allowed_modes=approval.allowed_modes, uses_modes=approval.uses_modes) if approval is not None else ToolApprovalFeature(),
         run_inputs=getattr(getattr(request.app.state, "run_manager", None), "input_store", None) is not None,
         sidebar_run_status=getattr(config, "sidebar_run_status", False),
         agents_api=AgentsApiFeature(enabled=config.agents_api.enabled),

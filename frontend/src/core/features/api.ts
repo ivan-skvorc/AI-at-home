@@ -13,6 +13,8 @@ export interface FeaturesResponse {
     enabled: boolean;
     default_mode: "ask" | "auto" | "full";
     allowed_modes: ("ask" | "auto" | "full")[];
+    /** False: no mode changes what asks. Missing from an older Gateway. */
+    uses_modes?: boolean;
   };
   agents_api: { enabled: boolean };
   // Fork: the operator master switch for automatic conversation renaming

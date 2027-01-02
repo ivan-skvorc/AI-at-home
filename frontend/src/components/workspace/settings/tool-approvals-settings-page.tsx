@@ -102,6 +102,11 @@ function ToolApprovals({ data }: { data: ToolApprovalResponse }) {
           </div>
           <p className="text-muted-foreground text-sm">
             {effective.enabled ? copy.askOn : copy.askOff}{" "}
+            {effective.asks_before_agent_changes && `${copy.agentChangesAsk} `}
+            {/* Off goes back to config.yaml, which may have the whole policy off. */}
+            {effective.asks_before_agent_changes &&
+              data.config.enabled &&
+              `${copy.agentChangesStay} `}
             {effective.reviews_other_tools
               ? copy.otherToolsAsk
               : copy.otherToolsNever}

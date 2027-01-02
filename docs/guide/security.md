@@ -57,8 +57,9 @@ A page the agent reads can contain sentences meant to steer it. What limits the
 damage, and what does not, is listed in
 [SECURITY.md](../../SECURITY.md#text-the-agent-reads-from-outside-fork-feature).
 In short: a call to an MCP server waits for your yes, unless you set the chat to
-Auto, and such text does not enter memory. A command in the sandbox has the network
-and runs without asking, and a custom agent can rewrite its own instructions.
+Auto, an agent asks before it changes its own instructions or a skill, and such text
+does not enter memory. A command in the sandbox has the network and runs without
+asking.
 
 ## Deployment Defaults
 

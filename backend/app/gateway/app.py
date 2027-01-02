@@ -968,9 +968,10 @@ async def _gateway_lifespan(
                 "Run `make sandbox-enable` for one container per conversation, then restart the Gateway."
             )
         hitl_approval = await asyncio.to_thread(effective_hitl_approval, startup_config)
-        if getattr(hitl_approval, "enabled", False) is not True:
+        if getattr(hitl_approval, "uses_modes", False) is not True:
             logger.warning(
-                "hitl_approval is not enabled. Tool calls can execute without runtime human review. Switch it on under Settings > Tool approvals, or set hitl_approval.enabled to true in config.yaml. See docs/guide/skills-and-tools.md."
+                "hitl_approval is not enabled for calls to MCP servers. They run without a person's approval. "
+                "Switch it on under Settings > Tool approvals, or set hitl_approval.enabled to true in config.yaml. See docs/guide/skills-and-tools.md."
             )
         warn_if_computer_use_unavailable(startup_config)
         extensions = getattr(startup_config, "extensions", None)

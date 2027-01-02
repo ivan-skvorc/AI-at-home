@@ -3378,6 +3378,9 @@ export const zhCN: Translations = {
       askOn:
         "对 MCP 服务器的调用会等待你同意。在无人值守的运行（定时任务、消息应用、设计、工作流）中，调用会被拒绝，除非该服务器设为无需询问。",
       askOff: "对 MCP 服务器的调用无需询问即可执行，包括无人值守的运行。",
+      agentChangesAsk:
+        "智能体在修改自身指令或技能之前始终会询问。在无人值守的运行中，这类修改会被拒绝。",
+      agentChangesStay: "关闭此项后也一样。",
       otherToolsNever: "沙盒中的命令、文件修改和网页搜索从不询问。",
       otherToolsAsk:
         "config.yaml 还有针对其他工具的规则（hitl_approval）。关闭此项后，按名称列出的工具规则仍然有效；review_unknown_tools 会随之停用。",
