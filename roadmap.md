@@ -67,7 +67,9 @@ to feel like parts of this one: the same models, the same Grok sign-in, the same
 light and dark look, opened from the empty-chat welcome. The reasoning, the two
 machines they already run on, and the look they should share are in
 [docs/companion-apps.md](docs/companion-apps.md). They do not pull training into
-this fork; that decision stays under *Deliberately not*.
+this fork; that decision stays under *Deliberately not*. Item **40**, newsdesk calling models
+through this fork, was dropped by the owner on 2027-01-02; the reason is there too, and its
+number stays retired like 12–15.
 
 Items **43–51** came from wanting mechanical parts out of the same chat: describe a
 bracket, get a script that can be edited, a STEP file for a CAD program and an STL for the
@@ -132,8 +134,8 @@ was built in one round. Finished, with their numbers retired like 12–15: **17*
 (§67), **38** (§69), **41** (§74), **49** (§71), **52** (§72), **65** (§1), **66** (§3) and **75**
 (§60). **22** and **74** did not fit and are under *Deliberately not*. **18**, **25**, **37**,
 **42**, **60**, **69**, **79** and **81** are built as far as this repository goes and keep what
-needs the owner's phone, server, keys or decision. **24**, **40**, **67** and **68** wait, and
-each says why.
+needs the owner's phone, server, keys or decision. **24**, **67** and **68** wait, and each says
+why; **40** waited too, until it was dropped the next day.
 
 Any CAD change states what it costs per request, against two rules. The design page adds
 **0 tokens** to every request that is not a design run, and a design run, like every
@@ -146,8 +148,8 @@ its owner wants from the pair: this fork downloads tuned coding specialists and 
 coding agent from them, and its subagents stop all running on one model. FrontalRobotomy's
 half is in its [ROADMAP.md](https://github.com/ivan-skvorc/FrontalRobotomy/blob/main/ROADMAP.md)
 (items 20, 21, 22, 28, 34, 35 and 37 there); these four are this fork's. They do not pull
-training into this fork: item 67's level 3 asks FrontalRobotomy to queue a run, and the
-run stays there. That decision stays under *Deliberately not*.
+training into this fork: that decision stays under *Deliberately not*. On 2027-01-02 the owner
+cut item 67 to its page; the three levels wait until the page is used.
 
 Item **69** came from the owner's question on 2026-12-01, once the CAD design page recorded
 detailed logs for distillation: can the skills a run uses follow the model that runs it?
@@ -196,15 +198,13 @@ Open items, one line each. The full orchestrator prompts follow.
   are the owner's.
 - **37. A short prompt note per model family** — drafts and the comparison are built;
   each note waits for a recorded win.
-- **40. newsdesk calls models through this fork** — waits for a caller: newsdesk has a
-  client of its own now and keeps off this Gateway's network.
 - **42. A chat waits for a training run** — built; a real training night, and a signal
   from a page on the PC, are open.
 - **60. The deviation monitor's live acceptance** — the option is built; off and on, one
   local and one cloud model, are the owner's.
 - **67. Specialists from Settings** — waits for FrontalRobotomy's runtime (its items 21,
-  22, 28, 35 and 37): a published coding specialist is found by its use tag, fetched,
-  scored on this machine and removed, by a press or by a level an admin sets.
+  22, 28 and 35): an admin finds a published coding specialist by its use tag, fetches it,
+  scores it on this machine and removes it, each by a press.
 - **68. A coding agent built from specialists** — parked: the first specialist measured
   passed fewer tasks than the big model alone.
 - **69. CAD instructions by model: measure them** — the texts and the bench are built; the
@@ -214,7 +214,7 @@ Open items, one line each. The full orchestrator prompts follow.
   comparison are open. The fixes are listed in
   [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md).
 - **81. Each model family runs with its vendor's settings** — built; the owner's
-  comparison, Flash's thinking and two provider details are open.
+  comparison and two provider details are open.
 - **82. The CAD language that suits each model** — the bench compares languages and CadQuery
   names the largest fillet that works; the owner's runs are open, then the hint on New design,
   and only a result brings in build123d.
@@ -223,8 +223,8 @@ Open items, one line each. The full orchestrator prompts follow.
 **Suggested order** (2027-01-02). No item starts with code here any more. Next are the owner's
 own runs on the server, in one session: 81's before and after with 25's first rows, then 60 in
 the same session and 69's and 82's rounds once the new CAD image is built; 37 after 81 is
-settled. 18 and 83 need a phone, and 42 its lock file before regular training nights. 24, 40,
-67 and 68 wait for something outside this repository, and each says for what.
+settled. 18 and 83 need a phone, and 42 its lock file before regular training nights. 24, 67
+and 68 wait for something outside this repository, and each says for what.
 
 A stable, cacheable prefix is not listed: `DynamicContextMiddleware` keeps the system prompt
 static, `claude_provider.py` sets cache breakpoints and the usage store counts cached tokens,
@@ -370,46 +370,6 @@ version works.
 
 ---
 
-## 40. newsdesk calls models through this fork
-
-**Goal** — newsdesk names a model from this fork's list, and this fork performs the call. The
-transport, the key and the Grok sign-in stay here.
-
-**Checked 2027-01-01: does not fit yet.** Nothing would call the endpoint. Since this was
-planned, newsdesk has built a complete client of its own (`newsdesk/llm/`: keys, the ChatGPT,
-Grok and Kimi plans, the Responses API, fallbacks and spend caps) and reads this fork's
-`config.example.yaml` every day, so the model names, prices and call rules are shared already.
-Its plan also says that it shares no network with this Gateway, which has no login. What is
-left to gain is one Grok sign-in instead of two and one spend cap; against it stands a new way
-in that spends the owner's money.
-
-**Depends on** — the owner's decision to lift newsdesk's "no shared network with the Gateway",
-and the client change in StocktonRich or FrontalRobotomy. Both halves belong in one round, so
-that the contract is tested by its caller. The contract is in
-[docs/companion-apps.md](docs/companion-apps.md).
-
-**Scope**
-
-- One private Gateway endpoint in the common chat-completions shape: model name, messages,
-  optionally tools; streaming, and images for models that read them. Prices come back with the
-  answer, so newsdesk's spend caps keep working.
-- The caller never sends an address, a key or a token. An unknown name is a 404.
-- "Private" is spelled out: reachable from the newsdesk container and not from the network,
-  with a credential of its own.
-- newsdesk moves to it first. Its own Grok sign-in and pasted keys leave in a later change,
-  once a scheduled run has worked through the endpoint.
-- `config.yaml` is not mounted into another container.
-
-**Key files** — `backend/packages/harness/deerflow/models/factory.py`,
-`backend/app/gateway/routers/models.py`, the nginx configs under `docker/nginx/`. In
-StocktonRich: `newsdesk/llm/`.
-
-**Done when** — a newsdesk job names a Grok-plan model, a Responses-only model and an Ollama
-model through the endpoint; a test proves that the caller cannot choose the address; and a
-scheduled run still answers, or skips with the reason it gives today when the PC is off.
-
----
-
 ## 42. A chat waits for a training run
 
 **Goal** — While FrontalRobotomy trains on the RTX 3090, a local chat says that it is waiting,
@@ -450,93 +410,41 @@ answers who holds the card, before each call to a local model. Off until
 
 ## 67. Specialists from Settings
 
-**Goal** — A coding specialist somebody published is found, fetched, scored and removed
-without a terminal, and how far the fork may go by itself for a language nobody is
-installed for — use what is here, fetch one, or have one trained — is the person's choice,
-set ahead in Settings or asked for in the chat. A specialist writes nothing until it has
-been scored on this machine.
+**Goal** — An admin finds, fetches, scores and removes a coding specialist somebody published,
+without a terminal. A specialist writes nothing until it has been scored on this machine.
 
 **Why it fits** — The owner wants this fork to "download the models" FrontalRobotomy's users
-publish (2026-11-28), and two days later gave the rule for it: "The user can pick out of 3
-levels. If the level 1 is checked, only downloaded models are used, level 2 allows checking
-and downloading form huggingface or other provider and level 3 allows for training (if the
-user expects to do similar work again)", and "The levels can be popups or preset". A
-specialist is not an ordinary model (FORK.md §1 keeps it out of every list): it is useless
-without the harness that reads what it writes, and untrusted until it has a score taken here.
-Both are FrontalRobotomy's runtime, the small piece that runs beside this fork (its roadmap item 28). So the download,
-the score and the levels are the runtime's (its items 22, 35 and 37), and this fork holds
-the setting, the button and the card that asks. A press and an answered card keep the rule of
-FORK.md §71: a model in a conversation cannot start a download. A preset level 2 or 3 leaves
-it: a model's call starts one, inside limits the operator wrote in `config.yaml`, because the
-operator sets the limits and not the agent.
+publish (2026-11-28). A specialist is not an ordinary model (FORK.md §1 keeps it out of every
+list): it is useless without the harness that reads what it writes, and untrusted until it has a
+score taken here. Both are FrontalRobotomy's runtime, the small piece that runs beside this fork
+(its roadmap item 28). So the download and the score are the runtime's (its items 22 and 35), and
+this fork holds the page with the buttons. A press keeps the rule of FORK.md §71: a model in a
+conversation cannot start a download.
+
+**Cut to the page on 2027-01-02, by the owner.** The three automatic levels wait; see *Later*
+below.
 
 **Checked 2027-01-01: does not fit yet.** The page would be a screen for a service that does
 not exist. FrontalRobotomy (2026-12-25) has no use tag or `specialist.toml` (its item 21), no
-fetch or adopt (22, 35), no runtime with a door for this page (28) and no levels (37). A page
-built against a stand-in would fix a contract the other repository has not written.
+fetch or adopt (22, 35) and no runtime with a door for this page (28). A page built against a
+stand-in would fix a contract the other repository has not written.
 
 **Depends on** — FrontalRobotomy's items 21 (the use tag and `specialist.toml`), 22 and 35
-(fetch, adopt, score), 28 (the runtime and its door for this page) and 37 (the levels).
-Item 42 for the scoring run's turn on the card. The card needs a specialist
-tool call in a conversation, which is item 68's entry: this item builds and tests the card
-against a stand-in MCP tool, and it is first seen live with item 68.
+(fetch, adopt, score) and 28 (the runtime and its door for this page). Item 42 for the scoring
+run's turn on the card.
 
 **Scope**
 
 - **Settings → Specialists**, admin only. What is installed, read from the runtime: the
   language, the library or area, the pack and its version, the held-out score with its
-  range and date, "scored here" or "not scored", and what started it — a press, a preset,
-  or whose answer to which question.
-- **The setting** has four values, for everything or per language: 1, 2, 3 or *ask*. 1 is
-  the default and never asks; nothing is looked up. *Ask* is what shows the card. A preset
-  2 or 3 holds the languages and libraries it acts on, written one by one, and also asks
-  when a name or a publisher is not on its list. The page writes it to the runtime's door;
-  it is the runtime's setting, shown here.
-- **The operator's ceiling, in `config.yaml`**: `specialists.max_level`, default 1, the
-  highest level the page may set or a card may offer, and the publishers a preset may fetch
-  from. Neither is writable through the API. A fetch a preset starts does not pass the
-  Gateway, so the page refuses level 2 or 3 while the runtime's own size cap is above this
-  fork's.
-- **The card.** The runtime keeps the question, not the model. When its answer was "nobody
-  for that" and the setting is *ask*, its door lists an open question with an id: the
-  language and how often it came up. After a specialist tool call returns in a
-  conversation the Gateway reads the door's open questions and shows a card built only
-  from what the door returned, never from the tool's text or anything the model wrote. It
-  asks in two steps. First: go on without, look for one, have one trained; nothing is
-  looked up before a yes. After "look for one" it shows what was found — the repository,
-  its publisher, license, size and the publisher's own scores — and asks again before the
-  fetch. A press calls a new Gateway route that takes the answer to the door with its
-  credential.
-- **The card is new.** It is not the tool approval this fork has
-  (`deerflow/approvals/`, `hitl_approval`): those ask before a call, offer approve or
-  reject, and hold the call. This one comes after an answer, offers three choices and
-  holds nothing.
-- **Who may answer.** Only an admin sees the card, and only an admin's interactive session
-  can answer it; the route refuses a PAT and an internal call. In a non-admin's
-  conversation, a channel conversation or a scheduled run no card is shown and nothing
-  starts; the question waits on Settings → Specialists.
-- **The job at hand goes on.** A fetch has to be scored and a training takes a whole run,
-  so the answer serves the next job; this one is written by the `coder` itself (item 68).
-  Where the admin chose to wait for a fetch, the tool answers "being fetched and scored,
-  ask again after …" until the score is in.
-- **Level 3 is asked of the door.** This fork does not train (*Deliberately not*) and holds
-  one address, the door's. The door says whether it can train; the page and the card offer
-  level 3 only when it says yes, and show its reason when it says no. A queued run does not
-  start while a run of this fork is active: item 42's lock is taken per call, so "the card
-  is free" alone would start a training between two calls of the job that asked for it. The
-  Gateway tells the door when its last run ended, and the admin can set the hours a queued
-  run may start in. Publishing what was trained is FrontalRobotomy's (its item 21); this
-  fork uploads nothing.
-- **Counted by day.** A language counts once a day however many calls named it, so one
-  looping run cannot reach the number of times a preset waits for.
+  range and date, and "scored here" or "not scored".
 - **Find** by language, library or area among published specialists that carry
   FrontalRobotomy's use tag. Before anything is fetched the page shows what the model is
   for, its publisher's scores labelled as the publisher's, its license and its size, with
   the fit indicator of Settings → Models (FORK.md §71).
-- **Fetch** on a press, or by the level. The runtime, or the Ollama daemon it hands the
-  download to, fetches at a pinned revision, checks each file against the hash
-  `specialist.toml` gives, and refuses a pack or a pack version it does not hold. Progress
-  streams; it can be cancelled.
+- **Fetch** on a press. The runtime, or the Ollama daemon it hands the download to, fetches at a
+  pinned revision, checks each file against the hash `specialist.toml` gives, and refuses a pack
+  or a pack version it does not hold. Progress streams; it can be cancelled.
 - **Score** starts the runtime's held-out run, which waits its turn on the card (item 42).
   The result is shown beside the publisher's. Until it finishes the specialist is "not
   scored" and item 68 does not use it. Where the runtime says it cannot score one here —
@@ -545,47 +453,38 @@ against a stand-in MCP tool, and it is first seen live with item 68.
 - **Remove** on a press, with a confirmation that names the specialist: the runtime takes
   it off its roster and out of Ollama. One the `coder` is calling is not removed mid-call.
 - **A specialist for a mined language brings templates somebody else wrote**, which expand
-  into the code it writes. The page and the card link to them as code before first use
+  into the code it writes. The page links to them as code before first use
   (FrontalRobotomy's item 22).
-- **Operator config, in `config.yaml`**, beside the ceiling: the runtime's address, the
+- **Operator config, in `config.yaml`**, not writable through the API: the runtime's address, the
   name of the environment variable that holds its credential, and a size cap. The Gateway
   refuses a fetch over its cap before asking, with its own reason. The hub's host and the
   runtime's own cap are the runtime's settings, shown read-only. An empty address hides the
   page.
-- **No agent decides.** No conversation, skill or MCP entry can start a fetch, a scoring
-  run, a training or a removal by itself, set a level, answer a card, or name a repository
-  to fetch. A model's call can cause the question to be asked; only an admin's answer, or
-  a preset inside the operator's ceiling, starts anything. The Gateway never writes weights
-  to disk.
+- **Only an admin's interactive session** reaches the routes that fetch, score or remove; a PAT
+  and an internal call are refused. No conversation, skill or MCP entry can start one of them or
+  name a repository to fetch. The Gateway never writes weights to disk.
 - It does not touch ComfyUI checkpoints or ordinary Ollama models (FORK.md §71).
-- **Smaller first (open question, 2026-12-31).** The page that lists, finds, fetches, scores
-  and removes covers most of the use. The card, the preset levels 2 and 3, the counting by day
-  and the training hours could wait until the page is used. The levels were the owner's own
-  request, so cutting them is the owner's call.
+
+**Later, when the page is in use** — the owner's three levels (2026-11-30: "If the level 1 is
+checked, only downloaded models are used, level 2 allows checking and downloading form
+huggingface or other provider and level 3 allows for training", and "The levels can be popups or
+preset"): the setting, the card in the chat, the operator's ceiling, the counting by day and the
+hours for a queued training. They need FrontalRobotomy's item 37, and the card is first seen live
+with item 68. The worked-out design is in this file's history:
+`git show a98807b83:roadmap.md`, item 67.
 
 **Key files** — a new `backend/app/gateway/routers/specialists.py`, a new page beside
-`frontend/src/components/workspace/settings/model-settings-page.tsx`, a new card under
-`frontend/src/components/workspace/`, `config.example.yaml`, `SECURITY.md`,
-`docs/companion-apps.md`.
+`frontend/src/components/workspace/settings/model-settings-page.tsx`, `config.example.yaml`,
+`SECURITY.md`, `docs/companion-apps.md`.
 
 **Done when** — against a stand-in runtime: an installed specialist is listed with its score
-or as not scored, and with what started it; a search by language returns tagged ones with
-the publisher's numbers labelled as such; a fetch over this fork's cap is refused here with
-the reason; one the runtime refuses — its cap, its host, a pack version it does not hold, a
-hash that does not match — shows the runtime's reason as it is; a permitted fetch shows
-progress, survives a page reload and ends as not scored; Score ends with this machine's
-score beside the publisher's; a removed specialist is gone from the list and from the
-daemon, and the next sync writes nothing for it; with the default nothing is asked and
-nothing starts; with *ask*, a "nobody for that" shows the card, built from the door's
-question alone, and no request leaves the runtime until it is answered; with `max_level` 1
-the page offers no level 2 or 3 and no card offers a fetch; a preset level 2 with a listed
-language and publisher starts the fetch with no card, and a name it does not list asks; a
-non-admin's conversation, a channel conversation and a scheduled run show no card, and the
-question is listed on the page; the answer route refuses a non-admin, a PAT and an internal
-call; a level-3 answer given during a run starts no training before that run ends; against
-a door that reports it cannot train, level 3 is absent from the page and the card, with the
-door's reason; twenty calls for one language in one run count as one; and with no runtime
-address the page is absent.
+or as not scored; a search by language returns tagged ones with the publisher's numbers labelled
+as such; a fetch over this fork's cap is refused here with the reason; one the runtime refuses —
+its cap, its host, a pack version it does not hold, a hash that does not match — shows the
+runtime's reason as it is; a permitted fetch shows progress, survives a page reload and ends as
+not scored; Score ends with this machine's score beside the publisher's; a removed specialist is
+gone from the list and from the daemon, and the next sync writes nothing for it; the routes refuse
+a non-admin, a PAT and an internal call; and with no runtime address the page is absent.
 
 ---
 
@@ -780,10 +679,11 @@ only as search excerpts.
   `ollama.vendor_settings: false` in `config.yaml` and a restart give the old entries until the
   next nightly rebuild. The same look shows whether the line "Stopped after announcing a step"
   appears under the right replies.
-- Owner's decision: Flash on a local model still thinks. A model with levels now thinks at its
-  lowest one there, and a model without levels thinks as it always did; titles and summaries
-  think too. Turning it off is faster, but changes every Flash chat, and one host reports that
-  Qwen without thinking repeats tool calls.
+- Decided by the owner on 2027-01-02: Flash on a local model goes on thinking. A model with
+  levels thinks at its lowest one there, and a model without levels thinks as it always did;
+  titles and summaries think too. Turning it off is faster, but changes every Flash chat, and one
+  host reports that Qwen without thinking repeats tool calls. Open again only if the comparison
+  shows that Flash is too slow.
 - `max_tokens` on the two direct DeepSeek entries and the effort of the Kimi entries, with the
   next model audit.
 - OpenRouter's Kimi and DeepSeek entries do not send the reasoning back with a tool result. Its
@@ -908,13 +808,11 @@ diffusion checkpoints, and wrong for this fork. Training is a long-running, stat
 babysat job with its own dataset management and its own failure modes; the fork is an
 *inference consumer* whose whole GPU story is one card with tenants that evict each other
 (FORK.md §23). A training run holds the card for hours, which breaks every other feature on
-the machine for as long as it runs. Where it is wanted, FrontalRobotomy runs it, reached
-through its runtime's door, and a queued run starts only when no run of this fork is active
-(item 67). Items 40, 42, 67 and 68 do not reverse this.
-Item 67's level 3 asks FrontalRobotomy to queue a run, on an admin's yes or a preset inside
-the operator's ceiling; the run, its data and its failures stay there.
-FrontalRobotomy keeps the trainer, on the daily PC; this fork opens its page, lends it the
-model list, and takes a turn on the card. The trainer does not move into the Gateway.
+the machine for as long as it runs. Where it is wanted, FrontalRobotomy runs it, and the run, its
+data and its failures stay there. Items 42, 67 and 68 do not reverse this, and neither would item
+67's level 3, should it come: it asks FrontalRobotomy to queue a run.
+FrontalRobotomy keeps the trainer, on the daily PC; this fork opens its page and takes a turn on
+the card. The trainer does not move into the Gateway.
 
 **A tuned specialist as a chat, lead or subagent model.** FrontalRobotomy's specialists are
 tuned on one exact prompt, answer with a block program and call no tools; one inherited
@@ -924,6 +822,16 @@ sampling setting was enough to make a tuned copy close its blocks with braces
 describes as "split into two" is the `coder` on an ordinary model, which cleans up; the
 specialist is the tool that drafts, called by the `coder`, or by the lead in a mode
 without subagents (item 68).
+
+**Other apps calling models through this fork (was item 40, dropped by the owner 2027-01-02).**
+newsdesk was to name a model and this fork to make the call. newsdesk has built a complete client
+of its own since (keys, the ChatGPT, Grok and Kimi plans, the Responses API, fallbacks and spend
+caps), and reads this fork's `config.example.yaml` every day, so the names, prices and call rules
+are shared already. What was left to gain is one Grok sign-in instead of two and one spend cap;
+against it stood a new way in that spends the owner's money, on a Gateway without a login that
+newsdesk shares no network with on purpose. Worth another look when an app without a client of its
+own needs these models, for example FrontalRobotomy's orchestrator (its item 12);
+[docs/companion-apps.md](docs/companion-apps.md) keeps the rules such a call would have to follow.
 
 **A web address of its own per scheduled task (was item 22, dropped 2027-01-01).** A
 script on the server can already start a task with `POST
