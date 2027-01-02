@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2027-01-02, level 1, "an agent asks before it changes itself"
+Synced by change cycle: 2027-01-02, level 1, "roadmap: the CAD language that suits each model"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds
