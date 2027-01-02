@@ -76,7 +76,8 @@ unofficial copies of an app's system prompt, so treat them as likely, not certai
   xhigh effort (*captures*, 2026-05 and 2026-08), where the API default is medium.
 - **They are free to pick the kernel.** Published results put B-rep code (build123d,
   CadQuery) ahead for complex parts on frontier models, and OpenSCAD as the most robust on
-  cheaper models (CADGenBench, a vendor's blog, 2026-10-30).
+  cheaper models (CADGenBench, a vendor's blog, 2026-10-30). Two tests read on 2027-01-02 show
+  no such lead on frontier models: roadmap item 82.
 
 ## The fixes at a glance
 

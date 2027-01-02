@@ -174,6 +174,12 @@ or in CadQuery, picked on New design and labelled by colour — landed: see
 [FORK.md §61 and §58](./FORK.md). SolidCraft joined the two languages on 2026-12-24, with an
 Edit tab to change a design by hand ([§64](./FORK.md)). Their numbers stay retired like 12–15.
 
+Items **82** and **83** came from the owner's question on 2027-01-02 whether build123d, driven
+by a coding agent such as OpenCode, should replace OpenSCAD and CadQuery or join them. Neither
+is worth building today; the reasons are under *Deliberately not*. The look found two things that
+are worth it: nobody has measured which of the languages here suits which of the owner's models
+(82), and those toolkits let a person point at a face of the part (83).
+
 ---
 
 ## At a glance
@@ -207,12 +213,17 @@ Open items, one line each. The full orchestrator prompts follow.
   [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md).
 - **81. Each model family runs with its vendor's settings** — built; the owner's
   comparison, Flash's thinking and two provider details are open.
+- **82. The CAD language that suits each model** — open: the bench compares languages, the
+  owner's runs say which one each model writes best, and only a result brings in build123d.
+- **83. Point at a face in the preview** — open: a click on the part puts the body and the
+  place into the next message.
 
-**Suggested order** (2027-01-02). Nothing that is left starts with code here. First the owner's
-own runs on the server, in one session: 81's before and after with 25's first rows, then 60 in
-the same session and 69's rounds once the new CAD image is built; 37 after 81 is settled. 18
-needs a phone, and 42 its lock file before regular training nights. 24, 40, 67 and 68 wait for
-something outside this repository, and each says for what.
+**Suggested order** (2027-01-02). Only 82 and 83 start with code here. 82's bench part comes
+first, so that its language rounds run in the same session as 69's; 83 waits for nothing. Then
+the owner's own runs on the server, in one session: 81's before and after with 25's first rows,
+then 60 in the same session and 69's and 82's rounds once the new CAD image is built; 37 after
+81 is settled. 18 needs a phone, and 42 its lock file before regular training nights. 24, 40,
+67 and 68 wait for something outside this repository, and each says for what.
 
 A stable, cacheable prefix is not listed: `DynamicContextMiddleware` keeps the system prompt
 static, `claude_provider.py` sets cache breakpoints and the usage store counts cached tokens,
@@ -787,6 +798,104 @@ points are decided or moved to the model audit.
 
 ---
 
+## 82. The CAD language that suits each model
+
+**Goal** — The owner's own runs say which CAD language each model writes best, New design says
+so, and a further language comes in only if it wins.
+
+**Why it fits** — OpenSCAD is the default because small models write it best (FORK.md §64), which
+was never measured here. In other people's tests the order depends on the model, and none was found
+in which a local model of the owner's size writes CadQuery. One of them points both ways: its
+weakest hosted model did far better in OpenSCAD than in CadQuery, and every Qwen model it ran wrote
+OpenSCAD as if it were Python, which CadQuery is.
+
+**Checked 2027-01-02** — what is published, read at the source and recounted:
+
+| Test | Models | build123d | CadQuery | OpenSCAD |
+| --- | --- | --- | --- | --- |
+| [CADClamp](https://github.com/ChristianNHill/cadclamp) v0.2 (2026-10-03), 47 parts, mean score from 0 to 1 | 10 frontier models | 0.871 | 0.879 | 0.899 |
+| The same | GPT-5.1 | 0.043 | 0.208 | 0.356 |
+| [972 programs](https://github.com/TheTesla/ai-3d-cad-research) (2026-12-24), parts that survive an edit, of 162 | 3 Claude models | 139 | 140 | 153 |
+
+The differences between build123d and CadQuery are noise in both tests. The first ran build123d
+0.11.1. The second ran 0.15.0, was written by an AI system and was commissioned by the author of a
+competing tool. Both used CadQuery 2.8.0, and the image has 2.7.0.
+
+**Depends on** — nothing for the first two steps. The rounds need the owner's server, like
+item 69's.
+
+**Scope**
+
+1. *The bench compares languages.* An arm of `make cad-bench` names a language; today
+   `runner.py` creates every design as OpenSCAD. Grading reads cadkit's own reports, so it stays
+   as it is. Add three or four tasks with rounded edges, a shell and a loft, each with a reference
+   model: the ten that exist leave them out, so an exact-solid language could not show a gain.
+2. *CadQuery says how far a fillet may go.* CadQuery answers a radius that is too large with
+   `BRep_API: command not done`. cadkit can search for the largest one that works (0.08 to 0.21 s
+   in three cases) and name it beside the line of `model.py`. This is a cadkit change, so the
+   waiver comes first (FORK.md §61).
+3. *The owner's rounds.* OpenSCAD against CadQuery on `qwen3.8:27b`, `gpt-oss:120b` and one hosted
+   model, in `docs/cad-bench-log.md`.
+4. *New design says which language suits the chosen model*, where a round was decided. The owner
+   still picks, and a model without a round gets no hint.
+5. *build123d, only for a reason*: CadQuery wins on a model the owner uses, so that exact solids
+   written in Python are worth a second try, or the owner wants sheet metal with a flat pattern,
+   which was not found in any language here. Then it is first tried on an image built for the
+   trial, with step 1's arm, and it stays only if it beats CadQuery there or draws the sheet metal
+   the owner asked for.
+
+**If step 5 is reached** (measured 2027-01-02) — build123d 0.15.0 has a kernel package of its own
+(`nanocct`) and needs Python 3.12. The image's `python3` is 3.10, but its base also carries
+`/opt/python3.12`, so build123d gets an environment of its own: about 0.6 GB. With a 35-line trial
+patch cadkit ran its check cycle on a build123d box and lid. No version has everything: 0.15.0 has
+sheet metal, but the threads of `bd_warehouse` fail on it; 0.13.0 has the threads and no sheet
+metal. Models mix the old kernel's names into 0.15 code, so one line of the skill page has to
+forbid `OCP`. Each request of such a design costs about 30 tokens more, as CadQuery's does; naming
+the language in `SKILL.md` costs every CAD chat a few, and no other chat pays anything.
+
+**Key files** — `backend/scripts/benchmark/cad_bench/` (`runner.py`, `tasks/`),
+`skills/public/cad-modeling/scripts/cadkit.py`, `skills/public/cad-modeling/references/cadquery.md`,
+`examples/deerflow-extension-cad-design/` and its copy under `backend/extensions/sources/`; for
+step 5 also `docker/sandbox-cad/` and `scripts/sandbox_cad_image.sh`.
+
+**Done when** — the log has a language round for one local and one hosted model, New design shows
+the result or FORK.md §58 says that there is no difference, and step 5 is answered from those
+rounds: build123d was tried and is in or out, or nothing gave a reason to try it.
+
+---
+
+## 83. Point at a face in the preview
+
+**Goal** — The owner clicks a face of the part on the Designs page and writes "make this hole
+wider", and the model knows which hole.
+
+**Why it fits** — It is the one thing found in the build123d toolkits, such as
+[text-to-cad](https://github.com/earthtojake/text-to-cad), that the Designs page lacks; its
+run-and-fix loop, pictures, measuring and checks are here already. Today the place is described in
+words or marked on a screenshot, which a model without vision cannot read. It needs no new
+language, and it works for every design. How much it helps is not measured.
+
+**Depends on** — nothing.
+
+**Scope**
+
+- A click (a tap on a phone, told apart from turning the part) marks the spot in the viewer and
+  adds a removable chip to the prompt box: the body, the point in millimetres and the direction
+  the face looks. The viewer draws with Y up and the model has Z up, so both are turned back.
+- The chip becomes one line of the message. A run without a chip costs nothing more.
+- On a design with exact STEP files the model can ask cadkit for the face at that point: flat or
+  round, and its size or diameter. That is a second step, and a cadkit change (FORK.md §61).
+- Left out: naming the line of code that made the face, drawing on the picture, and measuring
+  between two clicks.
+
+**Key files** — `examples/deerflow-extension-cad-design/ui/` (`viewer.js`, `page.js`, `text.js`)
+and its copy under `backend/extensions/sources/`, `frontend/tests/e2e/cad-design.spec.ts`.
+
+**Done when** — in the page's e2e test a click on a known face of a two-body design sends that
+body and point, a drag sends nothing, and the owner has changed a part this way on the phone.
+
+---
+
 ## Deliberately not on this roadmap
 
 **GPU passthrough into the sandbox container.** The shipped media work (FORK.md §23)
@@ -910,12 +1019,27 @@ this fork could hand it.
 **Driving a desktop CAD program.** SolidWorks, or any other program operated through its
 window, is the computer-use surface this file declines to build on.
 
-**build123d as the language the model writes.** CadQuery became a design language of its
+**build123d in place of OpenSCAD or CadQuery.** CadQuery became a design language of its
 own on 2026-12-11 (item 80), beside OpenSCAD; that reversed the CadQuery half of this
 entry, which had accepted OpenSCAD's costs: no true fillets or chamfers, meshes rather than
-an exact solid, and no analytic holes to measure. build123d stays out. It has no
-head-to-head result over CadQuery and less training data behind it, and 0.13 needs OCP 8
-where the image's CadQuery 2.7.0 runs on OCP 7.8, so the two cannot share a kernel. 
+an exact solid, and no analytic holes to measure. build123d was looked at again on 2027-01-02.
+Two of the three old reasons no longer hold: there are head-to-head results, and since 0.15 its
+kernel can live beside CadQuery's. The results are a tie with CadQuery, with OpenSCAD level or
+ahead (item 82 has the figures), so a swap gains nothing and costs working parts. A design keeps
+its language for life, so the designs made in the removed one could not be changed any more;
+cadkit reads every STEP, and writes an OpenSCAD design's, with CadQuery's kernel; and with
+OpenSCAD go the default, BOSL2's gears and threads and every reference model of the bench. As a
+third exact-solid language beside CadQuery and SolidCraft it needs a reason measured here first
+(item 82, step 5).
+
+**OpenCode, or another coding agent, as the CAD agent.** In the build123d toolkits it is the
+host and not an ingredient: text-to-cad names 24 such programs, and no published result for
+OpenCode with build123d was found (2027-01-02). The loop it brings, a shell that runs the code and
+reads the error, is the one this fork already runs in the conversation's container. Attached through
+`acp_agents`, which works today, it runs beside the Gateway and not in that container, so code the
+model wrote would leave the container; its model calls appear in no usage record and count towards
+no spend cap; and its own rules allow every shell command unless the operator sets them to ask.
+Revisit if a test with the same model shows better parts from its loop.
 
 **STEP preview in the browser.** The CAD model preview (FORK.md §56) was once planned with
 a second step that read STEP files through an OpenCascade WebAssembly build. `occt-import-js.wasm` is 7,604,031
