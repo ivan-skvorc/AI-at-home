@@ -229,6 +229,8 @@ export function mountPage(root, context) {
     // Images for the next message: {file, url, stored} where stored is
     // {filename, size} once uploaded, so a retry does not upload it again.
     attachments: [],
+    // The spot marked in the preview for the next message (pick.js pickOf), or null.
+    pick: null,
     uploading: false,
     // The open design's log is full: its calls are counted but no longer stored.
     logFull: false,
@@ -638,6 +640,10 @@ export function mountPage(root, context) {
   const attachList = element("ul", "attachments");
   attachList.setAttribute("aria-label", text.attachments);
   attachList.hidden = true;
+  // The marked spot for the next message (renderPick).
+  const pickChip = element("div", "pick");
+  pickChip.hidden = true;
+  pickChip.setAttribute("role", "status");
   const composerRow = element("div", "row");
   composerRow.append(
     runControls,
@@ -653,6 +659,7 @@ export function mountPage(root, context) {
     detailHint,
     fullHint,
     attachList,
+    pickChip,
     promptBox,
     composerRow,
   );
@@ -858,6 +865,7 @@ export function mountPage(root, context) {
     for (const [name, node] of Object.entries(phoneButtons))
       node.setAttribute("aria-selected", String(name === key));
     work.inert = key === "prompt";
+    renderPick();
     if (key === "preview") {
       phoneDot.hidden = true;
       if (S.tab === "preview") viewer?.resize();
@@ -877,6 +885,11 @@ export function mountPage(root, context) {
           viewerFailed = true;
           setOverlay(text.errors.webgl, true);
           renderPlaceholder();
+          renderInfo();
+        },
+        // A body still on screen from the version before is no spot of this one.
+        onPick: (pick) => {
+          if (pick.version === S.selected) setPick(pick);
         },
       });
     } catch {
@@ -1745,6 +1758,7 @@ export function mountPage(root, context) {
     S.design = loaded.design;
     S.steps = stepBounds(loaded);
     clearAttachments();
+    setPick(null);
     renderSteps();
     mountControls(S.design, loaded.choice);
     S.detailed = loaded.detailed === true;
@@ -1809,6 +1823,7 @@ export function mountPage(root, context) {
     S.design = null;
     editor = null;
     clearAttachments();
+    setPick(null);
     S.lastRun = null;
     S.resuming = false;
     clearOutcome();
@@ -2079,6 +2094,7 @@ export function mountPage(root, context) {
     const token = ++loadToken;
     const design = S.design;
     S.selected = n;
+    if (S.pick && S.pick.version !== n) setPick(null);
     renderPicker(n);
     // The banner names the version on screen.
     if (S.outcome) renderOutcome();
@@ -2159,6 +2175,7 @@ export function mountPage(root, context) {
         target.setBody(body.name, model, {
           color: body.color,
           visible: !S.hidden.has(body.name),
+          version: loaded.n,
         });
       } catch {
         viewerFailed = true;
@@ -2270,6 +2287,8 @@ export function mountPage(root, context) {
     );
     if (loaded.report === undefined)
       info.append(element("span", "muted", unreported(loaded.n)));
+    if (!viewerFailed && loaded.bodies.some((body) => body.file))
+      info.append(element("span", "muted", text.markHint));
   }
 
   function renderViews() {
@@ -2621,6 +2640,10 @@ export function mountPage(root, context) {
     });
   }
 
+  /** A marked spot in a few words: its body and place. */
+  const markedText = ({ body, point }) =>
+    text.marked(String(body), ...point.map(fmt));
+
   const callLabel = (name, summary) =>
     summary ? `${name}: ${summary}` : String(name);
 
@@ -2673,6 +2696,8 @@ export function mountPage(root, context) {
     if (message.role === "user" && Array.isArray(message.files))
       for (const name of message.files)
         if (typeof name === "string" && name) calls.push(text.attached(name));
+    if (message.role === "user" && isRecord(message.pick))
+      calls.push(markedText(message.pick));
     if (!message.text && !calls.length) return null;
     return messageNode(message.role, String(message.text ?? ""), calls, {
       model:
@@ -2815,8 +2840,10 @@ export function mountPage(root, context) {
     // The version on screen rides along: the model is told when it is not the newest.
     const viewing =
       S.selected !== null ? { viewing: S.selected, newest: newest() } : {};
+    const pick = S.pick;
     const options = runOptions();
-    const names = stored.map((item) => item.filename);
+    const carried = stored.map((item) => text.attached(item.filename));
+    if (pick) carried.push(markedText(pick));
     const over = newest();
     let edits;
     try {
@@ -2833,19 +2860,56 @@ export function mountPage(root, context) {
         ...viewing,
         ...options,
         ...(stored.length ? { files: stored } : {}),
+        ...(pick ? { pick } : {}),
         ...(edits ? { edited: edits.edited } : {}),
       },
-      names.length
-        ? `${value}\n\n${names.map((name) => text.attached(name)).join("  ")}`
-        : value,
+      carried.length ? `${value}\n\n${carried.join("  ")}` : value,
     );
     if (started) {
       if (edits) editor?.keep(edits.taken, over);
       promptBox.value = "";
       clearAttachments();
+      // A spot marked while the message was on its way is for the one after it.
+      if (S.pick === pick) setPick(null);
       // The design ran with this choice: a new design starts from it.
       lastChoice = choiceOf(options.context) ?? lastChoice;
     }
+  }
+
+  // -- the marked spot ---------------------------------------------------------------------------
+
+  /** Mark `pick` for the next message in place of the last one; null takes the mark away. */
+  function setPick(pick) {
+    S.pick = pick;
+    viewer?.mark(pick);
+    renderPick();
+  }
+
+  /** One chip: above the prompt, or over the preview while a phone shows only that. */
+  function renderPick() {
+    if (S.narrow && S.phone === "preview") viewport.append(pickChip);
+    else composer.insertBefore(pickChip, promptBox);
+    pickChip.hidden = !S.pick;
+    if (!S.pick) {
+      pickChip.replaceChildren();
+      return;
+    }
+    const remove = button(
+      "×",
+      () => {
+        setPick(null);
+        // The prompt takes no focus while its tab is hidden or a run is going.
+        const hidden = S.narrow && S.phone === "preview";
+        (hidden || promptBox.disabled ? viewport : promptBox).focus();
+      },
+      "icon",
+    );
+    remove.setAttribute("aria-label", text.removeMark(S.pick.body));
+    pickChip.replaceChildren(
+      element("span", "target"),
+      element("span", "name", markedText(S.pick)),
+      remove,
+    );
   }
 
   // -- attachments and the step limit -----------------------------------------------------------

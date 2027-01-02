@@ -1,0 +1,20 @@
+{
+  "id": "pen_block",
+  "title": "Pen block with rounded edges",
+  "kind": "single",
+  "prompt": "Make one printable part, a single body. It is a block that holds three pens. It is 60 mm long (X = 0 to 60), 40 mm wide (Y = 0 to 40) and 30 mm tall (Z = 0 to 30). Its four upright edges and the four edges around its top face are all rounded with a radius of 8 mm, so each top corner is an eighth of a ball. The four edges on the print bed stay sharp. Three round blind holes of 12 mm diameter go 24 mm straight down from the top face, with their centres at Y = 20 and at X = 16, 30 and 44. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes exactly, or with at least 48 segments.",
+  "expect": {
+    "bodies": {
+      "part": {
+        "size_mm": [
+          60,
+          40,
+          30
+        ],
+        "volume_mm3": 59805,
+        "through_holes": 0
+      }
+    },
+    "max_print_problems": 0
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "id": "hose_adapter",
+  "title": "Square to round hose adapter",
+  "kind": "single",
+  "prompt": "Make one printable part, a single body. It is an adapter from a square to a round, all of it centred on one vertical axis. It starts as a square block, 40 mm by 40 mm, from Z = 0 to Z = 16. From there a loft goes from the square to a circle in straight lines: its outline is the full 40 mm square at Z = 16 and a circle of 24 mm diameter at Z = 28. A round tube of 24 mm outside diameter goes on from there to Z = 44. A bore of 16 mm diameter runs through the full height on the axis. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes exactly, or with at least 48 segments.",
+  "expect": {
+    "bodies": {
+      "part": {
+        "size_mm": [
+          40,
+          40,
+          44
+        ],
+        "volume_mm3": 35850,
+        "through_holes": 1
+      }
+    },
+    "max_print_problems": 0
+  }
+}

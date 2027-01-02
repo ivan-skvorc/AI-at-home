@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -45,7 +46,7 @@ from deerflow_extension_api import PLUGIN_OPTIONS_CONTEXT_KEY, SURFACE_PRESENTED
 
 from .constants import CHOICE_KEYS, FOLDER, ID, LANGUAGES, NAMESPACE, OPENSCAD, RUN_ID, SOLIDCRAFT, WORKING_FILES
 from .export import build_record, check_options, image_refs, needed_bodies
-from .notes import ATTACHED_SUFFIX, EDITED_SUFFIX, VIEWING_SUFFIX
+from .notes import ATTACHED_SUFFIX, CADKIT, EDITED_SUFFIX, PICKED_SUFFIX, VIEWING_SUFFIX
 from .store import MAX_STEPS, Conflict, NotFound, Store, clean_title, new_id, now
 from .traces import Traces
 
@@ -75,6 +76,11 @@ ATTACHMENT_NAME = re.compile(r"[^/\\\x00-\x1f\x7f]{1,255}")
 EDITED_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}\.json")
 #: The host's own default limit for one upload.
 MAX_EDITED_BYTES = 50 * 1024 * 1024
+#: A body's name as cadkit takes it (``NAME`` in cadkit.py): a marked spot's body goes into a
+#: shell command the model runs.
+BODY_NAME = re.compile(r"[A-Za-z0-9_-]{1,40}")
+#: How far from the origin a marked spot may be: 100 m, beyond any part and any room around it.
+MAX_COORDINATE_MM = 100_000
 MAX_PROMPT_CHARS = 8000
 #: The most messages one page of the conversation asks the host for (its own bound), and
 #: the default. The whole history is never capped: the page asks for older pages.
@@ -354,6 +360,44 @@ def _edited(value: Any) -> dict[str, Any] | None:
     return {"filename": name, "version": _version(value, "version")}
 
 
+def _vector(value: Any, limit: float) -> list[float] | None:
+    """Three finite numbers of at most ``limit``, rounded to 2 decimals, or None for anything else."""
+    # ``not <=`` also refuses NaN, which Python's JSON reader accepts; type() leaves out booleans.
+    if not isinstance(value, list) or len(value) != 3 or any(type(number) not in (int, float) or not abs(number) <= limit for number in value):
+        return None
+    return [round(number, 2) + 0.0 for number in value]  # + 0.0 turns -0.0 into 0.0
+
+
+def _pick(value: Any, viewing: int | None) -> dict[str, Any] | None:
+    """The spot the user marked in the preview, ``{version, body, point, normal}``, in the model's own axes (mm, Z up).
+
+    The page clears a mark when another version is opened, so one of another
+    version than ``viewing`` is refused: its coordinates would name another face.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise ValueError("pick must be an object")
+    version = _version(value, "version")
+    if version is None or version != viewing:
+        raise ValueError("pick.version must be the version on screen (viewing)")
+    body = value.get("body")
+    if not isinstance(body, str) or not BODY_NAME.fullmatch(body):
+        raise ValueError("pick.body must be a body's name: letters, digits, '-' or '_', at most 40")
+    point = _vector(value.get("point"), MAX_COORDINATE_MM)
+    if point is None:
+        raise ValueError(f"pick.point must be three numbers in mm within {MAX_COORDINATE_MM} of the origin")
+    normal = _vector(value.get("normal"), 1.01)
+    if normal is None or not 0.9 <= math.hypot(*normal) <= 1.1:
+        raise ValueError("pick.normal must be a direction: three numbers of length 1")
+    return {"version": version, "body": body, "point": point, "normal": normal}
+
+
+def _numbers(vector: list[float]) -> str:
+    """Three numbers the way cadkit's options take them: ``12.5,-3,0``."""
+    return ",".join(f"{number:.2f}".rstrip("0").rstrip(".") for number in vector)
+
+
 def _cursor(value: Any) -> int | None:
     return value if type(value) is int and 1 <= value <= MAX_SEQ else None
 
@@ -399,11 +443,13 @@ _ROLES = {"human": "user", "user": "user", "ai": "assistant", "assistant": "assi
 
 
 #: The head and tail of each note ``prompt`` appends for the model alone, the last one appended first.
-_NOTES = tuple((suffix[: suffix.index("{")], suffix[suffix.rindex("}") + 1 :]) for suffix in (EDITED_SUFFIX, ATTACHED_SUFFIX))
+_NOTES = tuple((suffix[: suffix.index("{")], suffix[suffix.rindex("}") + 1 :]) for suffix in (EDITED_SUFFIX, ATTACHED_SUFFIX, PICKED_SUFFIX))
+#: The body and point of a marked spot, read back from its note: the message carries them nowhere else.
+_PICKED = re.compile(re.escape(PICKED_SUFFIX[: PICKED_SUFFIX.index("{")]) + rf"({BODY_NAME.pattern}) of v\d+ in the preview: x,y,z = {','.join([r'(-?[0-9]+(?:[.][0-9]+)?)'] * 3)} mm")
 
 
 def _without_notes(text: str) -> str:
-    """The user's own words: the notes ``prompt`` adds for attached images and a design changed by hand are the model's."""
+    """The user's own words: the notes ``prompt`` adds for a marked spot, attached images and a design changed by hand are the model's."""
     for head, tail in _NOTES:
         at = text.rfind(head)
         if at >= 0 and text.endswith(tail):
@@ -422,8 +468,11 @@ def _entry(message: Mapping[str, Any]) -> dict[str, Any] | None:
     if role is None or (isinstance(extra, Mapping) and extra.get("hide_from_ui")):
         return None
     text = _text(message.get("content"))
+    picked = None
     if role == "user":
-        text = _without_notes(text)
+        words = _without_notes(text)
+        picked = _PICKED.search(text, len(words))
+        text = words
     limit = MAX_TOOL_CHARS if role == "tool" else MAX_MESSAGE_CHARS
     entry: dict[str, Any] = {"id": str(message.get("id") or ""), "seq": None, "run_id": None, "role": role, "text": _cut(text, limit), "truncated": len(text) > limit, "tool_calls": []}
     if role == "assistant" and isinstance(message.get("tool_calls"), list):
@@ -435,6 +484,8 @@ def _entry(message: Mapping[str, Any]) -> dict[str, Any] | None:
         names = [str(item["filename"])[:255] for item in extra["files"] if isinstance(item, Mapping) and isinstance(item.get("filename"), str)]
         if names:
             entry["files"] = names[: MAX_ATTACHMENTS * 4]
+    if picked:
+        entry["pick"] = {"body": picked[1], "point": [float(number) for number in picked.groups()[1:]]}
     return entry
 
 
@@ -641,7 +692,9 @@ class Designs:
         line asks the model to look at them. ``edited`` names a design changed by
         hand in the Edit tab, stored the same way (``_edited``), which only a
         SolidCraft design takes; the message tells the model to make it the next
-        version. The run asks for the design's step limit, else ``DESIGN_RUN_STEPS``.
+        version. ``pick`` is a spot the user marked on the part in the preview
+        (``_pick``); one line tells the model where it is. The run asks for the
+        design's step limit, else ``DESIGN_RUN_STEPS``.
         The run becomes the design's ``last_run``, started at a time read
         before the host admitted it, so it is never later than the run's first
         file.
@@ -656,8 +709,11 @@ class Designs:
         viewing, newest = _version(payload, "viewing"), _version(payload, "newest")
         if viewing is not None and newest is not None and viewing > newest:
             raise ValueError("viewing must not be newer than newest")
+        pick = _pick(payload.get("pick"), viewing)
         if viewing is not None and (newest is None or viewing < newest):
             text += VIEWING_SUFFIX.format(seq=viewing, folder=FOLDER)
+        if pick:
+            text += PICKED_SUFFIX.format(body=pick["body"], version=pick["version"], at=_numbers(pick["point"]), normal=_numbers(pick["normal"]), cadkit=CADKIT, folder=FOLDER)
         if files:
             text += ATTACHED_SUFFIX.format(names=", ".join(item["filename"] for item in files))
         raw_context = payload.get("context")

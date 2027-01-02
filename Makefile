@@ -43,7 +43,7 @@ help:
 	@echo "  make detect-thread-boundaries - Inventory backend executor/thread/event-loop boundaries"
 	@echo "  make detect-blocking-io        - Inventory blocking IO that may block the backend event loop"
 	@echo "  make drift-eval      - Measure mission drift on a large PDF (PAGES=/MODE=/PRIMARY=/JUDGE=; MODE=agent also MONITOR=/CADENCE=)"
-	@echo "  make cad-bench MODEL=... - Compare CAD briefs on one model, costs model calls (ARMS=/TASKS=/ROUNDS=/DRY_RUN=1/RESUME=/LOG=1)"
+	@echo "  make cad-bench MODEL=... - Compare CAD briefs or languages on one model, costs model calls (ARMS=/TASKS=/ROUNDS=/DRY_RUN=1/RESUME=/LOG=1)"
 	@echo "  make bench-local-models - Measure how fast each configured Ollama model answers here (MODEL=/DRY_RUN=1)"
 	@echo "  make agent-bench MODEL=... - Score the agent on five everyday tasks, costs model calls (SETUP=/TASKS=/ROUNDS=/NOTE=/MONITOR=/DRY_RUN=1/LOG=1)"
 	@echo "  make install         - Install all dependencies (frontend + backend + pre-commit hooks)"
@@ -122,8 +122,9 @@ drift-eval:
 		$(if $(BASE_URL),--base-url "$(BASE_URL)",) $(if $(filter-out 0,$(NO_JUDGE)),--no-judge,) \
 		$(if $(WINDOW),--context-window $(WINDOW),) $(if $(FACT),--fact $(FACT),)
 
-# Does the tuned CAD brief make a model's parts better? The same design tasks run
-# with each arm on the running install and are graded by cadkit's own numbers.
+# Does the tuned CAD brief, or another CAD language (ARMS=cadquery,openscad), make a
+# model's parts better? The same design tasks run with each arm on the running
+# install and are graded by cadkit's own numbers.
 # Only the owner starts it: every run is a real design run that costs model calls.
 # DRY_RUN=1 shows the plan and starts nothing.
 # Depth: backend/scripts/benchmark/cad_bench/README.md

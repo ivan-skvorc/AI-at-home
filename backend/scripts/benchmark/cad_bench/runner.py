@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
@@ -28,13 +29,28 @@ from .grading import GRADED_FILES, grade
 from .tasks import BenchError, Task
 
 FORMAT = 1
-#: What each arm forces, ``(variant, notes)``; None leaves the choice to the extension's
-#: selector, which is what a design of the owner's gets.
-ARMS: dict[str, tuple[str | None, bool | None] | None] = {
-    "tuned": None,
-    "standard": ("standard", False),
-    "compact": ("compact", False),
-    "notes": ("standard", True),
+OPENSCAD, CADQUERY, SOLIDCRAFT = "openscad", "cadquery", "solidcraft"
+
+
+@dataclass(frozen=True)
+class Arm:
+    """What an arm sets; the rest is what a design of the owner's gets."""
+
+    #: The language its designs are created in; the page creates an OpenSCAD design by default.
+    language: str = OPENSCAD
+    #: The text it forces, ``(variant, notes)``; None leaves the text to the extension's selector.
+    text: tuple[str, bool] | None = None
+
+
+ARMS = {
+    "tuned": Arm(),
+    "standard": Arm(text=("standard", False)),
+    "compact": Arm(text=("compact", False)),
+    "notes": Arm(text=("standard", True)),
+    # One arm for each language of the extension. OpenSCAD's is `tuned` under the name a language comparison reads by.
+    "openscad": Arm(OPENSCAD),
+    "cadquery": Arm(CADQUERY),
+    "solidcraft": Arm(SOLIDCRAFT),
 }
 ACTIVE = ("pending", "running")
 POLL_SECONDS = 5
@@ -188,15 +204,31 @@ def remaining(results: Results) -> list[Step]:
 # -- before the first run --------------------------------------------------------------------
 
 
+def makeable(tasks: Sequence[Task], arms: Sequence[str]) -> list[Task]:
+    """The tasks that can be met in the language of every arm.
+
+    cadkit lays the bodies of a SolidCraft design side by side to print, so none of
+    them prints inside another, and that arm would lose such a task whatever the
+    model did.
+    """
+    if all(ARMS[arm].language != SOLIDCRAFT for arm in arms):
+        return list(tasks)
+    return [task for task in tasks if not task.expect.get("captive")]
+
+
 def same_text(arms: Sequence[str], model: Mapping[str, Any]) -> str | None:
-    """Why two of the arms would send this model the same text, or None.
+    """Why two of the arms would be the same design with the same text for this model, or None.
 
     Comparing a text with itself costs as much as a real bench and shows nothing.
-    ``tuned`` always equals one of the forced arms when its family has no note, and
+    An arm that leaves the text to the extension (``tuned``, or a language) equals one
+    of the forced arms of its language when the model's family has no note, and
     ``notes`` when the model is hosted and its family has one. An entry with a
     weight size is a local model's; for one without it that is a guess, which is
     why the answer says what it took the model for.
     """
+    for one, other in combinations(arms, 2):
+        if ARMS[one] == ARMS[other]:
+            return f"{one} and {other} are the same design: {ARMS[one].language}, with the text the extension chooses. Leave one of them out."
     try:
         from deerflow_extension_cad_design.notes import FAMILY_NOTES
         from deerflow_extension_cad_design.variants import family_of
@@ -204,10 +236,11 @@ def same_text(arms: Sequence[str], model: Mapping[str, Any]) -> str | None:
         return None
     family = family_of(model_family_key(model.get("model")))
     noted, local = bool(FAMILY_NOTES.get(family)), bool(model.get("size_bytes"))
-    texts = {"tuned": ("compact" if local else "standard", noted), "standard": ("standard", False), "compact": ("compact", False), "notes": ("standard", noted)}
-    seen: dict[tuple[str, bool], str] = {}
+    chosen = ("compact" if local else "standard", True)
+    seen: dict[tuple[str, str, bool], str] = {}
     for arm in arms:
-        text = texts[arm]
+        variant, notes = ARMS[arm].text or chosen
+        text = (ARMS[arm].language, variant, notes and noted)
         if text in seen:
             kind = "local (its entry has a size_bytes)" if local else "hosted (its entry has no size_bytes)"
             why = f"the bench takes it for {kind}, and the extension has {'a' if noted else 'no'} note for its family ({family or 'none it knows'})"
@@ -344,14 +377,14 @@ class Bench:
         context = self.results["context"]
         title = f"Bench: {step.task}, {step.arm}, round {step.round}"
         choice = {key: context[key] for key in ("model_name", "mode", "reasoning_effort") if key in context}
-        design = self.gateway.action("create_design", {"title": title, "choice": choice, "language": "openscad"})["design"]
+        arm = ARMS[step.arm]
+        design = self.gateway.action("create_design", {"title": title, "choice": choice, "language": arm.language})["design"]
         current = {"task": step.task, "round": step.round, "arm": step.arm, "title": title, "design_id": design["id"], "thread_id": design["thread_id"], "run_id": None}
         self.results["current"] = current
         self.save()
 
-        forced = ARMS[step.arm]
-        if forced is not None:
-            self.gateway.force(design["id"], *forced)
+        if arm.text is not None:
+            self.gateway.force(design["id"], *arm.text)
         began, started_at = self.clock.monotonic(), self.clock.stamp()
         current["run_id"] = self.gateway.prompt(design["id"], task.prompt, context)["run_id"]
         self.save()

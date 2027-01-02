@@ -109,6 +109,12 @@ a{color:var(--primary)}
 .attachment{display:flex;align-items:center;gap:6px;max-width:100%;border:1px solid var(--border);border-radius:6px;padding:2px 4px;font-size:12px}
 .attachment img{width:32px;height:32px;object-fit:cover;border-radius:4px}
 .attachment .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:16em}
+/* the marked spot: its ring is the mark the viewer draws (viewer.js createMark) */
+.pick{display:flex;align-items:center;gap:6px;max-width:100%;align-self:flex-start;border:1px solid var(--border);border-radius:6px;padding:2px 4px 2px 8px;font-size:12px;background:var(--background)}
+.pick .target{flex:none;width:12px;height:12px;border-radius:50%;border:3px solid #111;outline:1px solid #fff;background:#fff}
+.pick .name{min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.pick button{flex:none}
+.viewport .pick{position:absolute;left:8px;top:8px;max-width:calc(100% - 16px)}
 .divider{cursor:col-resize;background:transparent;border:0;border-radius:0;padding:0;min-height:0}
 .divider:hover,.divider:focus-visible{background:var(--border)}
 .work{position:relative;min-width:0;min-height:0;display:flex;flex-direction:column}

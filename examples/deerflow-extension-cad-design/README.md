@@ -124,6 +124,25 @@ each version's bodies in 3D, its view images, its checks and its files.
   message's `additional_kwargs.files` as the chat does, and appends one line
   asking the model to look at each with `view_image`; `messages` shows the
   user's words without that line and the names as `files`.
+- **A marked spot.** A click or tap on the part in the Preview tab marks that
+  spot and puts a removable chip with the body and the place above the prompt
+  (over the preview on a phone, until the Prompt tab is opened). A drag, a
+  pinch, a click beside the part and a hidden body mark nothing
+  (`ui/pick.js`). The chip goes with the next message that has words or an
+  image, and it goes away when that run starts, when another design or version
+  is opened and with its own button. The viewer draws with Y up, so the point
+  and the direction the face looks are turned back to the model's axes and sent
+  as data: `prompt` takes `pick` as `{version, body, point, normal}`, in
+  millimetres with Z up. It refuses a version other than `viewing`, a body name
+  cadkit would not take (the name goes into a command the model runs), a number
+  that is not finite or lies more than 100 m out, and a direction that is not
+  of length 1. One line after the user's words then gives the body, the point,
+  the direction and the command that describes the face there
+  (`cadkit.py face <version folder> --body=NAME --at=x,y,z`); the `=` matters,
+  because a value that starts with a minus sign reads as an option without it.
+  `messages` leaves that line out and returns the body and point as `pick`,
+  which the bubble shows as "Marked: lid at X 12, Y -3, Z 0 mm". A message
+  without a mark is sent as it was before.
 - **A render is delivered by the page.** Every design run names
   `/mnt/user-data/outputs/design` as a folder the page shows the user itself
   (extension API 0.2.17), so the host's delivery check, which fails a run that
@@ -274,7 +293,8 @@ whether its log is `detailed`), `rename_design`, `delete_design`,
 of the conversation, each tool call as its id, name and one bounded line of
 its arguments, with `has_more`, `next_before_seq` and `source`),
 `prompt` (a design run, which names the design folder as shown by the page,
-asks for the design's step budget and may carry attached images),
+asks for the design's step budget and may carry attached images and a marked
+spot),
 `set_steps` (the design's step limit, null for the default),
 `run_status` (`status`, the host's `stop_reason` for a run it capped, the
 host's `error` for a failed run, cut at 2,000 characters, the run's

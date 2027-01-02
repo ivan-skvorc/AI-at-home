@@ -148,6 +148,15 @@ DETAIL_NOTE = (
 #: Appended to the user's message when the page shows an older version than the newest.
 VIEWING_SUFFIX = "\n\n[Designs page: the user is looking at v{seq} ({folder}/v{seq}), not the newest version.]"
 
+#: Appended to the user's message when they marked a spot of the part in the preview (actions.py
+#: _pick). The words come first and say "this hole"; this line says which. The command asks cadkit
+#: for the face there: ``=`` because argparse reads a value that starts with ``-`` as an option.
+#: A message without a mark is sent as it was, so it costs nothing.
+PICKED_SUFFIX = (
+    "\n\n[Designs page: the user marked a spot on body {body} of v{version} in the preview: x,y,z = {at} mm, on a surface that faces {normal}. Their message is about that spot. "
+    "Run `python3 {cadkit} face {folder}/v{version} --body={body} --at={at}` to learn which face it is, then find it in the model.]"
+)
+
 #: Appended to the user's message when it carries attached images; the uploads middleware lists
 #: them for the model, and only a model with vision has ``view_image``. Messages without
 #: attachments are sent as they were, so they cost nothing.

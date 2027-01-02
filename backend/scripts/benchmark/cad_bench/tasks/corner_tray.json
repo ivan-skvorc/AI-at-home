@@ -1,0 +1,20 @@
+{
+  "id": "corner_tray",
+  "title": "L-shaped tray with an even wall",
+  "kind": "single",
+  "prompt": "Make one printable part, a single body. It is an open tray, L-shaped from above and 40 mm tall. The outline of the L has its corners at (X, Y) = (0, 0), (50, 0), (50, 25), (25, 25), (25, 50) and (0, 50). All six upright edges of the outside are rounded with a radius of 8 mm, the one in the inside corner of the L at (25, 25) included. The tray is hollow and open at the top, with a wall of 2 mm all the way round, in the rounded corners too, and a floor of 2 mm. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes exactly, or with at least 48 segments.",
+  "expect": {
+    "bodies": {
+      "part": {
+        "size_mm": [
+          50,
+          50,
+          40
+        ],
+        "volume_mm3": 16794,
+        "through_holes": 0
+      }
+    },
+    "max_print_problems": 0
+  }
+}

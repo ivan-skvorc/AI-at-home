@@ -56,10 +56,10 @@ cd ../frontend && pnpm exec playwright test cad-design
 - **The page reads files only through `context.threadFiles`**, under
   `/mnt/user-data/outputs/`, and parses meshes only through cad-preview's capped
   parsers: every file in a version folder is model-written, untrusted input.
-  It writes only the user's attached images and the design changed in the Edit
-  tab, through `context.threadUploads`, which cannot read uploads back. The
-  uploaded name goes into a command the model runs, so `actions.py` keeps it to
-  `EDITED_NAME`.
+  It writes only attached images and the design from the Edit tab, through
+  `context.threadUploads`, which cannot read uploads back. Its name and a
+  marked spot's body go into commands the model runs: `actions.py` checks both
+  (`EDITED_NAME`, `BODY_NAME`).
 - **The SolidCraft editor is another project's program in a frame with an
   origin of its own** (`ui/editor.js`, FORK.md §64): never add
   `allow-same-origin`, and ask it only through the relay. It answers only while

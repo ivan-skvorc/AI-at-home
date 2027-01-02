@@ -187,6 +187,8 @@ export type Row = {
   model?: string;
   /** A user message's attached images, by stored name. */
   files?: string[];
+  /** The spot of the part a user message marked. */
+  pick?: { body: string; point: number[] };
 };
 
 /** A logged run as trace_runs lists it, and the record export_run returns. */
@@ -747,6 +749,7 @@ export class DesignBackend {
                 ),
               }
             : {}),
+          ...(payload.pick ? { pick: payload.pick as Row["pick"] } : {}),
         });
         if (this.ask) {
           // ClarificationMiddleware ends the run on the call; its result is the question.

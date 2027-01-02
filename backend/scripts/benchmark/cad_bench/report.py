@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .compare import Comparison, arm_totals, compare
+from .runner import ARMS
 
 #: The bench's own log, which git ignores, and the committed one a row can be pasted into.
 LOG = Path(__file__).resolve().parent / "results/log.md"
@@ -21,7 +22,7 @@ def table(rows: Sequence[Sequence[str]]) -> list[str]:
 def comparisons(results: dict[str, Any]) -> list[Comparison]:
     """Every arm against the last one, the baseline."""
     *arms, baseline = results["settings"]["arms"]
-    return [compare(results["runs"], arm, baseline) for arm in arms]
+    return [compare(results["runs"], arm, baseline, by_calls=ARMS[arm].language == ARMS[baseline].language) for arm in arms]
 
 
 def kilo(tokens: float) -> str:
@@ -56,6 +57,8 @@ def render(results: dict[str, Any]) -> str:
         if comparison.pairs:
             lines += ["  " + line for line in table([[pair["task"], f"round {pair['round']}", verdicts[pair["result"]], pair["reason"]] for pair in comparison.pairs])]
         lines.append(f"{comparison.wins} won, {comparison.losses} lost, {comparison.ties} tied; one-sided sign test p = {comparison.p:.3f}")
+        if not comparison.by_calls:
+            lines.append("Between two languages model calls decide nothing: each has its own pages to read first.")
         if comparison.left_out:
             lines.append(f"{comparison.left_out} pairs left out: a run is missing or excluded")
         lines.append(comparison.sentence())

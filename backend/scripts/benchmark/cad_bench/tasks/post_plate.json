@@ -1,0 +1,20 @@
+{
+  "id": "post_plate",
+  "title": "Post with a filleted foot",
+  "kind": "single",
+  "prompt": "Make one printable part, a single body. It is a post on a plate. The plate is 40 mm by 40 mm and 5 mm thick. In the middle of it stands a round post of 16 mm diameter; the whole part is 25 mm tall, plate included. The edge where the post meets the top of the plate is filled with a fillet of 6 mm radius, all the way round, which runs smoothly from the plate into the post. Only this edge is rounded. A hole of 6 mm diameter goes through the post and the plate on the axis of the post. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes exactly, or with at least 48 segments.",
+  "expect": {
+    "bodies": {
+      "part": {
+        "size_mm": [
+          40,
+          40,
+          25
+        ],
+        "volume_mm3": 11766,
+        "through_holes": 1
+      }
+    },
+    "max_print_problems": 0
+  }
+}

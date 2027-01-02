@@ -1,6 +1,6 @@
 # Repo map
 
-Synced by change cycle: 2027-01-02, level 1, "roadmap: the CAD language that suits each model"
+Synced by change cycle: 2027-01-02, level 1, "point at a face, and the CAD bench compares languages"
 
 What the app does, feature by feature, and which files, data and external
 services each feature uses. Each area file opens with its own board and holds

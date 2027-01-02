@@ -205,7 +205,7 @@ def test_every_quoted_command_and_flag_is_one_cadkit_takes():
     assert (
         {command for _, command, _ in quoted}
         == set(COMMANDS)
-        == {"render", "cycle", "check", "views", "print", "export", "guide", "study", "testpiece", "compare", "spec", "section", "calc", "orient", "diff", "fit", "stop", "bores", "belt", "hardware", "coupon", "robust", "fea"}
+        == {"render", "cycle", "check", "views", "print", "export", "guide", "study", "testpiece", "compare", "spec", "section", "calc", "orient", "diff", "fit", "stop", "bores", "belt", "hardware", "coupon", "robust", "fea", "face"}
     )
     for where, command, rest in quoted:
         assert command in COMMANDS, f"{where}: cadkit.py {command}"
@@ -315,8 +315,9 @@ def test_every_path_the_skill_hands_cadkit_is_absolute():
     assert "`--design` is the design folder, never a `v<N>`. Every command starts in `/mnt/user-data/workspace`, so a relative path lands there" in skill
     commands = _skill_commands()
     named = [argv[0] for argv in commands]
-    # Each command once; the ones cycle runs need not be named again.
-    assert len(named) == len(set(named)) and set(named) | set(cadkit.CYCLE_STAGES) == set(COMMANDS)
+    # Each command once; the ones cycle runs need not be named again. Only face is missing: the user's message writes that
+    # command out when they mark a spot on the Designs page, so a design without a mark pays nothing for it.
+    assert len(named) == len(set(named)) and set(named) | set(cadkit.CYCLE_STAGES) == set(COMMANDS) - {"face"}
     for argv in commands:
         args = PARSER.parse_args(argv)
         for name, folder in PATH_ARGUMENTS.items():
@@ -443,6 +444,15 @@ QUOTED = [
     "already matched to listed hole",
     "is not a closed solid",
     "past check's",
+    "is too large for",
+    "not the size",
+    "round hole",
+    "round outside",
+    "flat face looking ",
+    ", the exact solid",
+    "turns smoothly into its neighbours",
+    "mm too, at the edge: ",
+    "mm from the nearest face",
 ]
 
 

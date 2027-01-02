@@ -2,7 +2,7 @@
   "id": "drill_guide",
   "title": "Drill guide with a fence",
   "kind": "single",
-  "prompt": "Make one printable part, a single body. It is a drill guide. The base plate is 70 mm long (X), 30 mm wide (Y) and 8 mm thick (Z). A fence stands along the whole back edge: it covers the last 5 mm of the width (Y = 25 to 30), is as long as the plate and reaches 20 mm above the bed, measured from the underside of the plate. Three round holes go straight down through the plate, all with their centres at Y = 12: diameter 4.2 mm at X = 15, diameter 6.2 mm at X = 35 and diameter 8.2 mm at X = 55. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes with at least 48 segments.",
+  "prompt": "Make one printable part, a single body. It is a drill guide. The base plate is 70 mm long (X), 30 mm wide (Y) and 8 mm thick (Z). A fence stands along the whole back edge: it covers the last 5 mm of the width (Y = 25 to 30), is as long as the plate and reaches 20 mm above the bed, measured from the underside of the plate. Three round holes go straight down through the plate, all with their centres at Y = 12: diameter 4.2 mm at X = 15, diameter 6.2 mm at X = 35 and diameter 8.2 mm at X = 55. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes exactly, or with at least 48 segments.",
   "expect": {
     "bodies": {
       "part": {

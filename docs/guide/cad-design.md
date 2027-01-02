@@ -147,7 +147,8 @@ original. A custom `image:` is never touched.
 3. **Look at a version.** The newest is selected by default. The tabs:
    - **Preview**: every body of the version in 3D, each in its own colour and
      with its own show and hide switch, with Fit, Top, Front and Iso views and
-     the size in millimetres.
+     the size in millimetres. A click or tap on the part
+     [marks a spot](#point-at-a-spot) for your next message.
    - **Edit**: the version in SolidCraft's editor, in a SolidCraft design
      ([below](#change-a-design-by-hand)).
    - **Views**: the shaded render and the cross-sections the assistant drew.
@@ -170,6 +171,32 @@ original. A custom `image:` is never touched.
 
 At 768 px and narrower the page becomes tabs, with the conversation as one of
 them.
+
+## Point at a spot
+
+Instead of describing where something is, click it. On the **Preview** tab a
+click or a tap on the part draws a black and white target there and puts a chip
+above the prompt with the body and the place, for example "Marked: lid at X 12,
+Y -3, Z 0 mm". Then write what you want: "make this hole wider", "round this
+edge". The assistant gets the body, the point in the model's own millimetres,
+the direction the face looks and the command that tells it which face that is,
+so a model that cannot read images knows the place too.
+
+- **One spot at a time.** Another click moves it. Turning, panning and zooming
+  the view, and a click beside the part, leave it where it is. Seen from behind,
+  the target shows faintly through the part.
+- **It goes with your next message and is gone once that run starts.** Your
+  message then shows what you marked. A mark alone sends nothing: write a few
+  words with it.
+- **To take it off**, press **×** on the chip. Opening another version or
+  another design takes it off too, because the same coordinates may be another
+  face there.
+- **For a hole, click its wall.** Seen straight from above, a click into a
+  through hole meets nothing; turn the part until the wall shows.
+- **Hide a body to reach the one behind it**, with its switch in the list of
+  bodies: a hidden body cannot be marked.
+- **On a phone** the chip shows over the preview, and above the prompt once you
+  open the Prompt tab.
 
 ## Change a design by hand
 
@@ -447,8 +474,9 @@ by it (below).
 To see whether the text helps one of your models, run
 `make cad-bench MODEL=<config name> DRY_RUN=1`, and then without `DRY_RUN`
 ([how it works](../../backend/scripts/benchmark/cad_bench/README.md)). It costs
-model calls and changes no setting. While it runs, set `memory: enabled: false` in
-`config.yaml` if memory is on, or one version's runs can teach the other's.
+model calls and changes no setting. `ARMS=cadquery,openscad` compares two
+languages on that model instead of two texts. While it runs, set `memory: enabled: false` in
+`config.yaml` if memory is on, or one side's runs can teach the other's.
 
 ## The whole conversation
 

@@ -1469,6 +1469,196 @@ test("at 390 px the page switches between the Prompt and Preview tabs", async ({
   ).toBe(true);
 });
 
+/** Opens a seeded design and waits until both of its bodies are drawn. */
+async function openDrawn(page: Page, title: string) {
+  await page.goto(pageURL);
+  await page.getByRole("button", { name: new RegExp(title) }).click();
+  await expect(page.getByText(/^60 × 40 × 6 mm/)).toBeVisible();
+  await expect(page.getByText(/^Loading v\d/)).toHaveCount(0);
+}
+
+/**
+ * Where a view draws a spot of the seeded part, in page pixels, by its
+ * millimetres to the right, up and towards the viewer from the middle of the
+ * part's box (60 × 40 × 27 mm around 0, 0, 10.5). The camera is fit()'s
+ * (viewer.js): a 30 degree view of the whole box.
+ */
+async function spot(page: Page, right: number, up: number, near: number) {
+  const box = (await page.locator("canvas").boundingBox())!;
+  const tangent = Math.tan(Math.PI / 12);
+  const narrow = Math.atan(tangent * Math.min(1, box.width / box.height));
+  const radius = Math.hypot(60, 40, 27) / 2;
+  const depth = (radius / Math.sin(narrow)) * 1.05 - near;
+  const scale = box.height / 2 / tangent / depth;
+  return [
+    box.x + box.width / 2 + right * scale,
+    box.y + box.height / 2 - up * scale,
+  ] as const;
+}
+const toolbar = (page: Page, view: string) =>
+  page.getByRole("button", { name: `${view} view`, exact: true }).click();
+const marked = (page: Page) => page.locator(".pick");
+
+test("a click on the part marks that body and point for the next message; a drag and a click beside it do not", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  backend.render = false;
+  await backend.seed("Bracket");
+  await openDrawn(page, "Bracket");
+
+  // From above, the middle of the peg's top: CAD (5, 5, 24).
+  await toolbar(page, "Top");
+  const [x, y] = await spot(page, 5, 5, 13.5);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y, { steps: 5 });
+  await page.mouse.move(x, y, { steps: 5 });
+  await page.mouse.up();
+  await expect(marked(page)).toBeHidden();
+  const canvas = (await page.locator("canvas").boundingBox())!;
+  await page.mouse.click(canvas.x + 10, canvas.y + canvas.height - 10);
+  await expect(marked(page)).toBeHidden();
+  await toolbar(page, "Top");
+  await page.mouse.click(x, y);
+  await expect(marked(page)).toContainText(
+    /Marked: peg at X \S+, Y \S+, Z 24 mm/,
+  );
+
+  // From the front, the plate's own front face: CAD (20, -20, 0). It takes the peg's place.
+  await toolbar(page, "Front");
+  await page.mouse.click(...(await spot(page, 20, -10.5, 20)));
+  await expect(marked(page)).toContainText(/Marked: plate at X \S+, Y -20, /);
+
+  // A mark alone is no message.
+  await send(page);
+  expect(backend.calledWith("prompt")).toHaveLength(0);
+  await prompt(page).fill("Drill a hole here");
+  await send(page);
+  await expect.poll(() => backend.calledWith("prompt").length).toBe(1);
+  const { pick, text } = backend.calledWith("prompt")[0]!.payload as {
+    pick: { version: number; body: string; point: number[]; normal: number[] };
+    text: string;
+  };
+  expect(text).toBe("Drill a hole here");
+  expect(pick).toMatchObject({ version: 1, body: "plate", normal: [0, -1, 0] });
+  expect(Math.abs(pick.point[0]! - 20)).toBeLessThan(0.5);
+  expect(pick.point[1]).toBe(-20);
+  expect(Math.abs(pick.point[2]!)).toBeLessThan(0.5);
+
+  // It went with that message, whose bubble says so, and not with the next one.
+  await expect(marked(page)).toBeHidden();
+  await expect(prompt(page)).toBeEnabled();
+  await expect(
+    page.locator(".msg.user .chip").getByText(/^Marked: plate at X /),
+  ).toBeVisible();
+  await prompt(page).fill("Thanks");
+  await send(page);
+  await expect.poll(() => backend.calledWith("prompt").length).toBe(2);
+  expect(backend.calledWith("prompt")[1]!.payload).not.toHaveProperty("pick");
+});
+
+test("a mark skips hidden bodies and goes with its remove button or when another version is opened", async ({
+  page,
+}) => {
+  const backend = await setup(page, 1440);
+  await backend.seed("Bracket", 2);
+  await openDrawn(page, "Bracket");
+
+  // With the peg hidden the same click reaches the plate under it.
+  await page.getByRole("checkbox", { name: "Show peg" }).uncheck();
+  await toolbar(page, "Top");
+  const canvas = (await page.locator("canvas").boundingBox())!;
+  const beside = [
+    canvas.x + canvas.width / 2 + 25,
+    canvas.y + canvas.height / 2 - 25,
+  ] as const;
+  await page.mouse.click(...beside);
+  await expect(marked(page)).toContainText(/Marked: plate at .*, Z 3 mm/);
+
+  const remove = page.getByRole("button", { name: "Remove the mark on plate" });
+  await remove.press("Enter");
+  await expect(marked(page)).toBeHidden();
+  await expect(prompt(page)).toBeFocused();
+
+  await page.mouse.click(...beside);
+  await expect(marked(page)).toBeVisible();
+  await page.getByRole("combobox", { name: "Version" }).selectOption("1");
+  await expect(marked(page)).toBeHidden();
+  await prompt(page).fill("Make it thicker");
+  await send(page);
+  await expect.poll(() => backend.calledWith("prompt").length).toBe(1);
+  expect(backend.calledWith("prompt")[0]!.payload).not.toHaveProperty("pick");
+});
+
+test.describe("on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test("a tap marks the part, also where the mark's own button appears; a pinch does not; the mark shows in both tabs", async ({
+    page,
+  }) => {
+    const backend = await setup(page, 390);
+    backend.render = false;
+    await backend.seed("Phone part");
+    await openDrawn(page, "Phone part");
+
+    await toolbar(page, "Top");
+    const [x, y] = await spot(page, 5, 5, 13.5);
+    // Two fingers that lift where they came down: still no tap.
+    const touch = await page.context().newCDPSession(page);
+    const first = { x, y, id: 0 };
+    const second = { x: x + 40, y, id: 1 };
+    for (const [type, touchPoints] of [
+      ["touchStart", [first]],
+      ["touchStart", [first, second]],
+      ["touchEnd", []],
+    ] as const)
+      await touch.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: [...touchPoints],
+      });
+    await expect(marked(page)).toBeHidden();
+
+    await toolbar(page, "Top");
+    await page.touchscreen.tap(x, y);
+    await expect(marked(page)).toContainText(/Marked: peg at .*, Z 24 mm/);
+
+    // The chip lies over the preview here. On a part zoomed in to fill it, a tap
+    // where the chip's button appears marks that spot and does not press it.
+    const remove = page.getByRole("button", { name: /^Remove the mark/ });
+    await page.mouse.move(x, y);
+    for (let i = 0; i < 12; i++) await page.mouse.wheel(0, -200);
+    // Twice: the button's place follows the length of the text, which the first
+    // of these taps brings close to that of the second.
+    for (let i = 0; i < 2; i++) {
+      const button = (await remove.boundingBox())!;
+      await remove.press("Enter");
+      await expect(marked(page)).toBeHidden();
+      // The prompt is on the other tab, so the preview has the focus.
+      await expect(page.locator(".viewport")).toBeFocused();
+      await page.touchscreen.tap(
+        button.x + button.width / 2,
+        button.y + button.height / 2,
+      );
+      // The click that would press the button comes right after the tap.
+      await page.waitForTimeout(300);
+      await expect(marked(page)).toContainText(/Marked: (peg|plate) at /);
+    }
+
+    await toolbar(page, "Top");
+    await page.touchscreen.tap(x, y);
+    await expect(marked(page)).toContainText(/Marked: peg at .*, Z 24 mm/);
+    await tab(page, "Prompt").click();
+    await expect(marked(page)).toBeVisible();
+    await prompt(page).fill("Make this taller");
+    await send(page);
+    await expect.poll(() => backend.calledWith("prompt").length).toBe(1);
+    expect(backend.calledWith("prompt")[0]!.payload).toMatchObject({
+      pick: { version: 1, body: "peg", normal: [0, 0, 1] },
+    });
+  });
+});
+
 test("without WebGL the preview says so and the bodies and checks still show", async ({
   page,
 }) => {

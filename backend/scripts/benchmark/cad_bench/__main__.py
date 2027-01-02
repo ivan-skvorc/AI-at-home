@@ -1,8 +1,8 @@
 """``python -m scripts.benchmark.cad_bench`` (from ``backend/``), or ``make cad-bench`` from the root.
 
-Runs the same design tasks with two or more versions of the CAD brief on one
-model, on the install that is running, and compares the parts by cadkit's own
-measurements. It costs model calls, so only the owner starts it. See README.md.
+Runs the same design tasks with two or more versions of the CAD brief, or in two
+or more CAD languages, on one model and the install that is running, and compares
+the parts by cadkit's own measurements. It costs model calls, so only the owner starts it. See README.md.
 """
 
 from __future__ import annotations
@@ -16,8 +16,8 @@ from pathlib import Path
 from .compare import MIN_DECIDED
 from .gateway import DEFAULT_BASE_URL, MODES, Gateway
 from .report import LOG, append_log, log_notice, render
-from .runner import ARMS, STEPS_PER_CALL, Bench, Step, load, make_plan, new_results, preflight, remaining, revision
-from .tasks import BenchError, load_tasks
+from .runner import ARMS, STEPS_PER_CALL, Bench, Step, load, make_plan, makeable, new_results, preflight, remaining, revision
+from .tasks import BenchError, Task, load_tasks
 
 HERE = Path(__file__).resolve().parent
 RESULTS_DIR = HERE / "results"
@@ -50,7 +50,7 @@ def positive(kind: type) -> object:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="cad_bench", description="Compare versions of the CAD brief on one model (docs/model-aware-skills.md).")
+    parser = argparse.ArgumentParser(prog="cad_bench", description="Compare versions of the CAD brief, or CAD languages, on one model. README.md beside this file says how.")
     parser.add_argument("--model", help="the model's name in config.yaml")
     parser.add_argument("--arms", type=_arms, default=["tuned", "standard"], help=f"comma-separated, of {', '.join(ARMS)}; the last is the baseline (default tuned,standard)")
     parser.add_argument("--tasks", type=names_of, default=None, help="comma-separated task names (default all; see --list)")
@@ -76,6 +76,18 @@ def _same_model(model: dict, results: dict) -> None:
     """One result is about one model, and a config name can be given to another one between two sittings."""
     if model.get("model") != results["model"]["id"]:
         raise BenchError(f"{model['name']} was {results['model']['id']} when this bench began and is {model.get('model')} now. Put it back, or start a new bench.")
+
+
+def _tasks(args: argparse.Namespace) -> list[Task]:
+    """The tasks of a new bench: the named ones or all of them, without those an arm could only lose."""
+    tasks = load_tasks(args.tasks)
+    kept = makeable(tasks, args.arms)
+    if left_out := [task.id for task in tasks if task not in kept]:
+        note = f"Without {', '.join(left_out)}: a SolidCraft design cannot print one body inside another."
+        if not kept:
+            raise BenchError(note)
+        print(note)
+    return kept
 
 
 def _show_plan(plan: list[Step], settings: dict, steps: int) -> None:
@@ -107,7 +119,7 @@ def _start(args: argparse.Namespace, gateway: Gateway) -> tuple[Bench, bool]:
             print("The checkout has changed since this bench began. If the brief, the skill or cadkit changed with it, start a new bench instead.")
         print(f"Resuming {args.resume}: {len(results['runs'])} runs done, {len(remaining(results))} to go.")
         return bench, True
-    tasks = load_tasks(args.tasks)
+    tasks = _tasks(args)
     model, models, steps = preflight(gateway, args.model, args.arms)
     results = new_results(model, mode=args.mode, arms=args.arms, tasks=[task.id for task in tasks], rounds=args.rounds, timeout_minutes=args.timeout_minutes)
     _show_plan(remaining(results), results["settings"], steps)
@@ -128,7 +140,7 @@ def run(args: argparse.Namespace, gateway: Gateway) -> int:
             print(f"{len(results['runs'])} runs of this bench are done. Left to do:")
         else:
             results = None
-            settings = {"model": args.model, "arms": args.arms, "tasks": [task.id for task in load_tasks(args.tasks)], "rounds": args.rounds, "timeout_minutes": args.timeout_minutes}
+            settings = {"model": args.model, "arms": args.arms, "tasks": [task.id for task in _tasks(args)], "rounds": args.rounds, "timeout_minutes": args.timeout_minutes}
             plan = make_plan(settings["tasks"], settings["arms"], settings["rounds"])
         try:
             model, _, steps = preflight(gateway, settings["model"], settings["arms"])
