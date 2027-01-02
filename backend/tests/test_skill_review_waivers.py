@@ -115,11 +115,10 @@ def test_committed_manifest_matches_schema_and_strict_parser() -> None:
     cad = [waiver for waiver in parsed.waivers if waiver.package == "skills/public/cad-modeling"]
     lines = [427, 509, 977, 3649, 4824, 5278]
     assert [(waiver.path, waiver.line) for waiver in cad] == [("scripts/cadkit.py", line) for line in lines]
-    assert {waiver.file_sha256 for waiver in cad} == {"sha256:c7bc72c52a5faf25f6211988d44c39a0448ae9b6291627e1e42fb75639c32645"}
+    assert {waiver.file_sha256 for waiver in cad} == {"sha256:c13577bce51f673995fe20de9ac46c9c00cad49294991339f782d606271f1a41"}
     # A change of cadkit.py is preapproved here, in a pull request of its own before the one that brings it (FORK.md §61):
-    # the triangles that enclose nothing taken out of a rendered body (docs/cad-parity-fixes.md, E8), and what OpenSCAD
-    # 2026.12 leaves out or words anew reported.
-    assert {waiver.preapproved_file_sha256s for waiver in cad} == {("sha256:c13577bce51f673995fe20de9ac46c9c00cad49294991339f782d606271f1a41",)}
+    # the largest CadQuery fillet that works and the face at a point (roadmap items 82 and 83).
+    assert {waiver.preapproved_file_sha256s for waiver in cad} == {("sha256:10cfb0df9ed1b0fcd512a20ffe1d038bb11f8606f0aaeaa88227947cae4b27ec",)}
 
 
 def test_committed_waivers_match_current_error_findings() -> None:
