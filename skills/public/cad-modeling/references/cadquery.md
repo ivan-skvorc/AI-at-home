@@ -95,9 +95,13 @@ python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py cycle /mnt/user-data/w
   two points, as OpenSCAD's `rotate([90, 0, 0])` does.
 - `polyline(points)` is open: call `close()` before `extrude()`, or it fails
   with `ValueError: No pending wires present`.
-- A fillet larger than its edge or face allows fails with `StdFail_NotDone:
-  BRep_API: command not done`, or returns a solid that is not valid. Keep the
-  radius under half the thinnest wall it touches, and print `isValid()`.
+- A fillet or chamfer that is too large fails, and the error names a size that
+  works on those edges: `a fillet of 6 mm is too large for these 4 edges; 4.99
+  mm works`. That is the limit, where nothing stays flat between two roundings:
+  take less, under half the thinnest wall it touches. When the kernel returns a
+  broken solid without an error, a `WARNING` says the same. `change the edges,
+  not the size`: an edge whose two faces already meet smoothly, beside an
+  earlier fillet, cannot be rounded.
 - Holes: `faces(">Z").workplane().pushPoints([(x, y)]).hole(d)` goes through
   the solid, `hole(d, depth)` stops at a depth, `circle(r).cutThruAll()` cuts
   any outline through. A face's `workplane()` keeps the global origin, not the

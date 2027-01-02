@@ -178,7 +178,9 @@ Items **82** and **83** came from the owner's question on 2027-01-02 whether bui
 by a coding agent such as OpenCode, should replace OpenSCAD and CadQuery or join them. Neither
 is worth building today; the reasons are under *Deliberately not*. The look found two things that
 are worth it: nobody has measured which of the languages here suits which of the owner's models
-(82), and those toolkits let a person point at a face of the part (83).
+(82), and those toolkits let a person point at a face of the part (83). Both were built the same
+day as far as this repository goes; 82 keeps the owner's rounds and what follows from them, 83 the
+owner's try on the phone.
 
 ---
 
@@ -213,16 +215,15 @@ Open items, one line each. The full orchestrator prompts follow.
   [docs/cad-parity-fixes.md](docs/cad-parity-fixes.md).
 - **81. Each model family runs with its vendor's settings** — built; the owner's
   comparison, Flash's thinking and two provider details are open.
-- **82. The CAD language that suits each model** — open: the bench compares languages, the
-  owner's runs say which one each model writes best, and only a result brings in build123d.
-- **83. Point at a face in the preview** — open: a click on the part puts the body and the
-  place into the next message.
+- **82. The CAD language that suits each model** — the bench compares languages and CadQuery
+  names the largest fillet that works; the owner's runs are open, then the hint on New design,
+  and only a result brings in build123d.
+- **83. Point at a face in the preview** — built; the owner's try on the phone is open.
 
-**Suggested order** (2027-01-02). Only 82 and 83 start with code here. 82's bench part comes
-first, so that its language rounds run in the same session as 69's; 83 waits for nothing. Then
-the owner's own runs on the server, in one session: 81's before and after with 25's first rows,
-then 60 in the same session and 69's and 82's rounds once the new CAD image is built; 37 after
-81 is settled. 18 needs a phone, and 42 its lock file before regular training nights. 24, 40,
+**Suggested order** (2027-01-02). No item starts with code here any more. Next are the owner's
+own runs on the server, in one session: 81's before and after with 25's first rows, then 60 in
+the same session and 69's and 82's rounds once the new CAD image is built; 37 after 81 is
+settled. 18 and 83 need a phone, and 42 its lock file before regular training nights. 24, 40,
 67 and 68 wait for something outside this repository, and each says for what.
 
 A stable, cacheable prefix is not listed: `DynamicContextMiddleware` keeps the system prompt
@@ -659,7 +660,8 @@ tests, some of them weak. A text that does not help still costs tokens on every 
 
 **Depends on** — the owner's server and GPU: the bench starts real runs. Start it after the
 shorter tool list, item 79's cadkit fix (E8) and the new OpenSCAD (E2) are on that server,
-because a changed tool list, skill or image makes older results a different experiment.
+because a changed tool list, skill or image makes older results a different experiment. Item 82's
+third step says how one run on a local model serves both items.
 
 **Scope** — bench rounds, started by the owner: `ARMS=compact,standard` on `gpt-oss:120b` and
 `qwen3.8:27b`, then `ARMS=tuned,standard` on Grok 4.7, the cheapest hosted model with a note.
@@ -803,6 +805,11 @@ points are decided or moved to the model audit.
 **Goal** — The owner's own runs say which CAD language each model writes best, New design says
 so, and a further language comes in only if it wins.
 
+**Where it stands** (2027-01-02) — steps 1 and 2 are built (FORK.md §66 and §61). The bench has
+the arms `openscad`, `cadquery` and `solidcraft` and fourteen tasks, four of them for what an
+exact solid is good at; no language round has been run. Steps 3 to 5 are open and start with the
+owner's rounds.
+
 **Why it fits** — OpenSCAD is the default because small models write it best (FORK.md §64), which
 was never measured here. In other people's tests the order depends on the model, and none was found
 in which a local model of the owner's size writes CadQuery. One of them points both ways: its
@@ -821,21 +828,17 @@ The differences between build123d and CadQuery are noise in both tests. The firs
 0.11.1. The second ran 0.15.0, was written by an AI system and was commissioned by the author of a
 competing tool. Both used CadQuery 2.8.0, and the image has 2.7.0.
 
-**Depends on** — nothing for the first two steps. The rounds need the owner's server, like
-item 69's.
+**Depends on** — the owner's server for the rounds, like item 69's.
 
 **Scope**
 
-1. *The bench compares languages.* An arm of `make cad-bench` names a language; today
-   `runner.py` creates every design as OpenSCAD. Grading reads cadkit's own reports, so it stays
-   as it is. Add three or four tasks with rounded edges, a shell and a loft, each with a reference
-   model: the ten that exist leave them out, so an exact-solid language could not show a gain.
-2. *CadQuery says how far a fillet may go.* CadQuery answers a radius that is too large with
-   `BRep_API: command not done`. cadkit can search for the largest one that works (0.08 to 0.21 s
-   in three cases) and name it beside the line of `model.py`. This is a cadkit change, so the
-   waiver comes first (FORK.md §61).
+1. *The bench compares languages.* Built.
+2. *CadQuery says how far a fillet may go.* Built.
 3. *The owner's rounds.* OpenSCAD against CadQuery on `qwen3.8:27b`, `gpt-oss:120b` and one hosted
-   model, in `docs/cad-bench-log.md`.
+   model, in `docs/cad-bench-log.md`:
+   `make cad-bench MODEL=<config name> ARMS=cadquery,openscad LOG=1`, 28 design runs each. On a
+   local model one run with `ARMS=cadquery,standard,openscad` answers item 69's question too, with 42
+   design runs instead of 56: `openscad` gets the text the extension chooses, which is `compact` there.
 4. *New design says which language suits the chosen model*, where a round was decided. The owner
    still picks, and a model without a round gets no hint.
 5. *build123d, only for a reason*: CadQuery wins on a model the owner uses, so that exact solids
@@ -853,8 +856,7 @@ metal. Models mix the old kernel's names into 0.15 code, so one line of the skil
 forbid `OCP`. Each request of such a design costs about 30 tokens more, as CadQuery's does; naming
 the language in `SKILL.md` costs every CAD chat a few, and no other chat pays anything.
 
-**Key files** — `backend/scripts/benchmark/cad_bench/` (`runner.py`, `tasks/`),
-`skills/public/cad-modeling/scripts/cadkit.py`, `skills/public/cad-modeling/references/cadquery.md`,
+**Key files** — `backend/scripts/benchmark/cad_bench/`, for step 4
 `examples/deerflow-extension-cad-design/` and its copy under `backend/extensions/sources/`; for
 step 5 also `docker/sandbox-cad/` and `scripts/sandbox_cad_image.sh`.
 
@@ -871,28 +873,22 @@ wider", and the model knows which hole.
 
 **Why it fits** — It is the one thing found in the build123d toolkits, such as
 [text-to-cad](https://github.com/earthtojake/text-to-cad), that the Designs page lacks; its
-run-and-fix loop, pictures, measuring and checks are here already. Today the place is described in
-words or marked on a screenshot, which a model without vision cannot read. It needs no new
-language, and it works for every design. How much it helps is not measured.
+run-and-fix loop, pictures, measuring and checks are here already. Before, the place was described
+in words or marked on a screenshot, which a model without vision cannot read. How much it helps is
+not measured.
 
-**Depends on** — nothing.
+**Where it stands** (2027-01-02) — built (FORK.md §58 and §61): a click or tap marks the spot, the
+next message carries the body, the point and the way the face looks, and `cadkit.py face` tells the
+model which face that is, on the exact STEP or on the mesh. Left out: naming the line of code that
+made the face, drawing on the picture, and measuring between two clicks.
 
-**Scope**
-
-- A click (a tap on a phone, told apart from turning the part) marks the spot in the viewer and
-  adds a removable chip to the prompt box: the body, the point in millimetres and the direction
-  the face looks. The viewer draws with Y up and the model has Z up, so both are turned back.
-- The chip becomes one line of the message. A run without a chip costs nothing more.
-- On a design with exact STEP files the model can ask cadkit for the face at that point: flat or
-  round, and its size or diameter. That is a second step, and a cadkit change (FORK.md §61).
-- Left out: naming the line of code that made the face, drawing on the picture, and measuring
-  between two clicks.
+**Depends on** — the owner's phone.
 
 **Key files** — `examples/deerflow-extension-cad-design/ui/` (`viewer.js`, `page.js`, `text.js`)
 and its copy under `backend/extensions/sources/`, `frontend/tests/e2e/cad-design.spec.ts`.
 
-**Done when** — in the page's e2e test a click on a known face of a two-body design sends that
-body and point, a drag sends nothing, and the owner has changed a part this way on the phone.
+**Done when** — the owner has changed a part this way on the phone. The page's own test already
+sends the body and point of a clicked face, and nothing for a drag.
 
 ---
 

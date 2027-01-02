@@ -642,6 +642,26 @@ def test_print_flags_a_one_sided_ledge_and_passes_a_bridge(tmp_path, capsys):
 
 
 @needs_cad
+def test_an_exact_45_degree_bevel_and_a_slightly_sloped_side_are_no_print_problem():
+    import numpy as np
+    import trimesh
+
+    def stl(points):
+        """The hull as an STL holds it: seven digits a number, so no face is exactly where it was drawn."""
+        mesh = trimesh.convex.convex_hull(points)
+        return trimesh.Trimesh(mesh.vertices.astype(np.float32), mesh.faces, process=False)
+
+    rect = lambda half, z: [(x + 1 / 3, y + 0.1, z) for x in (-half, half) for y in (-half, half)]  # noqa: E731
+    # fdm.md advises this bevel; one degree more is a real overhang.
+    for rise, flagged in ((3, False), (3 / math.tan(math.radians(46)), True)):
+        regions, _ = cadkit._overhang_regions(stl([*rect(20.123, 0), *rect(23.123, rise), *rect(23.123, 10.3)]), 45.0, 0.0)
+        assert bool(regions) == flagged, rise
+    # Beside the lower edge a ray straight up leaves through the sloped side a hair further on: no wall is thin there.
+    assert cadkit._thin_walls(stl([*rect(20, 0), *rect(18, 20)]), 0.8)["below_min"] == 0
+    assert cadkit._thin_walls(stl([*rect(20, 0), *rect(20, 0.6)]), 0.8)["below_min"] > 2000
+
+
+@needs_cad
 @pytest.mark.skipif(not (shutil.which("prusa-slicer") or shutil.which("PrusaSlicer")), reason="needs prusa-slicer (the CAD sandbox image has it)")
 def test_print_slices_every_body_of_the_layout_on_one_plate(tmp_path, capsys):
     design, code, out, err = render(capsys, tmp_path, BRIDGE_AND_LEDGE, "--print-layout")
@@ -2591,6 +2611,155 @@ def test_a_cadquery_error_names_the_deepest_line_of_model_py(tmp_path):
     assert cadkit._killed("python3 exited -9") and cadkit._killed(cadkit.KILLED) and not cadkit._killed("python3 exited 1")
 
 
+#: A stand-in for CadQuery's two kernel methods: a size up to LIMIT works, one above it fails as the kernel does, and one from
+#: BREAKS up leaves a solid that is not valid, without an error. Each call prints its size, and one below 6 takes WAIT seconds.
+FAKE_CADQUERY = {
+    "OCP.py": "",
+    "cadquery/__init__.py": "from .occ_impl.shapes import *\n",
+    "cadquery/occ_impl/__init__.py": "",
+    "cadquery/occ_impl/shapes.py": """import time
+from pathlib import Path
+
+NotDone = type("StdFail_NotDone", (Exception,), {"__module__": "OCP.StdFail"})
+LIMIT, BREAKS, WAIT = 4.99, float("inf"), 0
+
+
+class Mixin3D:
+    def _round(self, size, edgeList):
+        print("kernel", size, flush=True)
+        time.sleep(WAIT if size < 6 else 0)
+        if not list(edgeList) or size <= 0 or LIMIT < size < BREAKS:
+            raise NotDone("BRep_API: command not done")
+        return Solid(self.valid and size <= LIMIT)
+
+    def fillet(self, radius, edgeList):
+        return self._round(radius, edgeList)
+
+    def chamfer(self, length, length2, edgeList):
+        return self._round(max(length, length2 or 0), edgeList)
+
+
+class Shape:
+    pass
+
+
+class Solid(Shape, Mixin3D):
+    def __init__(self, valid=True):
+        self.valid = valid
+
+    def isValid(self):
+        return self.valid
+
+    def Volume(self):
+        return 1.0
+
+
+class Workplane:
+    pass
+
+
+class exporters:
+    @staticmethod
+    def export(made, path, **options):
+        Path(path).write_text("made")
+""",
+}
+
+
+def _built(tmp_path, body: str, kernel: str = "", timeout: int = 600):
+    """build(name) with *body*, run in the child cadkit starts for a CadQuery body, on the stand-in: its error, its warnings and the sizes the kernel was asked for."""
+    scratch = tmp_path / "scratch"
+    for name, text in FAKE_CADQUERY.items():
+        (scratch / name).parent.mkdir(parents=True, exist_ok=True)
+        (scratch / name).write_text(text)
+    with (scratch / "cadquery/occ_impl/shapes.py").open("a") as shapes:
+        shapes.write(kernel)
+    source = f'import cadquery as cq\n\npart = "all"\nsolid = cq.Solid()\n\n\ndef build(name):\n{body}'
+    made = tmp_path / "a.step"
+    made.unlink(missing_ok=True)
+    script, command = cadkit._child(sys.executable, scratch, Path("model.py"), source, "a", [], tmp_path / "a.stl", made, timeout)
+    # -I would keep the stand-in out: the child runs as cadkit starts it, but for that.
+    assert command[1] == "-I"
+    run = subprocess.run([command[0], *command[2:]], capture_output=True, text=True, timeout=60)
+    rendered = run.returncode == 0 or cadkit._search_ended(run.returncode, made)
+    assert rendered == made.is_file(), run.stderr
+    error = "" if rendered else cadkit._child_error(run.stderr, script, source)
+    return error, cadkit._child_warnings(run.stderr, script, Path("model.py"), source, []), [line.split()[1] for line in run.stdout.splitlines() if line.startswith("kernel")]
+
+
+@pytest.mark.parametrize(
+    ("body", "said"),
+    [
+        ("    return solid.fillet(6, range(4))\n", "OCP.StdFail.StdFail_NotDone: BRep_API: command not done: a fillet of 6 mm is too large for these 4 edges; 4.99 mm works (model.py line 8: return solid.fillet(6, range(4)))"),
+        ("    return solid.fillet(radius=6, edgeList=iter([1]))\n", "a fillet of 6 mm is too large for this edge; 4.99 mm works (model.py line 8: "),
+        # Both lengths of a chamfer shrink together, and the named pair is rounded down.
+        ("    return solid.chamfer(5, 9, [1, 2])\n", "a chamfer of 5 x 9 mm is too large for these 2 edges; 2.77 x 4.98 mm works (model.py line 8: "),
+        ("    return solid.chamfer(5, None, [1])\n", "a chamfer of 5 mm is too large for this edge; 4.99 mm works"),
+        ("    return solid.fillet(0, [1])\n", "a fillet of 0 mm cannot be made: the size must be above 0"),
+        # No size works: none is invented.
+        ("    return solid.fillet(1, [])\n", "a fillet of 1 mm fails on these 0 edges and so does every smaller one tried, down to 0.01 mm: change the edges, not the size"),
+        # A second length of 0 is one that was left out, to CadQuery: a very short one keeps more decimals instead.
+        ("    return solid.chamfer(5, 0.005, [1])\n", "a chamfer of 5 x 0.005 mm is too large for this edge; 4.99 x 0.0049 mm works"),
+        # The model's own error keeps its words and gains the cause's, with the line of the fillet: cadkit names the raise.
+        (
+            "    try:\n        return solid.fillet(6, [1])\n    except Exception:\n        raise ValueError('no rim')\n",
+            "ValueError: no rim: before it, on model.py line 9, a fillet of 6 mm is too large for this edge; 4.99 mm works (model.py line 11: ",
+        ),
+    ],
+)
+def test_a_cadquery_fillet_that_is_too_large_names_the_largest_size_that_works(tmp_path, body, said):
+    error, _, _ = _built(tmp_path, body)
+    assert said in error
+
+
+def test_a_fillet_the_model_catches_costs_no_search_and_other_errors_stay_as_they_are(tmp_path):
+    retry = "    for size in (8, 7, 6, 2):\n        try:\n            return solid.fillet(size, [1])\n        except Exception as exc:\n            assert type(exc).__name__ == 'StdFail_NotDone'\n"
+    error, warnings, sizes = _built(tmp_path, retry)
+    assert (error, warnings, sizes) == ("", [], ["8", "7", "6", "2"])
+    error, _, sizes = _built(tmp_path, "    try:\n        solid.fillet(8, [1])\n    except Exception:\n        pass\n    return 1 / 0\n")
+    assert error == "ZeroDivisionError: division by zero (model.py line 12: return 1 / 0)" and sizes == ["8"]
+    # Faces where edges belong: the kernel's wrapper refuses them at any size, so the size is not what is wrong.
+    refuses = "def refuses(solid, radius, edgeList):\n    print('kernel', radius)\n    raise TypeError('Add(): incompatible function arguments')\n\n\nMixin3D.fillet = refuses\n"
+    error, _, sizes = _built(tmp_path, "    return solid.fillet(2, ['a face'])\n", refuses)
+    assert error == "TypeError: Add(): incompatible function arguments (model.py line 8: return solid.fillet(2, ['a face']))" and sizes == ["2"]
+
+
+def test_a_fillet_that_leaves_a_broken_solid_without_an_error_is_named_too(tmp_path):
+    # The kernel does this for a radius of 6 on every edge of a 10 mm cube: the body renders in open pieces.
+    error, warnings, _ = _built(tmp_path, "    good = solid.fillet(1, [1])\n    return good.fillet(6, range(12))\n", "BREAKS = 5\n")
+    assert error == "" and warnings == [
+        "WARNING: build('a') made a shape that is not a valid solid (isValid() is False)",
+        "WARNING: model.py line 9 made it so: a fillet of 6 mm is too large for these 12 edges; 4.99 mm works",
+    ]
+    # The next call fails on what it left. That call's own size is not the cause, so the first one is named.
+    error, _, _ = _built(tmp_path, "    broken = solid.fillet(6, range(12))\n    return broken.chamfer(7, None, [])\n", "BREAKS = 5\n")
+    assert "the solid was not valid before this chamfer; model.py line 8 made it so: a fillet of 6 mm is too large for these 12 edges; 4.99 mm works" in error
+
+
+def test_the_search_for_a_fillet_ends_in_time_even_inside_a_kernel_call(tmp_path):
+    # A quarter of --timeout is left for it at most, and it says that it was not finished.
+    error, _, sizes = _built(tmp_path, "    return solid.fillet(600, [1])\n", "WAIT = 0.2\nLIMIT = 4\n", timeout=4)
+    assert re.search(r"a fillet of 600 mm is too large for this edge; [0-3][.\d]* mm works, and a larger one may: the search stopped after 0\.\d+ s", error) and len(sizes) < 14
+    error, _, _ = _built(tmp_path, "    return solid.fillet(8, [1])\n", "WAIT = 0.9\nLIMIT = 0.001\n", timeout=3)
+    assert re.search(r"a fillet of 8 mm fails on this edge; the search for one that works stopped after 0\.\d+ s without one", error)
+    # A call that never returns takes the child with it; the kernel's own error was printed before, and is what the model reads.
+    started = time.monotonic()
+    error, _, _ = _built(tmp_path, "    return solid.fillet(8, [1])\n", "WAIT = 50\n", timeout=3)
+    assert error == "OCP.StdFail.StdFail_NotDone: BRep_API: command not done (model.py line 8: return solid.fillet(8, [1]))" and time.monotonic() - started < 10
+
+
+def test_the_search_never_costs_a_body_that_was_made(tmp_path):
+    """A body that is not a valid solid still has its files to look at, as it had before there was a search."""
+    first = "WARNING: build('a') made a shape that is not a valid solid (isValid() is False)"
+    error, warnings, _ = _built(tmp_path, "    return solid.fillet(6, range(12))\n", "BREAKS = 5\nWAIT = 50\n", timeout=3)
+    assert (error, warnings) == ("", [first])  # a kernel call that never returns: the alarm ended the child after both files
+    # Many calls to look through, none of them the cause, and looking at each takes a while: one limit holds for all of it.
+    slow = "def slow(solid):\n    time.sleep(0.2)\n    return solid.valid\n\n\nSolid.isValid = slow\n"
+    started = time.monotonic()
+    error, warnings, _ = _built(tmp_path, "    for _ in range(60):\n        solid.fillet(1, [1])\n    return cq.Solid(False)\n", slow, timeout=4)
+    assert (error, warnings) == ("", [first]) and time.monotonic() - started < 6
+
+
 def test_render_picks_the_runner_by_the_working_file(tmp_path, monkeypatch):
     seen = []
     monkeypatch.setattr(cadkit, "_render_set", lambda *a: seen.append("openscad") or {"bodies": {}})
@@ -2655,8 +2824,23 @@ def test_a_cadquery_design_renders_each_body_as_an_stl_and_its_exact_step(tmp_pa
 def test_a_cadquery_body_that_fails_names_its_line_and_the_other_body_still_renders(tmp_path, capsys):
     design, code, out, err = _cq_render(capsys, tmp_path, CQ_TWO, "-D", "fillet_r=15")
     assert code == 2 and out.startswith("v1: 1/2 bodies rendered"), out + err
-    assert re.search(r"block: ERROR .*StdFail_NotDone.*\(model\.py line 12: return cq\.Workplane", out), out
+    found = re.search(r"block: ERROR .*StdFail_NotDone.* a fillet of 15 mm is too large for these 4 edges; ([\d.]+) mm works \(model\.py line 12: return cq\.Workplane", out)
+    assert found and float(found[1]) == 9.99, out
     assert "cap: 10 x 10 x 10 mm" in out
+    # The size it names works in the model itself, where the next hundredth does not.
+    _, code, out, err = _cq_render(capsys, tmp_path, CQ_TWO, "-D", f"fillet_r={found[1]}")
+    assert code == 0 and "not a valid solid" not in out, out + err
+    assert _cq_render(capsys, tmp_path, CQ_TWO, "-D", "fillet_r=10")[1] == 2
+
+
+@needs_cq
+def test_a_fillet_at_the_top_level_and_one_the_kernel_breaks_name_their_limit_too(tmp_path, capsys):
+    top = 'import cadquery as cq\n\npart = "all"\nlayout = "assembled"\nBODIES = ["block"]\nr = 5\nblock = cq.Workplane("XY").box(10, 10, 10).edges().fillet(r)\n\n\ndef build(name):\n    return block\n'
+    _, code, out, err = _cq_render(capsys, tmp_path, top)
+    assert code == 2 and "a fillet of 5 mm is too large for these 12 edges; 4.99 mm works (model.py line 7: " in out, out + err
+    # Half a millimetre more, and the kernel returns open pieces without an error.
+    _, code, out, err = _cq_render(capsys, tmp_path, top, "-D", "r=5.5")
+    assert code == 1 and "NOT A CLOSED SOLID" in out and "WARNING: model.py line 7 made it so: a fillet of 5.5 mm is too large for these 12 edges; 4.99 mm works" in out, out + err
 
 
 @needs_cq
@@ -2793,13 +2977,13 @@ def test_a_solidcraft_body_is_exported_by_a_script_beside_the_render(fake_solidc
     fake_solidcraft(bodies=["Side (2)"])
     model, source = tmp_path / "model.json", _sc_design()
     out, step = tmp_path / "Side-2.stl", tmp_path / "Side-2.step"
-    script, command = cadkit._child("solidcraft-cli", tmp_path, model, source, "Side-2", ["wall=3"], out, step)
+    script, command = cadkit._child("solidcraft-cli", tmp_path, model, source, "Side-2", ["wall=3"], out, step, 600)
     assert command[:6] == ["solidcraft-cli", "run", str(script), "--in", str(model), "--quiet"] and command[-2:] == ["--param", "wall=3"]
     exports = [item["params"] for item in json.loads(script.read_text())["commands"]]
     assert [(item["path"], item["bodies"]) for item in exports] == [(str(out), ["Side (2)"]), (str(step), ["Side (2)"])]
     assert exports[0]["lay_on_print_faces"] is False
     # The print layout is a mesh of the same body on its marked face, and layout names no parameter of the design.
-    script, command = cadkit._child("solidcraft-cli", tmp_path, model, source, "Side-2", ['layout="print"'], out, step)
+    script, command = cadkit._child("solidcraft-cli", tmp_path, model, source, "Side-2", ['layout="print"'], out, step, 600)
     exports = [item["params"] for item in json.loads(script.read_text())["commands"]]
     assert [item["path"] for item in exports] == [str(out)] and exports[0]["lay_on_print_faces"] is True and "--param" not in command
 
@@ -2928,3 +3112,278 @@ def test_export_keeps_a_solidcraft_design_s_exact_step(tmp_path, capsys):
     assert "STEP files are SolidCraft's exact solids" in out and (design / "v1" / "block.step").read_bytes() == before
     with zipfile.ZipFile(design / "v1" / "design-v1.zip") as archive:
         assert {"model.json", "block.step", "cap.step"} <= set(archive.namelist())
+
+
+# ---------------------------------------------------------------- face: what the user points at (roadmap item 83)
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--at=1,2"], "--at '1,2': give three numbers x,y,z"),
+        (["--at=1,2,nan"], "--at '1,2,nan': give three numbers x,y,z"),
+        (["--at=1e160,0,5"], "give three numbers x,y,z, like 20,15,2.5, none beyond 100000"),
+        (["--at=1,2,3", "--normal=up"], "--normal 'up': give three numbers x,y,z"),
+        (["--at=1,2,3", "--normal=0,0,0"], "a direction has a length above 0"),
+    ],
+)
+def test_face_refuses_a_malformed_point_before_anything_is_loaded(tmp_path, capsys, argv, message):
+    code, out, err = run(capsys, "face", tmp_path, "--body", "a", *argv)
+    assert code == 2 and message in err and out == ""
+
+
+def test_a_value_that_starts_with_a_minus_is_no_flag(capsys, tmp_path, numpy_only):
+    # argparse alone answers "expected one argument", which says nothing about the minus.
+    assert cadkit._signed(["face", "--at", "-5,0,-2.5", "--normal", "-1,0,0", "v1"]) == ["face", "--at=-5,0,-2.5", "--normal=-1,0,0", "v1"]
+    assert cadkit._signed(["render", "m.scad", "-D", "x=-5", "--step", "-zip", "--jobs", "-1"]) == ["render", "m.scad", "-D", "x=-5", "--step", "-zip", "--jobs", "-1"]
+    code, _, err = run(capsys, "face", tmp_path, "--body", "a", "--at", "-5,0,2")
+    assert code == 2 and "holds no rendered version" in err
+
+
+def test_face_refuses_a_body_the_version_does_not_hold(tmp_path, capsys, numpy_only):
+    version = _version(tmp_path, "v1", {"a": BOX, "b": {"error": "nothing drawn"}})
+    for body in ("lid", "b", "a"):  # a is listed, but its file is gone
+        code, _, err = run(capsys, "face", version, "--body", body, "--at=0,0,0")
+        assert code == 2 and f"{body}: no rendered body of that name" in err and "the bodies are a, b" in err
+
+
+@pytest.mark.parametrize(
+    ("arcs", "covered"),
+    [
+        ([(0, 360)], 360),
+        ([(-90, 90), (90, 270)], 360),  # a hole drawn as two halves
+        ([(-45, 45)], 90),
+        ([(350, 370), (5, 15)], 25),  # over the start of the circle, and over each other
+        ([(0, 90), (0, 90), (180, 200)], 110),
+    ],
+)
+def test_the_arcs_of_one_round_face_add_up_once(arcs, covered):
+    assert cadkit._covered(arcs) == pytest.approx(covered)
+
+
+def _faces(capsys, design, body, points) -> None:
+    """Each (--at, --normal or None, exit code, text) in *points* answered as it says."""
+    for at, normal, code, text in points:
+        got, out, err = run(capsys, "face", design, "--body", body, f"--at={at}", *([f"--normal={normal}"] if normal else []))
+        assert got == code and text in out + err, (at, normal, out + err)
+
+
+#: The plate of CQ_FACES in OpenSCAD, with a nut trap and a hole that runs along no axis besides.
+SCAD_FACES = """
+part = "all";
+BODIES = ["plate"];
+$fn = 48;
+difference() {
+  union() {
+    linear_extrude(6) offset(4) translate([4, 4]) square([52, 32]);
+    translate([20, 30, 6]) cylinder(d = 10, h = 12);
+    translate([45, 30, 6]) sphere(5);
+  }
+  translate([20, 15, -1]) cylinder(d = 5, h = 8);
+  translate([40, 15, -1]) cylinder(d = 4, h = 8);
+  translate([40, 15, 4]) cylinder(d1 = 4, d2 = 8.04, h = 2.02);
+  translate([-1, 20, 3]) rotate([0, 90, 0]) cylinder(d = 2, h = 62);
+  translate([52, 15, -1]) cylinder(d = 5.5 / cos(30), h = 8, $fn = 6);
+  translate([30, 35, 3]) rotate([45, 0, 0]) cylinder(d = 3, h = 30, center = true);
+}
+"""
+
+
+@needs_cad
+def test_face_says_what_lies_at_a_point_of_an_openscad_body(tmp_path, capsys):
+    design, code, out, err = render(capsys, tmp_path, SCAD_FACES)
+    assert code == 0, out + err
+    hole = "round hole: diameter 5 mm, radius 2.5, 6 mm long along z from 0 to 6, centre x 20, y 15"
+    top = "flat face looking +z at z 6: 60 x 40 mm, x 0 to 60, y 0 to 40"
+    _faces(
+        capsys,
+        design,
+        "plate",
+        [
+            ("22.49,15,2", None, 0, hole),  # the file's d, across the facets' corners, as bores and section say it
+            ("22.4,15,2", None, 0, hole),  # a viewer's mesh may be 0.1 mm off
+            ("20,17.5,6", "0,0,1", 0, top),
+            ("20,17.5,6", "0,-1,0", 0, hole),
+            ("42,15,2", None, 0, "round hole: diameter 4 mm, radius 2, 4 mm long along z from 0 to 4, centre x 40, y 15"),
+            ("30,20.97,3.2", None, 0, "round hole: diameter 2 mm, radius 1, 60 mm long along x from 0 to 60, centre y 20, z 3"),
+            ("55.1,15,2", None, 0, "6-sided hole: 5.5 mm across its flats, 6.35 across its corners, 6 mm long along z"),
+            ("30,36.06,3.9", None, 0, "round hole: diameter 3 mm, radius 1.5, "),
+            ("25,30,10", None, 0, "round outside, a shaft or boss: diameter 10 mm, radius 5, 12 mm long along z from 6 to 18, centre x 20, y 30"),
+            ("1.17,1.17,3", None, 0, "round outside, part of a shaft or a rounded edge: diameter 8 mm, radius 4, 90 of 360 degrees, 6 mm long along z from 0 to 6, centre x 4, y 4"),
+            # A flat side between two rounded edges is flat, and so is one facet of a ball or a cone, which says that it may be one.
+            ("0,20,1", "-1,0,0", 0, "flat face looking -x at x 0: 32 x 6 mm, y 4 to 36, z 0 to 6, area 188.9 mm2"),
+            ("48.5,30,9.5", None, 0, "one facet of a curved face"),
+            ("50,30,6.1", "1,0,0", 0, "one facet of a curved face"),
+            ("43,15,5", None, 0, "one facet of a curved face"),
+            ("30,20,8", None, 2, "(30, 20, 8) is 2.00 mm from the nearest face of plate, so it is not on it"),
+            ("30,35,0", "0,0,1", 2, f"no face of plate at (30, 35, 0) looks along +z; there is: {top.replace('+z at z 6', '-z at z 0')}"),
+        ],
+    )
+    # At an edge, without the way it looks, the other face is named too; the same hole is not named once per facet.
+    _, out, _ = run(capsys, "face", design, "--body", "plate", "--at=20,17.5,6")
+    assert out.count("within 0.2 mm too, at the edge: ") == 1 and top in out and hole in out
+    assert out.startswith("v1 plate at (20, 17.5, 6): the face is 0.00 mm away; measured on plate.stl")
+
+
+@needs_cad
+def test_face_measures_a_fine_circle_as_well_as_a_coarse_one(tmp_path, capsys):
+    """Two facets of a 1 degree step hardly bend: the circle has to be fitted to all of them, 60 mm from the origin in a float32 file."""
+    source = 'part = "all";\nBODIES = ["ring"];\n$fn = 360;\ntranslate([60, 0, 0]) difference() {\n  cylinder(r = 12, h = 8);\n'
+    source += "  translate([0, 0, -1]) cylinder(r = 10, h = 12);\n  translate([0, 0, 4]) rotate([90, 0, 0]) cylinder(d = 4, h = 40, $fn = 32);\n}\n"
+    design, code, out, err = render(capsys, tmp_path, source)
+    assert code == 0, out + err
+    _faces(
+        capsys,
+        design,
+        "ring",
+        [
+            ("70,0,2", None, 0, "round hole: diameter 20 mm, radius 10, 8 mm long along z from 0 to 8, centre x 60, y 0"),
+            ("72,0,2", None, 0, "round outside, a shaft or boss: diameter 24 mm, radius 12, 8 mm long along z from 0 to 8, centre x 60, y 0"),
+        ],
+    )
+
+
+@needs_cad
+def test_face_claims_no_radius_the_mesh_does_not_give():
+    """Each of these facets lies on some circle with its neighbours, and none of those circles is a round face of the part."""
+    import numpy as np
+    import trimesh
+
+    def said(mesh, point) -> str:
+        found, _ = cadkit._mesh_faces(mesh, point)
+        return min(found, key=lambda face: face["off"])["text"]()
+
+    # The long side of a bar between two coarse roundings of 30 degrees a facet.
+    corners = [(x + 2 * math.cos(math.radians(a)), y + 2 * math.sin(math.radians(a))) for x, y, turn in ((10, 3, 0), (-10, 3, 90), (-10, -3, 180), (10, -3, 270)) for a in range(turn, turn + 91, 30)]
+    bar = trimesh.convex.convex_hull([(x, y, z) for x, y in corners for z in (0, 4)])
+    assert said(bar, [0, 5, 2]).startswith("flat face looking +y at y 5: 20 x 4 mm")
+    assert said(bar, [11.5, 4.3, 2]).startswith("round outside, part of a shaft or a rounded edge: diameter 4 mm, radius 2, 90 of 360 degrees")
+    # A square with its corners cut off: all eight are on one circle, but it is 20 mm wide, not the 20.66 of an 8-sided prism.
+    post = trimesh.convex.convex_hull([(x, y, z) for a, b in ((10, 5), (5, 10)) for x in (a, -a) for y in (b, -b) for z in (0, 10)])
+    assert said(post, [10, 0, 5]).startswith("flat face looking +x at x 10: 10 x 10 mm")
+    # A hole with a slight taper: a few of its facets pass for a part of a cylinder that leans.
+    draft = trimesh.creation.revolve([(5, 0), (15, 0), (15, 22), (5.1, 22), (5, 0)], sections=48)
+    assert said(draft, [5.05 * math.cos(math.pi / 48), 5.05 * math.sin(math.pi / 48), 11]).endswith("one facet of a curved face")
+    # A crown of three facets over 24 degrees, which may as well be a flat top with two slopes.
+    crown = [(50 * math.sin(math.radians(a)), 50 * math.cos(math.radians(a))) for a in (-12, -4, 4, 12)]
+    crown = trimesh.convex.convex_hull([(x, y, z) for x, y in [*crown, (10, 40), (-10, 40)] for z in (0, 20)])
+    assert said(crown, [0, 49.88, 10]).startswith("flat face looking +y at y 49.88: 6.98 x 20 mm")
+    # A ball, and one with 16 slices of many facets: the facets of a slice lie on a circle too.
+    arc = [(10 * math.cos(a), 10 * math.sin(a)) for a in np.linspace(-math.pi / 2, math.pi / 2, 101)]
+    for slices in (200, 16):
+        ball = trimesh.creation.revolve([(0, -10), *arc[1:-1], (0, 10)], sections=slices)
+        x = 10 * math.cos(math.pi / 4) * math.cos(math.pi / slices)
+        assert said(ball, [x * math.cos(math.pi / slices), x * math.sin(math.pi / slices), 7.07]).endswith("one facet of a curved face"), slices
+    # Facets so fine that they run together: a nearly flat rim, which looks up like the top it surrounds, and a whole shaft.
+    rim = trimesh.creation.revolve([(0, 0), (10, 0), (10, 4), (9.5, 4.9), (8, 5), (0, 5)], sections=192)
+    assert said(rim, [3, 0, 5]).startswith("flat face looking +z at z 5: 16 x 16 mm")
+    assert said(rim, [10, 0, 2]).startswith("round outside, a shaft or boss: diameter 20 mm, radius 10, 4 mm long along z from 0 to 4")
+    top = np.flatnonzero(rim.face_normals[:, 2] > 0.99999)
+    drawn = types.SimpleNamespace(areas=rim.area_faces, normals=rim.face_normals)
+    assert cadkit._mesh_circle(drawn, top, cadkit._mesh_normal(drawn, top), top) is None  # two faces that look the same way have no bend to measure
+    assert said(trimesh.creation.cylinder(radius=10, height=4, sections=1500), [10, 0, 0]) == "curved face, drawn with facets too fine to measure its radius; x -10 to 10, y -10 to 10, z -2 to 2"
+    # A sliver beside the face: the way it looks is rounding, so it is not offered as a second face.
+    sliver = trimesh.Trimesh([(0, 0, 0), (10, 0, 0), (10, 10, 0), (5, -1e-5, 1e-5)], [(0, 1, 2), (1, 0, 3)], process=False)
+    found, _ = cadkit._mesh_faces(sliver, [5, 0, 0])
+    assert [face["normal"] for face in found] == [[0, 0, 1]]
+
+
+#: A plate with a plain hole, a countersunk one, a boss with a filleted rim, a ball, and a bore along x.
+CQ_FACES = """import cadquery as cq
+
+part = "all"
+layout = "assembled"
+BODIES = ["plate"]
+
+
+def build(name):
+    plate = cq.Workplane("XY").box(60, 40, 6, centered=False).edges("|Z").fillet(4)
+    plate = plate.faces(">Z").workplane(origin=(0, 0, 6)).pushPoints([(20, 15)]).hole(5)
+    plate = plate.faces(">Z").workplane(origin=(0, 0, 6)).pushPoints([(40, 15)]).cskHole(4, 8, 90)
+    boss = cq.Workplane("XY").circle(5).extrude(12).faces(">Z").edges().fillet(1)
+    plate = plate.union(boss.translate((20, 30, 6))).union(cq.Workplane("XY").sphere(5).translate((45, 30, 6)))
+    return plate.cut(cq.Workplane("YZ").circle(1).extrude(60).translate((0, 20, 3)))
+"""
+
+
+@needs_cq
+def test_face_reads_an_exact_face_from_the_step(tmp_path, capsys):
+    design, code, out, err = _cq_render(capsys, tmp_path, CQ_FACES)
+    assert code == 0, out + err
+    hole = "round hole: diameter 5 mm, radius 2.5, 6 mm long along z from 0 to 6, centre x 20, y 15"
+    top = "flat face looking +z at z 6: 60 x 40 mm, x 0 to 60, y 0 to 40"
+    _faces(
+        capsys,
+        design,
+        "plate",
+        [
+            ("22.5,15,2", None, 0, f"the face is 0.00 mm away; measured on plate.step, the exact solid\n  {hole}\n"),
+            ("22.4,15,2", None, 0, f"the face is 0.10 mm away; measured on plate.step, the exact solid\n  {hole}\n"),
+            ("20,17.5,6", "0,0,1", 0, top),
+            ("20,17.5,6", "0,-1,0", 0, hole),
+            ("20,17.5,6", None, 0, "within 0.2 mm too, at the edge: "),
+            ("43,15,5", None, 0, "inside of a cone, diameter 4 to 8 mm, 45 degrees to its axis, which runs along +z through (40, 15, 6); x 36 to 44, y 11 to 19, z 4 to 6"),
+            ("25,30,10", None, 0, "round outside, a shaft or boss: diameter 10 mm, radius 5, 11 mm long along z from 6 to 17, centre x 20, y 30"),
+            ("24.71,30,17.71", None, 0, "outside of a ring, as the fillet of a round edge: radius 1 mm, along a circle of diameter 8 round (20, 30, 17)"),
+            ("45,30,11", None, 0, "outside of a ball, radius 5 mm, diameter 10, centre (45, 30, 6)"),
+            ("1.17,1.17,3", None, 0, "round outside, part of a shaft or a rounded edge: diameter 8 mm, radius 4, 90 of 360 degrees, 6 mm long along z from 0 to 6, centre x 4, y 4"),
+            ("30,20.97,3.2", None, 0, "round hole: diameter 2 mm, radius 1, 60 mm long along x from 0 to 60, centre y 20, z 3"),
+            ("30,20,8", None, 2, "(30, 20, 8) is 2.00 mm from the nearest face of plate, so it is not on it"),
+            ("30,35,0", "0,0,1", 2, "no face of plate at (30, 35, 0) looks along +z; there is: flat face looking -z at z 0"),
+        ],
+    )
+
+
+#: A hole drawn as two halves, a boss of the same diameter on the same axis above it, two knuckles on one bore line, a wedge,
+#: a pierced tile whose cutter was extruded both ways, and a coupling whose half rims share a radius, one inside and one outside.
+CQ_SPLIT = """import cadquery as cq
+
+part = "all"
+layout = "assembled"
+BODIES = ["plate"]
+
+
+def build(name):
+    hole = cq.Workplane("XY").center(10, 10).circle(3).extrude(5)
+    half = cq.Workplane("XY").box(10, 20, 5, centered=False)
+    made = half.cut(hole).union(half.translate((10, 0, 0)).cut(hole), clean=False)
+    made = made.union(cq.Workplane("XY").box(20, 20, 2, centered=False).translate((0, 0, 5)), clean=False)
+    made = made.union(cq.Workplane("XY").center(10, 10).circle(3).extrude(4).translate((0, 0, 7)), clean=False)
+    for y in (0, 14):
+        bore = cq.Workplane("XZ").center(3, 12).circle(1.5).extrude(-20)
+        made = made.union(cq.Workplane("XY").box(6, 6, 8, centered=False).translate((0, y, 7)).cut(bore), clean=False)
+    made = made.union(cq.Workplane("XZ").polyline([(20, 0), (30, 0), (20, 7)]).close().extrude(-20), clean=False)
+    tile = cq.Workplane("XY").box(12, 12, 10).cut(cq.Workplane("XY").circle(4).extrude(20, both=True)).translate((50, 0, 0))
+    rims = [cq.Workplane("XY").circle(o).circle(i).extrude(5).intersect(cq.Workplane("XY").box(40, 20, 20).translate((0, y, 0))) for i, o, y in ((5, 8, 10.5), (8, 11, -10.5))]
+    return made.union(tile).union(cq.Workplane("XY").circle(12).extrude(-3).union(rims[0]).union(rims[1]).translate((80, 0, 0)))
+"""
+
+
+@needs_cq
+def test_face_joins_the_halves_of_one_hole_and_keeps_two_holes_on_one_line_apart(tmp_path, capsys):
+    design, code, out, err = _cq_render(capsys, tmp_path, CQ_SPLIT)
+    assert code == 0, out + err
+    _faces(
+        capsys,
+        design,
+        "plate",
+        [
+            ("13,10,2", None, 0, "round hole: diameter 6 mm, radius 3, 5 mm long along z from 0 to 5, centre x 10, y 10"),
+            ("13,10,10", None, 0, "round outside, a shaft or boss: diameter 6 mm, radius 3, 4 mm long along z from 7 to 11, centre x 10, y 10"),
+            ("1.5,3,12", None, 0, "round hole: diameter 3 mm, radius 1.5, 6 mm long along y from 0 to 6, centre x 3, z 12"),
+            ("1.5,17,12", None, 0, "round hole: diameter 3 mm, radius 1.5, 6 mm long along y from 14 to 20, centre x 3, z 12"),
+            # Its two faces have axes that point opposite ways, and it is one hole through the tile.
+            ("54,0,2", None, 0, "round hole: diameter 8 mm, radius 4, 10 mm long along z from -5 to 5, centre x 50, y 0"),
+            ("80,8,3", None, 0, "round outside, part of a shaft or a rounded edge: diameter 16 mm, radius 8, 173 of 360 degrees"),
+            # A slope is measured in its own plane: 20 along y by the 12.21 of its length.
+            ("25,10,3.5", None, 0, "flat face looking (0.57, 0, 0.82): 20 x 12.21 mm, x 20 to 30, y 0 to 20, z 0 to 7, area 244.1 mm2"),
+        ],
+    )
+
+
+@needs_sc
+def test_face_reads_a_solidcraft_body_from_its_exact_step(tmp_path, capsys):
+    pytest.importorskip("cadquery")
+    design, code, out, err = _sc_render(capsys, tmp_path, [*SC_TWO[:3], {"command": "solid.hole", "params": {"name": "Pin", "position": [10, 10, 20], "diameter": 6, "depth": 8}}])
+    assert code == 0, out + err
+    _faces(capsys, design, "block", [("13,10,15", None, 0, "measured on block.step, the exact solid\n  round hole: diameter 6 mm, radius 3, 8 mm long along z from 12 to 20, centre x 10, y 10\n")])

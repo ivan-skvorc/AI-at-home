@@ -166,6 +166,10 @@ const EN = {
   removeAttachment: (name) => `Remove ${name}`,
   // Sent as the message when the user attaches an image and types nothing.
   attachedOnly: "Design from the attached image.",
+  // A spot of the part clicked in the preview, which goes with the next message (pick.js).
+  markHint: "Click or tap the part to mark a spot for your next message.",
+  marked: (body, x, y, z) => `Marked: ${body} at X ${x}, Y ${y}, Z ${z} mm`,
+  removeMark: (body) => `Remove the mark on ${body}`,
   uploading: "Uploading…",
   stop: "Stop",
   you: "You",
@@ -467,6 +471,9 @@ const ZH = {
   attached: (name) => `📎 ${name}`,
   removeAttachment: (name) => `移除 ${name}`,
   attachedOnly: "根据附加的图片设计。",
+  markHint: "点击或轻触零件，为你的下一条消息标记一个位置。",
+  marked: (body, x, y, z) => `已标记：${body}，X ${x}、Y ${y}、Z ${z} mm`,
+  removeMark: (body) => `移除 ${body} 上的标记`,
   uploading: "上传中…",
   stop: "停止",
   you: "你",

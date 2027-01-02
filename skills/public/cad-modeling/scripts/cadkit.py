@@ -858,7 +858,7 @@ def _parse_bed(text: str) -> list[float]:
 def _overhang_regions(mesh, angle: float, bed_z: float) -> tuple[list[dict], float]:
     np, trimesh = _lazy_imports()
     normals = mesh.face_normals
-    limit = -math.sin(math.radians(angle))
+    limit = -math.sin(math.radians(angle + 0.1))  # an exact 45 degree bevel reads a hair steeper from an STL's rounded corners
     on_bed = (normals[:, 2] < -0.999) & (np.abs(mesh.triangles[:, :, 2] - bed_z).max(axis=1) < 0.05)
     down = (normals[:, 2] < limit) & ~on_bed
     contact = float(mesh.area_faces[on_bed].sum())
@@ -948,15 +948,15 @@ def _thin_walls(mesh, minimum: float, samples: int = 3000) -> dict:
     points, faces = trimesh.sample.sample_surface_even(mesh, samples, seed=7)
     directions = -mesh.face_normals[faces]
     origins = points + directions * 1e-3
-    hits, rays, _ = mesh.ray.intersects_location(origins, directions, multiple_hits=False)
-    if len(rays) == 0:
+    hits, rays, struck = mesh.ray.intersects_location(origins, directions, multiple_hits=False)
+    wall = (mesh.face_normals[struck] * directions[rays]).sum(axis=1) > 0.2  # beside a sharp edge a ray grazes the next face: no wall there
+    if not wall.any():
         return {"sampled": int(len(points))}
-    thickness = np.linalg.norm(hits - origins[rays], axis=1)
-    thin = rays[thickness < minimum]
+    thickness = np.linalg.norm(hits - origins[rays], axis=1)[wall]
+    thin = rays[wall][thickness < minimum]
     result = {"sampled": int(len(points)), "min_mm": _r(thickness.min(), 2), "p1_mm": _r(np.percentile(thickness, 1), 2), "below_min": int(len(thin))}
     if len(thin):
-        where = points[thin]
-        result["thin_where"] = _fmt_box(where.min(axis=0), where.max(axis=0))
+        result["thin_where"] = _fmt_box(points[thin].min(axis=0), points[thin].max(axis=0))
     return result
 
 
@@ -3508,10 +3508,10 @@ def _cadkit_export(stl, step):
         made = shapes[0] if len(shapes) == 1 else (cq.Compound.makeCompound(shapes) if shapes else None)
     if not isinstance(made, cq.Shape):
         raise SystemExit(f"build({{part!r}}) returned {{type(made).__name__}}: return a cq.Workplane or a cq.Shape")
-    if not made.isValid():
-        print(f"WARNING: build({{part!r}}) made a shape that is not a valid solid (isValid() is False)", file=_cadkit_sys.stderr)
+    advise = _cadkit_checked(part, made)  # from the child's first file: it warns of a shape that is not valid
     cq.exporters.export(made, stl, exportType="STL", tolerance={CQ_STL_DEFLECTION_MM}, angularTolerance={CQ_STL_ANGLE_RAD})
     cq.exporters.export(made, step, exportType="STEP")
+    advise()  # which fillet or chamfer left it so: a search, so it comes after both files
 
 
 _cadkit_export(*_cadkit_sys.argv[1:3])
@@ -3644,7 +3644,7 @@ def _render_set_cq(exe: str, flags: list[str], source_path: Path, folder: Path, 
     for name in bodies or ["part"]:
         out, step = folder / f"{name}.stl", folder / f"{name}.step"
         with tempfile.TemporaryDirectory(prefix="cadkit-") as scratch:
-            script, command = _child(exe, Path(scratch), source_path, source, name, defines, out, step)
+            script, command = _child(exe, Path(scratch), source_path, source, name, defines, out, step, timeout)
             try:
                 run = subprocess.run(command, capture_output=True, text=True, timeout=timeout, cwd=source_path.parent, shell=False)
             except subprocess.TimeoutExpired:
@@ -3654,7 +3654,7 @@ def _render_set_cq(exe: str, flags: list[str], source_path: Path, folder: Path, 
             warned = _child_warnings(run.stderr, script, source_path, source, defines)
         report["warnings"] += [f"{name}: {line}" for line in warned]
         report["echo"] += [f"{name}: {line}" for line in run.stdout.splitlines()][:50]
-        if run.returncode != 0 or not out.is_file():
+        if (run.returncode != 0 and not _search_ended(run.returncode, step)) or not out.is_file():
             report["bodies"][name] = {"error": failed or f"{Path(exe).name} exited {run.returncode}", "file": out.name}
             continue
         mesh = _rendered(out)
@@ -5617,12 +5617,14 @@ def _solidcraft_engine(source_path: Path, defines: list[str]) -> str:
     return _parsed(_solidcraft(), source_path, defines)
 
 
-def _child(exe: str, scratch: Path, source_path: Path, source: str, name: str, defines: list[str], out: Path, step: Path) -> tuple[Path, list[str]]:
+def _child(exe: str, scratch: Path, source_path: Path, source: str, name: str, defines: list[str], out: Path, step: Path, timeout: int) -> tuple[Path, list[str]]:
     """The script that builds one body, written into *scratch*, and the command that runs it."""
     if source_path.suffix == ".py":
         script = scratch / source_path.name
         script.write_text(_cq_source(source, [f'part="{name}"', *defines], source_path.name) + CQ_FOOTER)
-        return script, [exe, "-I", str(script), str(out), str(step)]
+        first = scratch / f"{source_path.stem}-first.py"
+        first.write_text(_cq_first(script, timeout))
+        return script, [exe, "-I", str(first), str(out), str(step)]
     body = _solidcraft_bodies(source).get(name, name)
     laid = 'layout="print"' in defines
     # The print layout is a mesh: SolidCraft turns a body onto the face body.print_face marked in an STL only.
@@ -5751,6 +5753,647 @@ def _way_down_note(working: Path) -> str:
     if working.suffix == ".json":
         return "Run the command you pick on model.json with solidcraft-cli, then cycle: cadkit sets the bodies apart on the bed itself."
     return "The translate puts the body's corner at the bed origin: move x and y so each body stays 5 mm from the others, keep z, then render --print-layout and run print."
+
+
+# ---------------------------------------------------------------- CadQuery: a fillet or chamfer that is too large
+
+#: Finding the call and the size that works ends after this many seconds, or after a quarter of what --timeout leaves.
+FILLET_SEARCH_S = 5.0
+
+
+def _search_ended(returncode: int, step: Path) -> bool:
+    """Whether the child was ended by the alarm of its own search, after it had written the body: the body is good to measure."""
+    import signal
+
+    return returncode == -signal.SIGALRM and step.is_file()
+
+
+class _Fillets:
+    """The fillets and chamfers a CadQuery body makes, and for one that fails the largest size that works.
+
+    The child that builds the body runs this class: _cq_first hands it over as text. Each call is only noted, so a good
+    model loses no time, and one that catches the error and tries another size is not slowed down. The search runs once
+    per body, after the build has failed or made a shape that is not valid.
+    """
+
+    KEPT = 200  # the latest calls, whose solids stay in memory
+
+    def __init__(self, script: str, seconds: float, until: float):
+        import collections
+
+        self.script, self.seconds, self.until = script, seconds, until
+        self.calls = collections.deque(maxlen=self.KEPT)
+
+    def note(self, shapes) -> None:
+        """Note every fillet and chamfer made through *shapes*, the class whose two methods cq.Workplane and cq.Solid both call."""
+        fillet, chamfer = shapes.fillet, shapes.chamfer
+        shapes.fillet = lambda solid, radius, edgeList: self._make("fillet", fillet, solid, (radius,), edgeList)
+        shapes.chamfer = lambda solid, length, length2, edgeList: self._make("chamfer", chamfer, solid, (length, length2), edgeList)
+
+    def _make(self, kind: str, method, solid, sizes: tuple, edges):
+        edges = list(edges)
+        frame = sys._getframe(2)
+        while frame is not None and frame.f_code.co_filename != self.script:
+            frame = frame.f_back
+        call = {"kind": kind, "edges": len(edges), "solid": solid, "line": frame.f_lineno if frame else None}
+        call["sizes"] = [sizes[0], *(size for size in sizes[1:] if size)]  # a chamfer's second length may be left out
+        call["make"] = lambda tried: method(solid, *tried, *sizes[len(tried) :], edges)
+        self.calls.append(call)
+        try:
+            call["made"] = method(solid, *sizes, edges)
+        except Exception as exc:
+            exc.cadkit_call = call
+            raise
+        return call["made"]
+
+    def failed(self, exc) -> str:
+        """What to change when *exc*, which ended the build, came from a fillet or chamfer; "" when it did not."""
+        own = exc
+        while exc is not None and not hasattr(exc, "cadkit_call"):
+            exc = exc.__cause__ or exc.__context__
+        # Only the kernel's own errors: a TypeError says what is wrong by itself.
+        if exc is None or not type(exc).__module__.startswith("OCP"):
+            return ""
+        call = exc.cadkit_call
+        with self._limited():
+            advice = self._advice(call) if call["solid"].isValid() else f"the solid was not valid before this {call['kind']}; {self._broken() or 'repair it first'}"
+        # model.py caught the fillet's error and ended on another one, whose line cadkit names.
+        return advice if own is exc or not advice else f"before it, on model.py line {call['line']}, {advice}"
+
+    def checked(self, part: str, made):
+        """Warn of a body that is not a valid solid, and return what to call once its files are written: it says which fillet or chamfer left it so.
+
+        The kernel makes some of those without an error. The search comes last, because it may end this process.
+        """
+        if made.isValid():
+            return lambda: None
+        print(f"WARNING: build({part!r}) made a shape that is not a valid solid (isValid() is False)", file=sys.stderr, flush=True)
+        return self._name_broken
+
+    def _name_broken(self) -> None:
+        with self._limited():
+            broken = self._broken()
+        if broken:
+            print(f"WARNING: {broken}", file=sys.stderr)
+
+    @contextlib.contextmanager
+    def _limited(self):
+        """One time limit for all that is done after the build.
+
+        A kernel call cannot be interrupted, and one may never return. An alarm nobody handles ends the child then, and
+        cadkit goes by what the child had already printed and written.
+        """
+        import signal
+
+        self.seconds = max(min(self.seconds, (self.until - time.monotonic()) / 4), 0.01)
+        self.stop = time.monotonic() + self.seconds
+        signal.setitimer(signal.ITIMER_REAL, 2 * self.seconds)
+        try:
+            yield
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+
+    def _broken(self) -> str:
+        """The last call that made a shape that is not valid out of a solid that was."""
+        for call in reversed(self.calls):
+            if time.monotonic() > self.stop:
+                break
+            if "made" in call and not call["made"].isValid() and call["solid"].isValid():
+                return f"model.py line {call['line']} made it so: {self._advice(call)}"
+        return ""
+
+    def _advice(self, call: dict) -> str:
+        given = call["sizes"]
+        if not all(isinstance(size, (int, float)) and math.isfinite(size) for size in given):
+            return ""
+        what, edges = f"a {call['kind']} of {self._text(given)} mm", "this edge" if call["edges"] == 1 else f"these {call['edges']} edges"
+        if min(given) <= 0:
+            return f"{what} cannot be made: the size must be above 0"
+        works, finished = self._largest(call)
+        if works:
+            return f"{what} is too large for {edges}; {self._text(works)} mm works" + ("" if finished else f", and a larger one may: the search stopped after {self.seconds:.3g} s")
+        if finished:
+            return f"{what} fails on {edges} and so does every smaller one tried, down to 0.01 mm: change the edges, not the size"
+        return f"{what} fails on {edges}; the search for one that works stopped after {self.seconds:.3g} s without one"
+
+    def _text(self, sizes) -> str:
+        return " x ".join(f"{size:.10g}" for size in sizes)
+
+    def _largest(self, call: dict) -> tuple[list[float], bool]:
+        """The largest size below the failed one that works, by bisection over hundredths of a millimetre, and whether the search got to its end.
+
+        Each size it returns was made on the same edges and is a valid solid.
+        """
+        works, fits, fails = [], 0, math.ceil(call["sizes"][0] * 100)
+        while fails - fits > 1:
+            if time.monotonic() > self.stop:
+                return works, False
+            middle = (fits + fails) // 2
+            sizes = self._scaled(call["sizes"], middle)
+            if self._is_solid(call, sizes):
+                works, fits = sizes, middle
+            else:
+                fails = middle
+        return works, True
+
+    def _scaled(self, given: list[float], hundredths: int) -> list[float]:
+        """The sizes with the first at so many *hundredths* of a mm: the second length of a chamfer keeps its ratio."""
+        sizes = [hundredths / 100]
+        for size in given[1:]:
+            scaled = size / given[0] * hundredths / 100
+            # CadQuery takes a second length of 0 for one that was left out, so a very short one keeps more decimals.
+            sizes.append(math.floor(scaled * 100 + 1e-9) / 100 or math.floor(scaled * 1e4) / 1e4)
+        return sizes
+
+    def _is_solid(self, call: dict, sizes: list[float]) -> bool:
+        if not all(sizes):
+            return False
+        try:
+            made = call["make"](sizes)
+            return made.isValid() and made.Volume() > 0
+        except Exception:
+            return False
+
+
+def _cq_first(script: Path, timeout: int) -> str:
+    """The child's first file: it notes the fillets and chamfers, then runs *script*, the copy of model.py, as the program.
+
+    A file of its own, so the line numbers of model.py stay as they are, and a fillet at its top level is noted too.
+    """
+    # The class as text, by its place in this file: inspect.getsource parses all of cadkit for it, 0.2 s for every body.
+    own = Path(__file__).read_text(encoding="utf-8")
+    source = own[own.index("class _Fillets:") : own.index("def _cq_first(")].strip()
+    return f"""import contextlib
+import math
+import runpy
+import sys
+import time
+import traceback
+
+until = time.monotonic() + {timeout}
+
+from cadquery.occ_impl.shapes import Mixin3D
+
+
+{source}
+
+
+fillets = _Fillets({str(script)!r}, {FILLET_SEARCH_S}, until)
+fillets.note(Mixin3D)
+try:
+    runpy.run_path({str(script)!r}, {{"_cadkit_checked": fillets.checked}}, "__main__")
+except Exception as exc:
+    # First the error as it is: should the search end this process, cadkit still reads it here.
+    traceback.print_exc()
+    sys.stderr.flush()
+    advice = fillets.failed(exc)
+    sys.exit(f"{{traceback.format_exception_only(exc)[-1].strip()}}: {{advice}}" if advice else 1)
+"""
+
+
+# ---------------------------------------------------------------- face: what the user points at
+
+#: A point this far from a face is still on it: it comes with two decimals, from a viewer's mesh up to 0.1 mm off a round face.
+FACE_REACH_MM = 0.2
+#: The face meant looks within this of --normal: a coarse facet of a small hole is well off the true direction, another face 90 degrees.
+FACE_TURN_DEG = 60.0
+#: Mesh triangles that turn less than this from their neighbour are one flat face (a circle of 360 facets turns by 0.017).
+FACE_FLAT_RAD = 0.005
+#: A full circle has 6 facets at least (a nut trap), each over 60 degrees. A part of a circle needs three, over 30 degrees at
+#: most: coarser, it is as likely a chamfer. And it needs 30 degrees in all, or its radius is a guess.
+FACE_FULL_STEP_DEG = 61.0
+FACE_ARC_STEP_DEG = 31.0
+FACE_ARC_DEG = 30.0
+#: A full circle of so few facets is a prism: its width across the flats is what a nut or a key needs.
+FACE_MAX_SIDES = 12
+#: A few-sided outline is called a regular prism, with a width across its flats, only when its sides are this equal.
+FACE_REGULAR = 0.95
+#: How often a circle is fitted again to the facets found on it.
+FACE_FITS = 8
+#: Ends the text of a mesh's flat face that may be a facet of a ball, a cone or another curved face.
+FACE_SMOOTH = "; it turns smoothly into its neighbours: a flat face with rounded edges, or one facet of a curved face"
+
+
+#: The Designs page sends no point further out than this either, and the kernel divides by zero long past it.
+FACE_MAX_MM = 1e5
+
+
+def _point(text: str, flag: str) -> list[float]:
+    """Three numbers of a sane size, like 20,15,2.5."""
+    try:
+        values = [float(part) for part in text.split(",")]
+    except ValueError:
+        values = []
+    if len(values) != 3 or not all(abs(value) <= FACE_MAX_MM for value in values):
+        raise Unusable(f"{flag} {text!r}: give three numbers x,y,z, like 20,15,2.5, none beyond {FACE_MAX_MM:g}.")
+    return values
+
+
+def _dot(a, b) -> float:
+    return float(sum(x * y for x, y in zip(a, b)))
+
+
+def _mm(value: float) -> str:
+    """A length with at most two decimals: 5, 2.5, 0.07."""
+    return f"{round(float(value), 2) + 0.0:.2f}".rstrip("0").rstrip(".")
+
+
+def _xyz(point) -> str:
+    return f"({', '.join(_mm(value) for value in point)})"
+
+
+def _along(direction) -> tuple[int, bool]:
+    """The axis a direction runs along most, and whether it runs along it exactly."""
+    k = max(range(3), key=lambda i: abs(direction[i]))
+    return k, abs(direction[k]) > 0.99999
+
+
+def _looks(direction) -> str:
+    """+z for a direction along an axis, else its three parts."""
+    k, exact = _along(direction)
+    return ("+" if direction[k] > 0 else "-") + "xyz"[k] if exact else _xyz(direction)
+
+
+def _spans(points) -> str:
+    low, high = points.min(axis=0), points.max(axis=0)
+    return ", ".join(f"{axis} {_mm(low[i])} to {_mm(high[i])}" for i, axis in enumerate("xyz") if high[i] - low[i] >= 0.005)
+
+
+def _flat_text(points, direction, area: float) -> str:
+    """A flat face in words: the way it looks, its size, and where it is."""
+    np, _ = _lazy_imports()
+    from shapely.geometry import MultiPoint
+
+    k, exact = _along(direction)
+    if exact:
+        size, where = [float(np.ptp(points[:, i])) for i in range(3) if i != k], f" at {'xyz'[k]} {_mm(points[:, k].mean())}"
+    else:
+        # The smallest rectangle around it, in its own plane.
+        across = np.cross(direction, np.eye(3)[int(np.argmin(np.abs(direction)))])
+        across /= np.linalg.norm(across)
+        corners = MultiPoint(points @ np.column_stack([across, np.cross(direction, across)])).minimum_rotated_rectangle.exterior.coords
+        size, where = [math.dist(corners[i], corners[i + 1]) for i in range(2)], ""
+    return f"flat face looking {_looks(direction)}{where}: {' x '.join(_mm(side) for side in size)} mm, {_spans(points)}, area {area:.1f} mm2"
+
+
+def _round_text(r: float, inside: bool, span: float, ends, sides: int = 0) -> str:
+    """A cylinder face in words: a hole, an outside or a part of one, its size, and where its axis runs (*ends*).
+
+    *sides* is the number of facets a mesh draws it with, and then *r* reaches to their corners, as OpenSCAD's r does.
+    """
+    size = f"diameter {_mm(2 * r)} mm, radius {_mm(r)}"
+    if span < 359:
+        what = "round inside, part of a hole or the fillet of a corner" if inside else "round outside, part of a shaft or a rounded edge"
+        size += f", {span:.0f} of 360 degrees"
+    elif 0 < sides <= FACE_MAX_SIDES:
+        what = f"{sides}-sided {'hole' if inside else 'outside'}"
+        size = f"{_mm(2 * r * math.cos(math.pi / sides))} mm across its flats, {_mm(2 * r)} across its corners"
+    else:
+        what = "round hole" if inside else "round outside, a shaft or boss"
+    start, end = ends
+    k, exact = _along([(b - a) / max(math.dist(start, end), 1e-9) for a, b in zip(start, end)])
+    if not exact:
+        return f"{what}: {size}, {_mm(math.dist(start, end))} mm long, its axis from {_xyz(start)} to {_xyz(end)}"
+    low, high = sorted((start[k], end[k]))
+    centre = ", ".join(f"{axis} {_mm(start[i])}" for i, axis in enumerate("xyz") if i != k)
+    return f"{what}: {size}, {_mm(high - low)} mm long along {'xyz'[k]} from {_mm(low)} to {_mm(high)}, centre {centre}"
+
+
+# ---- on the exact STEP of a CadQuery or SolidCraft body
+
+
+def _step_faces(path: Path, point: list[float]) -> tuple[list[dict], float]:
+    """The faces of a STEP within FACE_REACH_MM of *point*, each with its distance, the way it looks there and its text, and how far the nearest of all is."""
+    shape = _read_step(path)
+    if shape is None:
+        raise Unusable(f"{path.name} does not read back as STEP; render again.")
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+    from OCP.gp import gp_Pnt
+    from OCP.ShapeAnalysis import ShapeAnalysis_Surface
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    spot = gp_Pnt(*point)
+    vertex = BRepBuilderAPI_MakeVertex(spot).Vertex()
+    nearest = BRepExtrema_DistShapeShape(vertex, shape).Value()
+    faces, found = [], []
+    explorer = TopExp_Explorer(shape, TopAbs_FACE)
+    while explorer.More():
+        faces.append(TopoDS.Face_s(explorer.Current()))
+        explorer.Next()
+    for face in faces if nearest <= FACE_REACH_MM else []:
+        box = Bnd_Box()
+        BRepBndLib.Add_s(face, box)
+        box.Enlarge(FACE_REACH_MM)
+        if box.IsOut(spot):
+            continue
+        off = BRepExtrema_DistShapeShape(vertex, face)
+        if off.Value() > FACE_REACH_MM:
+            continue
+        foot = off.PointOnShape2(1)
+        uv = ShapeAnalysis_Surface(BRep_Tool.Surface_s(face)).ValueOfUV(foot, 1e-6)
+        normal = _step_normal(face, uv.X(), uv.Y())
+        found.append({"off": off.Value(), "normal": normal, "text": lambda face=face, foot=foot.Coord(), normal=normal: _step_text(face, faces, foot, normal)})
+    return found, nearest
+
+
+def _step_normal(face, u: float, v: float) -> list[float]:
+    """The way a face looks at (u, v), out of the material."""
+    from OCP.BRepGProp import BRepGProp_Face
+    from OCP.gp import gp_Pnt, gp_Vec
+
+    out = gp_Vec()
+    BRepGProp_Face(face).Normal(u, v, gp_Pnt(), out)
+    return [value / (out.Magnitude() or 1.0) for value in (out.X(), out.Y(), out.Z())]
+
+
+def _step_text(face, faces: list, foot, normal: list[float]) -> str:
+    """What one face of an exact solid is, in words; *foot* is the point of it meant, and it looks along *normal* there."""
+    np, _ = _lazy_imports()
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane, GeomAbs_Sphere, GeomAbs_Torus
+    from OCP.GProp import GProp_GProps
+
+    surface = BRepAdaptor_Surface(face)
+    kind = surface.GetType()
+    if kind == GeomAbs_Cylinder:
+        return _step_cylinder(face, faces, foot, normal)
+    props = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(face, props)
+    points = np.asarray(_tessellate(face).vertices)
+    if kind == GeomAbs_Plane:
+        return _flat_text(points, normal, props.Mass())
+    what, middle = "curved face, no cylinder, cone, ball or ring", None
+    if kind == GeomAbs_Cone:
+        cone = surface.Cone()
+        ends = sorted(2 * abs(cone.RefRadius() + v * math.sin(cone.SemiAngle())) for v in (surface.FirstVParameter(), surface.LastVParameter()))
+        start, axis = (np.asarray(part.Coord()) for part in (cone.Location(), cone.Axis().Direction()))
+        middle = start + axis * _dot(axis, np.asarray(foot) - start)
+        what = f"cone, diameter {_mm(ends[0])} to {_mm(ends[1])} mm, {_mm(abs(math.degrees(cone.SemiAngle())))} degrees to its axis, which runs along {_looks(axis)} through {_xyz(start)}"
+    elif kind == GeomAbs_Sphere:
+        ball = surface.Sphere()
+        middle = np.asarray(ball.Location().Coord())
+        what = f"ball, radius {_mm(ball.Radius())} mm, diameter {_mm(2 * ball.Radius())}, centre {_xyz(middle)}"
+    elif kind == GeomAbs_Torus:
+        ring = surface.Torus()
+        centre, axis = (np.asarray(part.Coord()) for part in (ring.Location(), ring.Axis().Direction()))
+        out = np.asarray(foot) - centre
+        out -= axis * _dot(axis, out)
+        middle = centre + out / max(float(np.linalg.norm(out)), 1e-9) * ring.MajorRadius()
+        what = f"ring, as the fillet of a round edge: radius {_mm(ring.MinorRadius())} mm, along a circle of diameter {_mm(2 * ring.MajorRadius())} round {_xyz(centre)}"
+    side = "" if middle is None else ("inside of a " if _dot(normal, middle - np.asarray(foot)) > 0 else "outside of a ")
+    return f"{side}{what}; {_spans(points)}, area {props.Mass():.1f} mm2"
+
+
+def _step_cylinder(face, faces: list, foot, normal: list[float]) -> str:
+    """A cylinder face in words, with the other faces of the same cylinder: a hole may be drawn as two halves."""
+    np, _ = _lazy_imports()
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepTools import BRepTools
+    from OCP.GeomAbs import GeomAbs_Cylinder
+
+    own = BRepAdaptor_Surface(face).Cylinder()
+    start, axis, x = (np.asarray(part.Coord()) for part in (own.Location(), own.Axis().Direction(), own.XAxis().Direction()))
+    y = np.cross(axis, x)
+    looks_in = lambda spot, normal: _dot(normal, spot - axis * _dot(spot, axis)) < 0  # noqa: E731
+    inside = looks_in(np.asarray(foot) - start, normal)
+    parts = []
+    for other in faces:
+        surface = BRepAdaptor_Surface(other)
+        if surface.GetType() != GeomAbs_Cylinder or abs(surface.Cylinder().Radius() - own.Radius()) > 1e-3:
+            continue
+        # IsCoaxial holds only for axes that point the same way, and extrude(both=True) makes two that do not.
+        if not any(surface.Cylinder().Axis().IsCoaxial(way, 1e-4, 1e-3) for way in (own.Axis(), own.Axis().Reversed())):
+            continue
+        u0, u1, v0, v1 = BRepTools.UVBounds_s(other)
+        one, two = (np.asarray(surface.Value((u0 + u1) / 2, v).Coord()) - start for v in (v0, v1))
+        # A rim inside and a shaft outside may share a radius: they are two things.
+        if looks_in(one, _step_normal(other, (u0 + u1) / 2, v0)) != inside:
+            continue
+        turn, half = math.degrees(math.atan2(_dot(one, y), _dot(one, x))), math.degrees(u1 - u0) / 2
+        parts.append((*sorted((_dot(one, axis), _dot(two, axis))), turn - half, turn + half))
+        if other.IsSame(face):
+            low, high = parts[-1][:2]
+    # Two holes on one line are two: only the faces that meet along the axis belong together.
+    for _ in parts:
+        joined = [part for part in parts if part[0] <= high + 0.01 and part[1] >= low - 0.01]
+        low, high = min(part[0] for part in joined), max(part[1] for part in joined)
+    return _round_text(own.Radius(), inside, _covered([part[2:] for part in joined]), (start + axis * low, start + axis * high))
+
+
+def _covered(arcs: list[tuple[float, float]]) -> float:
+    """How many degrees of a circle these arcs cover together."""
+    pieces = []
+    for start, end in arcs:
+        first = start % 360
+        last = first + min(end - start, 360)
+        pieces += [(first, min(last, 360)), (0, last - 360)]
+    total = reach = 0.0
+    for start, end in sorted(pieces):
+        total += max(end - max(start, reach), 0)
+        reach = max(reach, end)
+    return total
+
+
+# ---- on the mesh, when the body has no exact STEP
+
+
+def _mesh_faces(mesh, point: list[float]) -> tuple[list[dict], float]:
+    """_step_faces for a mesh, whose triangles in one plane make one face."""
+    import types
+
+    np, trimesh = _lazy_imports()
+    spot = np.asarray(point)
+    off = np.linalg.norm(trimesh.triangles.closest_point(mesh.triangles, np.tile(spot, (len(mesh.faces), 1))) - spot, axis=1)
+    sides = np.linalg.norm(np.diff(mesh.triangles[:, [0, 1, 2, 0]], axis=1), axis=2)
+    off[mesh.area_faces < FLAT_MM * sides.max(axis=1)] = np.inf  # a sliver: nobody points at one, and the way it looks is rounding
+    nearest = float(off.min())
+    if nearest > FACE_REACH_MM:
+        return [], nearest
+    # Plain arrays: trimesh checks its whole cache each time one of its own is asked for.
+    pairs, angles = np.asarray(mesh.face_adjacency), np.asarray(mesh.face_adjacency_angles)
+    edges = np.diff(np.asarray(mesh.vertices)[mesh.face_adjacency_edges], axis=1)[:, 0]
+    drawn = types.SimpleNamespace(
+        vertices=np.asarray(mesh.vertices), corners=np.asarray(mesh.faces), normals=np.asarray(mesh.face_normals), areas=np.asarray(mesh.area_faces),
+        pairs=pairs, angles=angles, edges=edges,
+        face=trimesh.graph.connected_component_labels(pairs[angles < FACE_FLAT_RAD], node_count=len(mesh.faces)),
+    )  # fmt: skip
+    found = []
+    for label in np.unique(drawn.face[off <= FACE_REACH_MM]):
+        own = np.flatnonzero(drawn.face == label)
+        nearest_one = own[off[own].argmin()]
+        found.append({"off": float(off[nearest_one]), "normal": drawn.normals[nearest_one].tolist(), "text": lambda own=own: _mesh_text(drawn, own)})
+    return found, nearest
+
+
+def _mesh_normal(drawn, rows):
+    np, _ = _lazy_imports()
+    normal = drawn.areas[rows] @ drawn.normals[rows]
+    return normal / max(float(np.linalg.norm(normal)), 1e-12)
+
+
+def _mesh_text(drawn, own) -> str:
+    """What one flat face of a mesh is, in words: one of the facets of a round face, or a flat face."""
+    np, _ = _lazy_imports()
+    normal = _mesh_normal(drawn, own)
+    if (drawn.normals[own] @ normal).min() < 0.9:
+        return f"curved face, drawn with facets too fine to measure its radius; {_spans(drawn.vertices[np.unique(drawn.corners[own])])}"
+    here = drawn.face[drawn.pairs] == drawn.face[own[0]]
+    beside = (here[:, 0] != here[:, 1]) & (drawn.angles <= math.radians(FACE_FULL_STEP_DEG))
+    others = drawn.face[np.where(here[beside, 0], drawn.pairs[beside, 1], drawn.pairs[beside, 0])]
+    # The facets beside this one on its circle share its long edges; the others are chamfers at its ends.
+    nearest = dict.fromkeys(others[np.argsort(-np.linalg.norm(drawn.edges[beside], axis=1), kind="stable")].tolist())
+    circles = [_mesh_circle(drawn, own, normal, np.flatnonzero(drawn.face == label)) for label in itertools.islice(nearest, 8)]
+    circles = [circle for circle in circles if circle]
+    if circles:
+        return _round_text(**max(circles, key=lambda circle: (circle["span"], circle["sides"])))
+    text = _flat_text(drawn.vertices[np.unique(drawn.corners[own])], normal, float(drawn.areas[own].sum()))
+    smooth = others[drawn.angles[beside] <= math.radians(FACE_ARC_STEP_DEG)]
+    return text + (FACE_SMOOTH if len(np.unique(smooth)) > 1 else "")
+
+
+def _mesh_circle(drawn, own, normal, other) -> dict | None:
+    """The cylinder that two neighbouring facets of a mesh belong to, as _round_text takes it; None when they are on none."""
+    np, _ = _lazy_imports()
+    axis = np.cross(normal, _mesh_normal(drawn, other))
+    bend = float(np.linalg.norm(axis))
+    if bend < math.sin(FACE_FLAT_RAD):
+        return None
+    axis /= bend
+    # Seen along the axis both facets are lines, and their three corners are on the circle.
+    plane = np.column_stack([np.cross(axis, normal), normal])
+    flat = drawn.vertices @ plane
+    mine, theirs = (flat[np.unique(drawn.corners[part])] for part in (own, other))
+    a, b = mine[mine[:, 0].argmin()], mine[mine[:, 0].argmax()]
+    sides = np.array([a, b, theirs[np.linalg.norm(theirs - (a + b) / 2, axis=1).argmax()]])
+    wall = facets = None
+    r, inside = 0.0, False
+    for _ in range(FACE_FITS):
+        # Two narrow facets hardly bend, so their circle is a rough one. The facets found on it give a better one, until it stays.
+        centre, fitted = _circle_through(sides)
+        if not math.isfinite(fitted) or (facets and abs(fitted - r) < 1e-4):
+            break
+        r = fitted
+        wall, facets, off, inside = _mesh_wall(drawn, own, axis, plane, flat - centre, r)
+        if len(facets) < 3:
+            return None
+        sides = np.array([side for facet in facets for side in facet["sides"]]) + centre
+    if not facets:
+        return None
+    steps, lengths = [facet["step"] for facet in facets], [facet["length"] for facet in facets]
+    # A circle's facets are equal, but for one a cut shortened: a wide face between two narrow ones is flat with rounded edges.
+    if max(steps) > 1.5 * sorted(steps)[len(steps) // 2]:
+        return None
+    span = sum(steps)
+    if span > 359 and len(steps) <= FACE_MAX_SIDES and min(steps) < FACE_REGULAR * max(steps):
+        return None  # a square with its corners cut off has all eight on one circle too
+    if not (len(steps) >= 6 and span > 359 and max(steps) <= FACE_FULL_STEP_DEG):
+        # The facets of a ball between two of its meridians lie on a circle too, but each has another length.
+        if span < FACE_ARC_DEG or max(steps) > FACE_ARC_STEP_DEG or min(lengths) < 0.95 * max(lengths):
+            return None
+        # A flat face at either end is off the circle. More than those two: a slightly tapered hole, and its first few facets only seem to fit.
+        if off > 2:
+            return None
+    along = (drawn.vertices @ axis)[np.unique(drawn.corners[wall])]
+    long = float(np.ptp(along))
+    ours = np.zeros(len(drawn.corners), dtype=bool)
+    ours[wall] = True
+    ends = (ours[drawn.pairs].sum(axis=1) == 1) & (np.abs(drawn.edges @ axis) < 0.5 * np.linalg.norm(drawn.edges, axis=1))
+    bending = ends & (drawn.angles <= math.radians(FACE_ARC_STEP_DEG))
+    if long < 3 * r * math.radians(max(steps)) and bending.sum() > 0.4 * ends.sum():
+        return None  # a ball's own band of facets: about as short as they are wide, and it goes on curving at one end or both
+    middle = plane @ centre
+    return {"r": r, "inside": inside, "span": span, "ends": (middle + axis * along.min(), middle + axis * along.max()), "sides": len(steps)}
+
+
+def _circle_through(points) -> tuple:
+    """Centre and radius of the circle that fits these points best; an infinite radius for points on one line."""
+    np, _ = _lazy_imports()
+    start = points.mean(axis=0)  # near the origin the squares keep their digits
+    x, y = (points - start).T
+    solution, _, rank, _ = np.linalg.lstsq(np.column_stack([x, y, np.ones(len(x))]), x * x + y * y, rcond=1e-12)
+    centre = solution[:2] / 2
+    return centre + start, (math.sqrt(max(float(solution[2] + centre @ centre), 0.0)) if rank == 3 else math.inf)
+
+
+def _mesh_wall(drawn, own, axis, plane, flat, r: float) -> tuple:
+    """The triangles round *own* on the cylinder of radius *r* about *axis*, its facets, how many more it has that are off the circle, and whether they look at the axis.
+
+    *flat* is every vertex seen along the axis, from the centre. A facet has both sides on the circle, which a flat face beside it has not.
+    """
+    np, trimesh = _lazy_imports()
+    slack = 2e-3 + 1e-4 * r  # an STL holds seven digits, and a cut moves a corner along its facet
+    middles = flat[drawn.corners].mean(axis=1)
+    reach = np.linalg.norm(middles, axis=1)
+    facing = np.einsum("ij,ij->i", drawn.normals @ plane, middles) / np.maximum(reach, 1e-9)
+    inside = bool(facing[own].mean() < 0)
+    step = math.cos(math.radians(FACE_FULL_STEP_DEG / 2))
+    wall = (np.abs(drawn.normals @ axis) < 0.01) & (reach > r * step - slack) & (reach < r + slack) & ((-facing if inside else facing) > step)
+    if not wall[own].all():
+        return own, [], 0, inside
+    pieces = trimesh.graph.connected_component_labels(drawn.pairs[wall[drawn.pairs].all(axis=1)], node_count=len(wall))
+    wall = np.flatnonzero(pieces == pieces[own[0]])
+    along = drawn.vertices @ axis
+    cuts: dict[float, list] = {}
+    for label in np.unique(drawn.face[wall]):
+        rows = wall[drawn.face[wall] == label]
+        look = _mesh_normal(drawn, rows) @ plane
+        turn = math.degrees(math.atan2(look[1], look[0]))
+        # A hole that crosses this one cuts a facet into two, which look the same way.
+        turn = next((known for known in cuts if abs((known - turn + 180) % 360 - 180) < math.degrees(FACE_FLAT_RAD)), turn)
+        cuts.setdefault(turn, []).append(np.unique(drawn.corners[rows]))
+    facets = []
+    for turn, parts in cuts.items():
+        points = np.concatenate(parts)
+        look = np.array([math.cos(math.radians(turn)), math.sin(math.radians(turn))])
+        across = flat[points] @ [-look[1], look[0]]
+        sides = flat[points[[across.argmin(), across.argmax()]]]
+        if np.abs(np.linalg.norm(sides, axis=1) - r).max() <= slack:
+            width = float(np.linalg.norm(sides[1] - sides[0]))
+            facets.append({"sides": sides, "step": math.degrees(2 * math.asin(min(width / (2 * r), 1))), "length": float(np.ptp(along[points]))})
+    return wall, facets, len(cuts) - len(facets), inside
+
+
+def cmd_face(args) -> int:
+    """What the face of a body at a point is, in words: the user pointed at it on the Designs page and wrote "this hole"."""
+    point = _point(args.at, "--at")
+    wanted = _point(args.normal, "--normal") if args.normal else None
+    if wanted:
+        length = math.hypot(*wanted)
+        if length < 1e-6:
+            raise Unusable(f"--normal {args.normal!r}: a direction has a length above 0, like 0,0,1.")
+        wanted = [value / length for value in wanted]
+    _, trimesh = _lazy_imports()
+    version = _version_dir(Path(args.path))
+    bodies = _load_report(version).get("bodies", {})
+    info = bodies.get(args.body)
+    if not isinstance(info, dict) or "error" in info or not (version / info.get("file", "")).is_file():
+        raise Unusable(f"{args.body}: no rendered body of that name in {_label(version)}; the bodies are {', '.join(bodies)}.")
+    exact = _exact_steps(version, [args.body])
+    if exact:
+        found, nearest = _step_faces(version / exact[0], point)
+    else:
+        found, nearest = _mesh_faces(trimesh.load(version / info["file"], force="mesh", process=True), point)
+    if not found:
+        raise Unusable(f"{_xyz(point)} is {nearest:.2f} mm from the nearest face of {args.body}, so it is not on it: give a point of {_label(version)}'s surface, in mm as the assembled model draws it.")
+    found.sort(key=lambda face: face["off"])
+    if wanted:
+        found.sort(key=lambda face: -round(_dot(face["normal"], wanted), 2))
+        if _dot(found[0]["normal"], wanted) < math.cos(math.radians(FACE_TURN_DEG)):
+            raise Unusable(f"no face of {args.body} at {_xyz(point)} looks along {_looks(wanted)}; there is: {found[0]['text']()}.")
+    source = f"{exact[0]}, the exact solid" if exact else f"{info['file']}, whose round faces are drawn with flat facets"
+    print(f"{_label(version)} {args.body} at {_xyz(point)}: the face is {found[0]['off']:.2f} mm away; measured on {source}")
+    texts = list(dict.fromkeys(face["text"]() for face in (found[:1] if wanted else found[:4])))
+    print(f"  {texts[0]}")
+    for text in [text for text in texts[1:] if not text.endswith(FACE_SMOOTH)][:2]:
+        print(f"  within {FACE_REACH_MM:g} mm too, at the edge: {text}")
+    return 0
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -5973,11 +6616,29 @@ def _parser() -> argparse.ArgumentParser:
     fea.add_argument("--size", type=float, help="element size, mm (default a third of the body's smallest size, 0.5 to 5)")
     fea.add_argument("--timeout", type=int, default=600, help="seconds for CalculiX")
     fea.set_defaults(run=cmd_fea)
+
+    face = sub.add_parser("face", help="what the face of a body at a point is: a hole, a round outside or a flat face, and its size")
+    face.add_argument("path", help="a version folder, or a design folder for its newest version")
+    face.add_argument("--body", required=True)
+    face.add_argument("--at", required=True, help="x,y,z of the point, mm as the assembled model draws the body")
+    face.add_argument("--normal", help="x,y,z of the way the face looks, to tell two faces apart at their edge")
+    face.set_defaults(run=cmd_face)
     return parser
 
 
+def _signed(argv: list[str]) -> list[str]:
+    """*argv* with a value such as -5,0,2 joined to the flag before it: argparse takes it for a flag of its own."""
+    joined: list[str] = []
+    for text in argv:
+        if joined and re.fullmatch(r"--[a-z-]+", joined[-1]) and re.fullmatch(r"-[\d.]+(?:,-?[\d.]+)+", text):
+            joined[-1] += f"={text}"
+        else:
+            joined.append(text)
+    return joined
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    args = _parser().parse_args(_signed(sys.argv[1:] if argv is None else argv))
     try:
         return args.run(args)
     except Failed as exc:

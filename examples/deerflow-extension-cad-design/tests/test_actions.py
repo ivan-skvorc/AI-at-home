@@ -1,3 +1,8 @@
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -6,6 +11,7 @@ from deerflow_extension_api import SURFACE_PRESENTED_PATHS_CONTEXT_KEY, USER_WRI
 
 from deerflow_extension_cad_design.actions import ACTIONS, DESIGN_RUN_STEPS, MAX_ERROR_CHARS, MAX_MESSAGE_CHARS, MAX_SUMMARY_CHARS, MAX_TOOL_CHARS, Designs, HostSandbox, simplify_messages, summarize_args
 
+ROOT = Path(__file__).resolve().parents[3]
 FOLDER = "/mnt/user-data/outputs/design"
 #: What every design run tells the host about the page: it shows the design folder itself.
 #: What every prompt tells the host: the page shows the folder, and the user typed the message.
@@ -429,6 +435,73 @@ async def test_the_page_shows_the_users_words_without_the_notes_on_a_changed_des
     sent = runs.started[-1]["input"]["messages"][0]["content"]
     assert sent.index("the user attached") < sent.index("changed the design by hand")
     assert [entry["text"] for entry in simplify_messages([{"type": "human", "content": sent}])] == ["like this"]
+
+
+PICK = {"version": 3, "body": "lid", "point": [12.504, -3, -0.001], "normal": [0, -1, 0]}
+
+
+async def test_a_marked_spot_tells_the_model_the_body_the_place_and_how_to_read_the_face(designs, runs):
+    context = action_context("alice", runs)
+    design = await new_design(designs, runs)
+    payload = {"design_id": design["id"], "text": "make this hole wider", "viewing": 3, "newest": 3}
+    await designs.prompt({**payload, "pick": PICK}, context)
+    assert runs.started[-1]["input"]["messages"][0] == {
+        "role": "user",
+        "content": "make this hole wider\n\n[Designs page: the user marked a spot on body lid of v3 in the preview: x,y,z = 12.5,-3,0 mm, on a surface that faces 0,-1,0. "
+        "Their message is about that spot. Run `python3 /mnt/skills/public/cad-modeling/scripts/cadkit.py face /mnt/user-data/outputs/design/v3 --body=lid --at=12.5,-3,0` "
+        "to learn which face it is, then find it in the model.]",
+    }
+    # Without a mark the message is the user's words alone.
+    await designs.prompt(payload, context)
+    assert runs.started[-1]["input"]["messages"][0] == {"role": "user", "content": "make this hole wider"}
+
+
+async def test_cadkit_takes_the_command_for_a_marked_spot(designs, runs):
+    design = await new_design(designs, runs)
+    pick = {**PICK, "body": "-lid", "point": [-12.5, 3, 0]}  # a value that starts with a minus sign is no option
+    await designs.prompt({"design_id": design["id"], "text": "x", "viewing": 3, "pick": pick}, action_context("alice", runs))
+    command = re.search(r"`python3 /mnt/(.+?)`", runs.started[-1]["input"]["messages"][0]["content"])[1]
+    ran = subprocess.run([sys.executable, *shlex.split(command)], cwd=ROOT, capture_output=True, text=True)
+    # There is no version folder here: cadkit's own ERROR line, not argparse's usage, says that it read every argument.
+    assert ran.returncode == 2 and ran.stderr.startswith("ERROR: "), ran.stderr
+
+
+async def test_a_marked_spot_is_checked_part_by_part(designs, runs):
+    context = action_context("alice", runs)
+    payload = {"design_id": (await new_design(designs, runs))["id"], "text": "x", "viewing": 3, "newest": 5}
+    # The body lands in a shell command, so only what cadkit takes as a body's name passes.
+    bad = [{**PICK, "body": body} for body in ("", "a b", "$(id)", "a;b", "`id`", "../lid", "lid\n", "a" * 41, None, 7)]
+    numbers = ([1, 2], [1, 2, 3, 4], [1, 2, "3"], [1, 2, True], [1, 2, None], [1, 2, float("nan")], [1, 2, float("inf")], "1,2,3", None)
+    bad += [{**PICK, key: value} for key in ("point", "normal") for value in numbers]
+    bad += [{**PICK, "point": [0, 0, far]} for far in (100_001, -1e9, 10**400)]
+    bad += [{**PICK, "normal": normal} for normal in ([0, 0, 0], [0, 0, 2], [1, 1, 1])]
+    # A mark belongs to the version on screen: its coordinates name another face on any other.
+    bad += [{**PICK, "version": version} for version in (5, 0, "3", True, None)]
+    bad += [[], "lid", {}]
+    for value in bad:
+        with pytest.raises(ValueError):
+            await designs.prompt({**payload, "pick": value}, context)
+    with pytest.raises(ValueError, match="version on screen"):
+        await designs.prompt({"design_id": payload["design_id"], "text": "x", "pick": PICK}, context)
+    # A mark without words asks for nothing.
+    with pytest.raises(ValueError, match="text must be"):
+        await designs.prompt({**payload, "text": " ", "pick": PICK}, context)
+    assert not runs.started
+
+
+async def test_the_page_shows_the_marked_spot_beside_the_users_words(designs, runs):
+    context = action_context("alice", runs)
+    design = (await designs.create_design({"title": "Box", "language": "solidcraft"}, context))["design"]
+    payload = {"design_id": design["id"], "text": "like this", "files": [{"filename": "sketch.png", "size": 3}], "edited": {"filename": "edited.json", "size": 10}}
+    await designs.prompt({**payload, "pick": PICK, "viewing": 3, "newest": 3}, context)
+    sent = runs.started[-1]["input"]["messages"][0]["content"]
+    assert sent.index("the user marked") < sent.index("the user attached") < sent.index("changed the design by hand")
+    [shown] = simplify_messages([{"type": "human", "content": sent}])
+    assert (shown["text"], shown["pick"]) == ("like this", {"body": "lid", "point": [12.5, -3.0, 0.0]})
+    # Only the page's own note is read, never the user's words.
+    quoted = sent.split("\n\n")[1] + " That is what I saw."
+    [shown] = simplify_messages([{"type": "human", "content": quoted}])
+    assert shown["text"] == quoted and "pick" not in shown
 
 
 async def test_attached_images_ride_the_message_as_the_chats_do(designs, runs):

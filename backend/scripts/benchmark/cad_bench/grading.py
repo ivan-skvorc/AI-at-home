@@ -23,8 +23,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 SIZE_TOLERANCE_MM = 0.5
-#: Room for round shapes drawn with 48 segments (0.3%) and for the bed chamfers a task
-#: allows (0.8% on the grille's slots). A missing pocket, flat or gusset is worth more.
+#: Room for round shapes drawn with 48 segments (0.3%), for the bed chamfers a task allows
+#: (0.8% on the grille's slots) and for the two ways a loft joins a square to a circle
+#: (0.6% either side on the adapter). A missing pocket, flat, gusset or fillet is worth more.
 VOLUME_TOLERANCE = 0.01
 #: A body with this prefix stands for a real object and is not made (cadkit's rule).
 REFERENCE_PREFIX = "ref_"

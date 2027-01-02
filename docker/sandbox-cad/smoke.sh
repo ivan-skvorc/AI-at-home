@@ -4,7 +4,7 @@
 # Runs the cad-modeling skill's cadkit.py through its whole loop (render, check,
 # views, print --slice, export --step --3mf, testpiece, guide, export --zip,
 # study, compare, cycle, which runs render to print in one command, the
-# geometry checks fit, stop, bores, belt and diff, and the generated parts
+# geometry checks fit, stop, bores, belt and diff, face, and the generated parts
 # hardware, coupon and robust, fea, a load on print, render's parse refusal,
 # the defect it makes of a misspelt argument, the error it makes of a shape
 # OpenSCAD left out, the closed solid it makes of a chamfered hole, and print on a
@@ -303,6 +303,8 @@ run_step 0 "cycle the BOSL2 gear pair" cycle "$gears/model.scad" --design /mnt/u
 # cadquery.md's design: each body built in a child python3, its STL and exact STEP; export keeps that STEP.
 run_step 0 "cycle the CadQuery box and lid" cycle "$cqbox/model.py" --design /mnt/user-data/outputs/cqbox --clearance 0.2
 run_step 0 "export the CadQuery design's exact STEP" export /mnt/user-data/outputs/cqbox --step --zip
+# What the user marks in the preview (roadmap item 83): a rounded corner of the box, read from that STEP.
+run_step 0 "face: a rounded corner of the CadQuery box" face /mnt/user-data/outputs/cqbox --body box --at=28.83,18.83,15
 # solidcraft.md's design: solidcraft-cli builds and changes model.json, cadkit renders each version from it.
 # run_solidcraft <label> <solidcraft-cli arguments...>
 run_solidcraft() {

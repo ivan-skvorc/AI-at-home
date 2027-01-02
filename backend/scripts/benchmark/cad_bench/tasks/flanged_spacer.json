@@ -2,7 +2,7 @@
   "id": "flanged_spacer",
   "title": "Flanged spacer with a bolt circle",
   "kind": "single",
-  "prompt": "Make one printable part, a single body. It is a round spacer with a flange, all of it on one vertical axis. The flange is a disc of 40 mm diameter and 4 mm thickness. On it stands a cylinder of 24 mm diameter; the whole part is 22 mm tall, flange included. A bore of 12 mm diameter runs through the full height on the axis. Four holes of 4.5 mm diameter go through the flange, evenly spaced on a circle of 32 mm diameter around the axis. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes with at least 48 segments.",
+  "prompt": "Make one printable part, a single body. It is a round spacer with a flange, all of it on one vertical axis. The flange is a disc of 40 mm diameter and 4 mm thickness. On it stands a cylinder of 24 mm diameter; the whole part is 22 mm tall, flange included. A bore of 12 mm diameter runs through the full height on the axis. Four holes of 4.5 mm diameter go through the flange, evenly spaced on a circle of 32 mm diameter around the axis. Leave everything else plain: no other holes, fillets, chamfers or text. The one exception is a chamfer of at most 0.5 mm on the edge of a hole or opening that lies on the print bed. Draw round shapes exactly, or with at least 48 segments.",
   "expect": {
     "bodies": {
       "part": {

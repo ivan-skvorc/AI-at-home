@@ -476,3 +476,22 @@ one):
 - `fea/<body>/` keeps `fea.inp` (the CalculiX deck), `fea.json` and `fea.png`,
   the stress on the surface. A linear, isotropic estimate on a solid body: the
   infill, the layers and large deflections are not in it.
+
+`face`
+
+- `cadkit.py face <design>/v3 --body plate --at=22.5,15,2 [--normal=1,0,0]`
+  says what the user pointed at in the preview: the face of that body at that
+  point, in mm as the assembled model draws it. Find the feature of that size at
+  that place in the model, and change it there.
+- `round hole: diameter 5 mm, radius 2.5, 6 mm long along z from 0 to 6, centre
+  x 20, y 15`; `round outside` is a shaft or boss, and `part of` one, with its
+  degrees, a fillet or a rounded edge. `flat face looking +z at z 6: 60 x 40 mm,
+  x 0 to 60, y 0 to 40`.
+- `measured on plate.step, the exact solid` for CadQuery and SolidCraft. Else on
+  the STL: a diameter is the file's `d`, across the facets' corners, and a ball
+  or a cone reads as a flat facet that `turns smoothly into its neighbours`:
+  take its size from the model.
+- `within 0.2 mm too, at the edge: ...`: the point lies between two faces. The
+  way the marked surface faces tells them apart; `--normal` picks by it.
+- `is 1.20 mm from the nearest face`: the point is not on that body of that
+  version. Check both against the message.

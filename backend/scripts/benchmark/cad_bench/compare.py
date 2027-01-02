@@ -2,8 +2,10 @@
 
 A pair is one task in one round, run by both arms. The better run is the first
 that differs in this order: it did not fail hard, it met more of the task's
-expectations, more of cadkit's checks passed, it took fewer model calls. A pair
-with an excluded or missing run is left out, on both sides.
+expectations, more of cadkit's checks passed, it took fewer model calls. Calls
+decide between two texts only: each language has its own pages for the model to
+read first, so between two languages they say how long those are. A pair with an
+excluded or missing run is left out, on both sides.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ def sign_test(wins: int, losses: int) -> float:
     return sum(comb(decided, k) for k in range(wins, decided + 1)) / 2**decided
 
 
-def better(arm: Run, baseline: Run) -> tuple[int, str]:
+def better(arm: Run, baseline: Run, by_calls: bool = True) -> tuple[int, str]:
     """1 when ``arm``'s run is the better one, -1 when ``baseline``'s is, 0 for a tie, and what decided it."""
     for reason, a, b in (
         ("hard failure", not arm["hard_failure"], not baseline["hard_failure"]),
@@ -38,7 +40,7 @@ def better(arm: Run, baseline: Run) -> tuple[int, str]:
         if a != b:
             return (1 if a > b else -1), reason
     # Two runs that failed alike: the one that gave up sooner is not the better one.
-    if not arm["hard_failure"] and arm["calls"] != baseline["calls"]:
+    if by_calls and not arm["hard_failure"] and arm["calls"] != baseline["calls"]:
         return (1 if arm["calls"] < baseline["calls"] else -1), "calls"
     return 0, "no difference"
 
@@ -47,6 +49,8 @@ def better(arm: Run, baseline: Run) -> tuple[int, str]:
 class Comparison:
     arm: str
     baseline: str
+    #: Whether fewer model calls decide a pair that is equal otherwise.
+    by_calls: bool = True
     pairs: list[dict[str, Any]] = field(default_factory=list)
     #: Pairs of the plan without two measured runs.
     left_out: int = 0
@@ -87,16 +91,16 @@ class Comparison:
         return f"No difference is shown: {self.arm} won {self.wins} of {decided} decided pairs, and chance alone gives that many with p = {self.p:.3f}."
 
 
-def compare(runs: Sequence[Run], arm: str, baseline: str) -> Comparison:
+def compare(runs: Sequence[Run], arm: str, baseline: str, by_calls: bool = True) -> Comparison:
     by_key = {(run["task"], run["round"], run["arm"]): run for run in runs}
-    result = Comparison(arm, baseline)
+    result = Comparison(arm, baseline, by_calls)
     hard = [0, 0]
     for task, round_ in dict.fromkeys((run["task"], run["round"]) for run in runs):
         pair = [by_key.get((task, round_, name)) for name in (arm, baseline)]
         if any(run is None or run["excluded"] for run in pair):
             result.left_out += 1
             continue
-        outcome, reason = better(*pair)
+        outcome, reason = better(*pair, by_calls)
         hard = [count + bool(run["hard_failure"]) for count, run in zip(hard, pair)]
         result.pairs.append({"task": task, "round": round_, "result": outcome, "reason": reason})
     result.hard_failures = (hard[0], hard[1])

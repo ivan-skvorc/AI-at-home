@@ -25,6 +25,7 @@ import httpx
 import pytest
 from deerflow_extension_api import AgentRun, AgentRunError
 from deerflow_extension_cad_design.actions import ACTIONS, DESIGN_RUN_STEPS, Designs, HostSandbox, design_run_context
+from deerflow_extension_cad_design.constants import LANGUAGES
 from deerflow_extension_cad_design.store import Store
 
 from deerflow.agents.middlewares import spend_budget_middleware
@@ -34,7 +35,7 @@ from scripts.benchmark.cad_bench import report
 from scripts.benchmark.cad_bench.compare import better, compare, sign_test
 from scripts.benchmark.cad_bench.gateway import Gateway, auth_headers, run_context
 from scripts.benchmark.cad_bench.grading import GRADED_FILES, SLICER_PROBLEM, grade
-from scripts.benchmark.cad_bench.runner import RESTARTED, Bench, answered_by_another, load, make_plan, new_results, save
+from scripts.benchmark.cad_bench.runner import ARMS, RESTARTED, Bench, answered_by_another, load, make_plan, new_results, save
 from scripts.benchmark.cad_bench.tasks import BenchError, load_tasks
 
 pytestmark = pytest.mark.benchmark
@@ -270,8 +271,10 @@ def bench_run(tmp_path, monkeypatch, capsys):
 
 
 def test_every_task_is_complete_and_has_a_reference():
-    assert [task.kind for task in TASKS.values()] == ["single"] * 6 + ["multi"] * 4
+    assert [task.kind for task in TASKS.values()] == ["single"] * 10 + ["multi"] * 4
     assert set(TASKS) == {path.stem for path in FIXTURES.glob("*.scad")} == set(EVIDENCE["right"])
+    # The tasks with rounded edges, a shell and a loft also have a CadQuery part: faceted and exact solids must both pass.
+    assert {"corner_tray", "hose_adapter", "pen_block", "post_plate"} == {path.stem for path in FIXTURES.glob("*.py")} == set(EVIDENCE["right_cadquery"])
     for task in TASKS.values():
         bodies = task.expect["bodies"]
         assert len(task.prompt) <= 8000 and task.prompt.isascii()
@@ -282,9 +285,9 @@ def test_every_task_is_complete_and_has_a_reference():
             assert set(want) == {"size_mm", "volume_mm3", "through_holes"} and len(want["size_mm"]) == 3
 
 
-@pytest.mark.parametrize("task", sorted(TASKS))
-def test_the_reference_part_passes(task):
-    result = grade(right(task), TASKS[task].expect)
+@pytest.mark.parametrize(("parts", "task"), [(parts, task) for parts in ("right", "right_cadquery") for task in sorted(EVIDENCE[parts])])
+def test_the_reference_part_passes(parts, task):
+    result = grade(EVIDENCE[parts][task], TASKS[task].expect)
     assert result.unusable is None
     assert [item for item in (*result.expectations, *result.checks) if not item["ok"]] == []
 
@@ -298,6 +301,10 @@ MISSES = {
     "the cap sunk into the rim": ["gap jar / cap", "poses", "print"],
     "a round hole instead of a D": ["knob: volume"],
     "the hub laid beside the ring to print": ["hub prints inside ring"],
+    "the edges round the top left sharp": ["part: volume"],
+    "the inside corner of the L left sharp": ["part: volume"],
+    "a cone in place of the loft": ["part: volume"],
+    "the foot without its fillet": ["part: volume"],
 }
 
 
@@ -361,7 +368,7 @@ def test_the_run_context_is_the_one_the_page_sends(case):
 
 
 def test_a_bench_run_starts_like_a_run_from_the_page(tmp_path, bench_run):
-    # What the page puts into its prompt for a new design: no version is on screen, nothing is attached or edited.
+    # What the page puts into its prompt for a new design: no version is on screen, so nothing is attached, pointed at or edited.
     source = PAGE.read_text(encoding="utf-8")
     sent = re.search(r"async function sendPrompt\(\).*?await startRun\(\s*\{(.*?)\n      \},", source, re.DOTALL)[1]
     assert [line.strip() for line in sent.strip().splitlines()] == [
@@ -370,6 +377,7 @@ def test_a_bench_run_starts_like_a_run_from_the_page(tmp_path, bench_run):
         "...viewing,",
         "...options,",
         "...(stored.length ? { files: stored } : {}),",
+        "...(pick ? { pick } : {}),",
         "...(edits ? { edited: edits.edited } : {}),",
     ], "ui/page.js sends something else now; make cad_bench/gateway.py prompt() send it too"
 
@@ -419,11 +427,11 @@ def test_a_bench_from_start_to_log(tmp_path, bench_run):
     # One run at a time (Install.start asserts it), A B then B A.
     results = load(path)
     order = [(run["task"], run["arm"]) for run in results["runs"]]
-    assert order[:4] == [("cable_comb", "tuned"), ("cable_comb", "standard"), ("drill_guide", "standard"), ("drill_guide", "tuned")]
-    assert len(order) == 20 and sorted(arm for _, arm in order[::2]) == ["standard"] * 5 + ["tuned"] * 5
+    assert order[:4] == [("cable_comb", "tuned"), ("cable_comb", "standard"), ("corner_tray", "standard"), ("corner_tray", "tuned")]
+    assert len(order) == 28 and sorted(arm for _, arm in order[::2]) == ["standard"] * 7 + ["tuned"] * 7
     # Tuned is left to the extension's own selector; standard is forced without the family's note.
     forced = [payload for name, payload in install.calls if name == "set_variant"]
-    assert len(forced) == 10 and all(payload["variant"] == "standard" and payload["notes"] is False for payload in forced)
+    assert len(forced) == 14 and all(payload["variant"] == "standard" and payload["notes"] is False for payload in forced)
 
     run = next(run for run in results["runs"] if (run["task"], run["arm"]) == ("drill_guide", "standard"))
     assert (run["ended"], run["hard_failure"], run["version"], run["met"], run["expected"]) == ("finished", None, 10, 3, 5)
@@ -432,16 +440,16 @@ def test_a_bench_from_start_to_log(tmp_path, bench_run):
     assert results["current"] is None and results["finished_at"]
     assert set(results["revision"]) == {"commit", "changed"}  # both None outside a git checkout
 
-    assert "cost model calls" in output.split("[1/20]")[0], "the cost is stated before the first run"
-    assert "9 won, 0 lost, 1 tied; one-sided sign test p = 0.002" in output
-    assert "tuned is better than standard on these tasks: it won 9 of 9 decided pairs" in output
+    assert "cost model calls" in output.split("[1/28]")[0], "the cost is stated before the first run"
+    assert "13 won, 0 lost, 1 tied; one-sided sign test p = 0.000" in output
+    assert "tuned is better than standard on these tasks: it won 13 of 13 decided pairs" in output
     assert re.search(r"funnel +round 1 +tuned better +checks passed", output)
 
     # The row fits the committed table, which the bench prints it for and does not change.
     header, _, *rows = bench_run.log.read_text(encoding="utf-8").splitlines()
     assert len(rows) == 1 and rows[0].count("|") == header.count("|") and header in report.COMMITTED_LOG.read_text(encoding="utf-8")
     assert rows[0] in output and "paste into docs/cad-bench-log.md" in output
-    assert "| 9 / 0 / 1 | 0.002 |" in rows[0]
+    assert "| 13 / 0 / 1 | 0.000 |" in rows[0]
     # Reading a finished file again needs no install and adds no second row.
     code, output, _ = bench_run(None, "--resume", str(path), "--log")
     assert code == 0 and "has this result already" in output
@@ -455,6 +463,35 @@ def test_each_arm_forces_its_own_brief_and_the_last_arm_is_the_baseline(tmp_path
     # By design, in the order of the arms: tuned is never forced, notes is the standard text with the family's note.
     assert install.forced == {"thread-2": ("compact", False), "thread-3": ("standard", True), "thread-4": ("standard", False)}
     assert re.findall(r"(\w+) against (\w+), pair by pair", output) == [("tuned", "standard"), ("compact", "standard"), ("notes", "standard")]
+
+
+def test_a_language_arm_creates_its_designs_in_that_language_and_leaves_the_text_alone(tmp_path, bench_run):
+    install = Install(tmp_path, lambda task, forced: Outcome(right(task)))
+    code, output, path = bench_run(install, "--model", "qwen", "--tasks", "funnel", "--arms", "solidcraft,cadquery,openscad", "--log")
+    assert code == 0, output
+    stored = {design["title"]: design["language"] for design in gateway_of(install).action("list_designs", {})["designs"]}
+    assert stored == {f"Bench: funnel, {language}, round 1": language for language in ("openscad", "cadquery", "solidcraft")}
+    # No text is forced, so each design is told what the owner's own in that language is told.
+    assert install.forced == {}
+    assert re.findall(r"(\w+) against (\w+), pair by pair", output) == [("solidcraft", "openscad"), ("cadquery", "openscad")]
+    assert [row.split(" | ")[3] for row in report.log_rows(load(path))] == ["solidcraft / openscad", "cadquery / openscad"]
+    # A language the extension gains or drops needs its arm, and every other arm is OpenSCAD.
+    assert {name: arm.language for name, arm in ARMS.items() if arm.language == name} == {language: language for language in LANGUAGES}
+    assert {arm.language for name, arm in ARMS.items() if name not in LANGUAGES} == {"openscad"}
+
+
+def test_a_task_solidcraft_cannot_meet_is_left_out_and_named(tmp_path, bench_run):
+    """cadkit lays a SolidCraft design's bodies side by side to print, so none prints inside another."""
+    install = Install(tmp_path, lambda task, forced: Outcome(right(task)))
+    code, output, _ = bench_run(install, "--model", "qwen", "--arms", "solidcraft,openscad", "--dry-run")
+    assert code == 0 and "Without swivel_ring: a SolidCraft design cannot print one body inside another" in output
+    assert "26 design runs on qwen, one at a time: 13 pairs" in output and "swivel_ring, round" not in output
+    code, output, path = bench_run(install, "--model", "qwen", "--arms", "solidcraft,openscad", "--tasks", "swivel_ring,funnel")
+    assert code == 0 and "Without swivel_ring" in output and load(path)["settings"]["tasks"] == ["funnel"]
+    code, output, _ = bench_run(install, "--model", "qwen", "--arms", "solidcraft,openscad", "--tasks", "swivel_ring")
+    assert code == 1 and "cad_bench: Without swivel_ring" in output
+    # CadQuery's file places its bodies itself, so that comparison keeps every task.
+    assert "28 design runs" in bench_run(install, "--model", "qwen", "--arms", "cadquery,openscad", "--dry-run")[1]
 
 
 def test_an_interrupted_bench_cancels_its_run_and_resumes_without_repeating_one(tmp_path, bench_run):
@@ -716,6 +753,15 @@ def test_the_bench_refuses_before_it_creates_anything(tmp_path, bench_run, chang
         ("tuned,notes", 17_000_000_000, True, None),
         ("tuned,standard", None, True, None),
         ("tuned,compact,notes,standard", 17_000_000_000, True, None),
+        # One design under two names, whatever the model is told.
+        ("openscad,tuned", 17_000_000_000, True, "openscad and tuned are the same design"),
+        # A language leaves the text to the extension, as tuned does, so OpenSCAD's can meet a forced text.
+        ("openscad,standard", None, False, "openscad and standard are the same text for kimi"),
+        ("openscad,compact", 17_000_000_000, False, "openscad and compact are the same text for kimi"),
+        ("openscad,standard", None, True, None),
+        # Another language is another design, with the same text too.
+        ("cadquery,tuned", None, False, None),
+        ("solidcraft,cadquery,standard", None, False, None),
     ],
 )
 def test_a_text_is_not_benched_against_itself(tmp_path, bench_run, monkeypatch, arms, size, noted, same):
@@ -739,8 +785,8 @@ def test_a_dry_run_shows_the_plan_and_starts_nothing(tmp_path, bench_run):
     install = Install(tmp_path, tuned_is_better)
     code, output, path = bench_run(install, "--model", "qwen", "--rounds", "2", "--dry-run")
     assert code == 0 and path is None and install.threads == 0
-    assert "40 design runs on qwen, one at a time: 20 pairs" in output
-    assert "At most 2,320 model calls (58 per run, from the step limit of 1,000) and 40 hours" in output
+    assert "56 design runs on qwen, one at a time: 28 pairs" in output
+    assert "At most 3,248 model calls (58 per run, from the step limit of 1,000) and 56 hours" in output
     code, output, _ = bench_run(Install(tmp_path, tuned_is_better, container=False), "--model", "qwen", "--dry-run")
     assert code == 1 and "Not ready: This install runs no CAD container" in output
 
@@ -793,6 +839,17 @@ def _run(arm: str = "tuned", task: str = "t", **changes: Any) -> dict[str, Any]:
 )
 def test_a_pair_is_decided_in_this_order(arm, baseline, expected):
     assert better(_run(**arm), _run(**baseline)) == expected
+
+
+def test_calls_decide_between_two_texts_and_not_between_two_languages():
+    """A language has its own pages to read first, so the one with fewer of them would win every pair of parts that are equally right."""
+    settings = {"model": "m", "mode": "flash", "tasks": [], "rounds": 1}
+    for arms, won in ((["tuned", "standard"], 9), (["cadquery", "openscad"], 1)):
+        runs = [_run(arm, str(index), calls=9 if arm == arms[0] else 10, met=4 if arm != arms[0] and index == 0 else 5) for index in range(9) for arm in arms]
+        (result,) = report.comparisons({"runs": runs, "settings": {**settings, "arms": arms}})
+        assert (result.wins, result.ties) == (won, 9 - won)
+        text = report.render({"runs": [{**run, "expected": 5, "checked": 2, "tool_calls": 1, "total_tokens": 1, "seconds": 1, "answered_by": ["m"]} for run in runs], "settings": {**settings, "arms": arms}, "model": {"id": "m"}})
+        assert ("Between two languages model calls decide nothing" in text) == (won == 1)
 
 
 def test_the_sign_test_is_exact():

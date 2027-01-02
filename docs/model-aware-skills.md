@@ -307,15 +307,17 @@ owner reads a comparison and writes a pin, or does not.
 
 **The bench** is a command the owner starts, `make cad-bench MODEL=<config name>`
 ([README](../backend/scripts/benchmark/cad_bench/README.md)). It runs the same tasks with two
-or more texts on the running install and compares the parts. Built 2026-12-31, tested offline
+or more texts, or in two or more CAD languages, on the running install and compares the parts. Built 2026-12-31, tested offline
 only: no result from a model exists yet.
 
 - **Arms.** `tuned` forces nothing, so it is what the extension chooses for the model, with
   its family's note; `standard` and `compact` are the two variants without the note; `notes`
   is `standard` with it. An arm is held in the extension's store by `set_variant` and never
-  sent with the run. The tuning is per family, so one model speaks for its family until
+  sent with the run. `openscad`, `cadquery` and `solidcraft` compare languages instead
+  (roadmap item 82, 2027-01-02): each gets the text the extension chooses. The tuning is per family, so one model speaks for its family until
   another member contradicts it.
-- **Tasks.** Ten of our own, fully dimensioned, in OpenSCAD: six of one body and four of two
+- **Tasks.** Fourteen of our own, fully dimensioned: ten of one body, four of those for what an
+  exact solid is good at (rounded edges, a shell, a loft, a fillet on one edge), and four of two
   (a cap on a jar, a print-in-place swivel, a snap clip, a knob on a D-shaft). Each names what
   a right part measures: bodies, outer size within 0.5 mm, one closed solid, volume within 1%,
   through holes, the gap between two bodies, no open print problem.
@@ -324,7 +326,8 @@ only: no result from a model exists yet.
   (`contracts/cad_bench_run_context.json`) holds the page's code and the bench to the same
   cases, and an end-to-end test starts one over the real routes.
 - **Comparison.** Two runs of one task and round are a pair, decided by the first difference
-  in: hard failure, expectations met, checks passed, model calls. The exact one-sided sign
+  in: hard failure, expectations met, checks passed, model calls (calls between two texts only,
+  because each language has its own pages to read first). The exact one-sided sign
   test counts the decided pairs (7 of 8 gives p = 0.035, 6 of 8 gives 0.145). An arm, or the
   baseline, is called better at p up to 0.1 without more hard failures, and nothing is said
   below 8 decided pairs.
@@ -342,7 +345,7 @@ rules for when a verdict goes stale, and lazy grading of the owner's everyday ru
 - The owner is the only one who starts a bench, on one machine, so a command that can be
   interrupted and resumed does what the queue was for, without code in the Gateway.
 - An automatic verdict needs the staleness rules, a panel to show it and a way to overrule
-  it. A person reading ten pairs needs a table and one line in the configuration.
+  it. A person reading fourteen pairs needs a table and one line in the configuration.
 - Everyday runs are not paired: how hard each prompt was decides more than the text does.
   They could never have changed the routing, and the Library already shows each logged run
   with its variant and its counts.
@@ -406,7 +409,7 @@ moves to half of it, 32,768. Teacher traces are recorded in the student's window
 which window that is stays an open decision below.
 
 **Bench cost.** Qwen 27B (17 GB on disk for `qwen3.8:27b` and `qwen3.6:27b`) fits in VRAM; gpt-oss:120b (60.8 GiB) offloads to RAM,
-plausibly tens of minutes per run (*unverified*). A full bench is 20 runs. Cloud runs,
+plausibly tens of minutes per run (*unverified*). A full bench is 28 runs. Cloud runs,
 estimated at about 35 calls of about 25K tokens: Grok about $1–2, Opus about $1.5–4, Astra
 about $3–8 per run (*unverified*). They are ordinary runs, so the owner's spend caps apply;
 a run that a cap stops also stops the bench, which can be resumed.
