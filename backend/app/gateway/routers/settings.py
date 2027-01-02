@@ -42,7 +42,7 @@ from pydantic import BaseModel, Field, StrictBool
 from app.gateway.dependency_update import get_dependency_updater
 from app.gateway.deps import require_admin_user
 from app.gateway.persistent_writes import run_drained_write
-from deerflow.config.hitl_approval_config import HitlApprovalConfig
+from deerflow.config.hitl_approval_config import AGENT_CHANGE_TOOLS, HitlApprovalConfig
 from deerflow.config.ollama_config import MAX_VRAM_GB, effective_vram_gb, get_saved_vram_gb, set_saved_vram_gb
 from deerflow.config.run_limit_overrides import (
     RunLimitOverrides,
@@ -423,8 +423,10 @@ class ToolApprovalValues(BaseModel):
 class EffectiveToolApproval(ToolApprovalValues):
     """What runs follow now."""
 
-    #: config.yaml has rules for tools other than MCP servers' too, which the page
-    #: cannot change and must not deny.
+    #: An agent asks before it changes its own instructions or a skill, as shipped.
+    asks_before_agent_changes: bool
+    #: config.yaml has rules for further tools too, which the page cannot change and
+    #: must not deny.
     reviews_other_tools: bool
 
 
@@ -458,11 +460,13 @@ def _tool_approval_snapshot(user_id: str) -> ToolApprovalResponse:
 
     app_config = get_app_config()
     effective = effective_hitl_approval(app_config)
+    always_asked = set(effective.always_ask_tools)
     return ToolApprovalResponse(
         overrides=get_tool_approval_overrides(),
         effective=EffectiveToolApproval(
             **_tool_approval_values(effective),
-            reviews_other_tools=bool(effective.enabled and (effective.review_unknown_tools or effective.tools or effective.deny_tools or effective.always_ask_tools)),
+            asks_before_agent_changes=effective.enabled and always_asked >= AGENT_CHANGE_TOOLS,
+            reviews_other_tools=bool(effective.enabled and (effective.review_unknown_tools or effective.tools or effective.deny_tools or always_asked - AGENT_CHANGE_TOOLS)),
         ),
         config=ToolApprovalValues(**_tool_approval_values(app_config.hitl_approval)),
         personal_servers=[PersonalMcpServer(id=server_id, name=name) for name, server_id in enabled_personal_servers(user_id).items()],

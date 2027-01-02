@@ -15,7 +15,8 @@ compatibility handling is for display; it does not repair or execute calls.
 
 **Runtime tool approvals.** A call to an MCP server acts outside this server, so it
 waits for your approval before it runs. That is on by default. Commands in the
-sandbox, file changes, web search and the other built-in tools never ask.
+sandbox, file changes, web search and the other built-in tools never ask, with one
+exception: an agent asks before it changes itself (below).
 
 - **In a chat** the call shows a card. With the phone in your pocket, a push
   notification says which tool waits, if you turned notifications on.
@@ -23,15 +24,25 @@ sandbox, file changes, web search and the other built-in tools never ask.
   refused.
 - **A run nobody watches** (a scheduled task, a messaging app, GitHub, a design, a
   workflow) never waits. The call is refused, the run goes on, and its history
-  names the server.
+  says why: it names the server to pre-approve.
+
+**An agent that changes itself.** A custom agent can rewrite its own instructions,
+description, skills, tools and model with `update_agent`, and with `skill_evolution` on
+an agent can write skills with `skill_manage`. Such a change applies to every later
+chat, and a web page the agent read could be what made it want one. So each of these
+calls shows a card with the new text, in Auto too. "Allow for this chat" is not offered,
+and a run nobody watches cannot do it. The switch below does not change this. To let
+agents do it unasked, take the two names out of `hitl_approval.always_ask_tools` in
+`config.yaml`.
 
 An administrator changes this under **Settings > Tool approvals**: one switch for
 all MCP servers, and per server **Runs without asking**. Pre-approve the servers your
 scheduled tasks and messaging apps need; nothing is pre-approved on arrival. A
 personal connection is pre-approved as it is saved now and asks again after you
 edit it. Changes apply to the next run. Rules in `config.yaml` about single tools, such
-as `deny_tools`, stay when the switch is off. Without any, the Gateway then logs a
-warning at startup.
+as `deny_tools`, stay when the switch is off. The Gateway then logs a warning at
+startup, and the composer hides its permissions menu, unless `tools` names tools that
+Ask and Auto still decide on.
 
 An external [ACP agent](configuration.md) calls MCP servers itself, where no card can
 ask. So it is given only the servers that run without asking, and its answer names

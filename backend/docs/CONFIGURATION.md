@@ -3363,8 +3363,9 @@ without fetching it during an invocation.
 ## HITL Tool Approval
 
 `hitl_approval` holds a tool call until a person approves it, immediately before
-it runs. As shipped it covers the calls that act outside this server: every call
-to an MCP server, whether deployment, personal or platform. Commands in the
+it runs. As shipped it covers the calls that act outside this server (every call
+to an MCP server, whether deployment, personal or platform) and the two tools with
+which an agent changes itself, `update_agent` and `skill_manage`. Commands in the
 sandbox, file changes, web search, memory, image generation, subagents and plugin
 tools run exactly as with the policy switched off, without a review step or an
 audit record.
@@ -3380,7 +3381,7 @@ hitl_approval:
   tools: []
   allow_tools: []
   deny_tools: []
-  always_ask_tools: []
+  always_ask_tools: [update_agent, skill_manage]
   reviewer_model: null
   reviewer_timeout_seconds: 30
   reviewer_max_input_bytes: 65536
@@ -3395,13 +3396,14 @@ hitl_approval:
 | `review_mcp_tools` | Every call to an MCP server. The server's own read-only annotation never grants permission. |
 | `allow_mcp_servers` | Servers whose calls run without asking, by their name in `mcpServers`. The calls keep their audit record. A tool in `deny_tools` or `always_ask_tools` keeps that rule. An ACP agent is given only these servers while `review_mcp_tools` is on. It calls them itself, so no rule about a tool reaches its calls. |
 | `review_unknown_tools` | Every tool that is not a known host read or navigation tool: commands, file changes, plugin tools and MCP. |
+| `always_ask_tools` | Single tools a person decides on in every mode. Auto does not review them, no chat grant covers them, and a run nobody watches is refused. As shipped these are the tools that change the agent itself for every later chat. |
 | `tools` | Single tools, by name. Candidates that act outside this server are `schedule_task`, `browser_click`, `browser_type` and `grok_generate_video`. |
 
 The code defaults differ from the shipped file: a `hitl_approval` block that leaves
 keys out has `enabled: false`, `review_unknown_tools: true` and
-`review_mcp_tools: false`. Migration 88 of `make config-upgrade` turns an untouched
-older block into the shipped one and writes these defaults into an edited block,
-so that block keeps covering what it covered.
+`review_mcp_tools: false` and an empty `always_ask_tools`. Migrations 88 and 89 of
+`make config-upgrade` turn an untouched older block into the shipped one and write
+these defaults into an edited block, so that block keeps covering what it covered.
 
 **Settings > Tool approvals** (administrators) holds the switch and the list of
 servers that run without asking. A value saved there wins over `enabled` and
@@ -3416,7 +3418,8 @@ edit. The same values are available as `GET` and `PUT /api/settings/tool-approva
 
 A run that nobody watches cannot wait: scheduled tasks, IM channels, GitHub, CAD
 designs, workflows and background tasks. There a call that needs approval is
-refused, the run goes on, and the refusal names the MCP server to pre-approve. The
+refused, the run goes on, and the refusal names the MCP server to pre-approve. For an
+agent's change to itself it says that the user can ask for it in a web chat. The
 embedded `DeerFlowClient` and the TUI cannot answer a card either and refuse the
 same way. A paused run sends a push notification that names the tool and its
 server, never the arguments, to devices that turned notifications on.

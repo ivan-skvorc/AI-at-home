@@ -74,7 +74,8 @@ that has a checker.
   The check needs a sandbox that offers the agent `bash`, so it does nothing
   with the local sandbox. It stays off while a guardrails provider is on or
   `hitl_approval` covers `bash`, because those judge each command and would not see
-  this one. As shipped, `hitl_approval` covers calls to MCP servers only.
+  this one. As shipped, `hitl_approval` covers calls to MCP servers and an agent's
+  changes to itself only.
   Appended parts of a file are not checked. With the AIO sandbox it needs an
   image that has the `bash.exec` endpoint (1.9.3 or newer).
 
@@ -110,6 +111,9 @@ With it on, the loop closes like this:
    tool calls and never called it, the end-of-run review reminds the agent once
    to save the procedure it worked out — patching an existing skill rather
    than adding a near-duplicate, and asking you before it creates a new one.
+   Every write shows an approval card first. A run nobody watches, such as a
+   scheduled task, cannot write skills and gets no reminder; take `skill_manage`
+   out of `hitl_approval.always_ask_tools` in `config.yaml` to allow it.
 2. **Use.** Your custom skills are listed in every system prompt; the agent
    loads one with `read_file`, or you name it with `/skill-name`.
 3. **Improve.** When a run loaded one of your custom skills, the same review

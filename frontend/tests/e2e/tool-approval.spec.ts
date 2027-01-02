@@ -49,7 +49,7 @@ test("approval mode is independent of reasoning and is sent with the run", async
 
 async function openChatWithStoredFullMode(
   page: Page,
-  policy: { enabled: boolean; allowed_modes: string[] },
+  policy: { enabled: boolean; allowed_modes: string[]; uses_modes?: boolean },
 ) {
   mockLangGraphAPI(page);
   await page.addInitScript(() => {
@@ -102,6 +102,19 @@ test("a stored mode outside the policy does not block a run while approval is di
   const chat = await openChatWithStoredFullMode(page, {
     enabled: false,
     allowed_modes: ["ask", "auto"],
+  });
+  await chat.send();
+  await expect.poll(() => chat.sentModes).toEqual(["ask"]);
+  await expect(chat.permissions).toHaveCount(0);
+});
+
+test("no permissions menu while no mode changes what asks", async ({
+  page,
+}) => {
+  const chat = await openChatWithStoredFullMode(page, {
+    enabled: true,
+    allowed_modes: ["ask", "auto"],
+    uses_modes: false,
   });
   await chat.send();
   await expect.poll(() => chat.sentModes).toEqual(["ask"]);
@@ -286,6 +299,7 @@ test("an administrator lets one MCP server run without asking and switches appro
           enabled: overrides.enabled ?? config.enabled,
           allow_mcp_servers:
             overrides.allow_mcp_servers ?? config.allow_mcp_servers,
+          asks_before_agent_changes: true,
           reviews_other_tools: false,
         },
         config,

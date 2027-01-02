@@ -235,12 +235,17 @@ class ToolApprovalMiddleware(AgentMiddleware):
         return request.tool_call.get("id") not in _context(request).get(RESUMED_CALLS_KEY, ())
 
     async def _unanswerable(self, request, plan, reason: str) -> ToolMessage:
-        """Refuse a call nobody can approve, and name the setting that lets such runs make it."""
+        """Refuse a call nobody can approve, and name what would let it run."""
         from deerflow.tools.mcp_metadata import is_mcp_tool
 
         name = plan["tool_name"]
-        # Neither setting overrules always_ask_tools, and a reject-only run has a person in it.
-        if not is_mcp_tool(request.tool) or name in self.policy.always_ask_tools or self.policy._reject_only:
+        # A reject-only run has a person in it.
+        if self.policy._reject_only:
+            return denial(request, reason)
+        # No setting for unattended runs overrules always_ask_tools.
+        if name in self.policy.always_ask_tools:
+            return denial(request, f"{reason} '{name}' always needs a person's yes: the user can ask for it in a normal chat of the web interface.")
+        if not is_mcp_tool(request.tool):
             return denial(request, reason)
         if server := plan["descriptor"]["source"].get("mcp_server"):
             from deerflow.mcp.user_config import mcp_server_label
@@ -345,6 +350,10 @@ class ToolApprovalMiddleware(AgentMiddleware):
         args = response.get("args") if decision == "edit" else plan["args"]
         if not isinstance(args, dict):
             raise ValueError("Edited arguments must be a JSON object.")
+        if decision != "edit":
+            # The reviewed call itself. The tool parses it as it would without the
+            # gate, which is more lenient than its schema: an extra key, "1" for 1.
+            return decision, args
         if len(canonical_json(args).encode()) > self.policy.max_payload_bytes:
             raise ValueError("Edited arguments exceed the approval size limit.")
         schema = plan["descriptor"]["schema"]

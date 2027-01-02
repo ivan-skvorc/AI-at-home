@@ -3652,6 +3652,9 @@ export const enUS: Translations = {
         "Calls to MCP servers wait for your yes. In a run nobody watches (scheduled tasks, messaging apps, designs, workflows) the call is refused instead, unless the server runs without asking.",
       askOff:
         "Calls to MCP servers run without asking, in chats and in runs nobody watches.",
+      agentChangesAsk:
+        "An agent always asks before it changes its own instructions or a skill. In a run nobody watches that change is refused.",
+      agentChangesStay: "That stays when this is off.",
       otherToolsNever:
         "Commands in the sandbox, file changes and web search never ask.",
       otherToolsAsk:

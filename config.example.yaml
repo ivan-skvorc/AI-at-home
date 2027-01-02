@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 88
+config_version: 89
 
 # Optional operator-owned literal prompt extensions (see CONFIGURATION.md):
 # lead_prompt_overlay:
@@ -3792,7 +3792,7 @@ harness_guard:
   # already installed (nothing is downloaded, nothing is fixed). Advisory. Needs
   # the bash tool, so it does nothing with the local sandbox. It also stays off
   # while a guardrails provider is on or hitl_approval reviews bash (as shipped it
-  # reviews MCP servers only), because those judge each command and would not see
+  # does not cover bash), because those judge each command and would not see
   # this one.
   check_after_edit: true
   # Time box of one checker in seconds (1-60); a TypeScript file has two, ESLint
@@ -4618,19 +4618,20 @@ verification:
 # HITL tool approval
 # ============================================================================
 # A tool call waits for a person's yes before it runs. As shipped, this covers
-# what acts outside this server: every call to an MCP server (deployment, personal
-# and platform). Commands in the sandbox, file changes, web search, memory, image
-# generation, subagents and plugin tools never ask; they run as if this were off.
+# what acts outside this server, every call to an MCP server (deployment, personal
+# and platform), and what changes the agent itself: update_agent and skill_manage
+# (always_ask_tools below). Commands in the sandbox, file changes, web search, memory,
+# image generation, subagents and plugin tools never ask; they run as if this were off.
 # enabled: false switches the whole policy off, deny_tools included.
 #
 # In a chat the call shows a card. A subagent of a live chat asks in that chat and
 # is refused after child_approval_timeout_seconds. A run nobody watches (scheduled
 # tasks, messaging apps, GitHub, designs, workflows, background tasks) never waits:
-# the call is refused, and the refusal names the server. To let such runs use a
-# server, switch it to "Runs without asking" under Settings > Tool approvals, or
-# name it in allow_mcp_servers below. That page also holds the on/off switch for
-# the MCP servers; its values win over this block and survive a rewrite of this
-# file. Switched off there, the rules below about named tools still apply.
+# the call is refused, and the refusal says why. To let such runs use a server,
+# switch it to "Runs without asking" under Settings > Tool approvals, or name it in
+# allow_mcp_servers below. That page also holds the on/off switch for the MCP
+# servers; its values win over this block and survive a rewrite of this file.
+# Switched off there, the rules below about named tools still apply.
 #
 # More tools that act outside this server and can be named in `tools`:
 #   schedule_task, browser_click, browser_type, grok_generate_video
@@ -4654,7 +4655,11 @@ hitl_approval:
   allow_mcp_servers: []
   allow_tools: []
   deny_tools: []  # Mandatory in every mode.
-  always_ask_tools: []  # Cannot use automatic review or thread grants.
+  # A person decides in every mode, Auto included, and no chat grant covers a later
+  # call. The two named here change the agent itself (its instructions and tools, its
+  # skills) for every later chat, and a page it read could make it want that. In a run
+  # nobody watches they are refused. Take them out to let agents do it unasked.
+  always_ask_tools: [update_agent, skill_manage]
   reviewer_model: null  # Existing model profile; null reuses the execution model.
   reviewer_timeout_seconds: 30
   reviewer_max_input_bytes: 65536
@@ -5289,7 +5294,9 @@ agent_generation:
 # ============================================================================
 # Skill Self-Evolution Configuration
 # ============================================================================
-# Allow the agent to autonomously create and improve skills in skills/custom/.
+# Allow the agent to create and improve skills in skills/custom/. Each write waits for
+# your approval, and a run nobody watches (a scheduled task) is refused; take
+# skill_manage out of hitl_approval.always_ask_tools above to change that.
 skill_evolution:
   enabled: false # Set to true to allow agent-managed writes under skills/custom
   moderation_model_name: null # Model for LLM-based security scanning (null = use default model)
@@ -5297,7 +5304,8 @@ skill_evolution:
   # The learning loop (FORK.md §55). Both apply only while enabled is true.
   # A run that used this many tool calls without calling skill_manage gets one
   # reminder before its final answer to save what it learned as a skill (or
-  # patch a custom skill it loaded). 0 = no reminder.
+  # patch a custom skill it loaded), unless nobody is there to approve it.
+  # 0 = no reminder.
   nudge_after_tool_calls: 8
   # The curator switches off agent-written custom skills nobody loaded for this
   # many days (never before that many days of counting, never for non-admin

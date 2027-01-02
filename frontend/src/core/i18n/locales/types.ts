@@ -3043,6 +3043,8 @@ export interface Translations {
       askTitle: string;
       askOn: string;
       askOff: string;
+      agentChangesAsk: string;
+      agentChangesStay: string;
       otherToolsNever: string;
       otherToolsAsk: string;
       serversTitle: string;

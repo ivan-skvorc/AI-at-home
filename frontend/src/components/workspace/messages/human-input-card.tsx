@@ -637,6 +637,14 @@ function approvalReplacements(args: Record<string, unknown>) {
     : [];
 }
 
+/** Arguments with line breaks. JSON shows them as one line with "\n" in it, which nobody can review. */
+function multilineTexts(args: Record<string, unknown>) {
+  return Object.entries(args).filter(
+    (entry): entry is [string, string] =>
+      typeof entry[1] === "string" && entry[1].includes("\n"),
+  );
+}
+
 export function ToolApprovalCard({
   request,
   disabled = false,
@@ -821,6 +829,7 @@ export function ToolApprovalCard({
                 action.tool_name === "str_replace"
                   ? approvalReplacements(args)
                   : [];
+              const texts = replacements.length > 0 ? [] : multilineTexts(args);
               return (
                 <div
                   className="border-border/70 rounded-md border p-3"
@@ -957,6 +966,14 @@ export function ToolApprovalCard({
                       {action.reason}
                     </p>
                   ) : null}
+                  {texts.map(([key, text]) => (
+                    <div className="mt-2 text-xs" key={key}>
+                      <p className="font-mono">{key}</p>
+                      <pre className="bg-muted/50 max-h-64 overflow-auto rounded p-2 whitespace-pre-wrap">
+                        {text}
+                      </pre>
+                    </div>
+                  ))}
                   {action.args ? (
                     <details className="mt-2 text-xs">
                       <summary>{copy.fullArguments}</summary>

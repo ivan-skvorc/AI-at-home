@@ -10,7 +10,9 @@ from facts the run already holds rather than from the model's own account:
    ``skill_evolution.nudge_after_tool_calls``). The run took many tool calls
    and never called ``skill_manage``, or it loaded a custom skill: the moment
    to save the procedure it worked out, or patch the skill that fell short, is
-   now, while the conversation still holds the evidence.
+   now, while the conversation still holds the evidence. Left out of a run
+   nobody watches when ``skill_manage`` always asks a person: that call would
+   be refused, so the reminder would only cost a model turn.
 
 When either applies, the run does not end on the model's first clean final
 answer: that answer stays in the thread and is shown, and the run continues
@@ -270,6 +272,14 @@ def _tool_name(tool: Any) -> str | None:
     return name if isinstance(name, str) else None
 
 
+def _skill_changes_ask(app_config: Any) -> bool:
+    """Whether the approval policy has a person decide on every ``skill_manage`` call."""
+    from deerflow.config.tool_approval_overrides import effective_hitl_approval
+
+    policy = effective_hitl_approval(app_config)
+    return bool(getattr(policy, "enabled", False)) and "skill_manage" in (getattr(policy, "always_ask_tools", None) or ())
+
+
 class CompletionReviewMiddleware(AgentMiddleware):
     """Hold back the first final answer once per run when a check applies."""
 
@@ -278,6 +288,7 @@ class CompletionReviewMiddleware(AgentMiddleware):
         *,
         verify_code_edits: bool = True,
         skill_learning: bool = False,
+        skill_changes_ask: bool = False,
         nudge_after_tool_calls: int = 8,
         archive_unused_after_days: int = 0,
         announced_step: AnnouncedStepMiddleware | None = None,
@@ -285,6 +296,7 @@ class CompletionReviewMiddleware(AgentMiddleware):
         super().__init__()
         self.verify_code_edits = verify_code_edits
         self.skill_learning = skill_learning
+        self.skill_changes_ask = skill_changes_ask
         self.nudge_after_tool_calls = max(0, int(nudge_after_tool_calls))
         self.archive_unused_after_days = max(0, int(archive_unused_after_days))
         self.announced_step = announced_step
@@ -305,6 +317,7 @@ class CompletionReviewMiddleware(AgentMiddleware):
         return cls(
             verify_code_edits=verify,
             skill_learning=learning,
+            skill_changes_ask=learning and _skill_changes_ask(app_config),
             nudge_after_tool_calls=getattr(skill_evolution, "nudge_after_tool_calls", 0) if learning else 0,
             archive_unused_after_days=getattr(skill_evolution, "archive_unused_after_days", 0) if learning else 0,
             announced_step=announced_step,
@@ -316,6 +329,7 @@ class CompletionReviewMiddleware(AgentMiddleware):
         return {
             "verify_code_edits": self.verify_code_edits,
             "skill_learning": self.skill_learning,
+            "skill_changes_ask": self.skill_changes_ask,
             "nudge_after_tool_calls": self.nudge_after_tool_calls,
             "archive_unused_after_days": self.archive_unused_after_days,
             # Reused from TodoMiddleware: a change there changes this gate too.
@@ -362,11 +376,13 @@ class CompletionReviewMiddleware(AgentMiddleware):
             if self._reminded.get(key):
                 return None
             tool_names = self._tool_names.get(key) or frozenset()
+        # The run worker puts the bridge there; the embedded client has none and cannot ask.
+        nobody_to_ask = self.skill_changes_ask and not getattr(context.get("__tool_approval_runtime"), "interactive", False)
         reminder = build_completion_reminder(
             current_turn(messages),
             tool_names=tool_names,
             verify_code_edits=self.verify_code_edits,
-            skill_learning=self.skill_learning,
+            skill_learning=self.skill_learning and not nobody_to_ask,
             nudge_after_tool_calls=self.nudge_after_tool_calls,
         )
         if reminder is None:

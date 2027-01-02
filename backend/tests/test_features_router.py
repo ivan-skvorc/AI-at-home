@@ -99,7 +99,7 @@ def test_features_reports_agents_api_enabled() -> None:
     assert response.json() == {
         "agents_api": {"enabled": True},
         "auto_title": {"enabled": True, "model_name": None},
-        "tool_approval": {"enabled": False, "default_mode": "ask", "allowed_modes": []},
+        "tool_approval": {"enabled": False, "default_mode": "ask", "allowed_modes": [], "uses_modes": True},
         "run_inputs": False,
         "sidebar_run_status": False,
         "voice_input": {"enabled": False, "max_audio_bytes": 0, "max_duration_seconds": 0},
@@ -129,7 +129,7 @@ def test_features_reports_agents_api_disabled() -> None:
     assert response.json() == {
         "agents_api": {"enabled": False},
         "auto_title": {"enabled": True, "model_name": None},
-        "tool_approval": {"enabled": False, "default_mode": "ask", "allowed_modes": []},
+        "tool_approval": {"enabled": False, "default_mode": "ask", "allowed_modes": [], "uses_modes": True},
         "run_inputs": False,
         "sidebar_run_status": False,
         "voice_input": {"enabled": False, "max_audio_bytes": 0, "max_duration_seconds": 0},

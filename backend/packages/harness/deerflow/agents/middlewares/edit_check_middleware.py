@@ -94,7 +94,7 @@ def edit_check_roots(app_config: Any) -> tuple[str, ...]:
     this is a shell command in all but name. It needs a sandbox that offers
     ``bash``, and it stays off where a person or a policy judges each command:
     this one is not a tool call they could see. Tool approval judges commands only
-    when its policy covers ``bash``; as shipped it asks about MCP servers alone.
+    when its policy covers ``bash``; as shipped it does not.
     """
     guard = getattr(app_config, "harness_guard", None)
     if getattr(guard, "enabled", None) is not True or getattr(guard, "check_after_edit", None) is not True or not is_host_bash_allowed(app_config):

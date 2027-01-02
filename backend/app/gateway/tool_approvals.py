@@ -51,14 +51,18 @@ async def _active(request, row, owner):
 def _can_ask(owner: str) -> bool:
     """Whether a subagent of this user can come to ask at all.
 
-    As shipped only calls to MCP servers ask, so an install without one never has a
-    live card. The chat then stops looking for it every second of a run.
+    As shipped only calls to MCP servers and changes an agent makes to itself ask, so
+    an install with neither never has a live card. The chat then stops looking for it
+    every second of a run.
     """
     config = get_app_config()
     policy = effective_hitl_approval(config)
     if not policy.enabled:
         return False
-    if policy.review_unknown_tools or policy.tools or policy.always_ask_tools:
+    asked = {*policy.tools, *policy.always_ask_tools} - {"update_agent"}  # Bound to the lead agent only.
+    if not config.skill_evolution.enabled:
+        asked.discard("skill_manage")  # Not bound at all.
+    if policy.review_unknown_tools or asked:
         return True
     return policy.review_mcp_tools and bool(config.extensions.get_enabled_mcp_servers() or enabled_personal_servers(owner))
 

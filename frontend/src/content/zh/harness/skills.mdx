@@ -136,7 +136,7 @@ Agent 配置变更会在该线程的下一次运行生效。
 
 ## 技能进化
 
-DeerFlow 包含一个可选的**技能进化**功能，允许 Agent 在 `skills/custom/` 目录中自主创建和改进技能：
+DeerFlow 包含一个可选的**技能进化**功能，允许 Agent 在 `skills/custom/` 目录中创建和改进技能。每次写入都需要你批准，无人值守的运行会被拒绝，除非你从 `hitl_approval.always_ask_tools` 中移除 `skill_manage`：
 
 ```yaml
 skill_evolution:

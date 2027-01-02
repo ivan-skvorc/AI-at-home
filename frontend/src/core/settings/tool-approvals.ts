@@ -27,6 +27,8 @@ export interface ToolApprovalResponse {
   effective: {
     enabled: boolean;
     allow_mcp_servers: string[];
+    /** An agent asks before it changes its own instructions or a skill. */
+    asks_before_agent_changes: boolean;
     reviews_other_tools: boolean;
   };
   config: { enabled: boolean; allow_mcp_servers: string[] };

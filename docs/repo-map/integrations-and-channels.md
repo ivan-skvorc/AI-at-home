@@ -134,7 +134,7 @@ External: none
 Tests: backend/tests/test_skill_manage_tool.py, backend/tests/test_skill_mutation_guard.py, backend/tests/test_skill_review_core.py, backend/tests/test_skill_reviewer_public_skill.py, tests/skills/test_skill_creator_frontmatter.py
 
 ### Skill learning loop
-What: with skill_evolution on, a long run (or one that loaded a custom skill) gets one reminder before its final answer to save or patch a skill with skill_manage; every skill load is counted in a per-user ledger; a daily curator switches off agent-written skills nobody loaded for archive_unused_after_days.
+What: with skill_evolution on, a long run (or one that loaded a custom skill) gets one reminder before its final answer to save or patch a skill with skill_manage, unless the run is unattended and the change would be refused; every skill load is counted in a per-user ledger; a daily curator switches off agent-written skills nobody loaded for archive_unused_after_days.
 Entry points: the end-of-run review, skill_manage tool, skill loads (read_file of a SKILL.md, slash activation)
 Files: backend/packages/harness/deerflow/skills/learning.py, backend/packages/harness/deerflow/tools/skill_manage_tool.py, backend/packages/harness/deerflow/agents/middlewares/completion_review_middleware.py, backend/packages/harness/deerflow/agents/middlewares/skill_usage.py, backend/packages/harness/deerflow/config/skill_evolution_config.py
 Data: the per-user skill ledger, per-user skill enabled state, skill history (.history/*.jsonl)
