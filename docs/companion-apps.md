@@ -1,18 +1,17 @@
 # Companion apps — StocktonRich and FrontalRobotomy
 
-The design behind roadmap items 40, 42, 67 and 68, and behind 41 and 65, which are built.
+The design behind roadmap items 42, 67 and 68, and behind 41 and 65, which are built.
 Read this before dispatching any of them.
 The items are the units of work; this file is the contract they share. On 2026-12-31 items
-40, 41 and 42 were cut to what is worth its upkeep: one theme across three repositories,
+41 and 42 were cut to what is worth its upkeep: one theme across three repositories,
 newsdesk behind this fork's nginx, and one lock for every caller of the card are not planned.
+Item 40, other apps calling models through this fork, was dropped on 2027-01-02.
 
 Built so far: the two buttons on the welcome screen (item 41, FORK.md §74), this fork's half
 of the training signal (item 42, FORK.md §70), and the rule that keeps tuned specialists out
 of the model list (FORK.md §1). StocktonRich and FrontalRobotomy stay their own
 repositories and their own processes. This fork does not absorb their code, and
-it does not train models. Item 67's level 3 asks FrontalRobotomy to queue a run,
-on an admin's yes or a preset inside the operator's ceiling, and the run stays
-there. Not training here is already a decision — see [roadmap.md](../roadmap.md),
+it does not train models. Not training here is already a decision — see [roadmap.md](../roadmap.md),
 *Deliberately not on this roadmap*, "Fine-tuning or LoRA training on the host".
 None of these items reverses it.
 
@@ -59,8 +58,8 @@ destroyed when the run ends, nothing from `.env` copied onto the rented
 machine. It stays last there. Don't build a second vast.ai client here.
 
 **APIs** are for inference. A cloud or subscription model answering a chat, a
-newsdesk job, or (later) FrontalRobotomy's orchestrator is the model plane in
-item 40. Training data does not go out to an API.
+newsdesk job, or (later) FrontalRobotomy's orchestrator is called by that app's own
+client. Training data does not go out to an API.
 
 ## What is already shared, and what only looks shared
 
@@ -90,62 +89,26 @@ FrontalRobotomy shares less. It talks to Ollama through
 Grok sign-in. Its teacher is an Ollama model. In this fork the lead and the
 `coder` subagent conduct the specialists, on models from this fork's list
 (item 68). FrontalRobotomy's own orchestrator is its roadmap item 12, and it is
-not built. When it is, its big model should be a name from this fork's list,
-not a third client.
+not built.
 
-## Item 40 — one model plane
+## One model plane (was item 40, dropped)
 
-The satellites name a model. This fork performs the call. They never see a key
-or a subscription token. newsdesk was the caller item 40 was planned for; FrontalRobotomy
-follows when its orchestrator exists.
+The other apps were to name a model and this fork to perform the call. The owner dropped it on
+2027-01-02, because newsdesk, its only caller, has a complete client of its own and shares no
+network with this Gateway; [roadmap.md](../roadmap.md), *Deliberately not on this roadmap*, has
+the reason and when it is worth another look. Should it come back, these rules hold:
 
-**Checked 2027-01-01: not built, because nothing would call it.** newsdesk has a complete
-client of its own now and its plan keeps it off this Gateway's network. roadmap.md, item 40,
-says what would have to change. The rest of this section is the contract for that day.
-
-**The transports that already exist, and that the call must keep choosing
-from the model entry rather than from the caller:**
-
-| `use` | When |
-| --- | --- |
-| `langchain_openai:ChatOpenAI` | OpenAI-compatible chat completions, including OpenRouter |
-| the same, with `use_responses_api: true` and `output_version: responses/v1` | GPT-6, whose tools 400 on `/v1/chat/completions` (`deerflow/models/factory.py`) |
-| `deerflow.models.patched_grok:PatchedChatGrok` | Grok on an xAI key, over xAI's Responses API, with its encrypted reasoning sent back |
-| `langchain_anthropic:ChatAnthropic` | Claude |
-| `langchain_google_genai:ChatGoogleGenerativeAI` | Gemini's native SDK |
-| `langchain_ollama:ChatOllama` | The PC. `num_ctx` is the window the sync already sized |
-| `deerflow.models.subscription_providers:GrokSubscriptionChatModel` | The Grok plan, through the plan's proxy, with the proxy's routing headers |
-| `…:GrokResponsesSubscriptionChatModel` | A Grok model whose `apiBackend` is `responses`. Only once the grant has been shown to reach `api.x.ai`. The proxy's routing headers do not go there |
-| the ChatGPT and Kimi Code subscription classes beside those | The other two sign-ins Settings already offers |
-
-A caller that picks the transport itself will get the split newsdesk has now:
-chat completions for a model that only answers on the Responses API, or a Grok
-model that only exists on xAI's own API and never appears.
-
-**The call the satellites actually need** is not a raw prompt. newsdesk's
-router (`newsdesk/llm/router.py`) sends messages, optional tools, and a JSON
-schema it checks itself, with one retry that includes the validation error; chat
-streams; portfolio import needs vision. FrontalRobotomy's scorer sends a task
-and reads the answer. Budgets, fallbacks, "the PC is off, skip the step", and
-which role uses which model stay in newsdesk — they are product policy, not
-transport. Prices, so those budgets mean anything, come back with the model.
-
-**Secrets.** One `.env`, one subscription store, one Grok device sign-in, on
-this fork's Settings page. newsdesk stops accepting pasted provider keys and
-stops offering its own ChatGPT / Grok / Kimi sign-in once it can call through.
-Until that cutover, do not delete the second grant; a half-migrated night run
-should still have a model.
-
-**The endpoint** is private to this machine, on the Gateway, and it is not a public
-completion API. The satellites are the only callers, over the home server's
-docker network or over localhost, with a credential that is not an API key and
-is not the user's Tailscale header. A model name that isn't in the resolved
-list is a 404, not a pass-through to a URL the caller supplies. Provider
-addresses stay pinned inside this fork exactly as they are pinned now.
-
-**Do not** mount `config.yaml` into the other containers so they can read the
-keys. That is a second copy with a shorter path, and it throws away the "pinned
-address" guarantee the moment a satellite parses `base_url` and calls it.
+- **The caller names a model and nothing else.** It sends no address, key or token, and a name
+  that is not in the resolved list is a 404. The transport follows from the model entry
+  (`deerflow/models/factory.py`): a caller that picks it gets chat completions for a model that
+  only answers on the Responses API.
+- **The endpoint is private to the machine**, with a credential of its own that is neither an API
+  key nor the user's Tailscale header. It is not a public completion API.
+- **Budgets, fallbacks and which role uses which model stay with the caller.** Prices come back
+  with the answer, so that its budgets mean something.
+- **`config.yaml` is never mounted into another container.** That is a second copy of the keys, and
+  it throws away the pinned provider addresses the moment the other app calls a `base_url` from it.
+- **No second grant is deleted before a scheduled run has worked through the endpoint.**
 
 ## The welcome screen (item 41, built)
 
@@ -169,15 +132,13 @@ program and calls no tools. Four things follow.
   as the tunes made before that rule do, so no picker offers it. Settings → Models lists the
   installed ones (FORK.md §1).
 - **A runtime.** FrontalRobotomy's runtime is a small process beside this fork that holds
-  the harness, the roster of specialists and their scores, the levels, and the calls that
+  the harness, the roster of specialists and their scores, and the calls that
   write a segment, check a segment and list the specialists. This fork never imports the
-  runtime and never trains; at level 3 it asks the runtime's door to queue a run, and the
-  run stays there (item 67).
-- **A page, and three levels.** Settings → Specialists asks that runtime to find, fetch,
-  score and remove a published specialist. For a language nobody is installed for, a level
-  says how far this fork goes by itself — use what is here, fetch one, or ask
-  FrontalRobotomy to train one — preset on that page, inside a ceiling the operator sets,
-  or answered by an admin on a card in the chat (item 67). No agent decides.
+  runtime and never trains.
+- **A page.** Settings → Specialists asks that runtime to find, fetch, score and remove a
+  published specialist, each on an admin's press (item 67). No agent decides. The three levels,
+  which say how far this fork goes by itself for a language nobody is installed for, wait until
+  the page is used.
 - **A tool.** The lead cuts the work into chunks; for each, a `coder` subagent gets a
   specialist's draft through the runtime's MCP server, whose three tools write a segment,
   check a segment and list the specialists. It finishes the draft, checks it, and builds
@@ -230,5 +191,4 @@ A run on vast.ai sends no signal: the rented card is not the 3090.
 - Don't send training data, newsdesk's database, or subscription tokens to
   vast.ai or to a cloud model.
 - Don't treat item 12 of FrontalRobotomy (the orchestrator) or item 13 (vast.ai)
-  as cancelled. Item 40 is how the orchestrator gets its big model. Item 13
-  stays the rented-GPU plan.
+  as cancelled. Item 13 stays the rented-GPU plan.
